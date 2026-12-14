@@ -39,3 +39,15 @@ test('references link to arXiv', async ({ page }) => {
   await page.goto(URL);
   await expect(page.locator('#references a[href="https://arxiv.org/abs/2305.13245"]')).toHaveCount(1);
 });
+
+test('KaTeX sub/superscripts render smaller than base text (CSS matches HTML)', async ({ page }) => {
+  await page.goto(URL);
+  const ratio = await page.evaluate(() => {
+    const el = document.querySelector('.katex .msupsub .mord');
+    const root = el?.closest('.katex');
+    if (!el || !root) return null;
+    return parseFloat(getComputedStyle(el).fontSize) / parseFloat(getComputedStyle(root).fontSize);
+  });
+  expect(ratio, '页面上应存在带上下标的公式').not.toBeNull();
+  expect(ratio!).toBeLessThan(0.9);
+});
