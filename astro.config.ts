@@ -1,6 +1,8 @@
 import { defineConfig } from 'astro/config';
 import mdx from '@astrojs/mdx';
 import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import { rehypeSectionLabels } from './src/lib/rehype-section-labels';
 
 const site = process.env.SITE_URL ?? 'http://localhost:4321';
 const base = process.env.SITE_BASE ?? '/';
@@ -10,5 +12,9 @@ export default defineConfig({
   base,
   trailingSlash: 'always',
   integrations: [mdx()],
-  markdown: { remarkPlugins: [remarkMath] },
+  markdown: {
+    remarkPlugins: [remarkMath],
+    rehypePlugins: [rehypeKatex, rehypeSectionLabels],
+    shikiConfig: { themes: { light: 'github-light', dark: 'github-dark' } },
+  },
 });
