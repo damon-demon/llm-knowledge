@@ -1,0 +1,9 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import { withBase } from '@/lib/url';
+---
+<BaseLayout title="页面不存在">
+  <h1>页面不存在</h1>
+  <p class="lead">这个页面可能还没写，或者链接有误。</p>
+  <p><a href={withBase()}>← 回到首页</a></p>
+</BaseLayout>

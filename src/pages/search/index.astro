@@ -1,0 +1,21 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+---
+<BaseLayout title="搜索">
+  <h1>搜索</h1>
+  <input class="search-input" type="search" data-search-input placeholder="输入关键词，例如 GQA、显存…" aria-label="搜索关键词" />
+  <p class="muted mono" data-search-status></p>
+  <ol class="results" data-search-results></ol>
+  <script>
+    import { initSearch } from '@/components/search/search';
+    void initSearch();
+  </script>
+</BaseLayout>
+
+<style>
+  .search-input { font: inherit; width: 100%; max-width: var(--content-w); padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  .results { list-style: none; padding: 0; max-width: var(--content-w); }
+  .results :global(li) { border-bottom: 1px solid var(--border); padding: 10px 0; }
+  .results :global(li a) { font-weight: 600; }
+  .results :global(li p) { margin: 4px 0 0; font-size: 0.9rem; color: var(--text-2); }
+</style>

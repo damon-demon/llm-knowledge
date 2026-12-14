@@ -7,7 +7,7 @@
   "scripts": {
     "test": "vitest run",
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "astro build && pagefind --site dist",
     "preview": "astro preview --port 4321",
     "test:e2e": "playwright test"
   },
@@ -30,6 +30,7 @@
     "@playwright/test": "^1.66.0",
     "@types/hast": "^3.0.5",
     "@types/node": "^26.6.12",
+    "pagefind": "^1.6.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12"
   }
