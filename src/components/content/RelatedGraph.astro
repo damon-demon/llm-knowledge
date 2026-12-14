@@ -1,0 +1,38 @@
+---
+import { starLayout, truncate } from '@/lib/graph';
+interface Props {
+  center: string;
+  nodes: { title: string; href: string }[];
+}
+const { center, nodes } = Astro.props;
+const W = 640;
+const H = 280;
+const CX = W / 2;
+const CY = H / 2;
+const pts = starLayout(nodes.length, CX, CY, 230, 100);
+---
+<svg class="rg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${center} 的相关知识点`}>
+  {pts.map((p) => <line x1={CX} y1={CY} x2={p.x} y2={p.y} class="rg__edge" />)}
+  <rect x={CX - 80} y={CY - 18} width="160" height="36" rx="18" class="rg__center" />
+  <text x={CX} y={CY + 5} text-anchor="middle" class="rg__center-t">{truncate(center, 12)}</text>
+  {
+    nodes.map((n, i) => (
+      <a href={n.href}>
+        <rect x={pts[i].x - 70} y={pts[i].y - 15} width="140" height="30" rx="15" class="rg__node" />
+        <text x={pts[i].x} y={pts[i].y + 5} text-anchor="middle" class="rg__t">
+          {truncate(n.title, 10)}
+        </text>
+      </a>
+    ))
+  }
+</svg>
+
+<style>
+  .rg { width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius); background-color: var(--surface); background-image: radial-gradient(var(--dot) 1px, transparent 1px); background-size: 12px 12px; }
+  .rg__edge { stroke: var(--border); stroke-width: 1.5; }
+  .rg__center { fill: var(--accent); }
+  .rg__center-t { fill: #fff; font-size: 13px; font-weight: 600; }
+  .rg__node { fill: var(--surface); stroke: var(--accent); stroke-width: 1.3; }
+  .rg__t { fill: var(--text); font-size: 12px; }
+  a:hover .rg__node { fill: var(--accent-soft); }
+</style>

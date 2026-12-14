@@ -66,6 +66,7 @@ papers:
 reviewed: false
 updated: 2026-12-14
 ---
+import Callout from '@/components/content/Callout.astro';
 
 ## 直觉
 
@@ -86,3 +87,7 @@ $$
 $$
 
 其中 $L$ 是层数，$T$ 是序列长度，$B$ 是 batch size。MHA 的 $n_{kv} = H$，GQA 为 $G$，MQA 为 $1$。
+
+<Callout type="warn">
+$n_{kv}$ 指的是 **KV head 的数量**，不是 query head 的数量。用 GQA 的模型（例如 Llama 3 8B：32 个 query head、8 个 KV head）算显存时，最容易在这里代错。
+</Callout>

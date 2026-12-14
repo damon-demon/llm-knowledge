@@ -1,0 +1,58 @@
+---
+import type { TocItem } from '@/lib/sections';
+interface Props {
+  items: TocItem[];
+}
+const { items } = Astro.props;
+---
+<nav class="toc" aria-label="目录">
+  <details class="toc__box" open>
+    <summary class="mono">目录</summary>
+    <ol>
+      {
+        items.map((i) => (
+          <li>
+            <a href={`#${i.id}`} data-toc-link={i.id}>
+              {i.n && <span class="toc__n mono">{i.n}</span>}
+              {i.title}
+            </a>
+          </li>
+        ))
+      }
+    </ol>
+  </details>
+</nav>
+
+<script>
+  const box = document.querySelector<HTMLDetailsElement>('.toc__box');
+  if (box && window.matchMedia('(max-width: 960px)').matches) box.open = false;
+  const links = new Map<string, HTMLElement>();
+  document.querySelectorAll<HTMLElement>('[data-toc-link]').forEach((a) => links.set(a.dataset.tocLink!, a));
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        links.forEach((a) => a.classList.remove('is-active'));
+        links.get(e.target.id)?.classList.add('is-active');
+      }
+    },
+    { rootMargin: '-80px 0px -70% 0px' },
+  );
+  links.forEach((_, id) => {
+    const el = document.getElementById(id);
+    if (el) observer.observe(el);
+  });
+</script>
+
+<style>
+  .toc { position: sticky; top: 72px; font-size: 0.85rem; }
+  .toc__box > summary { font-size: 0.72rem; letter-spacing: 0.12em; color: var(--text-2); text-transform: uppercase; }
+  .toc ol { list-style: none; margin: 6px 0 0; padding: 0 0 0 10px; border-left: 2px solid var(--border); }
+  .toc li { margin: 4px 0; }
+  .toc a { color: var(--text-2); }
+  .toc a.is-active { color: var(--accent); font-weight: 600; }
+  .toc__n { font-size: 0.7rem; margin-right: 6px; opacity: 0.7; }
+  @media (max-width: 960px) {
+    .toc { position: static; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; background: var(--surface); }
+  }
+</style>

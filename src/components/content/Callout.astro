@@ -1,0 +1,26 @@
+---
+interface Props {
+  type?: 'warn' | 'ask' | 'ok';
+  title?: string;
+}
+const META = {
+  warn: { icon: '⚠️', title: '易错' },
+  ask: { icon: '💡', title: '追问' },
+  ok: { icon: '✓', title: '结论' },
+} as const;
+const { type = 'ok', title } = Astro.props;
+const meta = META[type];
+---
+<aside class={`callout callout--${type}`} role="note">
+  <div class="callout__title"><span aria-hidden="true">{meta.icon}</span> {title ?? meta.title}</div>
+  <div class="callout__body"><slot /></div>
+</aside>
+
+<style>
+  .callout { border-left: 3px solid var(--c); background: var(--c-bg); border-radius: 0 var(--radius) var(--radius) 0; padding: 8px 14px; margin: 1rem 0; font-size: 0.94rem; }
+  .callout--warn { --c: var(--warn); --c-bg: var(--warn-bg); }
+  .callout--ask { --c: var(--ask); --c-bg: var(--ask-bg); }
+  .callout--ok { --c: var(--ok); --c-bg: var(--ok-bg); }
+  .callout__title { font-weight: 600; color: var(--c); font-size: 0.85rem; }
+  .callout__body :global(p) { margin: 0.3rem 0; }
+</style>

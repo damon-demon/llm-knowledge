@@ -1,0 +1,106 @@
+---
+import { getEntry, render } from 'astro:content';
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import StatCards from '@/components/content/StatCards.astro';
+import QuestionItem from '@/components/content/QuestionItem.astro';
+import Toc from '@/components/content/Toc.astro';
+import RelatedGraph from '@/components/content/RelatedGraph.astro';
+import { loadSite } from '@/lib/site';
+import { renderInline } from '@/lib/markdown';
+import { formatMonth } from '@/lib/format';
+import { findSection, formatLabel, INTERVIEW, OVERVIEW, REFERENCES, type TocItem } from '@/lib/sections';
+import { withBase } from '@/lib/url';
+
+export async function getStaticPaths() {
+  const site = await loadSite();
+  return site.topics.map((t) => ({ params: { module: t.module, topic: t.id } }));
+}
+
+const site = await loadSite();
+const t = site.getTopic(Astro.params.topic!);
+const m = site.getModule(t.module);
+const entry = await getEntry('topics', t.id);
+if (!entry) throw new Error(`missing topic entry "${t.id}"`);
+const { Content, headings } = await render(entry);
+const points = await Promise.all(t.keyPoints.map(renderInline));
+const related = t.related.map((id) => site.getTopic(id));
+
+const tocItems: TocItem[] = [
+  { id: OVERVIEW.key, title: OVERVIEW.title, n: OVERVIEW.n },
+  ...headings.filter((h) => h.depth === 2).map((h) => ({ id: h.slug, title: h.text, n: findSection(h.text)?.n ?? null })),
+  { id: INTERVIEW.key, title: INTERVIEW.title, n: INTERVIEW.n },
+  ...(t.papers.length > 0 ? [{ id: REFERENCES.key, title: REFERENCES.title, n: REFERENCES.n }] : []),
+  ...(related.length > 0 ? [{ id: 'related', title: '相关知识点', n: null }] : []),
+];
+---
+<BaseLayout title={t.title} description={t.summary}>
+  <div class="detail">
+    <article class="article" data-pagefind-body>
+      <nav class="crumb"><a href={withBase()}>首页</a> / <a href={withBase(`${m.id}/`)}>{m.name}</a></nav>
+      <div class="title-row">
+        <h1>{t.title}</h1>
+        {!t.reviewed && <span class="badge badge--warn">未审核</span>}
+      </div>
+      <p class="topic-meta mono">{m.id} · {t.questions.length} questions · 内容更新于 {formatMonth(t.updated)}</p>
+
+      <section id={OVERVIEW.key}>
+        <h2 data-label={formatLabel(OVERVIEW)}>{OVERVIEW.title}</h2>
+        <p class="lead">{t.summary}</p>
+        <StatCards stats={t.stats} />
+        <ul class="keypoints">{points.map((p) => <li set:html={p} />)}</ul>
+      </section>
+
+      <div class="prose"><Content /></div>
+
+      <section id={INTERVIEW.key}>
+        <h2 data-label={formatLabel(INTERVIEW)}>{INTERVIEW.title}</h2>
+        {t.questions.map((q) => <QuestionItem question={q} topicId={t.id} topicTitle={t.title} moduleId={t.module} />)}
+      </section>
+
+      {
+        t.papers.length > 0 && (
+          <section id={REFERENCES.key}>
+            <h2 data-label={formatLabel(REFERENCES)}>{REFERENCES.title}</h2>
+            <ul class="papers">
+              {t.papers.map((p) => {
+                const href = p.arxiv ? `https://arxiv.org/abs/${p.arxiv}` : p.url;
+                return (
+                  <li>
+                    {href ? <a href={href} rel="noopener">{p.title}</a> : p.title}
+                    <span class="muted mono"> · {p.year}{p.arxiv && ` · arXiv:${p.arxiv}`}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )
+      }
+
+      {
+        related.length > 0 && (
+          <section id="related">
+            <h2 class="group__title">相关知识点</h2>
+            <RelatedGraph center={t.title} nodes={related.map((r) => ({ title: r.title, href: withBase(`${r.module}/${r.id}/`) }))} />
+          </section>
+        )
+      }
+    </article>
+    <aside class="toc-col"><Toc items={tocItems} /></aside>
+  </div>
+</BaseLayout>
+
+<style>
+  .detail { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 48px; }
+  .article { max-width: var(--content-w); min-width: 0; }
+  .article section { scroll-margin-top: 72px; }
+  .title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .title-row h1 { margin-bottom: 0.2rem; }
+  .topic-meta { font-size: 0.75rem; color: var(--text-2); margin: 0 0 0.5rem; }
+  .keypoints { padding-left: 1.2em; }
+  .papers { padding-left: 1.2em; font-size: 0.92rem; }
+  .prose :global(h2) { scroll-margin-top: 72px; }
+  @media (max-width: 960px) {
+    .detail { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .toc-col { order: -1; }
+  }
+</style>
