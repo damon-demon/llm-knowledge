@@ -1,0 +1,75 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import QuestionItem from '@/components/content/QuestionItem.astro';
+import { loadSite } from '@/lib/site';
+import { flattenQuestions, groupByType } from '@/lib/quiz';
+
+const site = await loadSite();
+const all = flattenQuestions(site.topics);
+const groups = groupByType(all);
+const modulesWithQ = site.modules.filter((m) => all.some((q) => q.moduleId === m.id));
+---
+<BaseLayout title="题库" description="按题型浏览或随机抽取 LLM 面试题">
+  <h1>题库</h1>
+  <div class="tabs" role="tablist" aria-label="题库模式">
+    <button type="button" role="tab" data-tab="bank" aria-selected="true">题库模式</button>
+    <button type="button" role="tab" data-tab="random" aria-selected="false">随机模式</button>
+  </div>
+
+  <section data-panel="bank" id="bank-root">
+    <div class="filters">
+      <select data-bank-module aria-label="按模块筛选">
+        <option value="">全部模块</option>
+        {modulesWithQ.map((m) => <option value={m.id}>{m.name}</option>)}
+      </select>
+      <input type="search" data-bank-search placeholder="搜索题目…" aria-label="搜索题目" />
+      <span class="muted mono">共 <b data-bank-count>{all.length}</b> 题</span>
+    </div>
+    <nav class="chips type-jump" aria-label="跳到题型">
+      {groups.map((g) => <a class="chip" href={`#type-${g.type}`}>{g.type} · {g.questions.length}</a>)}
+    </nav>
+    {
+      groups.map((g) => (
+        <section class="bank-group" data-bank-group id={`type-${g.type}`}>
+          <h2 class="group__title">{g.type}</h2>
+          {g.questions.map((q) => (
+            <QuestionItem question={q} topicId={q.topicId} topicTitle={q.topicTitle} moduleId={q.moduleId} showSource />
+          ))}
+        </section>
+      ))
+    }
+  </section>
+
+  <section data-panel="random" hidden></section>
+
+  <script>
+    import { initBank } from '@/components/quiz/bank';
+
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+    const panels = [...document.querySelectorAll<HTMLElement>('[data-panel]')];
+    function show(name: string): void {
+      tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
+      panels.forEach((p) => {
+        p.hidden = p.dataset.panel !== name;
+      });
+    }
+    tabs.forEach((t) =>
+      t.addEventListener('click', () => {
+        show(t.dataset.tab!);
+        history.replaceState(null, '', t.dataset.tab === 'random' ? '#random' : location.pathname + location.search);
+      }),
+    );
+    show(location.hash === '#random' ? 'random' : 'bank');
+    initBank(document.getElementById('bank-root')!);
+  </script>
+</BaseLayout>
+
+<style>
+  .tabs { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 16px; }
+  .tabs button { font: inherit; font-size: 0.9rem; padding: 6px 18px; border: 0; background: var(--surface); color: var(--text); cursor: pointer; }
+  .tabs button[aria-selected='true'] { background: var(--accent); color: #fff; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+  .filters select, .filters input { font: inherit; font-size: 0.9rem; padding: 5px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  .filters input { flex: 1 1 200px; }
+  .bank-group { scroll-margin-top: 72px; }
+</style>
