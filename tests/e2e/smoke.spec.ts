@@ -19,6 +19,7 @@ test('every page renders without errors', async ({ page, baseURL }, testInfo) =>
 
     const res = await page.goto(new URL(path, start.origin).href);
     expect(res?.status(), path).toBe(200);
+    expect(await page.locator('.katex-error').count(), `${path} KaTeX 渲染错误`).toBe(0);
 
     if (testInfo.project.name === 'mobile') {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
