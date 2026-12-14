@@ -40,10 +40,36 @@ const modulesWithQ = site.modules.filter((m) => all.some((q) => q.moduleId === m
     }
   </section>
 
-  <section data-panel="random" hidden></section>
+  <section data-panel="random" id="random-root" hidden>
+    <div data-rand-setup>
+      <fieldset class="pick-group">
+        <legend class="group__title">模块（不选 = 全部）</legend>
+        {modulesWithQ.map((m) => <label class="pick"><input type="checkbox" name="rand-module" value={m.id} /> {m.name}</label>)}
+      </fieldset>
+      <fieldset class="pick-group">
+        <legend class="group__title">题型（不选 = 全部）</legend>
+        {groups.map((g) => <label class="pick"><input type="checkbox" name="rand-type" value={g.type} /> {g.type}</label>)}
+      </fieldset>
+      <button type="button" class="btn btn--primary" data-rand-start>开始</button>
+      <p class="muted" data-rand-empty hidden>当前范围内没有题目。</p>
+    </div>
+    <div data-rand-stage hidden>
+      <div class="muted mono" data-rand-progress></div>
+      <div data-rand-slot></div>
+      <div class="actions">
+        <button type="button" class="btn" data-rand-reveal>显示答案</button>
+        <button type="button" class="btn btn--primary" data-rand-next>下一题</button>
+      </div>
+    </div>
+    <div data-rand-done hidden>
+      <p>本轮完成 🎉</p>
+      <button type="button" class="btn btn--primary" data-rand-restart>重新开始</button>
+    </div>
+  </section>
 
   <script>
     import { initBank } from '@/components/quiz/bank';
+    import { initRandom } from '@/components/quiz/random';
 
     const tabs = [...document.querySelectorAll<HTMLButtonElement>('[data-tab]')];
     const panels = [...document.querySelectorAll<HTMLElement>('[data-panel]')];
@@ -61,6 +87,7 @@ const modulesWithQ = site.modules.filter((m) => all.some((q) => q.moduleId === m
     );
     show(location.hash === '#random' ? 'random' : 'bank');
     initBank(document.getElementById('bank-root')!);
+    initRandom(document.getElementById('random-root')!, document.getElementById('bank-root')!);
   </script>
 </BaseLayout>
 
@@ -72,4 +99,8 @@ const modulesWithQ = site.modules.filter((m) => all.some((q) => q.moduleId === m
   .filters select, .filters input { font: inherit; font-size: 0.9rem; padding: 5px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); }
   .filters input { flex: 1 1 200px; }
   .bank-group { scroll-margin-top: 72px; }
+  .pick-group { border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px 14px; }
+  .pick-group legend { width: 100%; margin: 0.6rem 0 0.4rem; }
+  .pick { font-size: 0.9rem; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
 </style>
