@@ -12,6 +12,7 @@ export default defineConfig({
   site,
   base,
   trailingSlash: 'always',
+  prerenderConflictBehavior: 'error',
   integrations: [mdx()],
   markdown: {
     processor: unified({
