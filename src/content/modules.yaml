@@ -1,0 +1,132 @@
+- id: ml-basics
+  name: ML 基础
+  group: foundations
+  order: 1
+  description: 反向传播、激活函数、初始化、损失函数、正则化与数值精度等深度学习基本功。
+  highlights: [反向传播, 初始化, 数值精度]
+- id: optimization
+  name: 优化器与训练动态
+  group: foundations
+  order: 2
+  description: 从 SGD 到 AdamW、Muon，以及学习率调度、weight decay 和 batch size 的训练动态。
+  highlights: [AdamW, Muon, WSD]
+- id: transformer
+  name: Transformer 架构
+  group: foundations
+  order: 3
+  description: attention 的推导与变体、归一化、FFN、残差流，以及参数量与 FLOPs 的估算。
+  highlights: [MHA / GQA / MLA, RMSNorm, 6ND]
+- id: position-encoding
+  name: 位置编码
+  group: foundations
+  order: 4
+  description: 绝对位置、RoPE、ALiBi、NoPE，以及长度外推方法。
+  highlights: [RoPE, ALiBi, YaRN]
+- id: tokenization
+  name: Tokenization
+  group: foundations
+  order: 5
+  description: BPE、WordPiece、Unigram 等分词算法，词表大小的权衡与 tokenizer-free 路线。
+  highlights: [BPE, byte-level, BLT]
+- id: architectures
+  name: 新架构 / 替代架构
+  group: models
+  order: 6
+  description: MoE、线性 attention、状态空间模型、混合架构、稀疏 attention 与 diffusion 语言模型。
+  highlights: [MoE, Mamba, Gated DeltaNet]
+- id: pretraining
+  name: 预训练
+  group: models
+  order: 7
+  description: scaling law、数据流水线、合成数据、mid-training 与训练稳定性。
+  highlights: [Chinchilla, 数据配比, z-loss]
+- id: distributed
+  name: 分布式训练 / Infra
+  group: models
+  order: 8
+  description: 数据/张量/流水线/专家并行、ZeRO 与 FSDP、通信原语、显存估算与 MFU。
+  highlights: [ZeRO, 1F1B, Ring Attention]
+- id: hardware
+  name: GPU 与硬件
+  group: models
+  order: 9
+  description: GPU 存储层级、Tensor Core、roofline 模型、CUDA 编程模型与互联拓扑。
+  highlights: [roofline, HBM / SRAM, Triton]
+- id: rl-basics
+  name: RL 基础
+  group: post-training
+  order: 10
+  description: MDP、Bellman 方程、policy gradient、actor-critic、TD 与重要性采样，是后训练 RL 的前置。
+  highlights: [policy gradient, actor-critic, 重要性采样]
+- id: sft-peft
+  name: SFT 与 PEFT
+  group: post-training
+  order: 11
+  description: 指令微调、数据合成、LoRA 系列、model merging 与蒸馏。
+  highlights: [LoRA, model merging, 蒸馏]
+- id: alignment-rl
+  name: 对齐与 RL
+  group: post-training
+  order: 12
+  description: RLHF、奖励模型、PPO、DPO 系列、GRPO 系列以及 RL 训练中的各种工程细节。
+  highlights: [PPO, DPO, GRPO]
+- id: reasoning
+  name: Reasoning
+  group: post-training
+  order: 13
+  description: CoT、test-time compute scaling、R1 式 RL、搜索与长度控制。
+  highlights: [test-time compute, R1, PRM 搜索]
+- id: rl-gym
+  name: RL Gym / 环境
+  group: post-training
+  order: 14
+  description: RL 环境与 verifier 的设计、多轮交互、异步 rollout 系统与环境规模化。
+  highlights: [verifier, 异步 rollout, 工具调用 RL]
+- id: inference
+  name: 推理优化
+  group: inference-apps
+  order: 15
+  description: KV cache、批处理调度、FlashAttention、投机解码、量化与 PD 分离。
+  highlights: [KV cache, FlashAttention, 投机解码]
+- id: long-context
+  name: 长上下文
+  group: inference-apps
+  order: 16
+  description: 长度外推、长上下文评估与 KV 压缩。
+  highlights: [YaRN, RULER, attention sink]
+- id: multimodal
+  name: 多模态
+  group: inference-apps
+  order: 17
+  description: ViT 与 CLIP、VLM 架构、diffusion 与 flow matching、语音与 Omni 模型。
+  highlights: [CLIP, VLM 架构, flow matching]
+- id: agent-rag
+  name: Agent 与 RAG
+  group: inference-apps
+  order: 18
+  description: 工具调用、规划与记忆、context engineering、RAG 与 agent 评估。
+  highlights: [ReAct, RAG, MCP]
+- id: evaluation
+  name: 评估
+  group: cross-cutting
+  order: 19
+  description: 主流 benchmark、数据污染、LLM-as-judge、pass@k 与评估的统计方法。
+  highlights: [benchmark, LLM-as-judge, pass@k]
+- id: interpretability-safety
+  name: 可解释性与安全
+  group: cross-cutting
+  order: 20
+  description: 机制可解释性、表征干预、幻觉，以及 jailbreak 与 prompt injection 等安全问题。
+  highlights: [SAE, induction head, jailbreak]
+- id: coding
+  name: 手撕代码
+  group: cross-cutting
+  order: 21
+  description: 面试常考的从零实现，并汇总其他模块中带手撕章节的知识点。
+  highlights: [反向传播, BPE, 采样]
+- id: papers
+  name: 论文与模型
+  group: cross-cutting
+  order: 22
+  description: 代表模型拆解、前沿开放问题与论文时间线。
+  highlights: [DeepSeek-V3, 开放问题, 时间线]

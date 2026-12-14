@@ -1,5 +1,7 @@
 ---
+import { loadSite } from '@/lib/site';
 import { withBase } from '@/lib/url';
+const site = await loadSite();
 ---
 <!doctype html>
 <html lang="zh-CN">
@@ -9,5 +11,6 @@ import { withBase } from '@/lib/url';
   </head>
   <body>
     <a href={withBase()}>LLM 面试复习</a>
+    <p>{site.modules.length} modules · {site.topics.length} topics</p>
   </body>
 </html>

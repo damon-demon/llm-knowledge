@@ -1,0 +1,88 @@
+---
+title: MHA / MQA / GQA / MLA
+module: transformer
+order: 3
+summary: 让多个 query head 共享或压缩 K/V，用很小的效果损失换取大幅缩小的 KV cache
+keyPoints:
+  - MHA：每个 query head 各有一组 K/V，KV cache 最大
+  - MQA：所有 head 共享 1 组 K/V，cache 降为 MHA 的 $1/H$，效果略降
+  - GQA：分 $G$ 组共享，cache 为 MHA 的 $G/H$，效果接近 MHA
+  - MLA：把 K/V 压成低秩 latent 再缓存，配合解耦 RoPE 实现矩阵吸收
+stats:
+  - { value: "1/H", label: "MQA 的 KV cache（相对 MHA）" }
+  - { value: "G/H", label: "GQA 的 KV cache（相对 MHA）" }
+questions:
+  - id: attn-variants-kv-cache-size
+    type: 计算
+    q: 一个 32 层、hidden size 4096、32 个 query head 的模型，用 GQA（8 个 KV head）和 BF16，序列长度 4096、batch 1 时 KV cache 占多少显存？
+    a: |
+      $d_h = 4096 / 32 = 128$。每层每个 token 要存 K 和 V：$2 \times 8 \times 128 = 2048$ 个数。
+
+      总数 $= 2048 \times 32 \text{ 层} \times 4096 \text{ tokens} = 2^{28}$ 个数，BF16 每个 2 字节，共 $2^{29}$ 字节 = **512 MiB**。
+
+      如果是 MHA（32 个 KV head），是它的 4 倍，即 2 GiB；GQA 省了 75%。
+  - id: attn-variants-why-gqa
+    type: 对比
+    q: 为什么主流模型多用 GQA，而不是更省显存的 MQA？
+    a: |
+      - **效果**：MQA 只剩 1 组 K/V，表达能力下降，质量损失更明显，训练也可能更不稳定；GQA 用 $G$ 组（常见 8 组）折中，效果接近 MHA，解码速度接近 MQA。
+      - **张量并行**：GQA 的 KV head 可以按 TP 度切到各卡上；MQA 只有 1 个 KV head，每张卡都要复制一份。
+      - **迁移成本**：GQA 论文表明，用原预训练约 5% 的算力就能把 MHA checkpoint uptrain 成 GQA。
+  - id: attn-variants-decode-bound
+    type: 概念
+    q: 为什么缩小 KV cache 能加快解码？
+    a: |
+      解码阶段每步只生成 1 个 token，计算量很小，但每一步都要从显存读出全部 KV cache，属于 **memory-bound**（算术强度低）。
+
+      KV cache 越小，每步读的字节越少，延迟越低；省下的显存还能放更大的 batch，提高吞吐。
+  - id: attn-variants-mla-rope
+    type: 概念
+    q: MLA 为什么要单独处理 RoPE？
+    a: |
+      MLA 缓存的是低秩 latent $c^{KV}$。推理时希望把 K 的上投影矩阵吸收进 Q 的投影里，避免显式还原 K。
+
+      但 RoPE 会在 Q、K 之间插入一个随位置变化的旋转矩阵，矩阵乘法不能交换顺序，吸收就失效了。
+
+      DeepSeek-V2 的做法是**解耦 RoPE**：另用一小段维度单独承载带 RoPE 的 key（所有 head 共享，一起缓存），其余维度不加 RoPE，照常吸收。
+  - id: attn-variants-gqa-expand
+    type: 手撕
+    q: 用 PyTorch 写出 GQA 中把 G 组 K/V 扩展给 H 个 query head 的那一步，并说明为什么用 repeat_interleave。
+    a: |
+      ```python
+      # k, v: (B, G, T, D) -> (B, H, T, D)
+      k = k.repeat_interleave(H // G, dim=1)
+      v = v.repeat_interleave(H // G, dim=1)
+      ```
+
+      `repeat_interleave` 让相邻的 $H/G$ 个 query head 共享同一组 K/V（query head $h$ 对应 KV 组 $\lfloor h \cdot G / H \rfloor$）。
+
+      如果误用 `k.repeat(1, H // G, 1, 1)`，得到的是 kv0, kv1, …, kv0, kv1 交替排列，query head 与 K/V 的对应关系就和分组约定对不上了。
+related: []
+papers:
+  - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
+  - { title: "Fast Transformer Decoding: One Write-Head is All You Need", arxiv: "1911.02150", year: 2019 }
+  - { title: "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints", arxiv: "2305.13245", year: 2023 }
+  - { title: "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model", arxiv: "2405.04434", year: 2024 }
+reviewed: false
+updated: 2026-12-14
+---
+
+## 直觉
+
+解码阶段每生成一个 token，都要把之前所有 token 的 K、V 从显存读一遍。这一步的瓶颈是**显存带宽**，不是算力。K/V 存得越少，每步读得越快，同样的显存也能放下更大的 batch。
+
+MHA 给每个 query head 配一组独立的 K/V。MQA、GQA、MLA 都在回答同一个问题：**K/V 能不能少存一点，同时尽量不掉效果？**
+
+- MQA：所有 query head 共用 1 组 K/V
+- GQA：query head 分成 $G$ 组，组内共用 1 组 K/V
+- MLA：不减少 head，而是把 K/V 压缩成一个低维 latent 向量来缓存
+
+## 推导
+
+每层、每个 token 要缓存 K 和 V 各 $n_{kv} \cdot d_h$ 个数，所以总的 KV cache 为：
+
+$$
+\text{KV cache} = 2 \cdot L \cdot n_{kv} \cdot d_h \cdot T \cdot B \cdot \text{bytes}
+$$
+
+其中 $L$ 是层数，$T$ 是序列长度，$B$ 是 batch size。MHA 的 $n_{kv} = H$，GQA 为 $G$，MQA 为 $1$。
