@@ -1,0 +1,40 @@
+import { expect, test } from '@playwright/test';
+
+test('every page renders without errors', async ({ page, baseURL }, testInfo) => {
+  test.setTimeout(180_000);
+  const start = new URL(baseURL!);
+  const queue: string[] = [start.pathname];
+  const seen = new Set<string>();
+  const errors: string[] = [];
+
+  page.on('pageerror', (e) => errors.push(`${page.url()} pageerror: ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`${page.url()} console: ${m.text()}`);
+  });
+
+  while (queue.length > 0) {
+    const path = queue.shift()!;
+    if (seen.has(path)) continue;
+    seen.add(path);
+
+    const res = await page.goto(new URL(path, start.origin).href);
+    expect(res?.status(), path).toBe(200);
+
+    if (testInfo.project.name === 'mobile') {
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `${path} 横向溢出 ${overflow}px`).toBeLessThanOrEqual(1);
+    }
+
+    const hrefs = await page.$$eval('a[href]', (as) => as.map((a) => (a as HTMLAnchorElement).href));
+    for (const h of hrefs) {
+      const u = new URL(h);
+      if (u.origin !== start.origin || !u.pathname.startsWith(start.pathname)) continue;
+      if (u.pathname.includes('/pagefind/')) continue;
+      if (!seen.has(u.pathname)) queue.push(u.pathname);
+    }
+  }
+
+  // 首页、题库、搜索、transformer、coding、详解页 至少 6 个
+  expect(seen.size).toBeGreaterThanOrEqual(6);
+  expect(errors).toEqual([]);
+});
