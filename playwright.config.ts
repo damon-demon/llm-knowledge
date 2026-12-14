@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 const rawBase = process.env.SITE_BASE ?? '/';
 const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+// E2E_PORT: 默认 4321；本机该端口被占用时可改用其他端口，例如 E2E_PORT=4399
 const port = process.env.E2E_PORT ?? '4321';
 const origin = `http://localhost:${port}`;
 
