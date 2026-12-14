@@ -9,7 +9,8 @@
     "dev": "astro dev",
     "build": "astro build && pagefind --site dist",
     "preview": "astro preview --port 4321",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "check": "npm test && npm run build && npm run test:e2e"
   },
   "type": "module",
   "private": true,

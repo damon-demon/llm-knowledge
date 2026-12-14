@@ -1,0 +1,35 @@
+# LLM 面试复习
+
+LLM Research Scientist 面试快速复习网站。Astro 静态站，部署在 GitHub Pages。
+
+## 开发
+
+```bash
+npm install
+npm run dev          # http://localhost:4321（只监听本机）
+npm test             # 单元测试（Vitest）
+npm run build        # 构建 + 生成搜索索引（dist/）
+npm run test:e2e     # 端到端测试（会自动启动 npm run preview）
+npm run check        # 以上全部
+```
+
+首次运行 E2E 前执行一次 `npx playwright install chromium`。搜索只在 `build` 之后可用（`npm run preview`）。
+
+## 写一个知识点
+
+1. 在 `src/content/topics/<模块 id>/` 下新建 `<知识点 id>.mdx`，模块 id 见 `src/content/modules.yaml`。
+2. 头部字段：`title`、`module`、`order`、`summary`、`keyPoints`（3–5 条）、`questions`（≥3 道，`id` 全站唯一，`type` ∈ 概念/对比/计算/开放/手撕）、`reviewed`、`updated`；可选 `stats`、`related`、`papers`。
+3. 正文用标准二级标题：`## 直觉`、`## 图示`、`## 推导`、`## 手撕`（会自动显示 `01 // intuition` 这类编号标签）。
+4. 提示框：在 frontmatter 后写 `import Callout from '@/components/content/Callout.astro';`，正文中用 `<Callout type="warn|ask|ok">…</Callout>`。
+5. 新写或修改的内容 `reviewed: false`；审核通过后改为 `true` 并更新 `updated`。
+6. 只用公开资料：网站对整个互联网公开。
+
+构建时会校验头部字段、`related` 是否存在、题目 id 是否重复、`updated` 是否晚于今天，有错误构建会失败。
+
+## 部署
+
+1. 在 GitHub 新建一个**公开**仓库（免费版 Pages 需要公开仓库）。网站会对整个互联网公开。
+2. `git remote add origin <仓库地址> && git push -u origin main`。
+3. 仓库 **Settings → Pages → Build and deployment → Source** 选 **GitHub Actions**。
+4. 之后每次 push 到 `main`，`.github/workflows/deploy.yml` 会依次跑单元测试、构建、E2E，全部通过才发布，并以匿名身份访问一次确认站点可达。
+5. 网址：`https://<用户名>.github.io/<仓库名>/`。如果仓库名就是 `<用户名>.github.io`，把工作流里的 `SITE_BASE` 改成 `/`。
