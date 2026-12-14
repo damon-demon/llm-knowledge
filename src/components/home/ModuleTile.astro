@@ -1,0 +1,39 @@
+---
+import type { ModuleData } from '@/lib/types';
+import { withBase } from '@/lib/url';
+
+interface Props {
+  module: ModuleData;
+  topics: number;
+  questions: number;
+  hasContent: boolean;
+}
+const { module: m, topics, questions, hasContent } = Astro.props;
+const Tag = hasContent ? 'a' : 'div';
+---
+<Tag
+  class:list={['tile', `tile--${m.group}`, { 'tile--empty': !hasContent }]}
+  href={hasContent ? withBase(`${m.id}/`) : undefined}
+  data-module={m.id}
+>
+  <div class="tile__head">
+    <span class="tile__name">{m.name}</span>
+    {!hasContent && <span class="badge">待补充</span>}
+  </div>
+  <div class="tile__meta mono">{topics} 个知识点 · {questions} 题</div>
+  <div class="chips">{m.highlights.map((h) => <span class="chip">{h}</span>)}</div>
+</Tag>
+
+<style>
+  .tile { display: block; border: 1px solid var(--border); border-left: 3px solid var(--g, var(--accent)); border-radius: var(--radius); padding: 12px 14px; background: var(--surface); color: var(--text); transition: transform 0.15s, box-shadow 0.15s; }
+  a.tile:hover { text-decoration: none; transform: translateY(-2px); box-shadow: 0 4px 14px rgb(0 0 0 / 0.06); }
+  .tile--empty { opacity: 0.55; }
+  .tile__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .tile__name { font-weight: 600; }
+  .tile__meta { font-size: 0.72rem; color: var(--text-2); margin: 2px 0 8px; }
+  .tile--foundations { --g: #5b8def; }
+  .tile--models { --g: #e8913a; }
+  .tile--post-training { --g: #47b881; }
+  .tile--inference-apps { --g: #b36ae2; }
+  .tile--cross-cutting { --g: #8a8a8e; }
+</style>

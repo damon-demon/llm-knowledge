@@ -1,9 +1,37 @@
 ---
 import BaseLayout from '@/layouts/BaseLayout.astro';
+import ModuleTile from '@/components/home/ModuleTile.astro';
 import { loadSite } from '@/lib/site';
+import { GROUPS } from '@/lib/types';
+
 const site = await loadSite();
+const totalQuestions = site.topics.reduce((n, t) => n + t.questions.length, 0);
 ---
 <BaseLayout title="LLM 面试复习">
-  <h1>LLM Research Scientist 面试复习</h1>
-  <p class="muted mono">{site.modules.length} modules · {site.topics.length} topics</p>
+  <section class="hero">
+    <h1>LLM Research Scientist 面试复习</h1>
+    <p class="muted mono">{site.modules.length} modules · {site.topics.length} topics · {totalQuestions} questions</p>
+  </section>
+  {
+    GROUPS.map((g) => (
+      <section class="group" data-group={g.id}>
+        <h2 class="group__title">{g.name}</h2>
+        <div class="tiles">
+          {site.modules
+            .filter((m) => m.group === g.id)
+            .map((m) => {
+              const s = site.moduleStats(m.id);
+              return <ModuleTile module={m} topics={s.topics} questions={s.questions} hasContent={site.moduleHasContent(m.id)} />;
+            })}
+        </div>
+      </section>
+    ))
+  }
 </BaseLayout>
+
+<style>
+  .hero { margin-bottom: 0.5rem; }
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 960px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 600px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
+</style>
