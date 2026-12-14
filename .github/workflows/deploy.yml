@@ -51,5 +51,6 @@ jobs:
         uses: actions/deploy-pages@v5
       - name: Verify the public site is reachable anonymously
         run: |
-          curl --fail --silent --show-error --location "${{ steps.deployment.outputs.page_url }}" -o /dev/null
-          curl --fail --silent --show-error --location "${{ steps.deployment.outputs.page_url }}quiz/" -o /dev/null
+          curl --retry 3 --retry-all-errors --fail --silent --show-error --location "${{ steps.deployment.outputs.page_url }}" -o /dev/null
+          curl --retry 3 --retry-all-errors --fail --silent --show-error --location "${{ steps.deployment.outputs.page_url }}quiz/" -o /dev/null
+          curl --retry 3 --retry-all-errors --fail --silent --show-error --location "${{ steps.deployment.outputs.page_url }}transformer/attention-variants/" -o /dev/null
