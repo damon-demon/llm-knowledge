@@ -1,0 +1,43 @@
+---
+import type { TopicData } from '@/lib/types';
+import { withBase } from '@/lib/url';
+import { renderInline } from '@/lib/markdown';
+import { hasCoding } from '@/lib/site-model';
+
+interface Props {
+  topic: TopicData;
+}
+const { topic: t } = Astro.props;
+const href = withBase(`${t.module}/${t.id}/`);
+const points = await Promise.all(t.keyPoints.map(renderInline));
+---
+<article class="card" data-topic={t.id}>
+  <h3 class="card__title"><a href={href}>{t.title}</a></h3>
+  <p class="card__summary">{t.summary}</p>
+  <details class="kp" data-reveal open>
+    <summary>
+      <span class="kp__prompt">它是什么？为什么用？代价是什么？</span>
+      <span class="kp__show">点击显示要点</span>
+    </summary>
+    <ul>{points.map((p) => <li set:html={p} />)}</ul>
+  </details>
+  <div class="card__foot mono">
+    <span>{t.questions.length} 道面试题{hasCoding(t) && ' · 含手撕'}</span>
+    <a href={href}>详解 →</a>
+  </div>
+</article>
+
+<style>
+  .card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 14px 16px; background: var(--surface); }
+  .card__title { margin: 0; font-size: 1.05rem; }
+  .card__title a { color: var(--text); }
+  .card__summary { margin: 0; color: var(--text-2); font-size: 0.92rem; }
+  .kp ul { margin: 4px 0 0 1.1em; padding: 0; font-size: 0.92rem; }
+  .kp > summary { list-style: none; background: var(--surface-2); border-radius: 6px; padding: 10px; text-align: center; color: var(--text-2); font-size: 0.88rem; }
+  .kp > summary::-webkit-details-marker { display: none; }
+  .kp__show { display: block; color: var(--accent); font-weight: 600; margin-top: 2px; }
+  .kp[open] .kp__show { display: none; }
+  :global(html[data-mode='read']) .kp > summary { display: none; }
+  :global(html[data-mode='test']) .card__summary { display: none; }
+  .card__foot { margin-top: auto; display: flex; justify-content: space-between; gap: 8px; font-size: 0.72rem; color: var(--text-2); border-top: 1px dashed var(--border); padding-top: 6px; }
+</style>

@@ -1,0 +1,36 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import TopicCard from '@/components/card/TopicCard.astro';
+import { loadSite } from '@/lib/site';
+import { CODING_MODULE } from '@/lib/types';
+import { withBase } from '@/lib/url';
+
+export async function getStaticPaths() {
+  const site = await loadSite();
+  return site.modules.filter((m) => site.moduleHasContent(m.id)).map((m) => ({ params: { module: m.id } }));
+}
+
+const site = await loadSite();
+const m = site.getModule(Astro.params.module!);
+const own = site.topicsByModule.get(m.id) ?? [];
+const aggregated = m.id === CODING_MODULE ? site.codingTopics : [];
+---
+<BaseLayout title={m.name} description={m.description}>
+  <nav class="crumb"><a href={withBase()}>首页</a> / {m.name}</nav>
+  <h1>{m.name}</h1>
+  <p class="lead">{m.description}</p>
+  {own.length > 0 && <div class="cards">{own.map((t) => <TopicCard topic={t} />)}</div>}
+  {
+    aggregated.length > 0 && (
+      <section>
+        <h2 class="group__title">其他模块中的手撕</h2>
+        <div class="cards">{aggregated.map((t) => <TopicCard topic={t} />)}</div>
+      </section>
+    )
+  }
+</BaseLayout>
+
+<style>
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 760px) { .cards { grid-template-columns: minmax(0, 1fr); } }
+</style>
