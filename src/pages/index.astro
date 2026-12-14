@@ -1,16 +1,9 @@
 ---
+import BaseLayout from '@/layouts/BaseLayout.astro';
 import { loadSite } from '@/lib/site';
-import { withBase } from '@/lib/url';
 const site = await loadSite();
 ---
-<!doctype html>
-<html lang="zh-CN">
-  <head>
-    <meta charset="utf-8" />
-    <title>LLM 面试复习</title>
-  </head>
-  <body>
-    <a href={withBase()}>LLM 面试复习</a>
-    <p>{site.modules.length} modules · {site.topics.length} topics</p>
-  </body>
-</html>
+<BaseLayout title="LLM 面试复习">
+  <h1>LLM Research Scientist 面试复习</h1>
+  <p class="muted mono">{site.modules.length} modules · {site.topics.length} topics</p>
+</BaseLayout>

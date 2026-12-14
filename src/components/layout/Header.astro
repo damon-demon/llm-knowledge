@@ -1,0 +1,36 @@
+---
+import { withBase } from '@/lib/url';
+import ModeToggle from './ModeToggle.astro';
+import ThemeToggle from './ThemeToggle.astro';
+---
+<header class="site-header">
+  <div class="site-header__inner">
+    <a class="brand" href={withBase()}>LLM<span class="brand__dim">//</span>面试复习</a>
+    <nav class="site-nav" aria-label="主导航">
+      <a href={withBase('quiz/')}>题库</a>
+    </nav>
+    <form class="site-search" action={withBase('search/')} method="get" role="search">
+      <input type="search" name="q" placeholder="搜索知识点 / 题目…" aria-label="搜索" />
+    </form>
+    <a class="site-search-link" href={withBase('search/')} aria-label="搜索">🔍</a>
+    <ModeToggle />
+    <ThemeToggle />
+  </div>
+</header>
+
+<style>
+  .site-header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+  .site-header__inner { max-width: 1180px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 14px; }
+  .brand { font-weight: 700; color: var(--text); white-space: nowrap; }
+  .brand:hover { text-decoration: none; }
+  .brand__dim { color: var(--accent); font-family: var(--font-mono); margin: 0 2px; }
+  .site-nav { display: flex; gap: 12px; font-size: 0.9rem; white-space: nowrap; }
+  .site-search { margin-left: auto; }
+  .site-search input { font: inherit; font-size: 0.85rem; width: 220px; padding: 5px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+  .site-search-link { display: none; margin-left: auto; }
+  @media (max-width: 720px) {
+    .site-header__inner { gap: 10px; padding: 8px 14px; }
+    .site-search { display: none; }
+    .site-search-link { display: inline; }
+  }
+</style>

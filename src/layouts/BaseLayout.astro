@@ -1,0 +1,35 @@
+---
+import 'katex/dist/katex.min.css';
+import '@/styles/tokens.css';
+import '@/styles/global.css';
+import PrefsInit from '@/components/layout/PrefsInit.astro';
+import Header from '@/components/layout/Header.astro';
+
+interface Props {
+  title: string;
+  description?: string;
+}
+const SITE_NAME = 'LLM 面试复习';
+const { title, description = 'LLM Research Scientist 面试快速复习' } = Astro.props;
+const fullTitle = title === SITE_NAME ? title : `${title} · ${SITE_NAME}`;
+---
+<!doctype html>
+<html lang="zh-CN" data-mode="read" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <title>{fullTitle}</title>
+    <PrefsInit />
+  </head>
+  <body>
+    <Header />
+    <main class="page"><slot /></main>
+    <script>
+      import { initReveal } from '@/components/layout/reveal';
+      import { initTheme } from '@/components/layout/theme';
+      initReveal();
+      initTheme();
+    </script>
+  </body>
+</html>

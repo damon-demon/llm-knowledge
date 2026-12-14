@@ -1,0 +1,13 @@
+<script is:inline>
+  (function () {
+    var root = document.documentElement;
+    try {
+      root.dataset.mode = localStorage.getItem('llmk:mode') === 'test' ? 'test' : 'read';
+      var theme = localStorage.getItem('llmk:theme');
+      if (theme !== 'light' && theme !== 'dark') {
+        theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      root.dataset.theme = theme;
+    } catch (e) {}
+  })();
+</script>
