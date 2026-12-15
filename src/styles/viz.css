@@ -244,3 +244,12 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .qkx__read p { margin: 0; }
 .qkx__read b { color: var(--accent); }
 .qkx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- gated-attention：有门 / 无门的 attention 热力图（GateHeatmap，Compare 面板） ---------- */
+.gh .viz-svg { max-width: 260px; margin: 6px auto 8px; }
+.viz-svg .gh__head { font-size: 9px; fill: var(--text-2); }
+.gh__track { fill: var(--surface-2); stroke: var(--viz-muted); stroke-width: 0.5; }
+.gh__fill { fill: var(--accent); }
+.gh__gate--off .gh__fill { fill: var(--viz-muted); }
+.gh__val { font-size: 0.75rem; text-align: center; }
+.gh__val b { color: var(--warn-text); }
