@@ -160,3 +160,14 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 @media (max-width: 600px) {
   .ac__code { font-size: 0.75rem; }
 }
+
+/* ---------- RoPE 旋转示意（RopeClocks / RopeExplorer） ---------- */
+.ropec .viz-svg { max-width: 480px; margin-inline: auto; }
+.ropec__dial { fill: none; stroke: var(--viz-muted); stroke-width: 1; }
+.ropec__axis { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 2 3; }
+.ropec__hand .viz-arrow__line { stroke-width: 2.2; stroke-opacity: 1; }
+.ropec__hub { fill: var(--text-2); }
+.viz-svg .ropec__wave { font-size: 10px; fill: var(--text-2); }
+.ropec__read { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0 0; font-size: 0.85rem; }
+.ropec__read b { color: var(--accent); }
+.ropec__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
