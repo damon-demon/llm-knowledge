@@ -9,10 +9,12 @@ interface Props {
   topicTitle: string;
   moduleId: string;
   showSource?: boolean;
+  /** 页面预先渲染好的题干和答案 HTML（详解页用它跨题共享缩写标注）；不传时组件自己渲染 */
+  html?: { q: string; a: string };
 }
-const { question: q, topicId, topicTitle, moduleId, showSource = false } = Astro.props;
-const qHtml = await renderInline(q.q);
-const answer = await renderMarkdown(q.a);
+const { question: q, topicId, topicTitle, moduleId, showSource = false, html } = Astro.props;
+const qHtml = html?.q ?? (await renderInline(q.q));
+const answer = html?.a ?? (await renderMarkdown(q.a));
 const text = `${q.q} ${topicTitle}`.toLowerCase();
 ---
 <div class="qi" data-qid={q.id} data-module={moduleId} data-type={q.type} data-text={text}>

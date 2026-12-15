@@ -56,3 +56,35 @@ export function unknownAbbreviations(text: string, index: GlossaryIndex): string
 export function glossaryId(term: string): string {
   return `gl-${term.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 }
+
+/** 详解页上展示的一条缩写 */
+export interface PageAbbr extends GlossaryEntry {
+  /** 弹出框 id，等于 glossaryId(term) */
+  id: string;
+  /** 详解链接：词条有 topic 且不是当前页时才有 */
+  href?: string;
+  topicTitle?: string;
+}
+
+/**
+ * 本页缩写，按第一次出现的顺序。
+ * texts：页面上的 Markdown 片段，按页面顺序排列。
+ * extra：插件标注过、但文字扫描可能漏掉的词（例如只出现在 JSX 子元素里），补在最后。
+ */
+export function pageTerms(texts: string[], extra: Iterable<string>, index: GlossaryIndex): string[] {
+  const found = texts.flatMap((s) => findTerms(proseOf(s), index));
+  return unique([...found, ...[...extra].filter((t) => index.byTerm.has(t))]);
+}
+
+export function pageAbbrs(
+  terms: string[],
+  index: GlossaryIndex,
+  currentTopic: string,
+  link: (topicId: string) => { title: string; href: string },
+): PageAbbr[] {
+  return terms.map((term) => {
+    const e = index.byTerm.get(term)!;
+    const target = e.topic && e.topic !== currentTopic ? link(e.topic) : undefined;
+    return { ...e, id: glossaryId(term), href: target?.href, topicTitle: target?.title };
+  });
+}

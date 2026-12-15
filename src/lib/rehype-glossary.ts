@@ -1,6 +1,6 @@
 import type { Element, Root } from 'hast';
 import { GLOSSARY } from '../data/glossary';
-import { buildIndex, glossaryId, type GlossaryIndex } from './glossary';
+import { buildIndex, glossaryId } from './glossary';
 import type { GlossaryData } from './types';
 
 /** 这些元素里的文字不标注：链接、按钮、代码、标题、公式等 */

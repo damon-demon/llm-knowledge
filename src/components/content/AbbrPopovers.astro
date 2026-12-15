@@ -1,0 +1,51 @@
+---
+import type { PageAbbr } from '@/lib/glossary';
+
+interface Props {
+  items: PageAbbr[];
+}
+const { items } = Astro.props;
+---
+{
+  items.map((a) => (
+    <div id={a.id} popover class="gl-pop" style={`position-anchor: --${a.id}`} data-pagefind-ignore>
+      <p class="gl-pop__title"><strong class="mono">{a.term}</strong> · {a.full} · {a.zh}</p>
+      <p class="gl-pop__desc">{a.desc}</p>
+      {a.href && <a class="gl-pop__link" href={a.href}>→ 详解：{a.topicTitle}</a>}
+    </div>
+  ))
+}
+
+<style>
+  .gl-pop {
+    width: min(320px, calc(100vw - 24px));
+    box-sizing: border-box;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+    font-size: 0.85rem;
+    line-height: 1.6;
+  }
+  .gl-pop p { margin: 0; }
+  .gl-pop p + p { margin-top: 2px; }
+  .gl-pop__title strong { color: var(--accent); }
+  .gl-pop__desc { color: var(--text-2); }
+  .gl-pop__link { display: inline-block; margin-top: 4px; font-size: 0.8rem; }
+  /*
+   * 支持 anchor positioning：贴在缩写下方、左边对齐缩写；靠近右边缘时整体左移，两侧始终留 12px；
+   * 下方放不下时翻到上方。不支持时保持浏览器默认的居中显示。
+   * （不用 position-area 的 span-left / span-right：手机上居中的词两边都放不下 320px，会全部判定失败。）
+   */
+  @supports (position-anchor: --a) {
+    .gl-pop {
+      inset: auto;
+      margin: 0;
+      top: calc(anchor(bottom) + 6px);
+      left: clamp(12px, anchor(left), calc(100vw - 12px - min(320px, 100vw - 24px)));
+      position-try-fallbacks: flip-block;
+    }
+  }
+</style>

@@ -5,8 +5,12 @@ import StatCards from '@/components/content/StatCards.astro';
 import QuestionItem from '@/components/content/QuestionItem.astro';
 import Toc from '@/components/content/Toc.astro';
 import RelatedGraph from '@/components/content/RelatedGraph.astro';
+import AbbrList from '@/components/content/AbbrList.astro';
+import AbbrPopovers from '@/components/content/AbbrPopovers.astro';
+import { GLOSSARY } from '@/data/glossary';
+import { buildIndex, pageAbbrs, pageTerms } from '@/lib/glossary';
 import { loadSite } from '@/lib/site';
-import { renderInline } from '@/lib/markdown';
+import { renderInline, renderMarkdown } from '@/lib/markdown';
 import { formatMonth } from '@/lib/format';
 import { findSection, formatLabel, INTERVIEW, OVERVIEW, REFERENCES, type TocItem } from '@/lib/sections';
 import { withBase } from '@/lib/url';
@@ -21,9 +25,34 @@ const t = site.getTopic(Astro.params.topic!);
 const m = site.getModule(t.module);
 const entry = await getEntry('topics', t.id);
 if (!entry) throw new Error(`missing topic entry "${t.id}"`);
-const { Content, headings } = await render(entry);
+const { Content, headings, remarkPluginFrontmatter } = await render(entry);
 const points = await Promise.all(t.keyPoints.map(renderInline));
 const related = t.related.map((id) => site.getTopic(id));
+
+// 缩写：正文里已标注过的词由插件写入；题目按页面顺序逐题渲染、共享 seen，只标剩下的第一次出现。
+// 不能交给各个 QuestionItem 自己渲染——Astro 并行渲染同级组件，顺序没有保证。
+const seen = new Set<string>((remarkPluginFrontmatter.glossaryMarked as string[] | undefined) ?? []);
+const questionHtml: { q: string; a: string }[] = [];
+for (const q of t.questions) {
+  questionHtml.push({
+    q: await renderInline(q.q, { glossarySeen: seen }),
+    a: await renderMarkdown(q.a, { glossarySeen: seen }),
+  });
+}
+const glossaryIndex = buildIndex(GLOSSARY);
+const abbrs = pageAbbrs(
+  pageTerms(
+    [t.title, t.summary, ...t.stats.map((s) => s.label), ...t.keyPoints, t.body, ...t.questions.flatMap((q) => [q.q, q.a])],
+    seen,
+    glossaryIndex,
+  ),
+  glossaryIndex,
+  t.id,
+  (id) => {
+    const target = site.getTopic(id);
+    return { title: target.title, href: withBase(`${target.module}/${target.id}/`) };
+  },
+);
 
 const tocItems: TocItem[] = [
   { id: OVERVIEW.key, title: OVERVIEW.title, n: OVERVIEW.n },
@@ -48,13 +77,14 @@ const tocItems: TocItem[] = [
         <p class="lead">{t.summary}</p>
         <StatCards stats={t.stats} />
         <ul class="keypoints">{points.map((p) => <li set:html={p} />)}</ul>
+        <AbbrList items={abbrs} />
       </section>
 
       <div class="prose"><Content /></div>
 
       <section id={INTERVIEW.key}>
         <h2 data-label={formatLabel(INTERVIEW)} data-n={INTERVIEW.n} data-key={INTERVIEW.key}>{INTERVIEW.title}</h2>
-        {t.questions.map((q) => <QuestionItem question={q} topicId={t.id} topicTitle={t.title} moduleId={t.module} />)}
+        {t.questions.map((q, i) => <QuestionItem question={q} topicId={t.id} topicTitle={t.title} moduleId={t.module} html={questionHtml[i]} />)}
       </section>
 
       {
@@ -87,6 +117,7 @@ const tocItems: TocItem[] = [
     </article>
     <aside class="toc-col"><Toc items={tocItems} /></aside>
   </div>
+  <AbbrPopovers items={abbrs} />
 </BaseLayout>
 
 <style>

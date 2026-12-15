@@ -46,3 +46,22 @@ details > summary { cursor: pointer; }
 .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
 html[data-theme='dark'] .astro-code,
 html[data-theme='dark'] .astro-code span { color: var(--shiki-dark) !important; background-color: var(--shiki-dark-bg) !important; }
+
+/* 缩写首次出现：看起来是正文文字 + 虚下划线，点一下打开弹出框（按钮由 rehype-glossary 生成） */
+.gl {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: help;
+  text-decoration: underline dotted var(--accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+.gl:hover,
+.gl:focus-visible {
+  color: var(--accent);
+}

@@ -4,6 +4,8 @@ import {
   findAbbreviations,
   findTerms,
   glossaryId,
+  pageAbbrs,
+  pageTerms,
   proseOf,
   unknownAbbreviations,
 } from '../../src/lib/glossary';
@@ -73,5 +75,31 @@ describe('glossaryId', () => {
     expect(glossaryId('BF16')).toBe('gl-bf16');
     expect(glossaryId('RoPE')).toBe('gl-rope');
     expect(glossaryId('KV cache')).toBe('gl-kv-cache');
+  });
+});
+
+describe('pageTerms', () => {
+  it('lists terms across page texts in order of first appearance, skipping code and math', () => {
+    const texts = ['MHA / GQA', '用 `RoPE` 和 $KV$', 'KV cache 与 BF16，GQA'];
+    const idx = buildIndex({ entries: [entry('MHA'), entry('GQA'), entry('RoPE'), entry('KV cache'), entry('BF16')], ignore: [] });
+    expect(pageTerms(texts, [], idx)).toEqual(['MHA', 'GQA', 'KV cache', 'BF16']);
+  });
+  it('appends marked terms the text scan missed, ignoring unknown ones', () => {
+    expect(pageTerms(['GQA'], ['RoPE', 'GQA', 'NOPE'], index)).toEqual(['GQA', 'RoPE']);
+  });
+});
+
+describe('pageAbbrs', () => {
+  const idx = buildIndex({
+    entries: [entry('GQA'), { ...entry('MHA'), topic: 'attention-variants' }, { ...entry('TP'), topic: 'parallelism' }],
+    ignore: [],
+  });
+  const link = (id: string) => ({ title: `标题 ${id}`, href: `/x/${id}/` });
+  it('adds the popover id and a topic link only when the topic is another page', () => {
+    expect(pageAbbrs(['GQA', 'MHA', 'TP'], idx, 'attention-variants', link)).toEqual([
+      { ...entry('GQA'), id: 'gl-gqa', href: undefined, topicTitle: undefined },
+      { ...entry('MHA'), topic: 'attention-variants', id: 'gl-mha', href: undefined, topicTitle: undefined },
+      { ...entry('TP'), topic: 'parallelism', id: 'gl-tp', href: '/x/parallelism/', topicTitle: '标题 parallelism' },
+    ]);
   });
 });
