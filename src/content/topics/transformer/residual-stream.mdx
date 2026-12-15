@@ -2,7 +2,7 @@
 title: 残差流视角
 module: transformer
 order: 8
-summary: 把残差流看成各层读写的共享通道：每个子层经过 norm 和投影把它读出来，再把结果加回去。残差流是线性可加的，所以能把最终的 logits 拆成各层的贡献；展开以后是很多条长短不一的路径，很多深层删掉影响也不大；value residual 让深层直接复用浅层的 value
+summary: 把残差流看成各层读写的共享通道：每个子层经过 norm 和投影把它读出来，再把结果加回去。残差流是线性可加的，所以能把最终的 logits 拆成各层的贡献；展开以后是很多条长短不一的路径，很多深层删掉后问答基准也掉得不多；value residual 让深层直接复用浅层的 value
 keyPoints:
   - 读写视角（Elhage et al. 2021）：Pre-LN 下 $x_{l+1} = x_l + f_l(\mathrm{LN}(x_l))$，展开就是 $x_L = x_0 + \sum_l f_l$。残差流自己不做计算，各子层用线性投影从里面读，再把输出加回去；写进去的信息一直留着，除非后面的层主动把它删掉
   - 线性可加带来的工具：logit lens 把中间层的残差流直接过最后的 norm 和 $W_U$，看模型在这一层打算预测什么；tuned lens（2303.08112）给每层训一个仿射探针，比 logit lens 可靠。把最后那个 norm 的缩放当常数，最终 logits 就拆成嵌入 $x_0$ 和每个子层输出各自乘上 $W_U$ 的贡献之和（直接归因）
@@ -31,7 +31,7 @@ questions:
       - 带宽紧张：一层 FFN 的神经元通常是残差流维度的几倍（Elhage et al. 写的是 4 倍；SwiGLU 取 $8d/3$，Llama 2 7B 是 11008/4096 ≈ 2.7 倍），所有层都挤在同一条 $d$ 维通道里通信。
 
       **线性可加的用处。**
-      - logit lens：把第 $l$ 层的残差流直接过最后的 norm 和 $W_U$，看模型在这一层打算预测什么；越往后，读出的分布越接近最终输出。它常常不稳定。tuned lens（2303.08112）给每个 block 训一个仿射探针再读，在 20B 以内的模型上更准、偏差更小。tuned lens 先对 $h_\ell$ 做仿射变换 $A_\ell h_\ell + b_\ell$（论文叫 translator），再走 logit lens；训练目标是让它的输出分布和模型最终输出分布的 KL 最小。logit lens 在一些模型（如 GPT-Neo）上读不出合理的预测，原因之一是同一个特征在不同层的表示方式不一样（representational drift）。
+      - logit lens：把第 $l$ 层的残差流直接过最后的 norm 和 $W_U$，看模型在这一层打算预测什么；越往后，读出的分布越接近最终输出。它常常不稳定。tuned lens（2303.08112）给每个 block 训一个仿射探针再读：先对 $h_\ell$ 做仿射变换 $A_\ell h_\ell + b_\ell$（论文叫 translator），再走 logit lens，训练目标是让它的输出分布和模型最终输出分布的 KL 最小；在 20B 以内的模型上，它比 logit lens 更准、偏差更小。logit lens 在一些模型（如 GPT-Neo）上读不出合理的预测；即使看起来能用，同一个特征在不同层的表示方式也不一样（representational drift），读出的结果不好解释。
       - 直接归因：$\mathrm{logits} = \mathrm{LN}(x_L)\,W_U$。把最后那个 norm 的缩放当作常数，logits 就拆成 $x_0$ 和每个子层输出各自乘上 $W_U$ 的贡献之和，可以直接看是哪个 head、哪层 FFN 把某个 token 的 logit 推高了。
 
       追问：attention 层的输出是所有 head 拼起来再乘 $W_O$，为什么也能说每个 head 各自写残差流？把 $W_O$ 按行切成每个 head 一块：$\mathrm{concat}(o_1, \dots, o_H)\,W_O = \sum_h o_h W_O^{(h)}$。拼接再乘只是为了算得快，数学上等价于每个 head 用自己那块 $W_O^{(h)}$ 独立地把结果加进残差流。
@@ -54,10 +54,10 @@ questions:
       追问：恒等路径保证了梯度不消失，Pre-LN 还有什么问题？每个子层的输出都以权重 1 累加，残差流的范数随深度增长，后面的层被稀释。「norm 的位置：Post-LN、Pre-LN、Sandwich、Peri-LN」那一页算过：嵌入和 64 个子层的输出 RMS 都是 1、彼此不相关时，残差流的 RMS 是 $\sqrt{65} \approx 8.06$，最后一个子层加的量只占 12.5%，它的雅可比那一项也只有第 1 个子层的约 1/8。AttnRes（2603.15031）就是从这里出发，把固定的权重 1 换成沿深度的 softmax。
   - id: resid-redundancy
     type: 开放
-    q: 为什么删掉很多深层，模型的效果下降不大？这说明了什么？继续加深还值得吗？
+    q: 为什么删掉很多深层，问答基准的下降不大？这说明了什么？继续加深还值得吗？
     a: |
       **现象。**
-      - 2403.17887：按层间的相似度找出最该删的一段连续的层，删掉之后用 QLoRA 少量微调「修复」。在一些开源模型上，删掉多达一半的层，常见问答基准的下降都很小。能删多少因模型而异：Llama-2 系列在 45%–55% 附近才断崖式掉到随机水平，Mistral 7B 约 35%，Phi-2 约 25%，Qwen 系列约 20%。作者的解释是二选一：要么现在的预训练没有用好深层的参数，要么知识主要存在浅层。
+      - 2403.17887：按层间的相似度找出最该删的一段连续的层，删掉之后用 QLoRA 少量微调「修复」。在一些开源模型上，删掉多达一半的层，常见问答基准的下降都很小。能删多少因模型而异：Llama 2 系列在 45%–55% 附近才断崖式掉到随机水平，Mistral 7B 约 35%，Phi-2 约 25%，Qwen 系列约 20%。作者的解释是二选一：要么现在的预训练没有用好深层的参数，要么知识主要存在浅层。
       - 2502.05795（curse of depth）：在 Llama、Mistral、DeepSeek、Qwen 上都看到近一半的层没有起到应有的作用，归因于 Pre-LN：输出方差随深度增长，深层子层的雅可比接近单位矩阵。
 
       **一种解释。** 2602.05970 分析了 LLM 和玩具残差网络，发现在 LLM 里 loss 与深度成反比。作者认为这多半是因为功能相似的层通过集成平均降低误差，而不是逐层组合出新的计算，也不是在离散化一个光滑的动力学。这种用法效率低但稳健，可能来自残差网络的结构偏置，以及和光滑动力学不相容的目标函数；要更高效地用上深度，也许需要新的结构。
@@ -68,7 +68,7 @@ questions:
 
       **继续加深还值得吗？** 取决于残差怎么连。DepthBench（2609.32534）固定模型大小和训练配方，把宽深比 $d_{\text{model}}/n_{\text{layer}}$ 从浅而宽扫到深而窄，比较了 10 种结构（主实验是 400M 参数、8B token）：标准 Pre-LN 和多数基于 norm、缩放的变体，越深越窄时收益很小、甚至变差；Hyper-Connections 和 Full AttnRes 在极深的形状下仍然持续变好，层级分析显示多出来的层仍在起作用；它们的约束版、分块版（mHC、Block AttnRes）没有这个趋势，最好的形状在中间。1.6B 上只比了 Pre-LN、Hyper-Connections 和 Full AttnRes，只有 Full AttnRes 仍是越深越好。作者的结论是：残差连接的设计是深度能否成为一条有意义的 scaling 轴的关键因素。
 
-      追问：删层实验的结论能推广到所有任务吗？不能，2403.17887 自己就测了。问答基准有一段平坦区，但 C4 验证集上的 next-token loss 随删掉的层数平滑变差。在 Llama-2-70B 上，GSM8K 和 HellaSwag 只要删层就立刻下降；带思维链的 MMLU 和普通问答一样，有一段相对平坦的区间。作者把这当作初步证据：深层可能对数学推理这类更高层的计算更重要，对知识密集的问答没那么重要。
+      追问：删层实验的结论能推广到所有任务吗？不能，2403.17887 自己就测了。问答基准有一段平坦区，但 C4 验证集上的 next-token loss 随删掉的层数平滑变差。在 Llama 2 70B 上，GSM8K 和 HellaSwag 只要删层就立刻下降；带思维链的 MMLU 和普通问答一样，有一段相对平坦的区间。作者把这当作初步证据：深层可能对数学推理这类更高层的计算更重要，对知识密集的问答没那么重要。
   - id: resid-value-residual
     type: 概念
     q: 什么是 value residual？ResFormer、Depth-Attention、BoV 各做了什么，和普通的残差连接有什么不同？
@@ -79,11 +79,11 @@ questions:
 
       $$V_n' = \lambda_{n,1}V_1 + \lambda_{n,2}V_n$$
 
-      两部分共用第 $n$ 层的 attention 矩阵。$\lambda$ 可以是常数，也可以学；所有层都取 $\lambda_{n,1} = \lambda_{n,2}$（默认都是 0.5）的版本叫 Identity-ResFormer；λ 都是预先定好的常数时叫 Constant-ResFormer，可学时叫 Learnable-ResFormer。82M 到 468M 的模型各训 20B token，ResFormer 达到同样的验证 loss 少用 16.11% 的参数；另一组比较里，468M 的模型达到同样的验证 loss 少用 20.3% 的训练 token。显存和计算量相近。8 层模型上的消融显示：只有来自第一层 value 的残差有明显收益，最后几层最需要它。变体 SVFormer 让所有层共用第一层的 value，KV cache 差不多减半，效果只略差。
+      两部分共用第 $n$ 层的 attention 矩阵。$\lambda$ 可以是常数，也可以学；所有层都取 $\lambda_{n,1} = \lambda_{n,2}$（默认都是 0.5）的版本叫 Identity-ResFormer；$\lambda$ 都是预先定好的常数时叫 Constant-ResFormer，可学时叫 Learnable-ResFormer。82M 到 468M 的模型各训 20B token，ResFormer 达到同样的验证 loss 少用 16.11% 的参数；另一组比较里，468M 的模型达到同样的验证 loss 少用 20.3% 的训练 token。显存和计算量相近。8 层模型上的消融显示：只有来自第一层 value 的残差有明显收益，最后几层最需要它。变体 SVFormer 让所有层共用第一层的 value，KV cache 差不多减半，效果只略差。
 
-      **Depth-Attention（2606.05014）。** 在 attention 模块里先沿深度做一次选择：同一个 token 位置上，query 对之前各层的 key 做 attention，把那些层的 value 混进来，然后再做序列方向的 attention。它复用标准的 Q、K、V 投影和 KV cache 的槽位，不加参数，推理时也不增加 KV cache 以外的常驻状态。在 1.5B 和 3B 的 Qwen3 式模型上，下游最多高 2.3 分，额外的 FLOPs 不到 0.01%。
+      **Depth-Attention（2606.05014）。** 在 attention 模块里先沿深度做一次选择：同一个 token 位置上，query 对之前各层的 key 做 attention，把那些层的 value 混进来，然后再做序列方向的 attention。它复用标准的 Q、K、V 投影和 KV cache 的槽位，不加参数，推理时也不增加 KV cache 以外的常驻状态。在 1.5B 和 3B 的 Qwen3 式模型上，下游平均准确率比标准 Transformer 最多高 2.3 分，额外的 FLOPs 不到 0.01%。
 
-      **BoV（2606.02780）。** 更进一步：作者发现深层只要学一个与上下文无关的、按 token 的 value 向量，效果就明显变好，再加回依赖上下文的部分收益很小。于是最后三分之一的层直接按 token 查表取 value。这张表是稀疏参数，不用重算，也不用缓存。135M 和 780M 的模型上，验证 loss 都比标准 attention 低；780M 时 21 个基准的平均分也比标准 attention 高，和此前最好的、往 value 里补 token 信息的方法持平，计算和显存更少。
+      **BoV（2606.02780）。** 更进一步：作者发现深层只要学一个与上下文无关的、按 token 的 value 向量，效果就明显变好，再加回依赖上下文的部分，总体基准分数上的收益很小。于是最后三分之一的层直接按 token 查表取 value。这张表是稀疏参数，不用重算，也不用缓存。135M 和 780M 的模型上，验证 loss 都比标准 attention 低；780M 时 21 个基准的平均分也比标准 attention 高，和此前最好的、往 value 里补 token 信息的方法持平，计算和显存更少。
 
       **和普通残差的区别。** 普通残差在 hidden state 上累加，深层读到的是之前所有输出的和，浅层的 token 信息已经被稀释；value residual 走 attention 内部的 value 通道，让深层直接拿到第一层（或者与上下文无关）的 token 信息。
 
@@ -137,8 +137,8 @@ $$\mathrm{logits} = \frac{1}{r}\Big[\gamma\odot x_0 + \sum_l \gamma\odot f_l\Big
 
 $$\frac{\partial x_L}{\partial x_0} = \prod_l (I + J_l) = \sum_{S} \prod_{l\in S} J_l$$
 
-本页公式里的下标数的是子层；图里的「Attn L」「FFN L」指最后一层。
-
 $S$ 取遍所有子层的子集（乘积按层的顺序排）。$S = \varnothing$ 那一项就是 $I$：不管分支的雅可比多小，梯度都能原样回到底层。$n$ 个子层一共 $2^n$ 项，经过 $k$ 个子层的有 $\binom{n}{k}$ 项。
+
+本页 $x_l$、$f_l$、$J_l$ 的下标数的是子层，$x_L$ 是最后一个子层之后的残差流；图里的「Attn L」「FFN L」指最后一层。
 
 **删层。** 在路径的视角下（忽略删层之后其他子层的输入跟着变），删掉第 $m$ 个子层，就是去掉所有 $m\in S$ 的项，正好一半；另一半路径不受影响。Pre-LN 下后面的层每层只加一个相对很小的量，所以很多深层删掉以后，模型还能工作。
