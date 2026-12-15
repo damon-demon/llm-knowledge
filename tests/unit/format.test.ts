@@ -17,4 +17,11 @@ describe('formatBytes', () => {
     expect(formatBytes(2 ** 36)).toBe('64 GiB');
     expect(formatBytes(2 ** 50)).toBe('1024 TiB');
   });
+  it('carries over to the next unit instead of printing 1024.0', () => {
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(1023)).toBe('1023 B');
+    expect(formatBytes(1024)).toBe('1 KiB');
+    expect(formatBytes(1025)).toBe('1 KiB');
+    expect(formatBytes(1048575)).toBe('1 MiB');
+  });
 });

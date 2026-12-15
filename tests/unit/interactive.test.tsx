@@ -27,8 +27,8 @@ describe('Stepper', () => {
     act(() => root.render(<Stepper label="demo" steps={steps}>{(i) => <p className="fig">fig {i}</p>}</Stepper>));
     expect(host.querySelector('.fig')!.textContent).toBe('fig 0');
     expect(host.querySelector('.viz-stepper__count')!.textContent).toBe('1 / 3');
-    expect(button('上一步').disabled).toBe(true);
-    expect(button('下一步').disabled).toBe(false);
+    expect(button('上一步').getAttribute('aria-disabled')).toBe('true');
+    expect(button('下一步').getAttribute('aria-disabled')).toBeNull();
   });
   it('moves with the buttons and stops at both ends', () => {
     act(() => root.render(<Stepper label="demo" steps={steps}>{(i) => <p className="fig">fig {i}</p>}</Stepper>));
@@ -37,17 +37,34 @@ describe('Stepper', () => {
     expect(host.querySelector('.viz-stepper__text')!.textContent).toBe('说明');
     act(() => button('下一步').click());
     expect(host.querySelector('.fig')!.textContent).toBe('fig 2');
-    expect(button('下一步').disabled).toBe(true);
+    expect(button('下一步').getAttribute('aria-disabled')).toBe('true');
     act(() => button('上一步').click());
     expect(host.querySelector('.viz-stepper__count')!.textContent).toBe('2 / 3');
   });
   it('moves with the arrow keys while focus is inside', () => {
     act(() => root.render(<Stepper label="demo" steps={steps}>{(i) => <p className="fig">fig {i}</p>}</Stepper>));
-    const fig = host.querySelector('figure')!;
+    const fig = button('下一步');
     act(() => { fig.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
     expect(host.querySelector('.fig')!.textContent).toBe('fig 1');
     act(() => { fig.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
     expect(host.querySelector('.fig')!.textContent).toBe('fig 0');
+  });
+  it('keeps focus on 下一步 after reaching the last step', () => {
+    act(() => root.render(<Stepper label="demo" steps={steps}>{(i) => <p className="fig">fig {i}</p>}</Stepper>));
+    const next = button('下一步');
+    next.focus();
+    act(() => next.click());
+    act(() => next.click());
+    act(() => next.click());
+    expect(host.querySelector('.fig')!.textContent).toBe('fig 2');
+    expect(document.activeElement).toBe(next);
+  });
+  it('ignores arrow keys with a modifier (Alt+ArrowLeft)', () => {
+    act(() => root.render(<Stepper label="demo" steps={steps}>{(i) => <p className="fig">fig {i}</p>}</Stepper>));
+    act(() => button('下一步').click());
+    const next = button('下一步');
+    act(() => { next.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true })); });
+    expect(host.querySelector('.fig')!.textContent).toBe('fig 1');
   });
 });
 

@@ -18,7 +18,9 @@ test('the KV cache explorer hydrates and recomputes as the sliders move', async 
 
   const g = fig.getByLabel('KV head 数 G');
   await g.focus();
+  await expect(g).toHaveAttribute('aria-valuetext', '8');
   await g.press('ArrowLeft'); // G = 4
+  await expect(g).toHaveAttribute('aria-valuetext', '4');
   await expect(fig.locator('[data-kvx="cur"] .kvx__name')).toHaveText('当前：G = 4');
   await expect(val('cur')).toHaveText('256 MiB');
   await g.press('Home'); // G = 1，与 MQA 相同

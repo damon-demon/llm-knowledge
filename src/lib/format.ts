@@ -13,5 +13,10 @@ export function formatBytes(bytes: number): string {
     v /= 1024;
     u++;
   }
-  return `${Number(v.toFixed(1))} ${BYTE_UNITS[u]}`;
+  let r = Number(v.toFixed(1));
+  if (r >= 1024 && u < BYTE_UNITS.length - 1) {
+    r = Number((v / 1024).toFixed(1));
+    u++;
+  }
+  return `${r} ${BYTE_UNITS[u]}`;
 }

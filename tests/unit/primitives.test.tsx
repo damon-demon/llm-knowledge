@@ -67,7 +67,7 @@ describe('Slider', () => {
   it('labels a range input and shows the formatted value', () => {
     const out = html(<Slider label="位置" min={0} max={8} value={3} display="3 格" onChange={() => {}} />);
     expect(out).toBe(
-      '<div class="viz-slider"><label class="viz-slider__label"><span>位置</span><input type="range" min="0" max="8" step="1" value="3"/></label><output class="viz-slider__value mono">3 格</output></div>',
+      '<div class="viz-slider"><label class="viz-slider__label"><span>位置</span><input type="range" min="0" max="8" step="1" aria-valuetext="3 格" value="3"/></label><output class="viz-slider__value mono" aria-hidden="true">3 格</output></div>',
     );
   });
 });

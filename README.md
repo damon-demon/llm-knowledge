@@ -33,15 +33,15 @@ npm run check        # 以上全部
 
 交互组件用 React 写（`src/components/viz/`），在 MDX 里 import 后使用。不加 `client:*` 指令时只在构建期渲染成静态 HTML；需要交互的才加 `client:visible`（滚动到可见时才加载脚本）。新组件要在电脑（1280×800）和手机（390×844）、亮色和暗色主题下都检查一遍。
 
-- **Explorable（参数滑块 + 随参数变化的图）**：`import { Explorable } from '@/components/viz/Explorable';`。`params` 是 `{ key, label, min, max, step?, initial, format? }[]`，`children` 是 `(values) => 图`。`children` 是函数，不能直接从 MDX 传给水合的组件，所以每个用法包成一个自己的组件（例子：`src/components/viz/KvCacheExplorer.tsx`），MDX 里写 `<KvCacheExplorer client:visible />`。手机上滑块占满整行。
-- **Stepper（分步动画）**：`import { Stepper } from '@/components/viz/Stepper';`。`steps` 是 `{ title, caption? }[]`，`children` 是 `(step) => 图`（step 从 0 开始）。和 Explorable 一样包成自己的组件，用 `client:visible`。只有「上一步 / 下一步」两个按钮（焦点在图内时也可以按 ← / →），不自动播放。
+- **Explorable（参数滑块 + 随参数变化的图）**：`import { Explorable } from '@/components/viz/Explorable';`。`label`（读屏用的整体说明，必填）、`params` 是 `{ key, label, min, max, step?, initial, format? }[]`，`children` 是 `(values) => 图`。`children` 是函数，不能直接从 MDX 传给水合的组件，所以每个用法包成一个自己的组件（例子：`src/components/viz/KvCacheExplorer.tsx`），MDX 里写 `<KvCacheExplorer client:visible />`。手机上滑块占满整行。
+- **Stepper（分步动画）**：`import { Stepper } from '@/components/viz/Stepper';`。`label`（读屏用的整体说明，必填）、`steps` 是 `{ title, caption? }[]`，`children` 是 `(step) => 图`（step 从 0 开始）。和 Explorable 一样包成自己的组件，用 `client:visible`。只有「上一步 / 下一步」两个按钮（焦点在图内时也可以按 ← / →），不自动播放。
 - **图元**（`src/components/viz/primitives/`）：`Board`（点阵画板，所有 SVG 图的外壳）、`Block`（张量方块，可等分成格）、`HeadRow`（一行 head 圆点）、`Arrow`（箭头 / 连线）、`Slider`（滑块）。配色用 `tone`：`muted` 灰（不在讨论的部分）、`accent` 主色（当前讨论的部分）、`warn`、`ok`、`latent`。颜色都来自 `src/styles/tokens.css`，暗色主题自动适配；样式在 `src/styles/viz.css`。
 - **Compare（并排对比）**：`import Compare from '@/components/compare/Compare.astro';`、`import ComparePanel from '@/components/compare/ComparePanel.astro';`。
   - `<Compare label legend? legendNote? corner? columns? rows?>` 里直接放若干个 `<ComparePanel name note? from?>…</ComparePanel>`（必须是直接子元素）。电脑上面板排成一行，面板之间的箭头上写 `from`（从上一个变体怎么演变过来）；手机上默认排成两列网格（4 个面板就是 2×2），箭头隐藏；面板内容宽时写 `mobile="stack"`，改成上下堆叠、箭头朝下。
   - `columns` 是维度表的列 `{ label, key?, hl? }`：`key: true` 的列整列高亮（关键差异），`hl` 是联动高亮的 key。`rows` 是 `{ name, cells }`，`cells` 每列一格，支持行内 Markdown 和 `$公式$`；格数不对构建会失败。
   - 图注写在 `<Fragment slot="caption">…</Fragment>` 里，前后各空一行，才会按 Markdown 解析。
-  - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺）。
-- **联动高亮**：任何元素写上 `data-hl="<key>"`，全页同一个 key 的元素就会一起高亮：电脑上鼠标悬停，手机上点一下（再点一次或点空白处取消）。图元的 `hl` 属性、`Compare` 列的 `hl` 都是在写这个属性。attention-variants 用到的 key：`q`（query head）、`kv`（缓存的 K/V）、`expand`（query head 读哪组 K/V 的连线）。
+  - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺；`kv` 必须整除 `heads`，否则构建失败）。
+- **联动高亮**：任何元素写上 `data-hl="<key>"`，全页同一个 key 的元素都会加上 `data-hl-on`，一起高亮：电脑上鼠标悬停，触屏上点一下（再点一次或点空白处取消）。图元的 `hl` 属性、`Compare` 列的 `hl` 都是在写这个属性。目前只有 SVG 图元（`.viz-svg` 内）和 Compare 的维度表有高亮样式；其他地方用 `data-hl` 要自己在 `viz.css` 里补 `[data-hl-on]` 样式。attention-variants 用到的 key：`q`（query head）、`kv`（缓存的 K/V）、`expand`（query head 读哪组 K/V 的连线）。
 
 ## 部署
 

@@ -37,7 +37,7 @@
 .viz-stepper__count { font-size: 0.75rem; color: var(--accent); }
 .viz-stepper__text { flex-basis: 100%; color: var(--text-2); font-size: 0.85rem; }
 .viz-stepper__nav { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }
-.viz-stepper__nav .btn:disabled { opacity: 0.45; cursor: default; }
+.viz-stepper__nav .btn[aria-disabled='true'] { opacity: 0.45; cursor: default; }
 @media (max-width: 600px) {
   /* 手机：滑块占满整行，标签在上；按钮加大 */
   .viz-slider { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name value' 'range range'; }
@@ -109,7 +109,8 @@
   .cmp--stack .cmp__glyph::before { content: '↓'; }
 }
 
-/* ---------- 联动高亮（src/components/viz/highlight.ts 写 data-hl-on / html[data-hl-active]） ---------- */
+/* ---------- 联动高亮（src/components/viz/highlight.ts 写 data-hl-on / html[data-hl-active]） ----------
+   目前只有 SVG 图元（.viz-svg 内）和 Compare 的维度表有高亮样式；其他地方用 data-hl 要自己在这里补 [data-hl-on] 样式。 */
 .viz-svg [data-hl] { transition: opacity 0.15s; }
 html[data-hl-active] .viz-svg [data-hl]:not([data-hl-on]) { opacity: 0.25; }
 .viz-svg [data-hl-on]:is(circle, rect, line, polygon, path),
@@ -119,4 +120,11 @@ html[data-hl-active] .viz-svg [data-hl]:not([data-hl-on]) { opacity: 0.25; }
   stroke-opacity: 1;
 }
 .cmp__table [data-hl] { cursor: default; }
+/* 触屏：让 iOS 对非交互元素也派发 click（必须在 .cmp__table 规则之后，同样盖过它） */
+@media (hover: none) {
+  [data-hl], .cmp__table [data-hl] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kvx__fill, .viz-svg [data-hl] { transition: none; }
+}
 .cmp__table [data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }

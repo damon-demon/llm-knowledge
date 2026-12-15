@@ -65,7 +65,7 @@ const hasCaption = Astro.slots.has('caption');
         <table class="cmp__table">
           <thead>
             <tr>
-              <th scope="col">{corner}</th>
+              {corner ? <th scope="col">{corner}</th> : <td />}
               {columns.map((c) => (
                 <th scope="col" class:list={{ cmp__key: c.key }} data-hl={c.hl}>
                   {c.label}

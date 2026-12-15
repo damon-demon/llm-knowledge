@@ -14,9 +14,9 @@ const { name, note, from } = Astro.props;
     <span class="cmp__glyph" aria-hidden="true"></span>
     {from && <span class="cmp__from">{from}</span>}
   </div>
-  <section class="cmp__panel" aria-label={name}>
+  <div class="cmp__panel" role="group" aria-label={name}>
     <div class="cmp__name mono">{name}</div>
     {note && <div class="cmp__note">{note}</div>}
     <div class="cmp__body"><slot /></div>
-  </section>
+  </div>
 </div>

@@ -7,6 +7,8 @@ import { nextHighlight, type HighlightEvent } from '../../lib/highlight';
  */
 let active: string | null = null;
 let bound = false;
+/** 最近一次 pointerdown 的类型；Safari 的 click 不是 PointerEvent，要靠它判断是不是触屏 */
+let lastPointerType = '';
 
 function apply(next: string | null): void {
   if (next === active) return;
@@ -28,6 +30,13 @@ function keyOf(target: EventTarget | null): string | null {
 export function initHighlight(): void {
   if (bound) return;
   bound = true;
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      lastPointerType = e.pointerType;
+    },
+    { capture: true, passive: true },
+  );
   document.addEventListener('pointerover', (e) => {
     if (e.pointerType !== 'mouse') return;
     const key = keyOf(e.target);
@@ -39,8 +48,11 @@ export function initHighlight(): void {
     if (key && keyOf(e.relatedTarget) !== key) send({ type: 'leave', key });
   });
   document.addEventListener('click', (e) => {
-    // 鼠标已经靠悬停处理；键盘触发的 click 的 pointerType 是 ''
-    if (!(e instanceof PointerEvent) || e.pointerType === 'mouse' || e.pointerType === '') return;
+    // 鼠标靠悬停处理；键盘触发的 click 的 detail 是 0，也没有前置 pointerdown。
+    // Safari 的 click 不是 PointerEvent，所以用最近一次 pointerdown 的类型兜底
+    const type = (e instanceof PointerEvent && e.pointerType) || lastPointerType;
+    lastPointerType = '';
+    if (e.detail === 0 || type === '' || type === 'mouse') return;
     if (e.target instanceof Element && e.target.closest('button, a, input, summary')) return;
     const key = keyOf(e.target);
     send(key ? { type: 'tap', key } : { type: 'clear' });

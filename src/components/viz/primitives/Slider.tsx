@@ -15,9 +15,9 @@ export function Slider({ label, min, max, step = 1, value, display, onChange }: 
     <div className="viz-slider">
       <label className="viz-slider__label">
         <span>{label}</span>
-        <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.currentTarget.value))} />
+        <input type="range" min={min} max={max} step={step} value={value} aria-valuetext={display} onChange={(e) => onChange(Number(e.currentTarget.value))} />
       </label>
-      <output className="viz-slider__value mono">{display}</output>
+      <output className="viz-slider__value mono" aria-hidden="true">{display}</output>
     </div>
   );
 }

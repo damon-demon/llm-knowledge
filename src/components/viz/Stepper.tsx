@@ -25,8 +25,16 @@ export function Stepper({ label, steps, children }: Props) {
       className="viz-stepper"
       aria-label={label}
       onKeyDown={(e) => {
-        if (e.key === 'ArrowLeft') go(-1);
-        if (e.key === 'ArrowRight') go(1);
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if ((e.target as Element).closest('input, select, textarea, [contenteditable]')) return;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          go(-1);
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          go(1);
+        }
       }}
     >
       <div className="viz-stepper__stage" data-step={i}>
@@ -40,10 +48,10 @@ export function Stepper({ label, steps, children }: Props) {
         {s.caption && <span className="viz-stepper__text">{s.caption}</span>}
       </figcaption>
       <div className="viz-stepper__nav">
-        <button type="button" className="btn" onClick={() => go(-1)} disabled={i === 0}>
+        <button type="button" className="btn" onClick={() => go(-1)} aria-disabled={i === 0 ? 'true' : undefined}>
           ← 上一步
         </button>
-        <button type="button" className="btn btn--primary" onClick={() => go(1)} disabled={i === steps.length - 1}>
+        <button type="button" className="btn btn--primary" onClick={() => go(1)} aria-disabled={i === steps.length - 1 ? 'true' : undefined}>
           下一步 →
         </button>
       </div>
