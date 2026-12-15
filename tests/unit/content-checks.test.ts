@@ -49,6 +49,15 @@ describe('checkContent', () => {
     expect(errors).toContain('topic "attention-variants": related topic "rope" does not exist');
   });
 
+  it('rejects related links that the other topic does not return', () => {
+    const qs = (p: string) => [1, 2, 3].map((i) => makeQuestion({ id: `${p}-${i}` }));
+    const a = makeTopic({ id: 'a', questions: qs('a'), related: ['b', 'c'] });
+    const b = makeTopic({ id: 'b', questions: qs('b'), related: ['a'] });
+    const c = makeTopic({ id: 'c', questions: qs('c'), related: [] });
+    const errors = checkContent({ modules: [makeModule()], topics: [a, b, c], today });
+    expect(errors).toEqual(['topic "a": related topic "c" does not link back — add "a" to its related']);
+  });
+
   it('rejects question ids reused across topics', () => {
     const a = makeTopic({ id: 'a', questions: [makeQuestion({ id: 'dup' }), makeQuestion({ id: 'a2' }), makeQuestion({ id: 'a3' })] });
     const b = makeTopic({ id: 'b', questions: [makeQuestion({ id: 'dup' }), makeQuestion({ id: 'b2' }), makeQuestion({ id: 'b3' })] });

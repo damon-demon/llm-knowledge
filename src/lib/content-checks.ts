@@ -35,7 +35,7 @@ export function checkContent({ modules, topics, today }: CheckInput): string[] {
     moduleIds.add(m.id);
   }
 
-  const topicIds = new Set(topics.map((t) => t.id));
+  const byId = new Map(topics.map((t) => [t.id, t]));
   const questionOwner = new Map<string, string>();
 
   for (const t of topics) {
@@ -46,7 +46,9 @@ export function checkContent({ modules, topics, today }: CheckInput): string[] {
     }
     for (const r of t.related) {
       if (r === t.id) errors.push(`topic "${t.id}": related contains itself`);
-      else if (!topicIds.has(r)) errors.push(`topic "${t.id}": related topic "${r}" does not exist`);
+      else if (!byId.has(r)) errors.push(`topic "${t.id}": related topic "${r}" does not exist`);
+      // 相关链接必须双向：A 列了 B，B 也要列 A
+      else if (!byId.get(r)!.related.includes(t.id)) errors.push(`topic "${t.id}": related topic "${r}" does not link back — add "${t.id}" to its related`);
     }
     for (const q of t.questions) {
       const owner = questionOwner.get(q.id);
