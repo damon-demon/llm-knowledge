@@ -29,6 +29,14 @@ npm run check        # 以上全部
 
 构建时会校验头部字段、`related` 是否存在、题目 id 是否重复、`updated` 是否晚于今天、缩写是否已登记，有错误构建会失败。
 
+## 组件
+
+交互组件用 React 写（`src/components/viz/`），在 MDX 里 import 后使用。不加 `client:*` 指令时只在构建期渲染成静态 HTML；需要交互的才加 `client:visible`（滚动到可见时才加载脚本）。新组件要在电脑（1280×800）和手机（390×844）、亮色和暗色主题下都检查一遍。
+
+- **Explorable（参数滑块 + 随参数变化的图）**：`import { Explorable } from '@/components/viz/Explorable';`。`params` 是 `{ key, label, min, max, step?, initial, format? }[]`，`children` 是 `(values) => 图`。`children` 是函数，不能直接从 MDX 传给水合的组件，所以每个用法包成一个自己的组件（例子：`src/components/viz/KvCacheExplorer.tsx`），MDX 里写 `<KvCacheExplorer client:visible />`。手机上滑块占满整行。
+- **Stepper（分步动画）**：`import { Stepper } from '@/components/viz/Stepper';`。`steps` 是 `{ title, caption? }[]`，`children` 是 `(step) => 图`（step 从 0 开始）。和 Explorable 一样包成自己的组件，用 `client:visible`。只有「上一步 / 下一步」两个按钮（焦点在图内时也可以按 ← / →），不自动播放。
+- **图元**（`src/components/viz/primitives/`）：`Board`（点阵画板，所有 SVG 图的外壳）、`Block`（张量方块，可等分成格）、`HeadRow`（一行 head 圆点）、`Arrow`（箭头 / 连线）、`Slider`（滑块）。配色用 `tone`：`muted` 灰（不在讨论的部分）、`accent` 主色（当前讨论的部分）、`warn`、`ok`、`latent`。颜色都来自 `src/styles/tokens.css`，暗色主题自动适配；样式在 `src/styles/viz.css`。
+
 ## 部署
 
 1. 在 GitHub 新建一个**公开**仓库（免费版 Pages 需要公开仓库）。网站会对整个互联网公开。

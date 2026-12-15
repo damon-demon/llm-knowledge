@@ -68,6 +68,7 @@ updated: 2026-12-14
 ---
 import Callout from '@/components/content/Callout.astro';
 import HeadShareCompare from '@/components/content/HeadShareCompare.astro';
+import KvCacheExplorer from '@/components/viz/KvCacheExplorer';
 
 ## 直觉
 
@@ -104,6 +105,10 @@ $$
 $$
 
 其中 $L$ 是层数，$T$ 是序列长度，$B$ 是 batch size。MHA 的 $n_{kv} = H$，GQA 为 $G$，MQA 为 $1$。
+
+下面按 Llama 3 8B 的配置算一算。拖动滑块，看 KV head 数和序列长度怎么影响 KV cache：
+
+<KvCacheExplorer client:visible />
 
 <Callout type="warn">
 $n_{kv}$ 指的是 **KV head 的数量**，不是 query head 的数量。用 GQA 的模型（例如 Llama 3 8B：32 个 query head、8 个 KV head）算显存时，最容易在这里代错。
