@@ -19,7 +19,7 @@ export default function GateHeatmap({ gated }: Props) {
   const pct = Math.round(p.sink * 100);
   return (
     <div className="gh" data-gh={gated ? 'gated' : 'base'}>
-      <Board width={GH.W} height={GH.H} label={gated ? `加输出门：首 token 平均拿到 ${pct}% 的权重，门值决定每个位置输出多少` : `标准 attention：首 token 平均拿到 ${pct}% 的权重`} framed={false}>
+      <Board width={GH.W} height={GH.H} label={gated ? `加输出门：首 token 平均拿到 ${pct}% 的权重；${p.gates!.length} 个位置的门值依次是 ${p.gates!.join('、')}` : `标准 attention：首 token 平均拿到 ${pct}% 的权重`} framed={false}>
         <text className="gh__head" x={GH.LEFT} y={12}>key →</text>
         <text className="gh__head" x={GH.BAR_X + GH.BAR_W / 2} y={12} textAnchor="middle">{gated ? '门值' : '无门'}</text>
         <Heatmap values={p.rows} x={GH.LEFT} y={GH.TOP} cell={GH.CELL} gap={GH.GAP} rowLabels={LABELS} colLabels={LABELS} focusCol={0} focusHl="sink" />

@@ -57,7 +57,7 @@ export function QkNormBars({ normProduct }: Props) {
         ))}
         {QK_COS.map((c, j) => (
           <text key={j} className="qkx__cos" x={QX.X0 + j * QX.STEP + QX.BAR / 2} y={QX.H - 4} textAnchor="middle">
-            {c}
+            {c.toFixed(2).replace('-', '−')}
           </text>
         ))}
         <text className="qkx__cos" x={QX.X0 - 10} y={QX.H - 4} textAnchor="end">

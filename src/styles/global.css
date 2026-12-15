@@ -46,7 +46,7 @@ h2[data-n]::after { grid-column: 2; }
 mark { background: linear-gradient(transparent 58%, var(--mark) 58%); color: inherit; padding: 0 1px; }
 details > summary { cursor: pointer; }
 
-.prose code:not(pre code), .answer code:not(pre code) { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+.prose code:not(pre code), .answer code:not(pre code) { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); overflow-wrap: anywhere; }
 .prose pre, .answer pre { font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; padding: 12px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-2); overflow-x: auto; }
 .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
 html[data-theme='dark'] .astro-code,

@@ -46,7 +46,7 @@ export const GLOSSARY: GlossaryData = {
       term: 'QK',
       full: 'Query–Key',
       zh: 'query 与 key',
-      desc: '注意力里的 query 和 key。QK-norm 指打分之前对每个 head 的 q、k 分别做归一化；QK-Clip 指最大 logit 超过阈值时按比例缩小 W_Q、W_K。',
+      desc: '注意力里的 query 和 key。QK-norm 指打分之前对每个 head 的 q、k 分别做归一化；QK-Clip 指某个 head 的最大 logit 超过阈值时，按比例缩小这个 head 的 logit（缩放它的 q、k 相关权重）。',
       topic: 'qk-norm',
     },
     {

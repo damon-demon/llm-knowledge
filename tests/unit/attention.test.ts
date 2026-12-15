@@ -45,6 +45,9 @@ describe('causalSoftmax', () => {
     const p = causalSoftmax(logits, 4)[1];
     expect(p[0]).toBeCloseTo(1 / (1 + Math.exp(4 * (-0.6 - 1.1))), 12);
   });
+  it('ignores logits beyond position i', () => {
+    expect(causalSoftmax([[0, 99], [0, 0]])).toEqual([[1, null], [0.5, 0.5]]);
+  });
   it('rejects a row that is too short', () => {
     expect(() => causalSoftmax([[0], [1]])).toThrow('row 1 needs at least 2 logits');
   });

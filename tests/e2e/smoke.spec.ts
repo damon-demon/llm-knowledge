@@ -22,7 +22,8 @@ test('every page renders without errors', async ({ page, baseURL }, testInfo) =>
     expect(await page.locator('.katex-error').count(), `${path} KaTeX 渲染错误`).toBe(0);
 
     if (testInfo.project.name === 'mobile') {
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      // isMobile 时 Chromium 会缩小页面来放下溢出的内容，window.innerWidth 跟着变大，不能用来判断溢出
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `${path} 横向溢出 ${overflow}px`).toBeLessThanOrEqual(1);
     }
 

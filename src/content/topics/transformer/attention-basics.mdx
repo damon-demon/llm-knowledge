@@ -32,7 +32,7 @@ questions:
       追问：
 
       - **为什么不是除以 $d_k$？** 初始化时 $q$、$k$ 近似独立，$q\cdot k$ 的尺度是 $\sqrt{d_k}$。训练后 $q$、$k$ 会相关，$q\cdot k$ 可能按 $d_k$ 增长，所以 μP 改用 $1/d_k$，让最优超参数能在不同宽度之间迁移。
-      - **只能除在 logit 上吗？** 不一定。T5 不除 $\sqrt{d_k}$，把这个因子并进了 $W_Q$ 的初始化；前向和初始化时等价（T5 的 Mesh TensorFlow 实现把 $1/\sqrt{d_k}$ 并进了 $W_Q$ 的初始化）；但用 Adam 训练时，$W_Q$ 的有效学习率会变 $\sqrt{d_k}$ 倍左右，学习率要跟着调。
+      - **只能除在 logit 上吗？** 不一定。T5 的 Mesh TensorFlow 实现不在 logit 上除 $\sqrt{d_k}$，而是把 $1/\sqrt{d_k}$ 并进了 $W_Q$ 的初始化。前向和初始化时两者等价；但用 Adam 训练时，$W_Q$ 的有效学习率会变 $\sqrt{d_k}$ 倍左右，学习率要跟着调。
       - 原论文的动机：加性 attention 在 $d_k$ 大时比不缩放的点积 attention 好，作者猜测正是点积变大、softmax 饱和造成的。
   - id: attn-basics-causal-mask
     type: 概念
@@ -63,7 +63,7 @@ questions:
 
       全部处理完后输出 $o / \ell$，和一次性算的结果完全相同。
 
-      FlashAttention 就是用这个递推，把 $Q$、$K$、$V$ 分块搬进 GPU 的片上缓存，不在显存里存 $T \times T$ 的权重矩阵；反向时再按块重算。它省的是显存和显存读写，浮点运算量并没有变少。
+      FlashAttention 就是用这个递推，把 $Q$、$K$、$V$ 分块搬进 GPU 的片上缓存，不在显存里存 $T \times T$ 的权重矩阵；反向时再按块重算。它省的是显存和显存读写，浮点运算量并没有变少（反向要重算，还略多一些；causal 时跳过整块被遮住的部分另算）。
   - id: attn-basics-complexity
     type: 计算
     q: 隐藏维度 $d = 4096$、32 个 head、序列长度 $T = 32768$ 时，一层 attention 的计算量和朴素实现的显存各是多少？序列多长时 $T^2$ 项开始占主导？
@@ -77,7 +77,7 @@ questions:
 
       **显存。** 每个 head 的权重矩阵是 $T^2 = 2^{30}$ 个数，BF16 每个 2 字节，就是 2 GiB；32 个 head 一层是 64 GiB，训练时还要存下来给反向用。FlashAttention 只存每行的 $m$ 和 $\ell$，额外显存是 $O(T)$。
 
-      追问：推理时每步只有 1 个新 query，打分只是 $1 \times S$ 的一行，attention 的额外显存是 $O(S)$；KV cache 每个 token 存一份 K、V，大小随序列长度线性增长。那时的瓶颈是读 KV cache 的显存带宽，见 MHA / MQA / GQA / MLA 一节。
+      追问：推理时每步只有 1 个新 query，打分只是 $1 \times S$ 的一行，attention 的额外显存是 $O(S)$；KV cache 每个 token 存一份 K、V，大小随序列长度线性增长。那时的瓶颈是读 KV cache 的显存带宽，见「MHA / MQA / GQA / MLA」那一页。
   - id: attn-basics-multi-head
     type: 概念
     q: 为什么要用多头？多头比单头多花多少计算？
@@ -117,7 +117,7 @@ questions:
       5. **KV cache 下 mask 没右移**：$T \ne S$ 时用 `tril()` 或 `is_causal=True`（左上角对齐），第 $i$ 个新 query 只能看前 $i + 1$ 个 key，逐 token 解码（$T = 1$）时只看得到第 1 个 key。
       6. **mask 的语义弄反**：`F.scaled_dot_product_attention` 的 bool mask 里 True 是「可以看」，`nn.MultiheadAttention` 里 True 是「不能看」。
 
-      本页「手撕」一节的 NumPy 实现和测试覆盖了 1–5。
+      本页「手撕」一节的 NumPy 实现和测试覆盖了 2–5；第 1 条发生在拆 head 的代码里（`sdpa` 只看得到每个 head 的 $d$），要在那里检查。
 related: [qk-norm, gated-attention, attention-variants, rope]
 papers:
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
@@ -195,7 +195,7 @@ $d_k$ 是**每个 head** 的维度（$d_\text{model}/H$），不是模型的隐�
 - logit 上千时结果仍然有限；
 - 带 KV cache 时只算最后几个 query，结果和完整计算的最后几行相同，而左上角对齐的 mask 会算错。
 
-`attention_weights` 和 `sdpa` 还有一个 `qk_norm` 开关：打开后先对 $q$、$k$ 做 RMSNorm 再打分，见 QK-norm 一节。
+`attention_weights` 和 `sdpa` 还有一个 `qk_norm` 开关：打开后先对 $q$、$k$ 做 RMSNorm 再打分，见 QK-norm 那一页。
 
 带琥珀色竖线的行和上面的「图示」联动。⚠️ 是易错点，💡 是面试追问，点开看说明。
 

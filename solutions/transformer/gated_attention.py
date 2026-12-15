@@ -21,7 +21,7 @@ def gated_attention(x, Wq, Wk, Wv, Wg, Wo, n_heads, causal=True):
     # @step:2 标准的 SDPA（attention-basics 里的实现）
     o = sdpa(q, k, v, causal_mask(T) if causal else None)  # (H, T, dh)
     # @step:3 门：由 query 所在 token 的 x_t 算出，取值 (0, 1)
-    # 💡 门值大多接近 0：head 可以对某些 query 直接「不输出」，不再需要把注意力倒向首 token
+    # 💡 门值大多接近 0（原论文的观察）：head 可以对某些 query 直接「不输出」，不再需要把注意力倒向首 token
     g = sigmoid(x @ Wg)  # (T, H) 或 (T, D) @hl:gate
     # ⚠️ 门乘在 SDPA 的输出上、按 query 的位置 t 取值；乘在 v 上就变成按 key 的位置取值，是另一种（效果更差的）门
     o = o * g.reshape(T, H, -1).transpose(1, 0, 2)  # (H, T, dh)：(H, T, 1) 时广播到 dh 维 @hl:gate

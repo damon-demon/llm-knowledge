@@ -61,7 +61,7 @@ questions:
     type: 概念
     q: MLA 只缓存 latent、不缓存完整的 K，还能用 QK-norm 吗？Kimi K2 为什么改用 QK-Clip？
     a: |
-      **难点。** QK-norm 要对每个 token 投影出来的 $k$ 做 RMSNorm，需要 $k$ 本身的均方根。MLA 推理时把 K 的上投影吸收进 query 一侧，只缓存低秩 latent $c^{KV}$，从不显式算出完整的 $k$，看起来就没法归一化。Kimi K2 因此没有用 QK-norm，而是用 QK-Clip：某个 head 的最大 logit $S_{\max}$ 超过阈值 $\tau = 100$ 时，直接缩小这个 head 的投影权重，前向结构不变。具体做法（Kimi K2 §2.1 / Algorithm 1）：不带 RoPE 的那部分 $W_Q$、$W_K$ 各乘 $\sqrt{\tau/S_{\max}}$；所有 head 共享的 RoPE key 不动；这个 head 自己的 RoPE query 部分乘完整的 $\tau/S_{\max}$（详见 QK-norm 一节）。
+      **难点。** QK-norm 要对每个 token 投影出来的 $k$ 做 RMSNorm，需要 $k$ 本身的均方根。MLA 推理时把 K 的上投影吸收进 query 一侧，只缓存低秩 latent $c^{KV}$，从不显式算出完整的 $k$，看起来就没法归一化。Kimi K2 因此没有用 QK-norm，而是用 QK-Clip：某个 head 的最大 logit $S_{\max}$ 超过阈值 $\tau = 100$ 时，直接缩小这个 head 的投影权重，前向结构不变。具体做法（Kimi K2 §2.1 / Algorithm 1）：不带 RoPE 的那部分 $W_Q$、$W_K$ 各乘 $\sqrt{\tau/S_{\max}}$；所有 head 共享的 RoPE key 不动；这个 head 自己的 RoPE query 部分乘完整的 $\tau/S_{\max}$（详见 QK-norm 那一页）。
 
       **QK-Normed MLA（2606.16310）的解法。** RMSNorm 可以拆成静态的逐维权重 $\gamma$ 和动态的标量 $1/\mathrm{rms}(k)$：
 
@@ -70,7 +70,7 @@ questions:
       - $\gamma$ 和 $W_{UK}$ 一样吸收进 query 一侧的投影；
       - $1/\mathrm{rms}(k)$ 在写缓存时算一次，每个 token、每个 KV group 只多存 1 个标量（inverse-RMS）：多出来的缓存 = KV group 数 × 1 个标量。这里按 1 个 KV group 计，也就是多 1 个数；如果改成对 DeepSeek-V2 的 128 个 head 各自归一化，就要多存 128 个数，约占 576 的 22%。
 
-      在精确算术下和显式的 QK RMSNorm 完全等价，MLA 的 latent 解码路径不变。作者在 400M 参数、最多 100B token 的训练里报告：训练 loss 和下游准确率都好于 QK clipping；H800 上的解码延迟到 256k 上下文时增加不到 2%。
+      在精确算术下和显式的 QK RMSNorm 完全等价，MLA 的 latent 解码路径不变。作者在 400M 参数、最多 100B token 的训练里报告：训练 loss 和下游准确率都好于 QK clipping（QK-Clip 这类做法）；H800 上的解码延迟到 256k 上下文时增加不到 2%。
 
       追问：这只是 400M 规模的结果，大模型上 QK-Clip 和 QK-Normed MLA 谁更好还没有定论。
 related: [rope, attention-basics, qk-norm]

@@ -8,7 +8,7 @@ keyPoints:
   - gated attention：$\tilde o_t = o_t \odot \sigma(x_t W_g)$，门乘在 SDPA 的输出上、按 query 的位置取值；head-wise 时每个 token、每个 head 一个标量
   - 2505.06708 在 15B MoE 和 1.7B 稠密模型、3.5T token 上比较了 30 种变体：SDPA 输出之后的 head-specific sigmoid 门一致更好，训练更稳，能用更大的学习率
   - 两个原因：在 $W_V W_O$ 这个低秩线性映射里加了非线性；门值稀疏、随 query 变化，head 可以直接关掉，不用靠 sink 空转
-  - 证据并不一边倒：小模型上的复现（2609.08574）没有重现门的去 sink 效果；门能大幅压低 massive activation，但压不掉它的结构（2608.12149）
+  - 证据并不一边倒：小模型上的复现（2609.08574）没有重现门的去 sink 效果；在线性 / full attention 混合模型里，门能大幅压低 massive activation，但压不掉它的结构（2608.12149）
 stats:
   - { value: "46.7% → 4.8%", label: "首 token 拿到的 attention：无门 → SDPA 输出门（原论文 15B MoE，elementwise；head-wise 是 7.3%）" }
   - { value: "30", label: "原论文比较的 gating 变体数" }
@@ -40,10 +40,10 @@ questions:
       $$\tilde o_t = \sigma(x_t W_g)\odot\sum_{j\le t} p_{tj}\,x_j W_V,\qquad y_t = \tilde o_t\,W_O$$
 
       - **非线性。** 不加门时 $x_j \mapsto x_j W_V W_O$ 是一个秩不超过 $d_h$ 的线性映射；门插在 $W_V$ 和 $W_O$ 中间，给它加了一个依赖输入的非线性。
-      - **门跟着 query 走。** 门值由 $x_t$（query 所在的 token）算出，可以对某个 query 整个关掉这个 head。乘在 $V$ 上的门由 $x_j$（key 所在的 token）算出，只能调节「每个 key 贡献多少」，做不到「这个 query 什么都不要」。表 4：乘在 V 上的门，首 token attention 仍有 29.7%；SDPA 输出门是 4.8%（elementwise）/ 7.3%（head-wise）。
-      - **放在 $W_O$ 之后太晚。** 那时各个 head 已经混在一起，门没法单独关掉某一个 head。论文的解释是：W_O 之后的门没有在 W_V 和 W_O 之间加非线性；表 1 里它几乎没有收益（PPL 6.017，基线 6.026）。
+      - **门跟着 query 走。** 门值由 $x_t$（query 所在的 token）算出，可以对某个 query 整个关掉这个 head。乘在 $V$ 上的门由 $x_j$（key 所在的 token）算出，只能调节「每个 key 贡献多少」，做不到「这个 query 什么都不要」。表 4：乘在 $V$ 上的门，首 token attention 仍有 29.7%；SDPA 输出门是 4.8%（elementwise）/ 7.3%（head-wise）。
+      - **放在 $W_O$ 之后太晚。** 那时各个 head 已经混在一起，门没法单独关掉某一个 head。论文的解释是：$W_O$ 之后的门没有在 $W_V$ 和 $W_O$ 之间加非线性；表 1 里它几乎没有收益（PPL 6.017，基线 6.026）。
 
-      论文还发现门值是稀疏的：大多数接近 0。Qwen3-Next 的 full attention 层也采用了 SDPA 输出门（elementwise 版，门由 q_proj 多出的一半输出算出）。
+      论文还发现门值是稀疏的：大多数接近 0。Qwen3-Next 的 full attention 层也采用了 SDPA 输出门（elementwise 版，门由 `q_proj` 多出的一半输出算出）。
   - id: gated-attn-why-no-sink
     type: 概念
     q: 为什么加了输出门，attention sink 就大幅减弱了？
@@ -98,7 +98,7 @@ questions:
       ```python
       # x: (T, D)；o: SDPA 的输出 (H, T, d_h)；W_g: (D, H)；W_o: (D, D)
       g = torch.sigmoid(x @ W_g)         # (T, H)：每个 token、每个 head 一个门
-      o = o * g.T.unsqueeze(-1)          # (H, T, 1)，广播到 d_h
+      o = o * g.T.unsqueeze(-1)          # 门是 (H, T, 1)，广播到 (H, T, d_h)
       y = o.transpose(0, 1).reshape(T, D) @ W_o
       ```
 
@@ -206,7 +206,7 @@ $$
 
 ## 手撕
 
-在多头 attention 里加 head-wise 门：投影、拆 head，用 SDPA 与 causal mask 一节的 `sdpa` 算每个 head 的输出，乘上由当前 token 算出的门，再拼回去做输出投影。测试（`solutions/transformer/test_gated_attention.py`）检查四件事：
+在多头 attention 里加 head-wise 门：投影、拆 head，用「SDPA 与 causal mask」那一页的 `sdpa` 算每个 head 的输出，乘上由当前 token 算出的门，再拼回去做输出投影。测试（`solutions/transformer/test_gated_attention.py`）检查四件事：
 
 - head-wise 和 elementwise 两种门都和独立写的 PyTorch 参考实现一致；
 - 门的权重全为 0 时，每个门都是 0.5，输出恰好是不加门时的一半；

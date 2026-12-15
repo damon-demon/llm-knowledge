@@ -7,7 +7,7 @@ keyPoints:
   - logit $= \|q\|\,\|k\|\cos\theta/\sqrt d$：权重范数一涨 logit 就跟着涨，softmax 趋于 one-hot（熵塌缩），接着出现 loss spike 甚至发散
   - QK-norm：投影、拆 head 之后，RoPE 之前，对每个 token、每个 head 的 $q$ 和 $k$ 各做一次 RMSNorm（或 LayerNorm），一般带可学习的 scale
   - 不带 scale 时 $\|q\| = \|k\| = \sqrt d$，$|q\cdot k|/\sqrt d \le \sqrt d$；attention 的「温度」从权重范数的副产品变成显式的可学习参数
-  - 同类手段：Gemma 2 的 logit soft-capping（$50\tanh(z/50)$），Kimi K2 的 QK-Clip（最大 logit 超过阈值 $\tau$ 时，让这个 head 的 logit 缩小 $\tau/S_{\max}$ 倍）；Gemma 3 用 QK-norm 取代了 soft-capping
+  - 同类手段：Gemma 2 的 logit soft-capping（$50\tanh(z/50)$），Kimi K2 的 QK-Clip（某个 head 的最大 logit $S_{\max}$ 超过阈值 $\tau$ 时，把这个 head 的 logit 整体乘上 $\tau/S_{\max}$，最大 logit 缩回 $\tau$）；Gemma 3 用 QK-norm 取代了 soft-capping
   - MLA 不缓存完整的 K，看起来没法做 QK-norm；QK-Normed MLA（2606.16310）把 RMSNorm 拆成静态权重和每个 token、每个 KV group 一个标量，与显式 QK-norm 精确等价
 stats:
   - { value: "±√d", label: "不带 scale 时 logit 的范围（d 是 head 维度）" }
@@ -42,7 +42,7 @@ questions:
       - 目标 key 与 query 同向（logit $= 11.31$），其余 4095 个 key 和 query 正交（logit $= 0$）：$p = \frac{e^{11.31}}{e^{11.31} + 4095} = \frac{8.2\times10^4}{8.2\times10^4 + 4095} \approx 0.952$；
       - 其余 key 都反向（logit $= -11.31$）：$p = \frac{1}{1 + 4095\,e^{-22.63}} \approx 1 - 6.1\times10^{-7}$。
 
-      结论：上界并不妨碍 attention 变得很尖，但随机方向的余弦一般只有 $\pm1/\sqrt d$ 量级，实际 logit 远小于 11.31。要在很长的上下文里聚焦，就得靠可学习的 scale 把温度调高；带逐维 scale $\gamma$ 时上界变成 $\sqrt d\,\max_i|\gamma_{q,i}\gamma_{k,i}|$。
+      结论：上界并不妨碍 attention 变得很尖，但随机方向的余弦一般只有 $\pm1/\sqrt d$ 量级，实际 logit 远小于 11.31。要在很长的上下文里聚焦，就得靠可学习的 scale 把 logit 的尺度调大（也就是把温度调低）；带逐维 scale $\gamma$ 时上界变成 $\sqrt d\,\max_i|\gamma_{q,i}\gamma_{k,i}|$。
 
       对比不带 QK-norm 时：logit 的大小没有上界，权重范数涨多少，logit 就涨多少。
   - id: qk-norm-placement
@@ -63,9 +63,9 @@ questions:
     type: 对比
     q: QK-norm、logit soft-capping、QK-Clip 都是为了限制 attention logit，有什么区别？
     a: |
-      - **QK-norm**：改输入。$q$、$k$ 归一化后 logit 只取决于夹角和 scale，范围天然有界。每层只多两次很便宜的 norm。缺点是抹掉了 $\|q\|$、$\|k\|$ 的信息；在 MLA 上实现要绕一下（见 MHA / MQA / GQA / MLA 一节）。OLMo 2、Qwen3、Gemma 3 都用它。
+      - **QK-norm**：改输入。$q$、$k$ 归一化后 logit 只取决于夹角和 scale，范围天然有界。每层只多两次很便宜的 norm。缺点是抹掉了 $\|q\|$、$\|k\|$ 的信息；在 MLA 上实现要绕一下（见本页「推导」的「MLA 上怎么做」）。OLMo 2、Qwen3、Gemma 3 都用它。
       - **logit soft-capping**：改输出。$z \leftarrow c\tanh(z/c)$，Gemma 2 对 attention logit 取 $c = 50$、最终输出 logit 取 $c = 30$。小 logit 基本不变，大 logit 被压到 $\pm c$ 以内；代价是 attention kernel 要多算一个 tanh，饱和区的梯度很小；soft-capping 只截住输出，底下的 $q\cdot k$ 和权重仍可能继续涨（K2 认为这正是它不够用的原因）。Gemma 3 改用了 QK-norm。
-      - **QK-Clip**（Kimi K2，MuonClip 的一部分）：改权重。每步更新之后检查每个 head 的最大 logit $S_{\max}$，超过阈值 $\tau$（K2 取 100）就让这个 head 的 logit 整体缩小 $\tau/S_{\max}$ 倍：不带 RoPE 的 $W_Q$、$W_K$ 部分各乘 $\sqrt{\tau/S_{\max}}$；MLA 里所有 head 共享的 RoPE key 不动（以免影响别的 head），改为把这个 head 自己的 RoPE query 部分乘整整 $\tau/S_{\max}$。前向结构不变，所以能直接用在 MLA 上；K2 在 15.5T token 的预训练里没有出现 loss spike。
+      - **QK-Clip**（Kimi K2，MuonClip 的一部分）：改权重。每步更新之后检查每个 head 的最大 logit $S_{\max}$，超过阈值 $\tau$（K2 取 100）就把这个 head 的 logit 整体乘上 $\tau/S_{\max}$：不带 RoPE 的 $W_Q$、$W_K$ 部分各乘 $\sqrt{\tau/S_{\max}}$；MLA 里所有 head 共享的 RoPE key 不动（以免影响别的 head），改为把这个 head 自己的 RoPE query 部分乘整整 $\tau/S_{\max}$。前向结构不变，所以能直接用在 MLA 上；K2 在 15.5T token 的预训练里没有出现 loss spike。
 
       一句话：QK-norm 让 logit「不可能」变大，soft-capping 让大的 logit「被截住」，QK-Clip 在 logit 变大「之后」把权重拉回来。
   - id: qk-norm-cost
@@ -105,7 +105,7 @@ import QkNormExplorer from '@/components/viz/QkNormExplorer';
 
 ## 直觉
 
-把 attention 的打分拆开看：$q\cdot k = \|q\|\,\|k\|\cos\theta$。真正表示「这个 key 和 query 匹配不匹配」的只有夹角 $\cos\theta$；$\|q\|\,\|k\|$ 只是把所有打分一起放大或缩小，相当于 softmax 的温度。
+把 attention 的打分拆开看：$q\cdot k = \|q\|\,\|k\|\cos\theta$。真正表示「这个 key 和 query 匹配不匹配」的只有夹角 $\cos\theta$；$\|q\|\,\|k\|$ 只是把所有打分一起放大或缩小，相当于 softmax 的逆温度（越大越尖）。
 
 训练中权重的范数会变大，$\|q\|\,\|k\|$ 跟着变大。夹角一点没变，softmax 却越来越尖，最后变成 one-hot：这个 head 只盯着一个 token，梯度也传不回去，loss 随之尖起。
 
@@ -143,13 +143,13 @@ $$
 
 夹角固定时 $\beta \propto \|q\|\,\|k\|$，所以范数涨多少，熵就单调地降多少。QK-norm 让 $\beta$ 只由可学习的 scale 决定。
 
-**MLA 上怎么做。** MLA 只缓存 latent $c$，key 是 $k = W_{UK}\,c$，推理时并不显式算出 $k$。把 RMSNorm 拆成两部分：
+**MLA 上怎么做。** MLA 只缓存 latent $c^{KV}$，key 是 $k = W_{UK}\,c^{KV}$，推理时并不显式算出 $k$。把 RMSNorm 拆成两部分：
 
 $$
-\hat q^\top\,\mathrm{RMSNorm}(k) = \frac{(\gamma\odot\hat q)^\top W_{UK}\,c}{\mathrm{rms}(W_{UK}\,c)}
+\hat q^\top\,\mathrm{RMSNorm}(k) = \frac{(\gamma\odot\hat q)^\top W_{UK}\,c^{KV}}{\mathrm{rms}(W_{UK}\,c^{KV})}
 $$
 
-分子里的静态权重 $\gamma$ 可以和 $W_{UK}$ 一起吸收进 query 一侧；分母是每个 token（每个 KV group）的一个标量，写缓存时算一次存下来。QK-Normed MLA（2606.16310）证明这与显式的 QK-norm 在精确算术下等价，每个 token、每个 KV group 只多缓存 1 个 inverse-RMS 标量。总共多存多少取决于 group 数：DeepSeek-V2 每 token 每层缓存 576 个数（512 + 64），只有 1 个 group 时多约 0.17%；若像 Qwen3 那样按 head 归一化，它的 128 个 head 各有一份 key，就要多存 128 个数（约 22%）。摘要没有给缓存开销的比例，只报告解码延迟增加不到 2%。
+分子里的静态权重 $\gamma$ 可以和 $W_{UK}$ 一起吸收进 query 一侧；分母是每个 token（每个 KV group）的一个标量，写缓存时算一次存下来。QK-Normed MLA（2606.16310）证明这与显式的 QK-norm 在精确算术下等价，每个 token、每个 KV group 只多缓存 1 个 inverse-RMS 标量。总共多存多少取决于 group 数：DeepSeek-V2 每 token 每层缓存 576 个数（512 + 64），只有 1 个 group 时多约 0.17%；若像 Qwen3 那样按 head 归一化，DeepSeek-V2 的 128 个 head 各有一份 key，就要多存 128 个数（约 22%）。摘要没有给缓存开销的比例，只报告解码延迟增加不到 2%。
 
 <Callout type="warn">
 QK-norm 是对**每个 token** 的 $q$、$k$ 沿 head 维度归一化。沿序列方向归一化会让前面位置的 $q$ 依赖后面的 token，破坏 causal；把可学习的 scale 放到 RoPE 之后，会破坏 RoPE「只依赖相对位置」的性质。
@@ -157,7 +157,7 @@ QK-norm 是对**每个 token** 的 $q$、$k$ 沿 head 维度归一化。沿序�
 
 ## 手撕
 
-QK-norm 只是 SDPA 里的一个开关：SDPA 与 causal mask 一节的 `attention_weights(q, k, mask, qk_norm=True)` 先对 $q$、$k$ 做下面的 RMSNorm，再打分。测试检查三件事：
+QK-norm 只是 SDPA 里的一个开关：「SDPA 与 causal mask」那一页的 `attention_weights(q, k, mask, qk_norm=True)` 先对 $q$、$k$ 做下面的 RMSNorm，再打分。测试检查三件事：
 
 - 和 PyTorch 的 `F.rms_norm` 一致，归一化后每个向量的均方根是 1，logit 不超过 $\sqrt d$；
 - 把每个 token 的 $q$、$k$ 乘上任意倍数，开 QK-norm 时 attention 的输出不变，不开时会变；

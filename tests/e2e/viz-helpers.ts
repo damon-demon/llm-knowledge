@@ -2,7 +2,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 /** 页面没有横向溢出，正文里的每个 figure 都在视口内 */
 export async function expectFiguresFit(page: Page): Promise<void> {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  // isMobile 时 Chromium 会缩小页面来放下溢出的内容，window.innerWidth 跟着变大，不能用来判断溢出
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, `横向溢出 ${overflow}px`).toBeLessThanOrEqual(1);
   const vw = page.viewportSize()!.width;
   const figures = await page.locator('.article figure').all();
