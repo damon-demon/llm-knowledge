@@ -55,9 +55,15 @@ const text = `${q.q} ${topicTitle}`.toLowerCase();
   /* 只在阅读模式下截断；自测模式揭晓答案时显示全文 */
   :global(html[data-mode='read']) .qi[data-clamp='on']:not([data-expanded='true']) .answer {
     max-height: calc(5.1em + 7px); /* 3 行 × 1.7 + 1px 边框 + 6px 内边距 */
-    overflow: hidden;
+    overflow: clip;
     -webkit-mask-image: linear-gradient(#000 55%, transparent);
     mask-image: linear-gradient(#000 55%, transparent);
+  }
+  /* 键盘焦点落在被截断的部分时显示全文，避免内部滚动 */
+  :global(html[data-mode='read']) .qi[data-clamp='on']:has(.answer :focus-visible) .answer {
+    max-height: none;
+    -webkit-mask-image: none;
+    mask-image: none;
   }
   .qi__more { font: inherit; font-size: 0.8rem; font-weight: 600; color: var(--accent); background: none; border: 0; padding: 4px 0 0; cursor: pointer; }
   :global(html[data-mode='test']) .qi__more { display: none; }

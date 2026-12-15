@@ -87,11 +87,11 @@ MHA 给每个 query head 配一组独立的 K/V。MQA、GQA、MLA 都在回答�
     { name: 'MHA', note: '每个 head 一组 K/V', kv: 8, cache: 16 },
     { name: 'MQA', note: '所有 head 共享 1 组', kv: 1, cache: 2, ratio: '1/8' },
     { name: 'GQA', note: '分 2 组，组内共享', kv: 2, cache: 4, ratio: '1/4' },
-    { name: 'MLA', note: '只缓存低秩 latent', kv: 'latent', cache: 4.5, ratio: '≈ GQA 2.25 组' },
+    { name: 'MLA', note: '缓存低秩 latent + RoPE key', kv: 'latent', cache: 4.5, ratio: '≈ GQA 2.25 组' },
   ]}
 >
 
-以 $H = 8$ 个 query head、GQA 分 $G = 2$ 组为例。连线表示每个 query head 读哪一组 K/V；底部条是每个 token、每层要缓存的数，四根条用同一比例尺：MHA 为 $2Hd_h$，GQA 为 $2Gd_h$，MQA 为 $2d_h$。MLA 取 DeepSeek-V2 的设置：latent 维度 $d_c = 4d_h$，外加所有 head 共享的 $d_h/2$ 维解耦 RoPE key，合计 $4.5\,d_h$，相当于只有 2.25 组的 GQA。
+以 $H = 8$ 个 query head、GQA 分 $G = 2$ 组为例。连线表示每个 query head 读哪一组 K/V；底部条是每个 token、每层要缓存的数，四根条用同一比例尺：MHA 为 $2Hd_h$，GQA 为 $2Gd_h$，MQA 为 $2d_h$。MLA 取 DeepSeek-V2 的设置：latent 维度 $d_c = 4d_h$，外加所有 head 共享的 $d_h/2$ 维解耦 RoPE key，合计 $4.5\,d_h$，相当于只有 2.25 组的 GQA。注意 MLA 的缓存与 head 数无关：DeepSeek-V2 有 128 个 head，MLA 的 KV cache 只有 MHA 的约 1.8%。
 
 </HeadShareCompare>
 

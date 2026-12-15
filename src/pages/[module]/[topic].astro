@@ -26,7 +26,7 @@ const m = site.getModule(t.module);
 const entry = await getEntry('topics', t.id);
 if (!entry) throw new Error(`missing topic entry "${t.id}"`);
 const { Content, headings, remarkPluginFrontmatter } = await render(entry);
-const points = await Promise.all(t.keyPoints.map(renderInline));
+const points = await Promise.all(t.keyPoints.map((p) => renderInline(p)));
 const related = t.related.map((id) => site.getTopic(id));
 const visual = headings.find((h) => h.depth === 2 && findSection(h.text)?.key === 'visual');
 const figureHref = visual ? `#${visual.slug}` : undefined;
@@ -119,7 +119,7 @@ const tocItems: TocItem[] = [
     </article>
     <aside class="toc-col"><Toc items={tocItems} /></aside>
   </div>
-  <AbbrPopovers items={abbrs} />
+  <AbbrPopovers items={abbrs.filter((a) => seen.has(a.term))} />
 </BaseLayout>
 
 <style>

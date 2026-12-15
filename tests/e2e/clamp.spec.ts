@@ -113,3 +113,18 @@ test('no ResizeObserver loop errors on load', async ({ page }) => {
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { __roErrors: number }).__roErrors)).toBe(0);
 });
+
+test('keyboard focus inside a clamped answer shows it in full and leaves no stray scroll', async ({ page }) => {
+  await page.goto(URL);
+  const qi = page.locator('.qi[data-qid="attn-variants-why-gqa"]');
+  const answer = qi.locator('.answer');
+  const clamped = (await qi.getAttribute('data-clamp')) === 'on';
+  test.skip(!clamped, 'answer is not clamped at this viewport width (only the mobile project exercises this)');
+  const btn = answer.locator('.gl[data-term="TP"]');
+  await btn.focus();
+  expect(await btn.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+  expect(await overflow(answer)).toBeLessThanOrEqual(1);
+  await btn.evaluate((el) => (el as HTMLElement).blur());
+  expect(await answer.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await overflow(answer)).toBeGreaterThan(10);
+});

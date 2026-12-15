@@ -13,7 +13,7 @@ const { items } = Astro.props;
       <dl aria-labelledby="abbrs-label">
         {items.map((a) => (
           <div class="abbrs__item">
-            <dt class="mono">{a.term}</dt>
+            <dt class="mono">{a.term}</dt>{' '}
             <dd>{a.full} <span class="abbrs__zh">{a.zh}</span></dd>
           </div>
         ))}

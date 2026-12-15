@@ -76,7 +76,7 @@ const cols = Math.min(panels.length, 4);
           const s = shapes[i];
           const latent = p.kv === 'latent';
           return (
-            <div class="hsc__panel" data-panel={p.name}>
+            <div class="hsc__panel" data-hsc-panel={p.name}>
               <div class="hsc__name mono">{p.name}</div>
               <div class="hsc__note">{p.note}</div>
               <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={s.label}>

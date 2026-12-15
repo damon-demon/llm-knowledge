@@ -9,7 +9,7 @@ interface Props {
 }
 const { topic: t } = Astro.props;
 const href = withBase(`${t.module}/${t.id}/`);
-const points = await Promise.all(t.keyPoints.map(renderInline));
+const points = await Promise.all(t.keyPoints.map((p) => renderInline(p)));
 ---
 <article class="card" data-topic={t.id}>
   <h3 class="card__title"><a href={href}>{t.title}</a></h3>

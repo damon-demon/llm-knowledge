@@ -21,7 +21,7 @@ test('four panels show how query heads share K/V, with the cache on one scale', 
     MLA: [8, 1, 1, 0.28125],
   };
   for (const [name, [q, kv, lat, ratio]] of Object.entries(expected)) {
-    const panel = fig.locator(`[data-panel="${name}"]`);
+    const panel = fig.locator(`[data-hsc-panel="${name}"]`);
     await expect(panel.locator('.hsc__q')).toHaveCount(q);
     await expect(panel.locator('.hsc__kv')).toHaveCount(kv);
     await expect(panel.locator('.hsc__lat')).toHaveCount(lat);
@@ -31,9 +31,9 @@ test('four panels show how query heads share K/V, with the cache on one scale', 
     );
     expect(r).toBeCloseTo(ratio, 2);
   }
-  await expect(fig.locator('[data-panel="GQA"] svg')).toHaveAttribute('aria-label', 'GQA：8 个 query head，2 组 K/V');
-  await expect(fig.locator('[data-panel="MLA"] svg')).toHaveAttribute('aria-label', 'MLA：8 个 query head，共享一个低秩 latent');
-  await expect(fig.locator('[data-panel="MQA"] .hsc__val')).toHaveText('2·dh（1/8）');
+  await expect(fig.locator('[data-hsc-panel="GQA"] svg')).toHaveAttribute('aria-label', 'GQA：8 个 query head，2 组 K/V');
+  await expect(fig.locator('[data-hsc-panel="MLA"] svg')).toHaveAttribute('aria-label', 'MLA：8 个 query head，共享一个低秩 latent');
+  await expect(fig.locator('[data-hsc-panel="MQA"] .hsc__val')).toHaveText('2·dh（1/8）');
   await expect(fig.locator('figcaption .katex').first()).toBeVisible();
 });
 

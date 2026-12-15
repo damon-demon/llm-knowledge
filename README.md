@@ -21,7 +21,7 @@ npm run check        # 以上全部
 2. 头部字段：`title`、`module`、`order`、`summary`、`keyPoints`（3–5 条）、`questions`（≥3 道，`id` 全站唯一，`type` ∈ 概念/对比/计算/开放/手撕）、`reviewed`、`updated`；可选 `stats`、`related`、`papers`。
 3. 正文用标准二级标题：`## 直觉`、`## 图示`、`## 推导`、`## 手撕`（会自动显示 `01 // intuition` 这类编号标签）。
 4. 提示框：在 frontmatter 后写 `import Callout from '@/components/content/Callout.astro';`，正文中用 `<Callout type="warn|ask|ok">…</Callout>`。
-5. 缩写：正文里出现的全大写缩写（至少 2 个大写字母，如 GQA、BF16）必须先登记到 `src/data/glossary.ts`（英文全称、中文名、一句话解释、可选的详解知识点）。详解页会在 TL;DR 里列出本页缩写，并在每个缩写第一次出现的地方加虚下划线，点开显示全称。代码和公式里的不算。
+5. 缩写：正文里出现的全大写缩写（至少 2 个大写字母，如 GQA、BF16）必须先登记到 `src/data/glossary.ts`（英文全称、中文名、一句话解释、可选的详解知识点）。详解页会在 TL;DR 里列出本页缩写，并在每个缩写第一次出现的地方加虚下划线，点开显示全称。代码和公式里的不算。用 `npm run dev` 预览时，改了 `src/data/glossary.ts` 需要重启 dev server，正文里的标注才会更新。
 6. 并排对比图（"query head 怎么共享 K/V"这类）：在 `## 图示` 下用 `import HeadShareCompare from '@/components/content/HeadShareCompare.astro';`，写 `<HeadShareCompare heads={8} panels={[{ name, note, kv, cache, ratio? }]}>图注</HeadShareCompare>`。`kv` 是 KV head 个数或 `'latent'`，`cache` 是每 token、每层缓存的数（单位 d_h）。有「图示」一节时，对比题下方会自动出现「↑ 回看图示对比」。
 7. 新写或修改的内容 `reviewed: false`；审核通过后改为 `true` 并更新 `updated`。
 8. 只用公开资料：网站对整个互联网公开。

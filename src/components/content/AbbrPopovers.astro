@@ -34,6 +34,11 @@ const { items } = Astro.props;
   .gl-pop__title strong { color: var(--accent); }
   .gl-pop__desc { color: var(--text-2); }
   .gl-pop__link { display: inline-block; margin-top: 4px; font-size: 0.8rem; }
+  :global(html[data-theme='dark']) .gl-pop { background: var(--surface-2); box-shadow: 0 6px 20px rgb(0 0 0 / 0.5); }
+  /* 不支持 Popover API 的浏览器：不显示（否则会全部内联出现在页面底部） */
+  @supports not selector(:popover-open) {
+    .gl-pop { display: none; }
+  }
   /*
    * 支持 anchor positioning：贴在缩写下方、左边对齐缩写；靠近右边缘时整体左移，两侧始终留 12px；
    * 下方放不下时翻到上方。不支持时保持浏览器默认的居中显示。

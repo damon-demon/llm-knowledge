@@ -96,7 +96,7 @@ export function checkGlossary(glossary: GlossaryData, topics: TopicData[]): stri
     ];
     const unknown = new Set(texts.flatMap((s) => unknownAbbreviations(proseOf(s), index)));
     for (const a of unknown) {
-      errors.push(`topic "${t.id}": abbreviation "${a}" is not in the glossary (src/data/glossary.ts)`);
+      errors.push(`topic "${t.id}": abbreviation "${a}" is not in the glossary — add it to entries in src/data/glossary.ts, or to ignore if it needs no explanation (code and math are not checked)`);
     }
   }
   return errors;

@@ -90,7 +90,7 @@ describe('checkGlossary', () => {
   it('reports an unknown abbreviation in the body once, with the topic id', () => {
     const t = makeTopic({ body: '## 直觉\n\nTP 和 TP' });
     expect(checkGlossary(glossary(), [t])).toEqual([
-      'topic "attention-variants": abbreviation "TP" is not in the glossary (src/data/glossary.ts)',
+      'topic "attention-variants": abbreviation "TP" is not in the glossary — add it to entries in src/data/glossary.ts, or to ignore if it needs no explanation (code and math are not checked)',
     ]);
   });
 

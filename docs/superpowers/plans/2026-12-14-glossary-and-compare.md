@@ -312,7 +312,7 @@ describe('checkGlossary', () => {
   it('reports an unknown abbreviation in the body once, with the topic id', () => {
     const t = makeTopic({ body: '## 直觉\n\nTP 和 TP' });
     expect(checkGlossary(glossary(), [t])).toEqual([
-      'topic "attention-variants": abbreviation "TP" is not in the glossary (src/data/glossary.ts)',
+      'topic "attention-variants": abbreviation "TP" is not in the glossary — add it to entries in src/data/glossary.ts, or to ignore if it needs no explanation (code and math are not checked)',
     ]);
   });
 
@@ -414,7 +414,7 @@ export function checkGlossary(glossary: GlossaryData, topics: TopicData[]): stri
     ];
     const unknown = new Set(texts.flatMap((s) => unknownAbbreviations(proseOf(s), index)));
     for (const a of unknown) {
-      errors.push(`topic "${t.id}": abbreviation "${a}" is not in the glossary (src/data/glossary.ts)`);
+      errors.push(`topic "${t.id}": abbreviation "${a}" is not in the glossary — add it to entries in src/data/glossary.ts, or to ignore if it needs no explanation (code and math are not checked)`);
     }
   }
   return errors;
@@ -504,7 +504,7 @@ export const GLOSSARY: GlossaryData = {
 - [ ] **Step 13: 验证构建检查真的生效**
 
 1. 临时在 `src/content/topics/transformer/attention-variants.mdx` 的 `## 直觉` 段落末尾加一句 `SFT 也会用到。`，然后运行 `npm run build`。
-   Expected: 构建失败，输出里包含 `topic "attention-variants": abbreviation "SFT" is not in the glossary (src/data/glossary.ts)`。
+   Expected: 构建失败，输出里包含 `topic "attention-variants": abbreviation "SFT" is not in the glossary — add it to entries in src/data/glossary.ts, or to ignore if it needs no explanation (code and math are not checked)`。
 2. 用 `git checkout src/content/topics/transformer/attention-variants.mdx` 撤销这句，再运行 `npm run build`。
    Expected: 构建成功。
 
@@ -1275,7 +1275,7 @@ git commit -m "feat: abbreviation list in TL;DR and first-occurrence popovers on
   - QuestionItem 的 `html` prop（Task 3）
 - Produces：
   - `HeadShareCompare` 组件，props 为 `{ heads: number; panels: Panel[] }`，默认 slot 是图注。其中 `Panel { name: string; note: string; kv: number | 'latent'; cache: number; ratio?: string }`。
-  - DOM：`figure.hsc`、`.hsc__panel[data-panel=<name>]`、`.hsc__name`、`.hsc__q`、`.hsc__kv`、`.hsc__lat`、`.hsc__ln`、`.hsc__bar > .hsc__fill`、`figcaption.hsc__cap`。
+  - DOM：`figure.hsc`、`.hsc__panel[data-hsc-panel=<name>]`、`.hsc__name`、`.hsc__q`、`.hsc__kv`、`.hsc__lat`、`.hsc__ln`、`.hsc__bar > .hsc__fill`、`figcaption.hsc__cap`。
   - QuestionItem 新增可选 prop `figureHref?: string`，只对 `type === '对比'` 的题渲染 `a.qi__fig`。
 
 - [ ] **Step 1: 写失败的 E2E `tests/e2e/figure.spec.ts`**
@@ -1304,7 +1304,7 @@ test('four panels show how query heads share K/V, with the cache on one scale', 
     MLA: [8, 1, 1, 0.28125],
   };
   for (const [name, [q, kv, lat, ratio]] of Object.entries(expected)) {
-    const panel = fig.locator(`[data-panel="${name}"]`);
+    const panel = fig.locator(`[data-hsc-panel="${name}"]`);
     await expect(panel.locator('.hsc__q')).toHaveCount(q);
     await expect(panel.locator('.hsc__kv')).toHaveCount(kv);
     await expect(panel.locator('.hsc__lat')).toHaveCount(lat);
@@ -1314,9 +1314,9 @@ test('four panels show how query heads share K/V, with the cache on one scale', 
     );
     expect(r).toBeCloseTo(ratio, 2);
   }
-  await expect(fig.locator('[data-panel="GQA"] svg')).toHaveAttribute('aria-label', 'GQA：8 个 query head，2 组 K/V');
-  await expect(fig.locator('[data-panel="MLA"] svg')).toHaveAttribute('aria-label', 'MLA：8 个 query head，共享一个低秩 latent');
-  await expect(fig.locator('[data-panel="MQA"] .hsc__val')).toHaveText('2·dh（1/8）');
+  await expect(fig.locator('[data-hsc-panel="GQA"] svg')).toHaveAttribute('aria-label', 'GQA：8 个 query head，2 组 K/V');
+  await expect(fig.locator('[data-hsc-panel="MLA"] svg')).toHaveAttribute('aria-label', 'MLA：8 个 query head，共享一个低秩 latent');
+  await expect(fig.locator('[data-hsc-panel="MQA"] .hsc__val')).toHaveText('2·dh（1/8）');
   await expect(fig.locator('figcaption .katex').first()).toBeVisible();
 });
 
@@ -1445,7 +1445,7 @@ const cols = Math.min(panels.length, 4);
           const s = shapes[i];
           const latent = p.kv === 'latent';
           return (
-            <div class="hsc__panel" data-panel={p.name}>
+            <div class="hsc__panel" data-hsc-panel={p.name}>
               <div class="hsc__name mono">{p.name}</div>
               <div class="hsc__note">{p.note}</div>
               <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={s.label}>

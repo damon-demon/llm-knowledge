@@ -52,7 +52,7 @@ interface GlossaryData { entries: GlossaryEntry[]; ignore: string[] }
 - **检查范围：** title、summary、stats 的 label、keyPoints、每道题的 q 和 a、MDX 正文。
 - **剔除范围：** 代码块、行内代码、`$…$` / `$$…$$` 公式、链接地址、MDX 的 import/export 行、JSX 标签本身、HTML 和 MDX 注释。
 - **不检查：** papers 的论文标题，因为那是原文照抄。模块的名称、描述和亮点也不检查（它们不在详解页显示）。
-- **报错格式：** `topic "<id>": abbreviation "<X>" is not in the glossary (src/data/glossary.ts)`。
+- **报错格式：** `topic "<id>": abbreviation "<X>" is not in the glossary — add it to entries in src/data/glossary.ts, or to ignore if it needs no explanation (code and math are not checked)`。
 - **缩写表自身也要校验：**
   - term 不能重复；
   - 生成的 id 不能冲突；
