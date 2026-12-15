@@ -52,7 +52,7 @@ def test_one_stream_is_a_plain_residual():
     H_res = sinkhorn(np.array([[0.3]]))
     assert H_res[0, 0] == pytest.approx(1.0, abs=1e-15)
     np.testing.assert_allclose(mhc_layer(x, f, np.ones(1), np.ones(1), H_res), x + f(x[0]), atol=1e-12)
-    # 零 logits 时 H_post = 2σ(0) = 1：读写系数取 1 正是普通残差
+    # 零 logits 时 H_post = 2σ(0) = 1：写回系数从 1 起步（H_pre = σ(0) = 0.5）
     np.testing.assert_allclose(mhc_coeffs(np.zeros(4), np.zeros(4), np.zeros((4, 4)))[1], 1.0)
 
 

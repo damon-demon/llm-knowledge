@@ -30,7 +30,7 @@ def mhc_coeffs(a_pre, a_post, a_res):
 
 def mhc_layer(X, f, h_pre, h_post, H_res):
     y = f(h_pre @ X)  # 读：n 条流按 h_pre 加权合成子层的输入 (d,)
-    # ⚠️ HC 的 H_res 不加约束，连乘几十层后信号会放大或消失；mHC 把它投到双随机矩阵。n = 1 时 H_res 就是 1，退化成普通残差
+    # ⚠️ HC 的 H_res 不加约束，连乘几十层后信号会放大或消失；mHC 把它投到双随机矩阵。n = 1 时 H_res 就是 1，读写系数也取 1 时退化成普通残差
     return H_res @ X + np.outer(h_post, y)  # 流之间混合，再把子层的输出按 h_post 写回 n 条流
 
 
