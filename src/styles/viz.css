@@ -204,3 +204,15 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .tl__loop { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; font-size: 0.72rem; line-height: 1.5; color: var(--text-2); }
 .tl__loop li:not(:last-child)::after { content: '→'; margin: 0 4px; color: var(--accent); }
 .tl__count { margin-top: 6px; font-size: 0.75rem; font-weight: 600; }
+
+/* ---------- MLP 计算图（mlp-backprop 的分步图 MlpBackpropStepper） ---------- */
+.mlpg .viz-svg { max-width: 520px; margin-inline: auto; }
+.mlpg__node--todo .viz-block__rect { fill: none; }
+.viz-svg .mlpg__node--todo .viz-block__label { fill: var(--text-2); }
+.mlpg__node--used .viz-block__rect { stroke: var(--accent); stroke-width: 2; }
+.viz-svg .mlpg__row { font-size: 9px; fill: var(--text-2); }
+.viz-svg .mlpg__eq { font-size: 11px; white-space: pre; }
+.mlpg__node .viz-block__rect { transition: fill 0.2s, stroke 0.2s; }
+@media (prefers-reduced-motion: reduce) {
+  .mlpg__node .viz-block__rect { transition: none; }
+}
