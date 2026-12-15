@@ -16,6 +16,10 @@ export function initRandom(root: HTMLElement, pool: HTMLElement): void {
   function show(el: HTMLElement): void {
     const clone = el.cloneNode(true) as HTMLElement;
     clone.hidden = false;
+    // 随机模式揭晓后始终显示全文：去掉题库里的截断状态和展开按钮
+    delete clone.dataset.clamp;
+    delete clone.dataset.expanded;
+    clone.querySelector('[data-more]')?.remove();
     // 随机模式的答案不受阅读/自测开关控制，始终先折叠
     clone.querySelectorAll('details').forEach((d) => {
       d.removeAttribute('data-reveal');
