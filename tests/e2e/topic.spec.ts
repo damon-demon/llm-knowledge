@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { topic } from './content';
 
 const URL = 'transformer/attention-variants/';
 
@@ -32,7 +33,7 @@ test('interview answers follow the read/test mode', async ({ page }) => {
   await expect(first).toHaveAttribute('open', '');
   await page.getByRole('button', { name: '自测' }).click();
   await expect(first).not.toHaveAttribute('open', '');
-  await expect(page.locator('#interview .qi')).toHaveCount(5);
+  await expect(page.locator('#interview .qi')).toHaveCount(topic('attention-variants').questions.length);
 });
 
 test('references link to arXiv', async ({ page }) => {

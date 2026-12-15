@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
+import { topic } from './content';
 
 test('module page lists topic cards', async ({ page }) => {
   await page.goto('transformer/');
   await expect(page.getByRole('heading', { level: 1, name: 'Transformer 架构' })).toBeVisible();
   const card = page.locator('article[data-topic="attention-variants"]');
   await expect(card).toBeVisible();
-  await expect(card).toContainText('5 道面试题 · 含手撕');
+  await expect(card).toContainText(`${topic('attention-variants').questions.length} 道面试题 · 含手撕`);
   await expect(card.getByRole('link', { name: 'MHA / MQA / GQA / MLA' })).toHaveAttribute('href', /transformer\/attention-variants\/$/);
 });
 

@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test';
 
 test('search finds topics by English keyword', async ({ page }) => {
   await page.goto('search/?q=GQA');
-  await expect(page.locator('[data-search-results] a').first()).toHaveAttribute('href', /transformer\/attention-variants\/$/);
+  // 其他知识点也会提到 GQA，排序可能变；只要求 attention-variants 在结果里
+  await expect(page.locator('[data-search-results] a[href$="/transformer/attention-variants/"]')).toHaveCount(1);
 });
 
 test('search finds topics by Chinese keyword', async ({ page }) => {

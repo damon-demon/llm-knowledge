@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { moduleQuestionCount } from './content';
 
 test('bank mode groups questions by type', async ({ page }) => {
   await page.goto('quiz/');
@@ -8,7 +9,8 @@ test('bank mode groups questions by type', async ({ page }) => {
   const types = await questions.evaluateAll((els) => new Set(els.map((el) => (el as HTMLElement).dataset.type)).size);
   await expect(page.locator('[data-bank-group]')).toHaveCount(types);
   await expect(page.locator('[data-bank-count]')).toHaveText(String(await questions.count()));
-  await expect(page.locator('#bank-root .qi .qi__src').first()).toHaveAttribute('href', /transformer\/attention-variants\/$/);
+  // 每道题底部都有「去知识点详解」链接，指向 /<模块>/<知识点>/
+  await expect(page.locator('#bank-root .qi .qi__src').first()).toHaveAttribute('href', /\/[a-z0-9-]+\/[a-z0-9-]+\/$/);
 });
 
 test('search narrows the list and hides empty groups', async ({ page }) => {
@@ -23,7 +25,7 @@ test('search narrows the list and hides empty groups', async ({ page }) => {
 test('module filter keeps matching questions', async ({ page }) => {
   await page.goto('quiz/');
   await page.getByLabel('按模块筛选').selectOption('transformer');
-  await expect(page.locator('[data-bank-count]')).toHaveText('5');
+  await expect(page.locator('[data-bank-count]')).toHaveText(String(moduleQuestionCount('transformer')));
 });
 
 test('answers follow read/test mode in bank', async ({ page }) => {

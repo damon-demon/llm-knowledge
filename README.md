@@ -28,7 +28,7 @@ npm run check        # 以上全部
 7. 新写或修改的内容 `reviewed: false`；审核通过后改为 `true` 并更新 `updated`。
 8. 只用公开资料：网站对整个互联网公开。
 
-增删知识点或题目、或者改 `reviewed`，会改变 `tests/e2e/samples.spec.ts` 里写死的总数：题目总数、各题型数量、可点开的模块数、首页的卡片和「未审核」徽标。`quiz-bank.spec.ts` 还要求 `repeat_interleave` 恰好命中一道题。这些要一起更新。
+E2E 里的站点级数字（题目总数、各题型的题数、可点开的模块和首页卡片上的数字、每个知识点页的题数、arXiv 论文数、「未审核」徽标和相关链接）由 `tests/e2e/content.ts` 在测试时直接读 `src/content` 算出，增删知识点、题目或改 `reviewed` 不用改测试。它用 `yaml` 包解析头部：`yaml` 是 Astro 自带的依赖，没有单独写进 `package.json`；哪天升级 Astro 后它不在了，E2E 会在 import 时报错。`samples.spec.ts` 只对第一阶段的 5 个样例保留写死的结构要求（六节编号、一份带标注的代码、原有的相关链接）。还有几处写死了 attention-variants 页的细节：`glossary.spec.ts` 的缩写顺序、`figure.spec.ts` 要求只有 1 道对比题、`quiz-bank.spec.ts` 要求 `repeat_interleave` 恰好命中一道题。给 attention-variants 加题、或者在别处写 `repeat_interleave` 时，要一起看这三个文件。
 
 构建时会校验头部字段、`related` 是否存在、题目 id 是否重复、`updated` 是否晚于今天、缩写是否已登记，有错误构建会失败。
 
@@ -38,7 +38,7 @@ npm run check        # 以上全部
 
 - **Explorable（参数滑块 + 随参数变化的图）**：`import { Explorable } from '@/components/viz/Explorable';`。`label`（读屏用的整体说明，必填）、`params` 是 `{ key, label, min, max, step?, initial, format? }[]`，`children` 是 `(values) => 图`。`children` 是函数，不能直接从 MDX 传给水合的组件，所以每个用法包成一个自己的组件（例子：`src/components/viz/KvCacheExplorer.tsx`），MDX 里写 `<KvCacheExplorer client:visible />`。手机上滑块占满整行。
 - **Stepper（分步动画）**：`import { Stepper } from '@/components/viz/Stepper';`。`label`（读屏用的整体说明，必填）、`steps` 是 `{ title, caption? }[]`，`children` 是 `(step) => 图`（step 从 0 开始）。和 Explorable 一样包成自己的组件，用 `client:visible`。只有「上一步 / 下一步」两个按钮（焦点在图内时也可以按 ← / →），不自动播放。
-- **图元**（`src/components/viz/primitives/`）：`Board`（点阵画板，所有 SVG 图的外壳）、`Block`（张量方块，可等分成格）、`HeadRow`（一行 head 圆点）、`Arrow`（箭头 / 连线）、`Slider`（滑块）。配色用 `tone`：`muted` 灰（不在讨论的部分）、`accent` 主色（当前讨论的部分）、`warn`、`ok`、`latent`。颜色都来自 `src/styles/tokens.css`，暗色主题自动适配；样式在 `src/styles/viz.css`。
+- **图元**（`src/components/viz/primitives/`）：`Board`（点阵画板，所有 SVG 图的外壳）、`Block`（张量方块，可等分成格）、`HeadRow`（一行 head 圆点）、`Arrow`（箭头 / 连线）、`Slider`（滑块）、`Heatmap`（热力图：`values` 是按行给出的 0–1 的数，`null` 表示被 mask 的格子；`hl`、`maskHl` 是普通格子和被 mask 的格子的联动 key，`focusCol`、`focusHl` 给一列加框，`rowLabels`、`colLabels` 是行列标签；颜色深浅就是值，格子里不写字。attention 的 softmax、熵、causal softmax 等纯函数在 `src/lib/attention.ts`）。配色用 `tone`：`muted` 灰（不在讨论的部分）、`accent` 主色（当前讨论的部分）、`warn`、`ok`、`latent`。颜色都来自 `src/styles/tokens.css`，暗色主题自动适配；样式在 `src/styles/viz.css`。
 - **Compare（并排对比）**：`import Compare from '@/components/compare/Compare.astro';`、`import ComparePanel from '@/components/compare/ComparePanel.astro';`。
   - `<Compare label legend? legendNote? corner? columns? rows?>` 里直接放若干个 `<ComparePanel name note? from?>…</ComparePanel>`（必须是直接子元素）。电脑上面板排成一行，面板之间的箭头上写 `from`（从上一个变体怎么演变过来）；手机上默认排成两列网格（4 个面板就是 2×2），箭头隐藏；面板内容宽时写 `mobile="stack"`，改成上下堆叠、箭头朝下。
   - `columns` 是维度表的列 `{ label, key?, hl? }`：`key: true` 的列整列高亮（关键差异），`hl` 是联动高亮的 key。`rows` 是 `{ name, cells }`，`cells` 每列一格，支持行内 Markdown 和 `$公式$`；格数不对构建会失败。

@@ -217,3 +217,9 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 @media (prefers-reduced-motion: reduce) {
   .mlpg__node .viz-block__rect { transition: none; }
 }
+
+/* ---------- 热力图图元（Heatmap：attention 矩阵等「每格一个 0–1 的数」的图） ---------- */
+.viz-heat__cell { fill: var(--tone); stroke: var(--viz-muted); stroke-width: 0.5; stroke-opacity: 0.6; }
+.viz-heat__cell--masked { fill: var(--surface-2); stroke-dasharray: 2 2; }
+.viz-heat__focus { fill: none; stroke: var(--warn-text); stroke-width: 1.5; }
+.viz-svg .viz-heat__label { font-size: 9px; fill: var(--text-2); }

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { tileText } from './content';
 
 test('home shows 22 modules in 5 groups', async ({ page }) => {
   await page.goto('./');
@@ -12,7 +13,7 @@ test('module with content is a link with stats', async ({ page }) => {
   const tile = page.locator('a[data-module="transformer"]');
   await expect(tile).toBeVisible();
   await expect(tile).toHaveAttribute('href', /transformer\/$/);
-  await expect(tile).toContainText('1 个知识点 · 5 题');
+  await expect(tile).toContainText(tileText('transformer'));
 });
 
 test('module without content is greyed out and not a link', async ({ page }) => {

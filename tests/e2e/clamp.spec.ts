@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
+import { topic } from './content';
 
 const URL = 'transformer/attention-variants/';
 // 这道题的答案含一段代码和两段文字，在桌面和手机宽度下都明显超过 4 行
@@ -36,7 +37,7 @@ test('the expand button is visible exactly on clamped answers', async ({ page })
       button: !(el.querySelector('[data-more]') as HTMLElement).hidden,
     })),
   );
-  expect(rows).toHaveLength(5);
+  expect(rows).toHaveLength(topic('attention-variants').questions.length);
   for (const r of rows) expect(r.button).toBe(r.clamped);
 });
 
