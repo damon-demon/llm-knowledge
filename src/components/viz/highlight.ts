@@ -10,11 +10,15 @@ let bound = false;
 /** 最近一次 pointerdown 的类型；Safari 的 click 不是 PointerEvent，要靠它判断是不是触屏 */
 let lastPointerType = '';
 
+function mark(key: string): void {
+  document.querySelectorAll(`[data-hl="${CSS.escape(key)}"]`).forEach((el) => el.setAttribute('data-hl-on', ''));
+}
+
 function apply(next: string | null): void {
   if (next === active) return;
   active = next;
   document.querySelectorAll('[data-hl-on]').forEach((el) => el.removeAttribute('data-hl-on'));
-  if (next) document.querySelectorAll(`[data-hl="${CSS.escape(next)}"]`).forEach((el) => el.setAttribute('data-hl-on', ''));
+  if (next) mark(next);
   document.documentElement.toggleAttribute('data-hl-active', next !== null);
 }
 
@@ -30,6 +34,11 @@ function keyOf(target: EventTarget | null): string | null {
 export function initHighlight(): void {
   if (bound) return;
   bound = true;
+  // React 岛重新渲染或水合后会出现新的 [data-hl] 元素：高亮中的 key 也要补上 data-hl-on。
+  // 只改属性不会触发 childList 回调，所以不会循环。
+  new MutationObserver(() => {
+    if (active !== null) mark(active);
+  }).observe(document.body, { childList: true, subtree: true });
   document.addEventListener(
     'pointerdown',
     (e) => {

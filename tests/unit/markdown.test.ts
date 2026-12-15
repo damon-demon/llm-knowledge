@@ -16,6 +16,12 @@ describe('renderMarkdown', () => {
     expect(html).toMatch(/<span style="color:#[0-9A-F]{6};--shiki-dark:#[0-9A-F]{6}">print<\/span>/i);
     expect(html).not.toContain('language-python');
   });
+  it('matches the language case-insensitively and accepts aliases', async () => {
+    const html = await renderMarkdown('```Python\nprint(1)\n```');
+    expect(html).toContain('data-language="python"');
+    expect(html).toContain('astro-code');
+    expect(await renderMarkdown('```py\nprint(1)\n```')).toContain('astro-code');
+  });
   it('leaves code blocks without a known language alone', async () => {
     expect(await renderMarkdown('```\nplain\n```')).toBe('<pre><code>plain\n</code></pre>');
     expect(await renderMarkdown('```nope\nx\n```')).toBe('<pre><code class="language-nope">x\n</code></pre>');

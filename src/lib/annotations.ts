@@ -113,6 +113,7 @@ export function parseAnnotatedCode(source: string, region?: string, file = 'sour
       if (!before.includes('#')) throw new Error(`${file}: "@hl:${tail[1]}" must be inside a # comment`);
       hl = tail[1];
       text = before.replace(/\s*#\s*$/, '').trimEnd();
+      if (text.trim() === '') throw new Error(`${file}: "@hl:${hl}" goes at the end of a code line, not on its own line`);
     }
     const directive = DIRECTIVE.exec(text);
     if (directive) {
@@ -144,8 +145,10 @@ export function parseAnnotatedCode(source: string, region?: string, file = 'sour
   for (const l of lines) l.text = isBlank(l) ? '' : l.text.slice(indent);
 
   // 去掉开头和结尾的空行（步与步之间的空行保留）
-  const first = steps[0].lines;
-  while (first.length > 0 && isBlank(first[0])) first.shift();
+  for (const s of steps) {
+    while (s.lines.length > 0 && isBlank(s.lines[0])) s.lines.shift();
+    if (s.lines.length > 0) break;
+  }
   const last = steps[steps.length - 1].lines;
   while (last.length > 0 && isBlank(last[last.length - 1])) last.pop();
 

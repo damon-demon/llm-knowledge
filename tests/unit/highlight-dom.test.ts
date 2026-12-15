@@ -79,4 +79,25 @@ describe('linked highlight DOM', () => {
     tap(a);
     expect(anyOn()).toBe(false);
   });
+
+  it('(g) elements added while a key is active get data-hl-on; other keys do not', async () => {
+    tap(document.getElementById('b')!);
+    const added = document.createElement('div');
+    added.setAttribute('data-hl', 'kv');
+    const other = document.createElement('div');
+    other.setAttribute('data-hl', 'other');
+    document.body.append(added, other);
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(added.hasAttribute('data-hl-on')).toBe(true);
+    expect(other.hasAttribute('data-hl-on')).toBe(false);
+  });
+
+  it('(h) elements added with no active key stay untouched', async () => {
+    const added = document.createElement('div');
+    added.setAttribute('data-hl', 'kv');
+    document.body.append(added);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(added.hasAttribute('data-hl-on')).toBe(false);
+  });
 });

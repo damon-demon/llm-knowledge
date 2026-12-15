@@ -85,6 +85,12 @@ describe('parseAnnotatedCode: steps', () => {
     expect(() => parseAnnotatedCode(src('# @step:1', 'a = 1', '# @step:1', 'b = 2'))).toThrow('expected "# @step:2"');
     expect(() => parseAnnotatedCode(src('a = 1', '# @step:1', ''))).toThrow('step 1 has no code');
   });
+  it('rejects an @hl on its own line', () => {
+    expect(() => parseAnnotatedCode(src('a = 1', '# @hl:kv', 'b = 2'), undefined, 'f.py')).toThrow('"@hl:kv" goes at the end of a code line, not on its own line');
+  });
+  it('trims blank lines at the start of the shown code even when step 0 is empty', () => {
+    expect(parseAnnotatedCode('# @step:1 t\n\na = 1').code).toBe('a = 1');
+  });
   it('keeps step 0 empty when the code starts with a step', () => {
     const code = parseAnnotatedCode(src('# @step:1', 'a = 1'));
     expect(code.steps[0].lines).toEqual([]);
