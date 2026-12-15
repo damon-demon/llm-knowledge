@@ -14,6 +14,7 @@ export function findAbbreviations(text: string): string[] {
 export function proseOf(md: string): string {
   return md
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/~~~[\s\S]*?~~~/g, ' ')
     .replace(/`[^`\n]*`/g, ' ')
     .replace(/\$\$[\s\S]*?\$\$/g, ' ')
     .replace(/\$[^$\n]*\$/g, ' ')

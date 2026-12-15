@@ -19,9 +19,13 @@ const t2 = makeTopic({
 });
 
 describe('hasCoding', () => {
-  it('is true only when a 手撕 question exists', () => {
+  it('is true when a 手撕 question exists', () => {
     expect(hasCoding(t1)).toBe(false);
     expect(hasCoding(t2)).toBe(true);
+  });
+  it('is also true when the body has a 手撕 section', () => {
+    expect(hasCoding(makeTopic({ body: '## 直觉\n\n正文\n\n## 手撕\n\n<AnnotatedCode />' }))).toBe(true);
+    expect(hasCoding(makeTopic({ body: '## 直觉\n\n手撕代码见下一节\n\n### 手撕' }))).toBe(false);
   });
 });
 

@@ -35,6 +35,9 @@ describe('proseOf', () => {
   it('drops fenced and inline code', () => {
     expect(abbr('```py\nNUM_HEADS = 8\n```\n看 `CUDA_HOME`')).toEqual([]);
   });
+  it('drops tilde fences too', () => {
+    expect(abbr('~~~py\nNUM_HEADS = 8\n~~~\nGQA')).toEqual(['GQA']);
+  });
   it('drops inline and display math', () => {
     expect(abbr('$\\text{KV}$ 与\n$$\n\\mathrm{FFN}\n$$')).toEqual([]);
   });

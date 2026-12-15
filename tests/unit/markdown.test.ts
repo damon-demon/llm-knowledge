@@ -21,6 +21,9 @@ describe('renderInline', () => {
   it('drops the wrapping paragraph', async () => {
     expect(await renderInline('**a** b')).toBe('<strong>a</strong> b');
   });
+  it('keeps multi-paragraph input as balanced paragraphs', async () => {
+    expect(await renderInline('a\n\nb')).toBe('<p>a</p>\n<p>b</p>');
+  });
   it('keeps math', async () => {
     expect(await renderInline('降为 $1/H$')).toContain('class="katex"');
   });

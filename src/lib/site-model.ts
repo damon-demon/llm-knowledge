@@ -17,8 +17,9 @@ export interface Site {
   getTopic(id: string): TopicData;
 }
 
+/** 含手撕：有"手撕"题，或正文里有 `## 手撕` 一节 */
 export function hasCoding(t: TopicData): boolean {
-  return t.questions.some((q) => q.type === '手撕');
+  return t.questions.some((q) => q.type === '手撕') || /^##[ \t]+手撕[ \t]*$/m.test(t.body);
 }
 
 export function buildSite(modules: ModuleData[], topics: TopicData[]): Site {

@@ -53,6 +53,11 @@ export function checkContent({ modules, topics, today }: CheckInput): string[] {
       if (owner) errors.push(`topic "${t.id}": question id "${q.id}" already used in topic "${owner}"`);
       else questionOwner.set(q.id, t.id);
     }
+    for (const p of t.papers) {
+      if (p.url !== undefined && !/^https?:\/\//.test(p.url)) {
+        errors.push(`topic "${t.id}": paper "${p.title}" url must start with http:// or https://`);
+      }
+    }
     if (yamlDay(t.updated) > localDay(today)) {
       errors.push(`topic "${t.id}": updated date ${isoDay(t.updated)} is in the future`);
     }

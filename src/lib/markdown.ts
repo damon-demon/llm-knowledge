@@ -27,5 +27,6 @@ export async function renderMarkdown(md: string, opts: RenderOptions = {}): Prom
 export async function renderInline(md: string, opts: RenderOptions = {}): Promise<string> {
   const html = await renderMarkdown(md, opts);
   const m = /^<p>([\s\S]*)<\/p>$/.exec(html);
-  return m ? m[1] : html;
+  // 只有一个段落时才去掉 <p>；多段落原样返回，避免留下不配对的 </p><p>
+  return m && !/<\/?p[\s>]/.test(m[1]) ? m[1] : html;
 }

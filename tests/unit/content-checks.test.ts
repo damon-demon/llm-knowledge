@@ -138,3 +138,14 @@ describe('checkGlossary', () => {
     ]);
   });
 });
+
+describe('checkContent: paper links', () => {
+  it('accepts http(s) paper urls and rejects other schemes', () => {
+    const ok = makeTopic({ papers: [{ title: 'A', url: 'https://example.org/a', year: 2024 }, { title: 'B', arxiv: '2305.13245', year: 2023 }] });
+    expect(checkContent({ modules: [makeModule()], topics: [ok], today })).toEqual([]);
+    const bad = makeTopic({ papers: [{ title: 'X', url: 'javascript:alert(1)', year: 2024 }] });
+    expect(checkContent({ modules: [makeModule()], topics: [bad], today })).toEqual([
+      'topic "attention-variants": paper "X" url must start with http:// or https://',
+    ]);
+  });
+});
