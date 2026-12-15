@@ -1,0 +1,26 @@
+/* 可视化组件的全局样式：React 图元和 Compare 共用（React 组件没有 Astro 的作用域样式） */
+
+/* ---------- 图元 ---------- */
+.viz-tone-muted { --tone: var(--viz-muted); }
+.viz-tone-accent { --tone: var(--accent); }
+.viz-tone-warn { --tone: var(--warn); }
+.viz-tone-ok { --tone: var(--ok); }
+.viz-tone-latent { --tone: var(--viz-latent); }
+
+.viz-board {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  background-color: var(--surface);
+  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 12px 12px;
+}
+.viz-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.viz-svg text { font-family: var(--font-mono); font-size: 11px; fill: var(--text); }
+.viz-head { fill: var(--tone); }
+.viz-block__rect { fill: var(--tone); stroke: var(--tone); stroke-width: 1; }
+.viz-block__cell { stroke: var(--surface); stroke-width: 1.5; }
+.viz-tone-muted .viz-block__rect { fill: var(--surface-2); stroke: var(--viz-muted); }
+.viz-arrow__line { stroke: var(--tone); stroke-opacity: 0.6; stroke-width: 1.2; }
+.viz-arrow__head { fill: var(--tone); }
+.viz-svg .viz-arrow__label { font-size: 10px; fill: var(--text-2); }

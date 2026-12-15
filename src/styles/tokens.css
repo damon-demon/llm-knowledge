@@ -17,6 +17,7 @@
   --link-hl: #e5a000;
   --dot: #d0d7de;
   --viz-latent: #8250df;
+  --viz-muted: #8c959f;
   --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
   --radius: 8px;
@@ -43,5 +44,6 @@ html[data-theme='dark'] {
   --link-hl: #f0b429;
   --dot: #2a3038;
   --viz-latent: #a371f7;
+  --viz-muted: #6e7681;
   color-scheme: dark;
 }
