@@ -15,13 +15,22 @@ test('random mode deals every question once per round', async ({ page }) => {
   await page.locator('[data-rand-reveal]').click();
   await expect(answer).toHaveAttribute('open', '');
 
-  const seen = new Set<string>();
-  for (let i = 1; i <= total; i++) {
-    await expect(progress).toHaveText(`${i} / ${total}`);
-    seen.add((await page.locator('[data-rand-slot] .qi').getAttribute('data-qid'))!);
-    await page.locator('[data-rand-next]').click();
-  }
-  expect(seen.size).toBe(total);
+  // 整轮在页面里同步点完（「下一题」的处理是同步的）：题库会长到上千题，
+  // 逐题用 Playwright 点击太慢，63 题时在 CI 上就超过了 30 秒
+  const dealt = await page.evaluate((n) => {
+    const bar = document.querySelector('[data-rand-progress]')!;
+    const next = document.querySelector<HTMLButtonElement>('[data-rand-next]')!;
+    const out: { qid: string | null; progress: string }[] = [];
+    for (let i = 0; i < n; i++) {
+      const qi = document.querySelector('[data-rand-slot] .qi');
+      out.push({ qid: qi?.getAttribute('data-qid') ?? null, progress: (bar.textContent ?? '').replace(/\s+/g, ' ').trim() });
+      next.click();
+    }
+    return out;
+  }, total);
+  expect(dealt.map((d) => d.progress)).toEqual(dealt.map((_, i) => `${i + 1} / ${total}`));
+  expect(dealt.every((d) => d.qid)).toBe(true);
+  expect(new Set(dealt.map((d) => d.qid)).size).toBe(total);
   await expect(page.getByText('本轮完成')).toBeVisible();
 });
 
