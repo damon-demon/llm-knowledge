@@ -1,0 +1,22 @@
+---
+interface Props {
+  /** 变体名，显示在面板顶部，也写到 data-cmp-panel 上 */
+  name: string;
+  /** 名字下面的一句话说明 */
+  note?: string;
+  /** 从上一个面板演变过来的说明，显示在两个面板之间的箭头上；第一个面板不显示箭头 */
+  from?: string;
+}
+const { name, note, from } = Astro.props;
+---
+<div class="cmp__item" data-cmp-panel={name}>
+  <div class="cmp__arrow">
+    <span class="cmp__glyph" aria-hidden="true"></span>
+    {from && <span class="cmp__from">{from}</span>}
+  </div>
+  <section class="cmp__panel" aria-label={name}>
+    <div class="cmp__name mono">{name}</div>
+    {note && <div class="cmp__note">{note}</div>}
+    <div class="cmp__body"><slot /></div>
+  </section>
+</div>

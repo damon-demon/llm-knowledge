@@ -1,0 +1,91 @@
+---
+import { renderInline } from '@/lib/markdown';
+import type { Tone } from '@/components/viz/primitives/tone';
+
+export interface CompareColumn {
+  label: string;
+  /** 关键差异列：整列高亮 */
+  key?: boolean;
+  /** 联动高亮的 key：这一列的表头和单元格都写上 data-hl */
+  hl?: string;
+}
+export interface CompareRow {
+  name: string;
+  /** 每列一个单元格，支持行内 Markdown 和 $公式$ */
+  cells: string[];
+}
+export interface LegendItem {
+  tone: Tone;
+  label: string;
+  /** 圆形色块（默认方形） */
+  round?: boolean;
+}
+interface Props {
+  /** 读屏用的整体说明 */
+  label: string;
+  legend?: LegendItem[];
+  /** 图例后面的一句补充说明 */
+  legendNote?: string;
+  /** 维度表左上角的表头 */
+  corner?: string;
+  columns?: CompareColumn[];
+  rows?: CompareRow[];
+  /** 手机上的排法：'grid'（默认，两列网格，4 个面板就是 2×2，箭头隐藏）或 'stack'（上下堆叠，箭头朝下） */
+  mobile?: 'grid' | 'stack';
+}
+const { label, legend = [], legendNote, corner = '', columns = [], rows = [], mobile = 'grid' } = Astro.props;
+for (const r of rows) {
+  if (r.cells.length !== columns.length) {
+    throw new Error(`Compare "${label}": row "${r.name}" has ${r.cells.length} cells, expected ${columns.length}`);
+  }
+}
+const cells = await Promise.all(rows.map((r) => Promise.all(r.cells.map((c) => renderInline(c)))));
+const hasCaption = Astro.slots.has('caption');
+---
+<figure class:list={['cmp', { 'cmp--stack': mobile === 'stack' }]} aria-label={label}>
+  <div class="cmp__board">
+    <div class="cmp__panels"><slot /></div>
+    {
+      (legend.length > 0 || legendNote) && (
+        <div class="cmp__legend">
+          {legend.map((l) => (
+            <span>
+              <i class:list={['cmp__sw', `viz-tone-${l.tone}`, { 'cmp__sw--round': l.round }]} />
+              {l.label}
+            </span>
+          ))}
+          {legendNote && <span>{legendNote}</span>}
+        </div>
+      )
+    }
+  </div>
+  {
+    rows.length > 0 && (
+      <div class="cmp__table-wrap">
+        <table class="cmp__table">
+          <thead>
+            <tr>
+              <th scope="col">{corner}</th>
+              {columns.map((c) => (
+                <th scope="col" class:list={{ cmp__key: c.key }} data-hl={c.hl}>
+                  {c.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr>
+                <th scope="row" class="mono">{r.name}</th>
+                {columns.map((c, j) => (
+                  <td class:list={{ cmp__key: c.key }} data-hl={c.hl} set:html={cells[i][j]} />
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )
+  }
+  {hasCaption && <figcaption class="cmp__cap"><slot name="caption" /></figcaption>}
+</figure>

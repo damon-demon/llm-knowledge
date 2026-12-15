@@ -23,7 +23,7 @@ npm run check        # 以上全部
 3. 正文用标准二级标题：`## 直觉`、`## 图示`、`## 推导`、`## 手撕`（会自动显示 `01 // intuition` 这类编号标签）。
 4. 提示框：在 frontmatter 后写 `import Callout from '@/components/content/Callout.astro';`，正文中用 `<Callout type="warn|ask|ok">…</Callout>`。
 5. 缩写：正文里出现的全大写缩写（至少 2 个大写字母，如 GQA、BF16）必须先登记到 `src/data/glossary.ts`（英文全称、中文名、一句话解释、可选的详解知识点）。详解页会在 TL;DR 里列出本页缩写，并在每个缩写第一次出现的地方加虚下划线，点开显示全称。代码和公式里的不算。用 `npm run dev` 预览时，改了 `src/data/glossary.ts` 需要重启 dev server，正文里的标注才会更新。
-6. 并排对比图（"query head 怎么共享 K/V"这类）：在 `## 图示` 下用 `import HeadShareCompare from '@/components/content/HeadShareCompare.astro';`，写 `<HeadShareCompare heads={8} panels={[{ name, note, kv, cache, ratio? }]}>图注</HeadShareCompare>`。`kv` 是 KV head 个数或 `'latent'`，`cache` 是每 token、每层缓存的数（单位 d_h）。有「图示」一节时，对比题下方会自动出现「↑ 回看图示对比」。
+6. 并排对比图：在 `## 图示` 下用 `Compare` + `ComparePanel`，写法见下面「组件」一节，例子是 `src/content/topics/transformer/attention-variants.mdx`。有「图示」一节时，对比题下方会自动出现「↑ 回看图示对比」。
 7. 新写或修改的内容 `reviewed: false`；审核通过后改为 `true` 并更新 `updated`。
 8. 只用公开资料：网站对整个互联网公开。
 
@@ -36,6 +36,11 @@ npm run check        # 以上全部
 - **Explorable（参数滑块 + 随参数变化的图）**：`import { Explorable } from '@/components/viz/Explorable';`。`params` 是 `{ key, label, min, max, step?, initial, format? }[]`，`children` 是 `(values) => 图`。`children` 是函数，不能直接从 MDX 传给水合的组件，所以每个用法包成一个自己的组件（例子：`src/components/viz/KvCacheExplorer.tsx`），MDX 里写 `<KvCacheExplorer client:visible />`。手机上滑块占满整行。
 - **Stepper（分步动画）**：`import { Stepper } from '@/components/viz/Stepper';`。`steps` 是 `{ title, caption? }[]`，`children` 是 `(step) => 图`（step 从 0 开始）。和 Explorable 一样包成自己的组件，用 `client:visible`。只有「上一步 / 下一步」两个按钮（焦点在图内时也可以按 ← / →），不自动播放。
 - **图元**（`src/components/viz/primitives/`）：`Board`（点阵画板，所有 SVG 图的外壳）、`Block`（张量方块，可等分成格）、`HeadRow`（一行 head 圆点）、`Arrow`（箭头 / 连线）、`Slider`（滑块）。配色用 `tone`：`muted` 灰（不在讨论的部分）、`accent` 主色（当前讨论的部分）、`warn`、`ok`、`latent`。颜色都来自 `src/styles/tokens.css`，暗色主题自动适配；样式在 `src/styles/viz.css`。
+- **Compare（并排对比）**：`import Compare from '@/components/compare/Compare.astro';`、`import ComparePanel from '@/components/compare/ComparePanel.astro';`。
+  - `<Compare label legend? legendNote? corner? columns? rows?>` 里直接放若干个 `<ComparePanel name note? from?>…</ComparePanel>`（必须是直接子元素）。电脑上面板排成一行，面板之间的箭头上写 `from`（从上一个变体怎么演变过来）；手机上默认排成两列网格（4 个面板就是 2×2），箭头隐藏；面板内容宽时写 `mobile="stack"`，改成上下堆叠、箭头朝下。
+  - `columns` 是维度表的列 `{ label, key?, hl? }`：`key: true` 的列整列高亮（关键差异），`hl` 是联动高亮的 key。`rows` 是 `{ name, cells }`，`cells` 每列一格，支持行内 Markdown 和 `$公式$`；格数不对构建会失败。
+  - 图注写在 `<Fragment slot="caption">…</Fragment>` 里，前后各空一行，才会按 Markdown 解析。
+  - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺）。
 
 ## 部署
 

@@ -57,3 +57,54 @@
   .kvx__row { grid-template-columns: minmax(0, 1fr) auto; }
   .kvx__bar { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* ---------- HeadShare（Compare 面板里的 K/V 共享图） ---------- */
+.hs .viz-svg { margin: 6px 0 8px; }
+.hs .viz-arrow__line { stroke: var(--text-2); stroke-opacity: 0.55; }
+.hs__bar { height: 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.hs__fill { display: block; height: 100%; background: var(--warn); }
+.hs__fill--latent { background: var(--viz-latent); }
+.hs__val { font-size: 0.75rem; margin-top: 4px; }
+.hs__ratio { color: var(--text-2); }
+
+/* ---------- Compare：并排面板 + 演变箭头 + 维度表 ---------- */
+.cmp { margin: 1rem 0 1.25rem; }
+.cmp__board {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  background-color: var(--surface);
+  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 12px 12px;
+}
+/* 面板和箭头交替排成一行：轨道依次是 面板 1fr、箭头 58px、面板 1fr……第一个面板前的箭头隐藏 */
+.cmp__panels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr) 58px; }
+.cmp__item { display: contents; }
+.cmp__item:first-child > .cmp__arrow { display: none; }
+.cmp__arrow { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 4px; text-align: center; font-size: 0.68rem; line-height: 1.35; color: var(--text-2); }
+.cmp__glyph::before { content: '→'; font-size: 1.1rem; line-height: 1; color: var(--accent); }
+.cmp__panel { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px 8px 10px; }
+.cmp__name { font-weight: 700; font-size: 0.9rem; text-align: center; }
+.cmp__note { font-size: 0.72rem; line-height: 1.4; min-height: 2.8em; color: var(--text-2); text-align: center; }
+.cmp__legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 0.75rem; color: var(--text-2); }
+.cmp__sw { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; border-radius: 2px; background: var(--tone); }
+.cmp__sw--round { border-radius: 50%; }
+.cmp__table-wrap { overflow-x: auto; margin-top: 10px; }
+.cmp__table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.cmp__table th, .cmp__table td { padding: 5px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.cmp__table thead th { font-size: 0.75rem; color: var(--text-2); font-weight: 600; }
+.cmp__table .cmp__key { background: var(--accent-soft); }
+.cmp__table thead .cmp__key { color: var(--accent); }
+.cmp__cap { margin-top: 8px; font-size: 0.85rem; line-height: 1.6; color: var(--text-2); }
+.cmp__cap p { margin: 0.2rem 0; }
+@media (max-width: 600px) {
+  .cmp__board { padding: 8px; }
+  /* 手机默认：两列网格（4 个面板就是用户确认过的 2×2），演变箭头隐藏，差异看维度表 */
+  .cmp__panels { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-columns: auto; gap: 8px; }
+  .cmp__arrow { display: none; }
+  /* mobile="stack"：上下堆叠，箭头朝下 */
+  .cmp--stack .cmp__panels { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .cmp--stack .cmp__arrow { display: flex; flex-direction: row; gap: 6px; padding: 4px 0; }
+  .cmp--stack .cmp__item:first-child > .cmp__arrow { display: none; }
+  .cmp--stack .cmp__glyph::before { content: '↓'; }
+}
