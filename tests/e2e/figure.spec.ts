@@ -4,7 +4,7 @@ const URL = 'transformer/attention-variants/';
 
 test('the visual section sits between intuition and derivation', async ({ page }) => {
   await page.goto(URL);
-  await expect(page.locator('.prose h2[data-key]')).toHaveText(['直觉', '图示', '推导']);
+  await expect(page.locator('.prose h2[data-key]')).toHaveText(['直觉', '图示', '推导', '手撕']);
   await expect(page.locator('h2[data-label="02 // visual"]')).toHaveText('图示');
   await expect(page.locator('nav.toc a', { hasText: '图示' })).toHaveCount(1);
 });

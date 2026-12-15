@@ -43,6 +43,12 @@ npm run check        # 以上全部
   - 图注写在 `<Fragment slot="caption">…</Fragment>` 里，前后各空一行，才会按 Markdown 解析。
   - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺；`kv` 必须整除 `heads`，否则构建失败）。
 - **联动高亮**：任何元素写上 `data-hl="<key>"`，全页同一个 key 的元素都会加上 `data-hl-on`，一起高亮：电脑上鼠标悬停，触屏上点一下（再点一次或点空白处取消）。图元的 `hl` 属性、`Compare` 列的 `hl` 都是在写这个属性。目前只有 SVG 图元（`.viz-svg` 内）和 Compare 的维度表有高亮样式；其他地方用 `data-hl` 要自己在 `viz.css` 里补 `[data-hl-on]` 样式。attention-variants 用到的 key：`q`（query head）、`kv`（缓存的 K/V）、`expand`（query head 读哪组 K/V 的连线）。
+- **AnnotatedCode（带标注的手撕代码）**：`import AnnotatedCode from '@/components/code/AnnotatedCode.astro';`，在 `## 手撕` 下写 `<AnnotatedCode src="<模块 id>/<文件名>.py" region="main" />`。构建时读取 `solutions/` 里的文件，用 Shiki 上色；右上角的「复制代码」复制的是去掉标注后的代码。标注写在 Python 注释里，显示时去掉：
+  - `# @region:<名字>` … `# @endregion`：只显示这一段（不传 `region` 时显示整个文件）。region 不能嵌套。
+  - `# @step:<n> 说明`：单独一行，从这里开始是第 n 步（从 1 起连续编号）。自测模式下第 1 步起的代码先隐藏，点「第 n 步：说明 · 点击显示」逐步揭示。
+  - 行尾 `# @hl:<key>`（可以跟在普通注释后面，如 `# (B, H, T, D) @hl:expand`）：这一行参与联动高亮，左侧显示一条琥珀色竖线。
+  - 单独一行的 `# ⚠️ 说明`（易错点）、`# 💡 说明`（面试追问）：挂到下一行代码的行尾，显示成可以点开的按钮；说明支持行内 Markdown。
+  - 其他注释原样显示。标注写错（未知的 `@xxx`、步号不连续、region 没有闭合等）构建会失败。
 
 ## 手撕代码
 

@@ -128,3 +128,31 @@ html[data-hl-active] .viz-svg [data-hl]:not([data-hl-on]) { opacity: 0.25; }
   .kvx__fill, .viz-svg [data-hl] { transition: none; }
 }
 .cmp__table [data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- AnnotatedCode（src/components/code/AnnotatedCode.astro；内部 HTML 由 src/lib/annotated-html.ts 生成） ---------- */
+.ac { margin: 1rem 0 1.25rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); overflow: hidden; }
+.ac__bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--border); font-size: 0.75rem; color: var(--text-2); }
+.ac__file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac__hint { display: none; white-space: nowrap; }
+html[data-mode='test'] .ac__hint { display: inline; }
+.ac__copy { margin-left: auto; flex-shrink: 0; font: inherit; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); cursor: pointer; }
+.ac__code { overflow-x: auto; padding: 10px 0; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; container-type: inline-size; }
+/* 内层和最长的一行一样宽，所有行的底色铺满横向滚动的全宽；说明和揭示按钮用可见宽度（100cqi）并贴住左边，横向滚动时不跑出视野 */
+.ac__inner { width: max-content; min-width: 100%; }
+.ac__ln { min-height: 1lh; padding: 0 14px; white-space: pre; }
+/* 有联动的行：左侧一条淡琥珀色竖线；高亮时整行底色 */
+.ac__ln[data-hl] { box-shadow: inset 2px 0 color-mix(in srgb, var(--link-hl) 55%, transparent); }
+.ac__ln[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 20%, transparent); box-shadow: inset 3px 0 var(--link-hl); }
+html[data-theme='dark'] .ac__code span[style] { color: var(--shiki-dark) !important; }
+.ac__mark { margin-left: 8px; padding: 0 4px; font: inherit; font-size: 0.8rem; line-height: 1.3; border: 1px solid var(--c); border-radius: 4px; background: var(--surface); cursor: pointer; }
+.ac__mark--warn, .ac__note--warn { --c: var(--warn); --c-bg: var(--warn-bg); }
+.ac__mark--ask, .ac__note--ask { --c: var(--ask); --c-bg: var(--ask-bg); }
+.ac__mark[aria-expanded='true'] { background: var(--c-bg); }
+.ac__note { position: sticky; left: 14px; box-sizing: border-box; width: calc(100cqi - 28px); margin: 2px 14px 6px; padding: 6px 10px; border-left: 3px solid var(--c); border-radius: 0 6px 6px 0; background: var(--c-bg); font-family: var(--font-sans); font-size: 0.85rem; line-height: 1.6; white-space: normal; }
+.ac__note code { font-family: var(--font-mono); font-size: 0.85em; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+.ac__reveal { display: none; position: sticky; left: 14px; box-sizing: border-box; width: calc(100cqi - 28px); margin: 4px 14px; padding: 6px 10px; border: 1px dashed var(--accent); border-radius: 6px; background: var(--accent-soft); color: var(--accent); font: inherit; font-family: var(--font-sans); font-size: 0.85rem; text-align: left; cursor: pointer; }
+html[data-mode='test'] .ac__reveal { display: block; }
+html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display: none; }
+@media (max-width: 600px) {
+  .ac__code { font-size: 0.75rem; }
+}

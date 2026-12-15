@@ -71,6 +71,7 @@ import Compare from '@/components/compare/Compare.astro';
 import ComparePanel from '@/components/compare/ComparePanel.astro';
 import HeadShare from '@/components/viz/HeadShare';
 import KvCacheExplorer from '@/components/viz/KvCacheExplorer';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
 
 ## 直觉
 
@@ -142,3 +143,9 @@ $$
 <Callout type="warn">
 $n_{kv}$ 指的是 **KV head 的数量**，不是 query head 的数量。用 GQA 的模型（例如 Llama 3 8B：32 个 query head、8 个 KV head）算显存时，最容易在这里代错。
 </Callout>
+
+## 手撕
+
+GQA 的前向：先把 $G$ 组 K/V 复制给 $H$ 个 query head，再做标准 attention。左侧带琥珀色竖线的代码行和上面的「图示」联动：电脑上把鼠标移上去，手机上点一下。⚠️ 是易错点，💡 是面试追问，点开看说明。
+
+<AnnotatedCode src="transformer/attention_variants.py" region="main" />

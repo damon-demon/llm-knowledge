@@ -1,0 +1,46 @@
+---
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseAnnotatedCode } from '@/lib/annotations';
+import { renderCodeHtml } from '@/lib/annotated-html';
+import { tokenizeCode } from '@/lib/code-tokens';
+import { renderInline } from '@/lib/markdown';
+
+interface Props {
+  /** solutions/ 下的相对路径，如 'transformer/attention_variants.py' */
+  src: string;
+  /** 只显示 # @region:<name> … # @endregion 之间的代码；不传则显示整个文件 */
+  region?: string;
+}
+const { src, region } = Astro.props;
+if (!/^[a-z0-9-]+\/[a-z0-9_]+\.py$/.test(src)) {
+  throw new Error(`AnnotatedCode: src must look like "<module>/<file>.py", got "${src}"`);
+}
+const file = `solutions/${src}`;
+let source: string;
+try {
+  source = readFileSync(resolve(process.cwd(), file), 'utf8');
+} catch {
+  throw new Error(`AnnotatedCode: cannot read ${file}`);
+}
+const parsed = parseAnnotatedCode(source, region, file);
+const tokens = await tokenizeCode(parsed.code, 'python');
+const noteTexts = [...new Set(parsed.steps.flatMap((s) => s.lines.flatMap((l) => l.notes.map((n) => n.text))))];
+const notes = new Map(await Promise.all(noteTexts.map(async (t) => [t, await renderInline(t)] as const)));
+const id = `ac-${src.replace(/[^a-z0-9]+/g, '-')}${region ? `-${region}` : ''}`;
+const html = renderCodeHtml(parsed, tokens, (t) => notes.get(t)!, id);
+const hasSteps = parsed.steps.some((s) => s.n > 0);
+---
+<figure class="ac" id={id} data-ac data-ac-code={parsed.code}>
+  <figcaption class="ac__bar">
+    <span class="ac__file mono">{file}</span>
+    {hasSteps && <span class="ac__hint">自测：按步骤揭示</span>}
+    <button type="button" class="ac__copy" data-ac-copy>复制代码</button>
+  </figcaption>
+  <div class="ac__code"><div class="ac__inner" set:html={html} /></div>
+</figure>
+
+<script>
+  import { initAnnotatedCode } from '@/components/code/annotated';
+  initAnnotatedCode();
+</script>
