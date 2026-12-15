@@ -16,21 +16,34 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       SITE_URL: https://${{ github.repository_owner }}.github.io
       # 仓库名就是 <owner>.github.io 时，把这一行改成 SITE_BASE: /
       SITE_BASE: /${{ github.event.repository.name }}/
     steps:
       - uses: actions/checkout@v7
+        with:
+          # 后续步骤不需要 git 凭据，不把 token 留在 .git/config 里
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      # 失败时上传 Playwright 的 trace，方便排查；内容只是这个公开网站的页面，不含任何凭据
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-test-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:
@@ -40,6 +53,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write

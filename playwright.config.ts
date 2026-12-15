@@ -2,8 +2,8 @@ import { defineConfig } from '@playwright/test';
 
 const rawBase = process.env.SITE_BASE ?? '/';
 const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
-// E2E_PORT: 默认 4321；本机该端口被占用时可改用其他端口，例如 E2E_PORT=4399
-const port = process.env.E2E_PORT ?? '4321';
+// E2E_PORT：预览服务器端口，默认 4399（不用 Astro 默认的 4321，避免和本机其他服务冲突）
+const port = process.env.E2E_PORT ?? '4399';
 const origin = `http://localhost:${port}`;
 
 export default defineConfig({
@@ -24,5 +24,7 @@ export default defineConfig({
     url: `${origin}${base}`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
+    // 在 AI 编码助手的终端里，astro preview 会自动转入后台运行；'0' 关掉这个行为，让 Playwright 能管理它的进程
+    env: { ASTRO_PREVIEW_BACKGROUND: '0' },
   },
 });

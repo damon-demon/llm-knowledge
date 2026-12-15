@@ -7,13 +7,14 @@ LLM Research Scientist 面试快速复习网站。Astro 静态站，部署在 Gi
 ```bash
 npm install
 npm run dev          # http://localhost:4321（只监听本机）
+npm run typecheck    # 类型检查（astro sync + tsc；只查 .ts / .tsx）
 npm test             # 单元测试（Vitest）
 npm run build        # 构建 + 生成搜索索引（dist/）
 npm run test:e2e     # 端到端测试（会自动启动 npm run preview）
 npm run check        # 以上全部
 ```
 
-首次运行 E2E 前执行一次 `npx playwright install chromium`。4321 端口被占用时，可用 `E2E_PORT`（默认 4321）指定其他端口，例如 `E2E_PORT=4399 npm run test:e2e`。搜索只在 `build` 之后可用（`npm run preview`）。
+首次运行 E2E 前执行一次 `npx playwright install chromium`。E2E 和 `npm run preview` 默认用 4399 端口（只监听本机）；被占用时可用 `E2E_PORT` 指定其他端口，例如 `E2E_PORT=4400 npm run test:e2e`。搜索只在 `build` 之后可用（`npm run preview`）。
 
 ## 写一个知识点
 
@@ -33,5 +34,5 @@ npm run check        # 以上全部
 1. 在 GitHub 新建一个**公开**仓库（免费版 Pages 需要公开仓库）。网站会对整个互联网公开。
 2. 先设置 Pages：仓库 **Settings → Pages → Build and deployment → Source** 选 **GitHub Actions**（必须在第一次 push 之前，否则首次 `deploy-pages` 会失败）。
 3. `git remote add origin <仓库地址> && git push -u origin main`。如果首次运行仍在部署步骤失败，到 **Actions** 页面点 **Re-run all jobs** 即可。
-4. 之后每次 push 到 `main`，`.github/workflows/deploy.yml` 会依次跑单元测试、构建、E2E，全部通过才发布，并以匿名身份访问一次确认站点可达。
+4. 之后每次 push 到 `main`，`.github/workflows/deploy.yml` 会依次跑类型检查、单元测试、构建、E2E，全部通过才发布，并以匿名身份访问一次确认站点可达。
 5. 网址：`https://<用户名>.github.io/<仓库名>/`。如果仓库名就是 `<用户名>.github.io`，把工作流里的 `SITE_BASE` 改成 `/`。
