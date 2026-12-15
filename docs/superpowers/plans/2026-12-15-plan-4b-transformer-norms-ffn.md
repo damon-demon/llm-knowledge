@@ -7,13 +7,13 @@
 | 知识点 | order | 图 | 手撕 | 题数 |
 |---|---|---|---|---|
 | `norm-placement`（norm 的位置：Post-LN、Pre-LN、Sandwich、Peri-LN） | 5 | `<Compare>` 四个面板：一个子层的方框图（LN 在哪）+ 残差流 RMS 随深度的示意小图 | 无 | 5 |
-| `rmsnorm-dyt`（LayerNorm、RMSNorm 与 DyT） | 6 | 无 | NumPy 的 LayerNorm 前向 + 反向、RMSNorm、DyT，中心差分梯度检查 | 5 |
-| `glu-ffn`（FFN 与 GLU 变体（SwiGLU）） | 7 | 无 | NumPy 的 ReLU FFN、SwiGLU FFN（隐藏维度 $8d/3$）和 Llama 的取整规则，测试参数量等于 4d 的标准 FFN | 4 |
+| `rmsnorm-dyt`（LayerNorm、RMSNorm 与 DyT） | 6 | Explorable（`NormDytExplorer`）：同一个带离群值的 8 维向量分别过 LayerNorm、RMSNorm、DyT，可拖动离群值和 DyT 的 $\alpha$ | NumPy 的 LayerNorm 前向 + 反向、RMSNorm、DyT，中心差分梯度检查 | 5 |
+| `glu-ffn`（FFN 与 GLU 变体（SwiGLU）） | 7 | `<Compare>` 两个面板（`FfnBlock`）：ReLU FFN 和 SwiGLU FFN 的方框图（方块面积正比于参数量）+ 激活函数小图 | NumPy 的 ReLU FFN、SwiGLU FFN（隐藏维度 $8d/3$）和 Llama 的取整规则，测试参数量等于 4d 的标准 FFN | 4 |
 
 **Architecture:**
 - Task 1 只动测试：`tests/e2e/content.ts` 多导出每页的正文二级标题和论文总数；`samples.spec.ts` 为每个知识点生成一个 `test()`，在原有检查之外加两条：章节按「直觉 / 图示 / 推导 / 手撕 / 面试追问 / 论文」的顺序出现（图示、手撕可以没有），`related` 双向。后面的任务加页面时不用改它，每加一页 E2E 自动多 2 个测试（desktop、mobile 各一）。
-- Task 2 是 norm-placement 的图：数据和几何放在 `src/lib/norm-placement.ts`（纯函数，Vitest 测），静态组件 `NormBlock`（`renderToStaticMarkup` 测）放进 Compare 面板，不用 `client:` 指令。
-- Task 3–5 各是一个知识点：内容（MDX）+ E2E；rmsnorm-dyt、glu-ffn 另有 `solutions/transformer/` 里的 NumPy 解法和 pytest。这两页没有「图示」，代码里不写 `@hl`，也不出对比题。
+- Task 2、4、6 是三个知识点的图，各自排在知识点之前：数据和几何放在 `src/lib/`（纯函数，Vitest 测），组件用 `renderToStaticMarkup` 测。norm-placement 的 `NormBlock`、glu-ffn 的 `FfnBlock` 是静态组件，放进 Compare 面板，不用 `client:` 指令；rmsnorm-dyt 的 `NormDytExplorer` 是 Explorable，页面上写 `client:visible`。
+- Task 3、5、7 各是一个知识点：内容（MDX）+ E2E；rmsnorm-dyt、glu-ffn 另有 `solutions/transformer/` 里的 NumPy 解法和 pytest，代码里各有三行 `@hl` 和图联动。三页都有「图示」，每道对比题都比图里画出来的东西。
 - 缩写和 `related` 在用到的那个任务里登记、补齐，每个任务结束时链接都是双向的。
 
 **Tech Stack:**
@@ -47,17 +47,19 @@ Expected：打印 `plan 4a is on main`，然后切到新分支 `plan-4b-norms-ff
    4a 之后的 8 个知识点都满足这两条（Task 1 Step 3 跑一遍确认）。
 2. **Sandwich-LN 和 Peri-LN 画成两个面板，图完全一样。** Peri-LN（2502.02732）§3 的定义是 $x + \mathrm{Norm}(F(\mathrm{Norm}(x)))$，外加可选的嵌入层 norm，并注明这种放法来自 CogView（2105.13290）的 Sandwich-LN。约定文件定了四个面板，所以保留四个；区别（谁提出、Peri-LN 可再给嵌入层加 norm、面向 LLM 的分析）写在面板注释、维度表和 `norm-place-sandwich-peri` 这道题里。两个面板的方框图和曲线相同，这是事实，不是 bug。
 3. **深度曲线是示意，按三条简化规则计算**（单元测试锁定数字，图注和维度表都写「示意」）：嵌入的 RMS 为 1，子层输出和残差流不相关；Post-LN 每次加完归一化回 1；Sandwich / Peri-LN 每层方差加 1，RMS $=\sqrt{1+l}$；Pre-LN 假设子层输出的方差除了 1 还有一部分和残差流成正比（$\rho^2 = 0.1$），$v_{l+1} = 1.1\,v_l + 1$。24 个子层后分别是 1.00、5.00、9.92。指数增长的依据：2502.05795 的分析说 Pre-LN 的输出方差随深度指数增长；Peri-LN 论文看到 Pre-LN 的方差在训练早期偏离初始化时的线性趋势。初始化时 Pre-LN 其实更接近 $\sqrt{1+l}$，图注写明了这一点。
-4. **联动只在 norm-placement 页：** `ln`、`skip`、`depth` 三个 key（见下表）。Compare 面板是静态的，和 zero-fsdp、gated-attention 一样不加悬停提示。rmsnorm-dyt、glu-ffn 没有图，代码里不写 `@hl`。
-5. **没有图的页面不出对比题（来自 4a 终审）。** 每道「对比」题下面都会出现「↑ 回看图示对比」，链接到本页的图。rmsnorm-dyt、glu-ffn 是站上头两个没有「图示」的页面（`[topic].astro` 在没有图示时不渲染这个链接），所以「LayerNorm 和 RMSNorm 的区别」「SwiGLU 和 ReLU FFN」两题都标「概念」。norm-placement 的两道对比题（Pre / Post-LN、Sandwich / Peri-LN）比的正是图里画的结构。
-6. **缩写：** Task 3 登记 `LN`（topic `norm-placement`）和 `FFN`（先不填 topic，glu-ffn 还不存在）；Task 4 给 `RMS` 补 `topic: 'rmsnorm-dyt'`；Task 5 给 `FFN` 补 `topic: 'glu-ffn'`，登记 `GLU`（topic `glu-ffn`）和 `FP8`（无 topic）。正文写 `GeGLU`，不写原论文的 `GEGLU`（全大写要登记）。`VJP`、`RNN`、`MLA`、`GQA`、`MHA`、`LLM`、`GPT`、`FP16`、`KV` 已经登记，可以直接用。
-7. **任务顺序和 `related`：** samples（Task 1）→ NormBlock（Task 2）→ norm-placement（Task 3）→ rmsnorm-dyt（Task 4）→ glu-ffn（Task 5）。`related` 只能指向已经存在的页面，又必须双向，所以每个任务把两边一起改：
+4. **联动 key**（见下表）：norm-placement 的 `ln`、`skip`、`depth` 只在图和维度表之间（这一页没有代码）；rmsnorm-dyt 的 `mean`、`rms`、`tanh` 连接图和代码行；glu-ffn 的 `gate` 连接图、维度表的「门」一列和代码行，`up`、`down` 连接图和代码行。Compare 面板是静态的，和 zero-fsdp、gated-attention 一样不加悬停提示。
+5. **每个知识点至少一张图（spec §1「每个知识点至少 1 张图」），对比题只比图里画出来的东西（来自 4a 终审）。** 每道「对比」题下面都会出现「↑ 回看图示对比」，链接到本页的图。norm-placement 的两道对比题（Pre / Post-LN、Sandwich / Peri-LN）比的是图里的结构；「LayerNorm 和 RMSNorm 的区别」（`rmsnorm-ln-vs-rms`）比的是 Task 4 那张图里 LayerNorm、RMSNorm 两排（减不减均值）；「SwiGLU 和 ReLU FFN」（`glu-ffn-swiglu-vs-relu`）比的是 Task 6 的两个面板。所以这两题标「对比」，三个新页面的 E2E 都断言对比题和「回看图示」链接一样多。
+6. **缩写：** Task 3 登记 `LN`（topic `norm-placement`）和 `FFN`（先不填 topic，glu-ffn 还不存在）；Task 5 给 `RMS` 补 `topic: 'rmsnorm-dyt'`；Task 7 给 `FFN` 补 `topic: 'glu-ffn'`，登记 `GLU`（topic `glu-ffn`）和 `FP8`（无 topic）。正文写 `GeGLU`，不写原论文的 `GEGLU`（全大写要登记）。`VJP`、`RNN`、`MLA`、`GQA`、`MHA`、`LLM`、`GPT`、`FP16`、`KV` 已经登记，可以直接用。图里的文字（`LayerNorm`、`RMSNorm`、`DyT`、`ReLU`、`SiLU`、`SwiGLU`、`W_gate`）都不是全大写缩写；用到的 `RMS`、`GELU`、`FFN` 已经登记。
+7. **任务顺序和 `related`：** samples（Task 1）→ NormBlock（Task 2）→ norm-placement（Task 3）→ NormDytExplorer（Task 4）→ rmsnorm-dyt（Task 5）→ FfnBlock（Task 6）→ glu-ffn（Task 7）。`related` 只能指向已经存在的页面，又必须双向，所以每个任务把两边一起改：
    - Task 3：norm-placement `[qk-norm]`；qk-norm 加 norm-placement。
-   - Task 4：rmsnorm-dyt `[norm-placement]`；norm-placement 变成 `[rmsnorm-dyt, qk-norm]`。
-   - Task 5：glu-ffn `[rmsnorm-dyt, gated-attention]`；rmsnorm-dyt 变成 `[norm-placement, glu-ffn]`；gated-attention 加 glu-ffn。
+   - Task 5：rmsnorm-dyt `[norm-placement]`；norm-placement 变成 `[rmsnorm-dyt, qk-norm]`。
+   - Task 7：glu-ffn `[rmsnorm-dyt, gated-attention]`；rmsnorm-dyt 变成 `[norm-placement, glu-ffn]`；gated-attention 加 glu-ffn。
    留给 4c：norm-placement 加 hyper-connections-attnres（约定文件原来写的是 residual-stream，以 4c 计划为准）；glu-ffn 加 params-flops；attention-variants 加 params-flops。每加一条，对面那页也要加。
-8. **解法：** 都用 NumPy、float64，`# @step` 分步，⚠️ / 💡 单独一行。rmsnorm-dyt 的参数梯度用 region 里的 `sum_rows`（放在 region 外，页面上就看不到）；DyT 的 $\alpha$ 是 0 维数组，方便和其他参数一起做中心差分。glu-ffn 的 `init_ffn`、`init_swiglu`、`n_params` 只给测试用，放在 region 外。
+8. **解法：** 都用 NumPy、float64，`# @step` 分步，⚠️ / 💡 单独一行。rmsnorm-dyt 的参数梯度用 region 里的 `sum_rows`（放在 region 外，页面上就看不到）；DyT 的 $\alpha$ 是 0 维数组，方便和其他参数一起做中心差分。glu-ffn 的 `init_ffn`、`init_swiglu`、`n_params` 只给测试用，放在 region 外。和图联动的行在行尾写 `# @hl:<key>`（一行只能写一个 key）：rmsnorm-dyt 的 `mu`、`r`、`t` 三行；glu-ffn 的 `swiglu_ffn` 为此拆成 `gate = silu(x @ W_gate)`、`up = x @ W_up`、`return (gate * up) @ W_down` 三行，和原来的一行写法等价（`glu-ffn-code` 答案里的一行写法不改）。
 9. **数字的来源和口径**（详见下面「核对过的数字」）：2026 年的论文（2602.08064、2604.23434、2608.13156、2611.12729、2601.09719）只用摘要里的说法；2502.02732（Peri-LN）、2408.00118（Gemma 2）、2501.00656（OLMo 2）、2503.10622（DyT）、2302.13971（LLaMA）读了 HTML 版；2002.04745、2203.00555、2105.13290、2002.05202、2307.09288 读了 PDF。凡是只在一篇论文、一个规模上看到的结论，正文都写明规模（例如 KiteNorm「1.3B 以内」、2608.13156「9 层的 student」、2604.23434「$T/P < 1.84$」）。
 10. **E2E 端口：** 一律 4399（README 和 `playwright.config.ts` 的默认值），绝不碰 4321。
+11. **rmsnorm-dyt 的图（Task 4）是一个玩具向量。** 8 维，$[0.6, -0.4, 0.9, -0.7, 0.3, x_6, -0.5, 0.2]$，第 6 个数是离群值（滑块 1–8，初始 6）；$\gamma = 1$、$\beta = 0$、不带 $\varepsilon$，标准差用有偏估计（和 `layer_norm` 一致）。四排柱子（输入、LayerNorm、RMSNorm、DyT）共用一个纵轴比例尺，输入的离群值超过 3 时截断，上方写出数值；输入那一排画均值 $\mu$ 和 RMS 两条虚线。读数给出统计量、第 3 个数 0.9 变成多少、离群值变成多少。要让读者看到：离群值变大时，LayerNorm 和 RMSNorm 的统计量跟着变大，其他 7 个数一起变小（RMSNorm 后的 0.9 从 1.42 降到 0.31）；LayerNorm 还要减去被拉高的均值，其他数大多变成负数；DyT 逐元素计算，其他 7 个数完全不变（$\alpha = 1$ 时 0.9 一直变成 0.72），只有离群值被压扁。$\alpha$ 的滑块是 0.1–2.0（初始 1.0），拖大时小的数也开始饱和。
+12. **glu-ffn 的图（Task 6）用面积表示参数量。** 矩阵画成方块，宽度正比于隐藏维度（$4d$ 是 96 像素，$8d/3$ 是 64 像素），高度正比于 $d$（24 像素），所以 ReLU FFN 的两个方块和 SwiGLU FFN 的三个方块总面积相同（$8d^2$，单元测试锁定）。SwiGLU 的 gate、up 两路并排，gate 那一路（$W_{\text{gate}}$ 和 SiLU）用主色，是「门」；ReLU 面板的 $W_1$、$W_2$ 和 SwiGLU 的 $W_{\text{up}}$、$W_{\text{down}}$ 共用 `up`、`down` 两个 key。下方小图画 ReLU、GELU、SiLU 三条曲线，本结构的用主色；GELU 用 tanh 近似，只是示意。
 
 **联动 key（同一页里一个 key 只表示一种东西）：**
 
@@ -66,9 +68,16 @@ Expected：打印 `plan 4a is on main`，然后切到新分支 `plan-4b-norms-ff
 | norm-placement | `ln` | 四个面板里的 6 个 LN 方块 | 「norm 的位置」列 | — |
 | norm-placement | `skip` | 主路径上的 9 根箭头（Post-LN 3 根，其余各 2 根） | 「恒等路径上」列（`key: true`，整列底色） | — |
 | norm-placement | `depth` | 四张小图里本结构的那条曲线（主色） | 「‖h‖ 随深度（示意）」列 | — |
+| rmsnorm-dyt | `mean` | 输入那一排的 $\mu$ 虚线 + LayerNorm 那一排的 8 根柱子 | — | `mu = x.mean(axis=-1, keepdims=True)` |
+| rmsnorm-dyt | `rms` | 输入那一排的 RMS 虚线 + RMSNorm 那一排的 8 根柱子 | — | `r = np.sqrt(…)` |
+| rmsnorm-dyt | `tanh` | DyT 那一排的 8 根柱子 | — | `t = np.tanh(alpha * x)` |
+| glu-ffn | `gate` | SwiGLU 面板的 $W_{\text{gate}}$ 和 SiLU 两个方块 | 「门」列 | `gate = silu(x @ W_gate)` |
+| glu-ffn | `up` | 两个面板的升维矩阵（$W_1$、$W_{\text{up}}$） | — | `up = x @ W_up` |
+| glu-ffn | `down` | 两个面板的降维矩阵（$W_2$、$W_{\text{down}}$） | — | `return (gate * up) @ W_down` |
 
 **核对过的数字：**
-- 图里的数（Task 2 的单元测试锁定）：Pre-LN 的递推有闭式解 $v_l = 11\cdot1.1^l - 10$，$l = 24$ 时 $\sqrt{98.35} = 9.917$；$\sqrt{25} = 5.00$；Post-LN 1.00。纵轴 0–10，所以 Pre-LN 的曲线刚好在框内。
+- rmsnorm-dyt 的图（Task 4 的单元测试和 Task 5 的 E2E 锁定）：离群值为 6 时 $\mu = 0.80$、$\sigma = 2.03$、RMS $= 2.19$；离群值从 1 到 8，RMS 从 0.63 到 2.88，$1/\mathrm{RMS}$ 从 1.58 到 0.35，RMSNorm 之后的 0.9 从 1.42 到 0.31；离群值为 6 时 LayerNorm 之后其他 7 个数里 6 个是负数；$\tanh(0.9) = 0.72$、$\tanh(1.8) = 0.95$、$\tanh(6) = 1.00$。glu-ffn 的小图：SiLU 的最小值约 −0.278（$x \approx -1.278$），GELU 约 −0.17（$x \approx -0.75$）。
+- norm-placement 的图（Task 2 的单元测试锁定）：Pre-LN 的递推有闭式解 $v_l = 11\cdot1.1^l - 10$，$l = 24$ 时 $\sqrt{98.35} = 9.917$；$\sqrt{25} = 5.00$；Post-LN 1.00。纵轴 0–10，所以 Pre-LN 的曲线刚好在框内。
 - 手算（答案里用到）：
   - Pre-LN 64 个 RMS 为 1 的子层：$\sqrt{65} = 8.06$；最后一个子层加的量占残差流的 $1/\sqrt{64} = 12.5\%$；LN 雅可比的 $1/\sigma$ 让第 64 个子层的那一项只有第 1 个的约 1/8。
   - DeepNorm（只有编码器或只有解码器）：$\alpha = (2N)^{1/4}$、$\beta = (8N)^{-1/4}$；$N = 1000$ 时 $2000^{1/4} = 6.69$、$8000^{-1/4} = 0.106$。1000 层 = 2500 个子层（原文）。
@@ -116,7 +125,7 @@ Expected：打印 `plan 4a is on main`，然后切到新分支 `plan-4b-norms-ff
   - `related` 只能指向已经存在的知识点，而且必须双向：A 列了 B，B 也要列 A（Task 1 之后由 `samples.spec.ts` 检查）。每个任务结束时都要双向成立。
   - 正文的二级标题只有 `## 直觉`、`## 图示`、`## 推导`、`## 手撕`，按这个顺序；图示和手撕可以没有，直觉和推导必须有。「面试追问」和「论文」由页面自动生成。
   - 题目 `id` 用 kebab-case、全站唯一，前缀 `norm-place-`、`rmsnorm-`、`glu-ffn-`；`type` ∈ 概念 / 对比 / 计算 / 开放 / 手撕。答案是 Markdown + KaTeX，正文和答案都**不用表格**，用列表。
-  - 「对比」题只写本页图示里真的画出来的对比：每道对比题都会出现「↑ 回看图示对比」。没有图示的页面不写对比题。
+  - 每个知识点至少一张图（spec §1）。「对比」题只写本页图示里真的画出来的对比：每道对比题都会出现「↑ 回看图示对比」。没有图示的页面不写对比题。
   - 2026 年 6 月以后的论文，事实只能来自 `.superpowers/sdd/phase2-batch1-frontier.md` 或 arXiv 摘要；本计划里的内容已经按这个要求写好，照抄即可，不要自行增补数字。
   - 全大写缩写（至少两个大写字母）必须已经登记在 `src/data/glossary.ts`，否则构建失败；代码、公式、链接地址里的不算，glossary 自己的 `desc` 也按正文检查。本计划新登记的只有 `LN`、`FFN`、`GLU`、`FP8`。正文里不要写 `BERT`、`CE`、`BLEU`、`GLUE`、`SQuAD`、`DNA`、`AUC`、`LNS`、`BN`、`GEGLU`、`E4M3` 这类没登记的词。
   - 措辞（4a 终审）：乘一个小于 1 的数写「乘上 x」，不写「缩小 x 倍」；logit 的尺度越大，温度越低（尺度本身是「逆温度」）；引用别的页面写「〈页面标题〉那一页」，引用本页写「本页「〈节名〉」一节」，不写「下一题」，也不用「一节」指别的页面；正文里的数学符号放进 `$…$`（$W_O$、$q$、$k$），代码标识符放进反引号（`q_proj`、`multiple_of`）。
@@ -124,9 +133,10 @@ Expected：打印 `plan 4a is on main`，然后切到新分支 `plan-4b-norms-ff
   - MDX 里组件属性不能出现 `>`（例如 `=>`、`->`）；Compare 的单元格不要以 `+ ` 开头；正文里公式以外不要写 `{`、`}`；KaTeX 里 `\max` 做下标要加花括号。
   - 任何题目和答案都不能包含 `repeat_interleave`。
 - **图：**
-  - 颜色只用 `src/styles/tokens.css` 的变量。文字只用 `--text`、`--text-2`、`--accent`、`--warn-text`（都已在 `PAIRS` 里）。CSS 只追加到 `src/styles/viz.css` 末尾，类名前缀 `nb__`，不改已有规则。
+  - 颜色只用 `src/styles/tokens.css` 的变量。文字只用 `--text`、`--text-2`、`--accent`、`--warn-text`（都已在 `PAIRS` 里）。CSS 只追加到 `src/styles/viz.css` 末尾，类名前缀 `nb__`（Task 2）、`ndx__`（Task 4）、`ffb__`（Task 6），不改已有规则。
   - 组件单元测试用 `renderToStaticMarkup`，E2E 只用 `toHaveText` / `toContainText` / 计数 / 属性断言，不比较 HTML。
-  - 每张图都要在 1280×800 和 390×844 下、亮色和暗色主题下各看一遍（Task 3 的「人工看一遍」）。
+  - 每张图都要在 1280×800 和 390×844 下、亮色和暗色主题下各看一遍（Task 3、5、7 的「人工看一遍」）。
+  - Explorable 的 E2E 先用 `hydrate(page, 'figure.viz-explorable')` 等岛水合完，再用 `getByRole('slider', { name })` 加键盘（`End`、`Home`）拖动滑块。
 - **修改已有文件：** 每处修改都写成「原文 / 改成」两个代码块。原文在文件里恰好出现一次，可能只是一行里的一段（例如 README 的长段落）；代码块末尾的换行只是排版，不算在原文里。用编辑工具做精确替换，不要凭印象重写整段。
 - **网址：** 线上地址是 `/llm-knowledge/<module>/<id>/`，本地 preview 的 base 是 `/`；E2E 里写相对路径（`transformer/norm-placement/`），断言链接时只比较结尾（`/\/transformer\/norm-placement\/$/`）。
 - **分支与提交：** 在 `plan-4b-norms-ffn` 分支上工作，每个任务一个提交，提交信息逐字使用任务里给的。git 的用户名和 noreply 邮箱已经配好，不要改 git config。不要 push、不要合并，由控制方合并和部署。
@@ -141,17 +151,23 @@ Expected：打印 `plan 4a is on main`，然后切到新分支 `plan-4b-norms-ff
 | `tests/e2e/samples.spec.ts`（整文件替换） | 每个知识点一个测试：题数、论文、徽标、相关链接（双向）、章节顺序 | 1 |
 | `src/lib/norm-placement.ts`（新） | 四种结构的方框位置、深度曲线、SVG 几何 | 2 |
 | `src/components/viz/NormBlock.tsx`（新） | norm-placement 的 Compare 面板（静态） | 2 |
-| `src/styles/viz.css`（末尾追加） | `nb__*` 一节 | 2 |
+| `src/styles/viz.css`（末尾追加） | `nb__*`、`ndx__*`、`ffb__*` 各一节 | 2、4、6 |
 | `tests/unit/norm-placement.test.ts`、`tests/unit/norm-block.test.tsx`（新） | 纯函数和组件的单元测试 | 2 |
-| `src/content/topics/transformer/norm-placement.mdx`（新，Task 4 改 `related`） | 知识点内容 | 3、4 |
-| `solutions/transformer/rmsnorm_dyt.py` + `test_rmsnorm_dyt.py`（新） | LayerNorm / RMSNorm / DyT 的前向和反向 | 4 |
-| `src/content/topics/transformer/rmsnorm-dyt.mdx`（新，Task 5 改 `related`） | 知识点内容 | 4、5 |
-| `solutions/transformer/glu_ffn.py` + `test_glu_ffn.py`（新） | ReLU FFN、SwiGLU FFN、隐藏维度 | 5 |
-| `src/content/topics/transformer/glu-ffn.mdx`（新） | 知识点内容 | 5 |
-| `src/content/topics/transformer/qk-norm.mdx`、`gated-attention.mdx`（改 `related`） | 反向链接 | 3、5 |
-| `src/data/glossary.ts`（改） | `LN`、`FFN`；`RMS` 的 topic；`FFN` 的 topic、`GLU`、`FP8` | 3、4、5 |
-| `tests/e2e/norm-placement.spec.ts`、`rmsnorm-dyt.spec.ts`、`glu-ffn.spec.ts`（新） | 每个新知识点的 E2E | 3、4、5 |
-| `README.md`（改） | samples 的说明、`NormBlock`、联动 key、现有的解法 | 1、2、3、4、5 |
+| `src/content/topics/transformer/norm-placement.mdx`（新，Task 5 改 `related`） | 知识点内容 | 3、5 |
+| `src/lib/norm-dyt-demo.ts`（新） | rmsnorm-dyt 的玩具向量、三种 norm、SVG 几何 | 4 |
+| `src/components/viz/NormDytExplorer.tsx`（新） | rmsnorm-dyt 的 Explorable（`NormDytBars` + 两个滑块） | 4 |
+| `tests/unit/norm-dyt-demo.test.ts`、`tests/unit/norm-dyt-figure.test.tsx`（新） | 纯函数和组件的单元测试 | 4 |
+| `solutions/transformer/rmsnorm_dyt.py` + `test_rmsnorm_dyt.py`（新） | LayerNorm / RMSNorm / DyT 的前向和反向 | 5 |
+| `src/content/topics/transformer/rmsnorm-dyt.mdx`（新，Task 7 改 `related`） | 知识点内容 | 5、7 |
+| `src/lib/ffn-blocks.ts`（新） | 两种 FFN 的矩阵、激活函数曲线、SVG 几何 | 6 |
+| `src/components/viz/FfnBlock.tsx`（新） | glu-ffn 的 Compare 面板（静态） | 6 |
+| `tests/unit/ffn-blocks.test.ts`、`tests/unit/ffn-block.test.tsx`（新） | 纯函数和组件的单元测试 | 6 |
+| `solutions/transformer/glu_ffn.py` + `test_glu_ffn.py`（新） | ReLU FFN、SwiGLU FFN、隐藏维度 | 7 |
+| `src/content/topics/transformer/glu-ffn.mdx`（新） | 知识点内容 | 7 |
+| `src/content/topics/transformer/qk-norm.mdx`、`gated-attention.mdx`（改 `related`） | 反向链接 | 3、7 |
+| `src/data/glossary.ts`（改） | `LN`、`FFN`；`RMS` 的 topic；`FFN` 的 topic、`GLU`、`FP8` | 3、5、7 |
+| `tests/e2e/norm-placement.spec.ts`、`rmsnorm-dyt.spec.ts`、`glu-ffn.spec.ts`（新） | 每个新知识点的 E2E | 3、5、7 |
+| `README.md`（改） | samples 的说明、三个图组件、联动 key、现有的解法 | 1–7 |
 
 **测试数量（用来核对每个任务的输出）：**
 
@@ -161,10 +177,12 @@ Expected：打印 `plan 4a is on main`，然后切到新分支 `plan-4b-norms-ff
 | Task 1 | 272 | 68 | 17 | 219 / 11 |
 | Task 2 | 284 | 68 | 17 | 219 / 11 |
 | Task 3 | 284 | 68 | 18 | 227 / 11 |
-| Task 4 | 284 | 84 | 19 | 237 / 11 |
-| Task 5 | 284 | 94 | 20 | 247 / 11 |
+| Task 4 | 296 | 68 | 18 | 227 / 11 |
+| Task 5 | 296 | 84 | 19 | 241 / 11 |
+| Task 6 | 303 | 84 | 19 | 241 / 11 |
+| Task 7 | 303 | 94 | 20 | 255 / 11 |
 
-E2E 的增量：Task 1 把一个循环 8 页的测试拆成 8 个，每个 project 多 7 个（+14）；之后每加一页，samples 多 2 个，再加上这一页自己的 spec（norm-placement 3 个、rmsnorm-dyt 4 个、glu-ffn 4 个，各乘 2）。这张表是在 `main`（8ae798f）的副本上执行本计划时跑出来的：Task 2、3、4、5 结束时的状态都跑过全部检查；Task 1 和 Task 2 只差 12 个单元测试，E2E 相同。开始前的数字如果不一样，后面每一行按同样的差值调整。
+E2E 的增量：Task 1 把一个循环 8 页的测试拆成 8 个，每个 project 多 7 个（+14）；之后每加一页，samples 多 2 个，再加上这一页自己的 spec（norm-placement 3 个、rmsnorm-dyt 6 个、glu-ffn 6 个，各乘 2）。Task 2、4、6 只加单元测试（12、12、7 个），E2E 不变。这张表是在本计划所在的提交（1bd7a1c，代码和 `main` 的 8ae798f 相同）的副本上逐个任务执行本计划时跑出来的，每个任务结束时的状态都跑过全部检查。开始前的数字如果不一样，后面每一行按同样的差值调整。
 
 ---
 ### Task 1: `samples.spec.ts` 每个知识点一个测试，加章节顺序和双向链接
@@ -855,7 +873,7 @@ Expected：`6 failed`（页面还不存在）。
     },
 ```
 
-`FFN` 的 topic 等 Task 5 写好 glu-ffn 再补：topic 必须指向已经存在的页面。
+`FFN` 的 topic 等 Task 7 写好 glu-ffn 再补：topic 必须指向已经存在的页面。
 
 - [ ] **Step 3: 写页面**
 
@@ -1173,7 +1191,7 @@ Expected：0 failed，`227 passed`、`11 skipped`（samples 多了 `transformer/
 - 390 宽：面板排成 2×2；维度表放不下时在自己的框里横向滚动（`.cmp__table-wrap`），页面本身不横向滚动；小图的刻度文字清楚。
 - 亮色和暗色：LN 方块是主色、子层方块是灰色；主色曲线和两条灰线分得清；`1.00`、`9.92`、`5.00` 是主色文字。
 - 鼠标移到表格的「恒等路径上」「norm 的位置」「‖h‖ 随深度（示意）」三列（手机上点一下），四个面板里对应的箭头、LN 方块、主色曲线一起高亮。
-- 两道对比题下方都有「↑ 回看图示对比」；`LN` 第一次出现时有虚下划线，弹框里没有指向本页的链接；`FFN` 的弹框也没有链接（Task 5 才补）。
+- 两道对比题下方都有「↑ 回看图示对比」；`LN` 第一次出现时有虚下划线，弹框里没有指向本页的链接；`FFN` 的弹框也没有链接（Task 7 才补）。
 - 看完 `Ctrl+C` 停掉，`lsof -nP -iTCP:4399 -sTCP:LISTEN` 没有输出。
 
 - [ ] **Step 9: 提交**
@@ -1184,7 +1202,437 @@ git commit -m "feat: norm-placement topic with four Compare panels, glossary LN 
 ```
 
 ---
-### Task 4: rmsnorm-dyt 知识点（LayerNorm / RMSNorm / DyT 的 NumPy 解法 + 页面 + E2E）
+### Task 4: rmsnorm-dyt 的图（`NormDytExplorer`）
+
+**推荐模型：** cheap（代码完整，照抄；只需看懂测试为什么这样断言）
+
+**Files:**
+- Create: `src/lib/norm-dyt-demo.ts`、`src/components/viz/NormDytExplorer.tsx`
+- Create: `tests/unit/norm-dyt-demo.test.ts`、`tests/unit/norm-dyt-figure.test.tsx`
+- Modify: `src/styles/viz.css`（末尾追加）、`README.md`
+
+**Interfaces:**
+- Consumes：`Explorable`（`src/components/viz/Explorable.tsx`）：`params` 每项是 `{ key, label, min, max, step?, initial, format? }`，`children` 是 `(values) => ReactNode`；渲染成 `figure.viz-explorable`，每个参数一个 `input[type=range]`，无障碍名称是 `label`，`aria-valuetext` 是 `format` 的结果。图元 `Board`。写法照 `QkNormExplorer`：具名导出画图的组件，默认导出套上 Explorable 的外壳。
+- Produces（图要表达什么见 Design decision 11）：
+  - `src/lib/norm-dyt-demo.ts`：`ND_BASE`（8 个数，下标 5 放离群值）、`ND_OUT = 5`、`ND_PROBE = 2`（读数里的 0.9）；`ndInput(outlier)`、`ndStats(x) → { mean, sigma, rms }`（有偏方差）、`layerNorm(x)`、`rmsNorm(x)`、`dyt(x, alpha)`、`ndDemo(outlier, alpha) → { x, stats, ln, rms, dyt }`；`ndFmt(v)`（两位小数，负号用 −）；几何 `ND`、`ND_ROWS`、`ND_H`、`ND_AXIS`、`ndBase(r)`、`ndY(v, r)`、`ndBar(v, r) → { y, h, clipped }`（高于 3 截断，低于 −1.6 抛错）。
+  - `NormDytExplorer`（`src/components/viz/NormDytExplorer.tsx` 的默认导出）：两个滑块，「离群值」（1–8，初始 6）和「DyT 的 α」（滑块 1–20，显示为除以 10 的值，初始 1.0）。具名导出 `NormDytBars({ outlier, alpha })`：`div.ndx[data-out][data-alpha]` 里一个 `<Board>`，四排 `g.ndx__row--x|ln|rms|dyt`，每排 8 个 `rect.ndx__bar`（离群值那根另有 `ndx__bar--out`）；LayerNorm、RMSNorm、DyT 三排的柱子分别带 `data-hl="mean"`、`"rms"`、`"tanh"`；输入那一排有 `g.ndx__stat--mean[data-hl="mean"]`、`g.ndx__stat--rms[data-hl="rms"]` 两条虚线，离群值超过 3 时柱子上方有 `text.ndx__clip`。下面是读数 `div.ndx__read`：`p[data-ndx="ln|rms|dyt"]`，里面是 `<b data-v="mean|sigma|rms|alpha|probe|out">`。
+
+- [ ] **Step 1: 写失败的单元测试**
+
+`tests/unit/norm-dyt-demo.test.ts`：
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { ND, ND_BASE, ND_OUT, ndBar, ndDemo, ndFmt, ndInput, ndStats } from '../../src/lib/norm-dyt-demo';
+
+const OUTLIERS = [1, 2, 3, 4, 5, 6, 7, 8];
+const mean = (v: number[]) => v.reduce((s, x) => s + x, 0) / v.length;
+const others = (v: number[]) => v.filter((_, j) => j !== ND_OUT);
+
+describe('ndStats', () => {
+  it('uses the biased variance, and RMS ≥ σ because the outlier pulls the mean up', () => {
+    const s = ndStats(ndInput(6));
+    expect(s.mean).toBeCloseTo(0.8, 10);
+    expect(s.sigma).toBeCloseTo(2.0335, 4);
+    expect(s.rms).toBeCloseTo(2.1852, 4);
+    expect(s.rms ** 2).toBeCloseTo(s.sigma ** 2 + s.mean ** 2, 10);
+  });
+});
+
+describe('ndDemo', () => {
+  it('LayerNorm outputs have mean 0 and variance 1; RMSNorm outputs have mean square 1', () => {
+    for (const o of OUTLIERS) {
+      const d = ndDemo(o, 1);
+      expect(mean(d.ln)).toBeCloseTo(0, 10);
+      expect(mean(d.ln.map((v) => v * v))).toBeCloseTo(1, 10);
+      expect(mean(d.rms.map((v) => v * v))).toBeCloseTo(1, 10);
+    }
+  });
+  it('the bigger the outlier, the smaller the factor LayerNorm and RMSNorm multiply every entry by', () => {
+    const gains = OUTLIERS.map((o) => ndStats(ndInput(o)));
+    for (let i = 1; i < gains.length; i++) {
+      expect(gains[i].sigma).toBeGreaterThan(gains[i - 1].sigma);
+      expect(gains[i].rms).toBeGreaterThan(gains[i - 1].rms);
+    }
+    expect(ndDemo(1, 1).rms[2]).toBeCloseTo(0.9 / 0.6325, 3);
+    expect(ndDemo(8, 1).rms[2]).toBeCloseTo(0.9 / 2.8766, 3);
+  });
+  it('DyT works entry by entry: the other 7 outputs do not depend on the outlier', () => {
+    for (const a of [0.1, 0.5, 1, 2]) {
+      const ref = others(ndDemo(1, a).dyt);
+      for (const o of OUTLIERS) expect(others(ndDemo(o, a).dyt)).toEqual(ref);
+      expect(ref).toEqual(others(ND_BASE.map((v) => Math.tanh(a * v))));
+    }
+  });
+  it('DyT squashes only the outlier: small entries stay close to αx, the outlier ends up near 1', () => {
+    const d = ndDemo(6, 0.5);
+    // |αx| ≤ 0.45 时 tanh(αx) 和 αx 差不到 7%
+    for (const j of [0, 1, 2, 3, 4, 6, 7]) {
+      expect(d.dyt[j] / (0.5 * d.x[j])).toBeGreaterThan(0.93);
+      expect(d.dyt[j] / (0.5 * d.x[j])).toBeLessThanOrEqual(1);
+    }
+    expect(d.dyt[ND_OUT]).toBeCloseTo(0.995, 3);
+  });
+});
+
+describe('ndBar', () => {
+  it('clips values above the top of the scale and keeps everything else to scale', () => {
+    expect(ndBar(6, 0)).toEqual({ y: ND.TOP, h: ND.UP * ND.U, clipped: true });
+    expect(ndBar(1, 1)).toEqual({ y: ND.TOP + ND.UP * ND.U + ND.ROW - ND.U, h: ND.U, clipped: false });
+    expect(ndBar(-0.5, 0)).toEqual({ y: ND.TOP + ND.UP * ND.U, h: 6, clipped: false });
+  });
+  it('every value the sliders can reach fits the scale', () => {
+    for (const o of OUTLIERS)
+      for (let a = 1; a <= 20; a++) {
+        const d = ndDemo(o, a / 10);
+        for (const [r, row] of [d.x, d.ln, d.rms, d.dyt].entries()) {
+          for (const v of row) expect(() => ndBar(v, r)).not.toThrow();
+          if (r > 0) expect(Math.max(...row)).toBeLessThanOrEqual(ND.UP);
+        }
+      }
+    expect(() => ndBar(-2, 1)).toThrow(/below/);
+  });
+});
+
+describe('ndFmt', () => {
+  it('prints two decimals with a real minus sign, and no minus on zero', () => {
+    expect(ndFmt(2.5572)).toBe('2.56');
+    expect(ndFmt(-0.0561)).toBe('−0.06');
+    expect(ndFmt(-0.001)).toBe('0.00');
+  });
+});
+```
+
+`tests/unit/norm-dyt-figure.test.tsx`：
+
+```tsx
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import NormDytExplorer, { NormDytBars } from '../../src/components/viz/NormDytExplorer';
+
+const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
+
+describe('NormDytBars', () => {
+  it('draws 4 rows of 8 bars, linked to the mean, rms and tanh lines of the code', () => {
+    const out = renderToStaticMarkup(<NormDytBars outlier={6} alpha={1} />);
+    expect(out).toContain('aria-label="离群值为 6、α = 1.0 时，同一个 8 维向量经过 LayerNorm、RMSNorm 和 DyT 的输出"');
+    expect(count(out, /class="ndx__bar( ndx__bar--out)?"/g)).toBe(32);
+    expect(count(out, /class="ndx__bar ndx__bar--out"/g)).toBe(4);
+    // μ 线 + LayerNorm 的 8 根柱子；RMS 线 + RMSNorm 的 8 根；DyT 的 8 根
+    expect(count(out, /data-hl="mean"/g)).toBe(9);
+    expect(count(out, /data-hl="rms"/g)).toBe(9);
+    expect(count(out, /data-hl="tanh"/g)).toBe(8);
+    expect(out).toContain('<g class="ndx__stat ndx__stat--mean" data-hl="mean">');
+    expect(out).toContain('<g class="ndx__row ndx__row--x">');
+  });
+  it('writes the clipped outlier above its input bar only when it is off the scale', () => {
+    expect(renderToStaticMarkup(<NormDytBars outlier={6} alpha={1} />)).toContain('class="ndx__clip"');
+    expect(renderToStaticMarkup(<NormDytBars outlier={3} alpha={1} />)).not.toContain('class="ndx__clip"');
+  });
+  it('reports the statistics, what 0.9 becomes and what the outlier becomes', () => {
+    const out = renderToStaticMarkup(<NormDytBars outlier={6} alpha={1} />);
+    expect(out).toContain('LayerNorm：μ = <b data-v="mean">0.80</b> · σ = <b data-v="sigma">2.03</b> · 0.9 → <b data-v="probe">0.05</b> · 离群值 → <b data-v="out">2.56</b>');
+    expect(out).toContain('RMSNorm：RMS = <b data-v="rms">2.19</b> · 0.9 → <b data-v="probe">0.41</b> · 离群值 → <b data-v="out">2.75</b>');
+    expect(out).toContain('DyT：α = <b data-v="alpha">1.0</b> · 0.9 → <b data-v="probe">0.72</b> · 离群值 → <b data-v="out">1.00</b>');
+  });
+});
+
+describe('NormDytExplorer', () => {
+  it('starts with outlier 6 and α = 1.0', () => {
+    const out = renderToStaticMarkup(<NormDytExplorer />);
+    expect(out).toContain('<div class="ndx" data-out="6" data-alpha="1.0">');
+    expect(out).toContain('aria-valuetext="6"');
+    expect(out).toContain('aria-valuetext="1.0"');
+  });
+});
+```
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+Run: `npx vitest run tests/unit/norm-dyt-demo.test.ts tests/unit/norm-dyt-figure.test.tsx`
+Expected：两个文件都因为找不到 `../../src/lib/norm-dyt-demo`（和 `NormDytExplorer`）报错，`Test Files  2 failed (2)`。
+
+- [ ] **Step 3: 实现数据和几何**
+
+`src/lib/norm-dyt-demo.ts`：
+
+```ts
+/**
+ * rmsnorm-dyt「图示」：一个 token 的 8 维特征，第 6 个数（下标 5）是离群值，分别过 LayerNorm、RMSNorm 和 DyT。
+ * 都取 γ = 1、β = 0，不带 ε（ε 只防止除以 0，不改变这里要看的东西）。
+ */
+
+/** 下标 ND_OUT 的位置放离群值，其余 7 个数固定 */
+export const ND_BASE: readonly number[] = [0.6, -0.4, 0.9, -0.7, 0.3, 1, -0.5, 0.2];
+export const ND_OUT = 5;
+/** 读数里拿来对比的那个「小的数」：下标 2，值 0.9 */
+export const ND_PROBE = 2;
+
+export function ndInput(outlier: number): number[] {
+  return ND_BASE.map((v, i) => (i === ND_OUT ? outlier : v));
+}
+
+export interface NdStats {
+  mean: number;
+  /** 标准差（有偏，除以 d） */
+  sigma: number;
+  /** 均方根 √mean(x²) */
+  rms: number;
+}
+
+export function ndStats(x: number[]): NdStats {
+  const d = x.length;
+  const mean = x.reduce((s, v) => s + v, 0) / d;
+  const ms = x.reduce((s, v) => s + v * v, 0) / d;
+  return { mean, sigma: Math.sqrt(ms - mean * mean), rms: Math.sqrt(ms) };
+}
+
+export function layerNorm(x: number[]): number[] {
+  const { mean, sigma } = ndStats(x);
+  return x.map((v) => (v - mean) / sigma);
+}
+
+export function rmsNorm(x: number[]): number[] {
+  const { rms } = ndStats(x);
+  return x.map((v) => v / rms);
+}
+
+export const dyt = (x: number[], alpha: number): number[] => x.map((v) => Math.tanh(alpha * v));
+
+export interface NdDemo {
+  x: number[];
+  stats: NdStats;
+  ln: number[];
+  rms: number[];
+  dyt: number[];
+}
+
+export function ndDemo(outlier: number, alpha: number): NdDemo {
+  const x = ndInput(outlier);
+  return { x, stats: ndStats(x), ln: layerNorm(x), rms: rmsNorm(x), dyt: dyt(x, alpha) };
+}
+
+/** 两位小数，负号用 −；四舍五入成 0 的不带负号 */
+export function ndFmt(v: number): string {
+  const s = v.toFixed(2);
+  return Number(s) === 0 ? '0.00' : s.replace('-', '−');
+}
+
+/**
+ * 图的几何（SVG 坐标）：四排柱子（输入、LayerNorm、RMSNorm、DyT）共用一个纵轴比例尺，1.0 = U 像素，
+ * 每排的范围是 [−DOWN, UP]；右边留出 μ、RMS 标签的位置。
+ */
+export const ND = { W: 262, X0: 66, STEP: 22, BAR: 14, U: 12, UP: 3, DOWN: 1.6, ROW: 64, TOP: 14 } as const;
+export const ND_ROWS = 4;
+export const ND_H = Math.ceil(ND.TOP + ND.UP * ND.U + (ND_ROWS - 1) * ND.ROW + ND.DOWN * ND.U + 6);
+/** 每排零线的左右端点，和右边标签的 x */
+export const ND_AXIS = { x1: ND.X0 - 4, x2: ND.X0 + 7 * ND.STEP + ND.BAR + 4, label: ND.X0 + 7 * ND.STEP + ND.BAR + 7 } as const;
+
+/** 第 r 排（0 是输入）的零线 y */
+export const ndBase = (r: number): number => ND.TOP + ND.UP * ND.U + r * ND.ROW;
+
+/** 值 v 在第 r 排的 y */
+export const ndY = (v: number, r: number): number => Number((ndBase(r) - v * ND.U).toFixed(2));
+
+/** 一根柱子：高于 UP 的截断到 UP（clipped）；低于 −DOWN 说明图的范围设错了，直接报错 */
+export function ndBar(v: number, r: number): { y: number; h: number; clipped: boolean } {
+  if (v < -ND.DOWN) throw new Error(`ndBar: value ${v} is below −${ND.DOWN}`);
+  const clipped = v > ND.UP;
+  const h = Number((Math.abs(Math.min(v, ND.UP)) * ND.U).toFixed(2));
+  return { y: Number((v >= 0 ? ndBase(r) - h : ndBase(r)).toFixed(2)), h, clipped };
+}
+```
+
+Run: `npx vitest run tests/unit/norm-dyt-demo.test.ts`
+Expected：`Tests  8 passed (8)`。
+
+- [ ] **Step 4: 实现组件**
+
+`src/components/viz/NormDytExplorer.tsx`：
+
+```tsx
+import { ND, ND_AXIS, ND_H, ND_OUT, ND_PROBE, ndBar, ndBase, ndDemo, ndFmt, ndY } from '../../lib/norm-dyt-demo';
+import { Explorable } from './Explorable';
+import { Board } from './primitives/Board';
+
+const ROWS = [
+  { key: 'x', name: '输入 x', hl: undefined },
+  { key: 'ln', name: 'LayerNorm', hl: 'mean' },
+  { key: 'rms', name: 'RMSNorm', hl: 'rms' },
+  { key: 'dyt', name: 'DyT', hl: 'tanh' },
+] as const;
+
+interface Props {
+  /** 第 6 个数（离群值）的大小 */
+  outlier: number;
+  /** DyT 的 α */
+  alpha: number;
+}
+
+/**
+ * 同一个 8 维向量（第 6 个数是离群值）过 LayerNorm、RMSNorm 和 DyT：四排柱子共用一个纵轴比例尺。
+ * 输入那一排画出均值 μ 和均方根 RMS 两条虚线。
+ * 联动 key：mean（μ 线和 LayerNorm 那一排）、rms（RMS 线和 RMSNorm 那一排）、tanh（DyT 那一排）。
+ */
+export function NormDytBars({ outlier, alpha }: Props) {
+  const d = ndDemo(outlier, alpha);
+  const values = { x: d.x, ln: d.ln, rms: d.rms, dyt: d.dyt };
+  const { mean, sigma, rms } = d.stats;
+  const a = alpha.toFixed(1);
+  const stat = (key: 'mean' | 'rms', v: number, name: string, below: boolean) => {
+    const y = ndY(v, 0);
+    return (
+      <g className={`ndx__stat ndx__stat--${key}`} data-hl={key}>
+        <line x1={ND_AXIS.x1} y1={y} x2={ND_AXIS.x2} y2={y} />
+        <text x={ND_AXIS.label} y={below ? y + 8 : y - 2}>
+          {name}
+        </text>
+      </g>
+    );
+  };
+  return (
+    <div className="ndx" data-out={outlier} data-alpha={a}>
+      <Board width={ND.W} height={ND_H} label={`离群值为 ${outlier}、α = ${a} 时，同一个 8 维向量经过 LayerNorm、RMSNorm 和 DyT 的输出`}>
+        {ROWS.map((row, r) => (
+          <g key={row.key} className={`ndx__row ndx__row--${row.key}`}>
+            <text className="ndx__name" x={ND.X0 - 8} y={ndBase(r) - (ND.UP * ND.U) / 2} textAnchor="end" dominantBaseline="central">
+              {row.name}
+            </text>
+            <line className="ndx__axis" x1={ND_AXIS.x1} y1={ndBase(r)} x2={ND_AXIS.x2} y2={ndBase(r)} />
+            {values[row.key].map((v, j) => {
+              const b = ndBar(v, r);
+              return (
+                <rect
+                  key={j}
+                  className={j === ND_OUT ? 'ndx__bar ndx__bar--out' : 'ndx__bar'}
+                  data-j={j}
+                  data-val={Number(v.toFixed(3))}
+                  x={ND.X0 + j * ND.STEP}
+                  y={b.y}
+                  width={ND.BAR}
+                  height={b.h}
+                  data-hl={row.hl}
+                />
+              );
+            })}
+          </g>
+        ))}
+        {d.x[ND_OUT] > ND.UP && (
+          <text className="ndx__clip" x={ND.X0 + ND_OUT * ND.STEP + ND.BAR / 2} y={ndBase(0) - ND.UP * ND.U - 3} textAnchor="middle">
+            {outlier}
+          </text>
+        )}
+        {stat('rms', rms, 'RMS', false)}
+        {stat('mean', mean, 'μ', true)}
+        <line className="ndx__bound" x1={ND_AXIS.x1} y1={ndY(1, 3)} x2={ND_AXIS.x2} y2={ndY(1, 3)} />
+        <text className="ndx__tick" x={ND_AXIS.label} y={ndY(1, 3)} dominantBaseline="central">
+          1
+        </text>
+      </Board>
+      <div className="ndx__read mono">
+        <p data-ndx="ln">
+          LayerNorm：μ = <b data-v="mean">{ndFmt(mean)}</b> · σ = <b data-v="sigma">{ndFmt(sigma)}</b> · 0.9 → <b data-v="probe">{ndFmt(d.ln[ND_PROBE])}</b> · 离群值 → <b data-v="out">{ndFmt(d.ln[ND_OUT])}</b>
+        </p>
+        <p data-ndx="rms">
+          RMSNorm：RMS = <b data-v="rms">{ndFmt(rms)}</b> · 0.9 → <b data-v="probe">{ndFmt(d.rms[ND_PROBE])}</b> · 离群值 → <b data-v="out">{ndFmt(d.rms[ND_OUT])}</b>
+        </p>
+        <p data-ndx="dyt">
+          DyT：α = <b data-v="alpha">{a}</b> · 0.9 → <b data-v="probe">{ndFmt(d.dyt[ND_PROBE])}</b> · 离群值 → <b data-v="out">{ndFmt(d.dyt[ND_OUT])}</b>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** 拖动离群值和 DyT 的 α，比较三种 norm 怎么处理同一个向量（rmsnorm-dyt 页「图示」） */
+export default function NormDytExplorer() {
+  return (
+    <Explorable
+      label="LayerNorm、RMSNorm 和 DyT：拖动离群值的大小和 DyT 的 α，比较三种 norm 对同一个向量的输出"
+      params={[
+        { key: 'out', label: '离群值', min: 1, max: 8, initial: 6 },
+        { key: 'a', label: 'DyT 的 α', min: 1, max: 20, initial: 10, format: (v) => (v / 10).toFixed(1) },
+      ]}
+    >
+      {({ out, a }) => (
+        <>
+          <NormDytBars outlier={out} alpha={a / 10} />
+          <p className="ndx__note">
+            玩具设定：一个 token 的 8 维特征，第 6 个数是离群值，其余 7 个数固定；γ = 1、β = 0，不带 ε。四排共用一个纵轴比例尺，输入的离群值超过 3 的部分截掉了，上方写着它的值。读数里的 0.9 是第 3 个数。
+          </p>
+        </>
+      )}
+    </Explorable>
+  );
+}
+```
+
+Run: `npx vitest run tests/unit/norm-dyt-demo.test.ts tests/unit/norm-dyt-figure.test.tsx`
+Expected：`Tests  12 passed (12)`。
+
+- [ ] **Step 5: 样式**
+
+`src/styles/viz.css` 末尾追加（前面空一行）：
+
+```css
+/* ---------- NormDytExplorer（rmsnorm-dyt 页「图示」） ---------- */
+.ndx .viz-svg { max-width: 400px; margin-inline: auto; }
+.ndx__bar { fill: var(--accent); }
+.ndx__row--x .ndx__bar { fill: var(--viz-muted); }
+.ndx__row .ndx__bar--out { fill: var(--warn); }
+.ndx__axis { stroke: var(--border); stroke-width: 1; }
+.ndx__stat line { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 2; }
+.ndx__bound { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 2 2; }
+.viz-svg .ndx__name { font-size: 10px; font-weight: 600; }
+.viz-svg .ndx__stat text, .viz-svg .ndx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .ndx__clip { font-size: 9px; font-weight: 600; fill: var(--warn-text); }
+.ndx__read { margin: 10px 0 0; font-size: 0.82rem; line-height: 1.7; }
+.ndx__read p { margin: 0; }
+.ndx__read b { color: var(--accent); }
+.ndx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+```
+
+- [ ] **Step 6: 确认测试抓得住典型的错误**
+
+每次只做一处改动（`src/lib/norm-dyt-demo.ts` 里，原文恰好出现一次），跑 `npx vitest run tests/unit/norm-dyt-demo.test.ts tests/unit/norm-dyt-figure.test.tsx`，看完改回去（文件还没提交，不能用 `git checkout` 恢复）：
+
+1. 标准差用了无偏估计：`  return { mean, sigma: Math.sqrt(ms - mean * mean), rms: Math.sqrt(ms) };` 改成 `  return { mean, sigma: Math.sqrt(((ms - mean * mean) * d) / (d - 1)), rms: Math.sqrt(ms) };`。Expected：`3 failed | 9 passed`（`ndStats` 的测试、LayerNorm 方差为 1 的那一条、组件的读数）。
+2. LayerNorm 忘了减均值：`  return x.map((v) => (v - mean) / sigma);` 改成 `  return x.map((v) => v / sigma);`。Expected：`2 failed | 10 passed`（均值为 0 的那一条、组件的读数）。
+3. DyT 偷偷用了统计量（先除以 RMS）：`x.map((v) => Math.tanh(alpha * v));` 改成 `x.map((v) => Math.tanh((alpha * v) / ndStats(x).rms));`。Expected：`3 failed | 9 passed`（DyT 的两条和组件的读数）。
+
+恢复后再跑一次，`Tests  12 passed (12)`。
+
+- [ ] **Step 7: README**
+
+「各知识点的图」那一组，在 `NormBlock` 之后加一条：
+
+原文：
+
+```markdown
+  - 主色方块（`tone="accent"` 的 `Block`）上的文字由
+```
+
+改成：
+
+```markdown
+  - `NormDytExplorer`（rmsnorm-dyt）：Explorable，拖动离群值和 DyT 的 α；画图的是 `NormDytBars`（`outlier`、`alpha`），同一个 8 维向量过 LayerNorm、RMSNorm、DyT 的四排柱子，数据和几何在 `src/lib/norm-dyt-demo.ts`。
+  - 主色方块（`tone="accent"` 的 `Block`）上的文字由
+```
+
+- [ ] **Step 8: 完整检查**
+
+Run: `npm run typecheck && npx vitest run && npm run build`
+Expected：typecheck 退出码 0；Vitest `Tests  296 passed (296)`；`18 page(s) built`（组件还没有页面用到，E2E 不变，这个任务不用跑）。
+
+- [ ] **Step 9: 提交**
+
+```bash
+git add src/lib/norm-dyt-demo.ts src/components/viz/NormDytExplorer.tsx tests/unit/norm-dyt-demo.test.ts tests/unit/norm-dyt-figure.test.tsx src/styles/viz.css README.md
+git commit -m "feat: rmsnorm-dyt explorer comparing LayerNorm, RMSNorm and DyT on a vector with an outlier"
+```
+
+---
+### Task 5: rmsnorm-dyt 知识点（LayerNorm / RMSNorm / DyT 的 NumPy 解法 + 页面 + E2E）
 
 **推荐模型：** cheap（内容完整，照抄；改动测试那一步要逐条核对失败的用例名）
 
@@ -1195,10 +1643,10 @@ git commit -m "feat: norm-placement topic with four Compare panels, glossary LN 
 - Modify: `src/data/glossary.ts`（`RMS` 的 topic）、`src/content/topics/transformer/norm-placement.mdx`（`related`）、`README.md`
 
 **Interfaces:**
-- Consumes：Task 3 的 norm-placement 页（`related` 指向它，`LN` 的弹框链接到它）。
+- Consumes：Task 3 的 norm-placement 页（`related` 指向它，`LN` 的弹框链接到它）；Task 4 的 `NormDytExplorer`（联动 key `mean`、`rms`、`tanh`）。
 - Produces：
-  - `solutions/transformer/rmsnorm_dyt.py`：`sum_rows(a)`；`layer_norm(x, gamma, beta, eps=1e-5) → (y, cache)`、`layer_norm_backward(dy, cache) → (dx, dgamma, dbeta)`；`rms_norm(x, gamma, eps=1e-6) → (y, cache)`、`rms_norm_backward(dy, cache) → (dx, dgamma)`；`dyt(x, alpha, gamma, beta) → (y, cache)`、`dyt_backward(dy, cache) → (dx, dalpha, dgamma, dbeta)`。都沿最后一维计算，`gamma`、`beta` 的形状是 `(d,)`，`alpha` 是标量。region `main`，`@step:1`–`@step:4`，3 个 ⚠️、2 个 💡，没有 `@hl`。
-  - 页面 `/transformer/rmsnorm-dyt/`，章节 直觉 / 推导 / 手撕（没有图示），5 道题：`rmsnorm-ln-vs-rms`（概念）、`rmsnorm-ln-backward`（计算）、`rmsnorm-dyt-what`（概念）、`rmsnorm-dyt-regime`（开放）、`rmsnorm-code`（手撕）；7 篇 arXiv 论文；`related: [norm-placement]`（Task 5 改成 `[norm-placement, glu-ffn]`）。
+  - `solutions/transformer/rmsnorm_dyt.py`：`sum_rows(a)`；`layer_norm(x, gamma, beta, eps=1e-5) → (y, cache)`、`layer_norm_backward(dy, cache) → (dx, dgamma, dbeta)`；`rms_norm(x, gamma, eps=1e-6) → (y, cache)`、`rms_norm_backward(dy, cache) → (dx, dgamma)`；`dyt(x, alpha, gamma, beta) → (y, cache)`、`dyt_backward(dy, cache) → (dx, dalpha, dgamma, dbeta)`。都沿最后一维计算，`gamma`、`beta` 的形状是 `(d,)`，`alpha` 是标量。region `main`，`@step:1`–`@step:4`，3 个 ⚠️、2 个 💡；`mu`、`r`、`t` 三行的行尾分别是 `# @hl:mean`、`# @hl:rms`、`# @hl:tanh`。
+  - 页面 `/transformer/rmsnorm-dyt/`，章节 直觉 / 图示 / 推导 / 手撕，5 道题：`rmsnorm-ln-vs-rms`（对比）、`rmsnorm-ln-backward`（计算）、`rmsnorm-dyt-what`（概念）、`rmsnorm-dyt-regime`（开放）、`rmsnorm-code`（手撕）；7 篇 arXiv 论文；`related: [norm-placement]`（Task 5 改成 `[norm-placement, glu-ffn]`）。
   - `RMS` 的 `topic: 'rmsnorm-dyt'`；norm-placement 的 `related` 变成 `[rmsnorm-dyt, qk-norm]`。
 
 - [ ] **Step 1: 写失败的 pytest**
@@ -1346,7 +1794,7 @@ def sum_rows(a):
 def layer_norm(x, gamma, beta, eps=1e-5):
     # x: (..., d)；gamma, beta: (d,)
     # @step:1 LayerNorm 前向：减均值，除以标准差，再做逐维的缩放和平移
-    mu = x.mean(axis=-1, keepdims=True)
+    mu = x.mean(axis=-1, keepdims=True)  # @hl:mean
     var = ((x - mu) ** 2).mean(axis=-1, keepdims=True)
     # ⚠️ ε 加在根号里面，方差用有偏估计（除以 d，不是 d − 1）；这两点和 PyTorch 的 F.layer_norm 一致
     sigma = np.sqrt(var + eps)
@@ -1367,7 +1815,7 @@ def layer_norm_backward(dy, cache):
 
 def rms_norm(x, gamma, eps=1e-6):
     # @step:3 RMSNorm：不减均值、没有 β，只除以均方根；反向少了均值那一项
-    r = np.sqrt(np.mean(x * x, axis=-1, keepdims=True) + eps)
+    r = np.sqrt(np.mean(x * x, axis=-1, keepdims=True) + eps)  # @hl:rms
     xhat = x / r
     return gamma * xhat, {"xhat": xhat, "r": r, "gamma": gamma}
 
@@ -1381,7 +1829,7 @@ def rms_norm_backward(dy, cache):
 
 def dyt(x, alpha, gamma, beta):
     # @step:4 DyT：γ ⊙ tanh(αx) + β，逐元素计算，不需要任何统计量；α 是一个可学习的标量
-    t = np.tanh(alpha * x)
+    t = np.tanh(alpha * x)  # @hl:tanh
     return gamma * t + beta, {"x": x, "t": t, "alpha": alpha, "gamma": gamma}
 
 
@@ -1417,7 +1865,7 @@ Expected：`16 passed`。
 
 ```ts
 import { expect, test } from '@playwright/test';
-import { expectFiguresFit } from './viz-helpers';
+import { expectFiguresFit, hydrate, point } from './viz-helpers';
 
 const URL = 'transformer/rmsnorm-dyt/';
 const CODE = 'figure.ac';
@@ -1430,10 +1878,69 @@ test('the implementation shows LayerNorm, RMSNorm and DyT in four steps with fiv
   await expect(code.locator('.ac__seg[data-step]')).toHaveCount(5);
   await expect(code.locator('.ac__mark--warn')).toHaveCount(3);
   await expect(code.locator('.ac__mark--ask')).toHaveCount(2);
-  // 这一页没有图示：代码不带联动 key，也没有对比题和「回看图示」链接
-  await expect(code.locator('.ac__ln[data-hl]')).toHaveCount(0);
-  await expect(page.locator('#interview .qi[data-type="对比"]')).toHaveCount(0);
-  await expect(page.locator('#interview .qi__fig')).toHaveCount(0);
+  // 均值、均方根、tanh 三行和图示联动；对比题链回图示
+  await expect(code.locator('.ac__ln[data-hl]')).toHaveCount(3);
+  await expect(page.locator('#interview .qi[data-type="对比"]')).toHaveCount(1);
+  await expect(page.locator('#interview .qi__fig')).toHaveCount(1);
+});
+
+test('the norm explorer: a bigger outlier shrinks every entry under LayerNorm and RMSNorm, DyT only squashes the outlier', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(URL);
+  const fig = await hydrate(page, 'figure.viz-explorable');
+  const v = (row: string, key: string) => fig.locator(`[data-ndx="${row}"] [data-v="${key}"]`);
+  // 初始：离群值 6，α = 1.0
+  await expect(fig.locator('.ndx')).toHaveAttribute('data-out', '6');
+  await expect(fig.locator('.ndx__bar')).toHaveCount(32);
+  await expect(fig.locator('.ndx__clip')).toHaveText('6');
+  await expect(v('ln', 'mean')).toHaveText('0.80');
+  await expect(v('rms', 'rms')).toHaveText('2.19');
+  await expect(v('rms', 'probe')).toHaveText('0.41');
+  await expect(v('dyt', 'probe')).toHaveText('0.72');
+  await expect(v('dyt', 'out')).toHaveText('1.00');
+
+  const out = fig.getByRole('slider', { name: '离群值' });
+  await out.focus();
+  await out.press('End'); // 8
+  await expect(out).toHaveAttribute('aria-valuetext', '8');
+  await expect(v('rms', 'rms')).toHaveText('2.88');
+  await expect(v('rms', 'probe')).toHaveText('0.31');
+  await expect(v('ln', 'probe')).toHaveText('−0.06');
+  await expect(v('dyt', 'probe')).toHaveText('0.72'); // DyT 逐元素计算，不受离群值影响
+  await out.press('Home'); // 1：没有离群值
+  await expect(v('rms', 'probe')).toHaveText('1.42');
+  await expect(v('dyt', 'probe')).toHaveText('0.72');
+  await expect(fig.locator('.ndx__clip')).toHaveCount(0);
+
+  const alpha = fig.getByRole('slider', { name: 'DyT 的 α' });
+  await alpha.focus();
+  await alpha.press('End'); // 2.0：小的数也开始饱和
+  await expect(alpha).toHaveAttribute('aria-valuetext', '2.0');
+  await expect(v('dyt', 'probe')).toHaveText('0.95');
+  await expect(v('rms', 'probe')).toHaveText('1.42');
+  expect(errors).toEqual([]);
+});
+
+test('the mean, RMS and tanh lines of the code light up their rows of the figure', async ({ page }, info) => {
+  await page.goto(URL);
+  await hydrate(page, 'figure.viz-explorable');
+  const code = page.locator('figure.ac');
+  const cases = [
+    { key: 'mean', row: 'ln', stat: 1 },
+    { key: 'rms', row: 'rms', stat: 1 },
+    { key: 'tanh', row: 'dyt', stat: 0 },
+  ];
+  for (const c of cases) {
+    const line = code.locator(`.ac__ln[data-hl="${c.key}"]`);
+    await expect(line, c.key).toHaveCount(1);
+    await line.scrollIntoViewIfNeeded();
+    await point(line.locator('span').first(), info.project.name === 'mobile');
+    await expect(page.locator(`.ndx__row--${c.row} .ndx__bar[data-hl-on]`), c.key).toHaveCount(8);
+    await expect(page.locator(`.ndx__stat--${c.key}[data-hl-on]`), c.key).toHaveCount(c.stat);
+    // 8 根柱子 + 统计量的虚线（tanh 没有）+ 代码行
+    await expect(page.locator('[data-hl-on]'), c.key).toHaveCount(9 + c.stat);
+  }
 });
 
 test('test mode hides the LayerNorm backward step until revealed', async ({ page }) => {
@@ -1462,7 +1969,7 @@ test('the figures fit the viewport', async ({ page }) => {
 ```
 
 Run: `npm run build && env -u AI_AGENT -u CLAUDECODE E2E_PORT=4399 npx playwright test tests/e2e/rmsnorm-dyt.spec.ts`
-Expected：`8 failed`（页面还不存在，`RMS` 也还没有 topic）。
+Expected：`12 failed`（页面还不存在，`RMS` 也还没有 topic）。
 
 - [ ] **Step 6: 写页面**
 
@@ -1486,7 +1993,7 @@ stats:
   - { value: "0.8 / 0.2", label: "LLaMA 7B 上 DyT 的 α 初值：attention 里 / 其他位置（原论文调出来的）" }
 questions:
   - id: rmsnorm-ln-vs-rms
-    type: 概念
+    type: 对比
     q: LayerNorm 和 RMSNorm 有什么区别？为什么大模型几乎都换成了 RMSNorm？
     a: |
       $$\mathrm{LN}(x) = \gamma \odot \frac{x - \mu}{\sqrt{\sigma^2 + \varepsilon}} + \beta, \qquad \mathrm{RMSNorm}(x) = \gamma \odot \frac{x}{\sqrt{\frac1d\sum_i x_i^2 + \varepsilon}}$$
@@ -1613,6 +2120,7 @@ updated: 2026-12-15
 ---
 import Callout from '@/components/content/Callout.astro';
 import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import NormDytExplorer from '@/components/viz/NormDytExplorer';
 
 ## 直觉
 
@@ -1623,6 +2131,20 @@ LayerNorm 做两件事：减均值（re-centering），除标准差（re-scaling
 DyT 走得更远：不算任何统计量，用逐元素的 $\tanh(\alpha x)$ 把输入压进有界的范围。它保留了「压住极端值」这一面，丢掉了「不随输入尺度变化」这一面。
 
 <mark>LN 和 RMSNorm 对输入的整体缩放不敏感；DyT 逐个元素做饱和，输入一变大就更饱和。</mark>
+
+## 图示
+
+<NormDytExplorer client:visible />
+
+同一个 8 维向量分别过三种 norm，第 6 根柱子是离群值。拖动「离群值」：
+
+- LayerNorm 除以 $\sigma$，RMSNorm 除以 RMS，这两个数都是对整个向量算的，都被离群值撑大。离群值从 1 涨到 8，RMS 从 0.63 涨到 2.88，其他 7 个数一起乘上越来越小的 $1/\mathrm{RMS}$（从 1.58 降到 0.35）；
+- LayerNorm 还要先减均值，而均值也被离群值拉高了：离群值为 6 时，其他 7 个数里有 6 个变成负数；
+- DyT 逐个元素算 $\tanh(\alpha x)$，其他 7 个数的输出完全不变，只有离群值本身被压扁：$\alpha = 1$ 时，6 变成 1.00。
+
+拖动「DyT 的 α」：$|\alpha x|$ 小时 $\tanh(\alpha x) \approx \alpha x$，$\alpha$ 就是线性段的斜率；$\alpha$ 越大，越多的数进入饱和区。
+
+电脑上把鼠标移到「手撕」里带琥珀色竖线的代码行上（手机上点一下），图里对应的部分会一起高亮：算均值的那一行对应输入那一排的 $\mu$ 线和 LayerNorm 那一排，算均方根的那一行对应 RMS 线和 RMSNorm 那一排，tanh 那一行对应 DyT 那一排。
 
 ## 推导
 
@@ -1712,7 +2234,7 @@ related: [rmsnorm-dyt, qk-norm]
 - [ ] **Step 8: 跑 E2E**
 
 Run: `npm run build && env -u AI_AGENT -u CLAUDECODE E2E_PORT=4399 npx playwright test tests/e2e/rmsnorm-dyt.spec.ts`
-Expected：`19 page(s) built`；`8 passed`。
+Expected：`19 page(s) built`；`12 passed`。
 
 - [ ] **Step 9: README**
 
@@ -1730,22 +2252,37 @@ Expected：`19 page(s) built`；`8 passed`。
 `transformer/gated_attention.py`（head-wise 输出门，NumPy）、`transformer/rmsnorm_dyt.py`（LayerNorm、RMSNorm、DyT 的前向和反向，NumPy，测试里有中心差分的梯度检查）、
 ```
 
+「联动高亮」那一条，在 norm-placement 的 key 后面加上本页的：
+
+原文：
+
+```markdown
+`depth`（本结构的 ‖h‖ 曲线）。
+```
+
+改成：
+
+```markdown
+`depth`（本结构的 ‖h‖ 曲线）；rmsnorm-dyt 的 `mean`（μ 线和 LayerNorm 那一排）、`rms`（RMS 线和 RMSNorm 那一排）、`tanh`（DyT 那一排）。
+```
+
 - [ ] **Step 10: 完整检查**
 
 Run: `npm run typecheck && npx vitest run && npm run test:py && npm run build`
-Expected：typecheck 退出码 0；Vitest `Tests  284 passed (284)`；pytest `84 passed`；`19 page(s) built`。
+Expected：typecheck 退出码 0；Vitest `Tests  296 passed (296)`；pytest `84 passed`；`19 page(s) built`。
 
 Run: `env -u AI_AGENT -u CLAUDECODE E2E_PORT=4399 npx playwright test`
-Expected：0 failed，`237 passed`、`11 skipped`。跑完 `lsof -nP -iTCP:4399 -sTCP:LISTEN` 没有输出。
+Expected：0 failed，`241 passed`、`11 skipped`。跑完 `lsof -nP -iTCP:4399 -sTCP:LISTEN` 没有输出。
 
 - [ ] **Step 11: 人工看一遍**
 
 `npm run preview`，打开 `http://localhost:4399/transformer/rmsnorm-dyt/`：
-- 章节标签是 01 直觉、03 推导、04 手撕、05 面试追问、06 论文（没有 02）；目录里没有「图示」。
+- 章节标签是 01 直觉、02 图示、03 推导、04 手撕、05 面试追问、06 论文。
+- 图示：1280 宽和 390 宽下四排柱子、右边的 μ、RMS 标签和读数都在框内；拖动「离群值」到 8，RMSNorm 那一行的 `0.9 →` 从 0.41 降到 0.31，DyT 那一行一直是 0.72；拖到 1，输入的离群值不再截断、上方的数字消失。把鼠标移到「手撕」里 `mu = …`、`r = …`、`t = …` 三行（手机上点一下），μ 虚线和 LayerNorm 那一排、RMS 虚线和 RMSNorm 那一排、DyT 那一排分别高亮，其余的柱子变淡；对比题「LayerNorm 和 RMSNorm 有什么区别」下方有「↑ 回看图示对比」。
 - 1280 宽和 390 宽：推导里的长公式在自己的框里横向滚动，页面本身不横向滚动；答案里的 Python 代码块能横向滚动。
 - 「自测」模式下代码按 4 步揭示；3 个 ⚠️、2 个 💡 能点开。
 - `LN` 的弹框里有「→ 详解：norm 的位置：…」链接；回到 norm-placement 页，`RMS` 的弹框指向本页。
-- 亮色和暗色各看一次；看完 `Ctrl+C` 停掉，`lsof -nP -iTCP:4399 -sTCP:LISTEN` 没有输出。
+- 亮色和暗色各看一次（离群值的柱子是警示色，三排输出是主色，输入是灰色）；看完 `Ctrl+C` 停掉，`lsof -nP -iTCP:4399 -sTCP:LISTEN` 没有输出。
 
 - [ ] **Step 12: 提交**
 
@@ -1755,7 +2292,399 @@ git commit -m "feat: rmsnorm-dyt topic with LayerNorm, RMSNorm and DyT backward 
 ```
 
 ---
-### Task 5: glu-ffn 知识点（SwiGLU FFN 解法 + 页面 + E2E）+ 全站检查
+### Task 6: glu-ffn 的图（`FfnBlock`）
+
+**推荐模型：** cheap（代码完整，照抄；只需看懂测试为什么这样断言）
+
+**Files:**
+- Create: `src/lib/ffn-blocks.ts`、`src/components/viz/FfnBlock.tsx`
+- Create: `tests/unit/ffn-blocks.test.ts`、`tests/unit/ffn-block.test.tsx`
+- Modify: `src/styles/viz.css`（末尾追加）、`README.md`
+
+**Interfaces:**
+- Consumes：图元 `Arrow`、`Block`、`Board`（同 Task 2）。主色 `Block` 的标签由已有的 `.viz-block.viz-tone-accent .viz-block__label` 规则改成 `--on-accent`，这里不另写文字颜色。
+- Produces（图要表达什么见 Design decision 12）：
+  - `src/lib/ffn-blocks.ts`：`type FfnKind = 'relu' | 'swiglu'`、`type FfnHl = 'gate' | 'up' | 'down'`；`FFN_NAME`；`ffnMatrices(kind): FfnMatrix[]`（`{ name, shape, hidden, hl }`，`hidden` 以 $d$ 为单位：ReLU 两个 4，SwiGLU 三个 8/3）；`ffnParams(kind)`（以 $d^2$ 为单位，两种都是 8）；`FB`（方框图几何）、`ffnWidth(m)`；`ACTS`、`ACT_NAME`、`ACT_OF`、`activation(a, x)`（GELU 用 tanh 近似）；`AC`（小图几何）、`acX`、`acY`、`actPath(a)`（曲线出了框就抛错）。
+  - `FfnBlock`（`src/components/viz/FfnBlock.tsx` 的默认导出）：`<FfnBlock kind="relu|swiglu" />`。输出 `div.ffb[data-ffb=<kind>]`，里面两个 `<Board>`：方框图（矩阵方块 `g.ffb__mat.ffb__mat--<hl>[data-hl=<hl>]`，SwiGLU 的 `W_gate` 是主色；激活函数方块 `g.ffb__act`，SwiGLU 的 SiLU 是主色、带 `data-hl="gate"`；SwiGLU 另有 ⊙ `g.ffb__mul`）和激活函数小图（3 条 `path.ffb__curve`，本结构那条另有 `ffb__curve--own`、`ffb__curve--<act>`）；下面是读数 `p.ffb__val`，里面 `<b data-v="hidden">`（`4d`、`8d/3`）和 `<b data-v="params">`（都是 `8d²`）。
+
+- [ ] **Step 1: 写失败的单元测试**
+
+`tests/unit/ffn-blocks.test.ts`：
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { AC, activation, actPath, FB, ffnMatrices, ffnParams, ffnWidth } from '../../src/lib/ffn-blocks';
+
+describe('ffnMatrices', () => {
+  it('ReLU FFN: two matrices with a 4d hidden size; SwiGLU FFN: three with 8d/3', () => {
+    expect(ffnMatrices('relu').map((m) => [m.name, m.shape, m.hl])).toEqual([
+      ['W₁', 'd×4d', 'up'],
+      ['W₂', '4d×d', 'down'],
+    ]);
+    expect(ffnMatrices('swiglu').map((m) => [m.name, m.shape, m.hl])).toEqual([
+      ['W_gate', 'd×8d/3', 'gate'],
+      ['W_up', 'd×8d/3', 'up'],
+      ['W_down', '8d/3×d', 'down'],
+    ]);
+  });
+  it('both have 8d² parameters, so the blocks cover the same area', () => {
+    expect(ffnParams('relu')).toBe(8);
+    expect(ffnParams('swiglu')).toBeCloseTo(8, 12);
+    const area = (k: 'relu' | 'swiglu') => ffnMatrices(k).reduce((s, m) => s + ffnWidth(m) * FB.D, 0);
+    expect(ffnMatrices('relu').map(ffnWidth)).toEqual([96, 96]);
+    expect(ffnMatrices('swiglu').map(ffnWidth)).toEqual([64, 64, 64]);
+    expect(area('relu')).toBe(area('swiglu'));
+  });
+  it('the gate and up blocks of SwiGLU sit side by side inside the board without touching', () => {
+    const w = ffnWidth(ffnMatrices('swiglu')[0]);
+    expect(FB.GX - w / 2).toBeGreaterThan(0);
+    expect(FB.GX + w / 2).toBeLessThan(FB.UX - w / 2);
+    expect(FB.UX + w / 2).toBeLessThan(FB.W);
+  });
+});
+
+describe('activation', () => {
+  it('ReLU is flat at 0 for negative inputs; SiLU dips to about −0.278; GELU sits in between', () => {
+    expect(activation('relu', -1)).toBe(0);
+    expect(activation('relu', 1.2)).toBe(1.2);
+    expect(activation('silu', -1.278)).toBeCloseTo(-0.2785, 4);
+    expect(activation('gelu', 1)).toBeCloseTo(0.8412, 4);
+    expect(activation('gelu', -0.75)).toBeCloseTo(-0.17, 2);
+  });
+  it('every curve stays inside the plot', () => {
+    for (const a of ['relu', 'gelu', 'silu'] as const) {
+      const pts = actPath(a).split(' ');
+      expect(pts).toHaveLength(AC.N + 1);
+      expect(pts[0]).toMatch(/^M44\.0,/);
+      for (const p of pts) {
+        const [x, y] = p.slice(1).split(',').map(Number);
+        expect(x).toBeGreaterThanOrEqual(AC.X0);
+        expect(x).toBeLessThanOrEqual(AC.X1);
+        expect(y).toBeGreaterThanOrEqual(AC.Y1);
+        expect(y).toBeLessThanOrEqual(AC.Y0);
+      }
+    }
+  });
+});
+```
+
+`tests/unit/ffn-block.test.tsx`：
+
+```tsx
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import FfnBlock from '../../src/components/viz/FfnBlock';
+
+const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
+
+describe('FfnBlock', () => {
+  it('ReLU FFN: W₁ up to 4d, ReLU, W₂ back down to d, no gate', () => {
+    const out = renderToStaticMarkup(<FfnBlock kind="relu" />);
+    expect(out).toContain('<div class="ffb" data-ffb="relu">');
+    expect(out).toContain('aria-label="ReLU FFN：升到 4d，过 ReLU，再降回 d，共 2 个矩阵"');
+    expect(count(out, /class="viz-block viz-tone-muted ffb__mat ffb__mat--(up|down)"/g)).toBe(2);
+    expect(count(out, /data-hl="up"/g)).toBe(1);
+    expect(count(out, /data-hl="down"/g)).toBe(1);
+    expect(count(out, /data-hl="gate"/g)).toBe(0);
+    expect(out).toContain('>ReLU</text>');
+    expect(out).not.toContain('ffb__mul');
+    expect(count(out, /class="ffb__curve /g)).toBe(3);
+    expect(out).toContain('ffb__curve--relu ffb__curve--own');
+    expect(out).toContain('2 个矩阵 · 隐藏维度 <b data-v="hidden">4d</b> · 参数 2 × 4d² = <b data-v="params">8d²</b>');
+  });
+  it('SwiGLU FFN: gate and up side by side, SiLU on the gate only, multiplied, then W_down', () => {
+    const out = renderToStaticMarkup(<FfnBlock kind="swiglu" />);
+    expect(out).toContain('aria-label="SwiGLU FFN：两路升到 8d/3，gate 那一路过 SiLU，逐元素相乘后降回 d，共 3 个矩阵"');
+    expect(count(out, /ffb__mat ffb__mat--/g)).toBe(3);
+    // W_gate 和 SiLU 都是门（主色）
+    expect(count(out, /class="viz-block viz-tone-accent ffb__(mat ffb__mat--gate|act)" data-hl="gate"/g)).toBe(2);
+    expect(count(out, /data-hl="up"/g)).toBe(1);
+    expect(count(out, /data-hl="down"/g)).toBe(1);
+    expect(out).toContain('<g class="ffb__mul">');
+    expect(out).toContain('ffb__curve--silu ffb__curve--own');
+    expect(out).toContain('3 个矩阵 · 隐藏维度 <b data-v="hidden">8d/3</b> · 参数 3 × 8d²/3 = <b data-v="params">8d²</b>');
+  });
+});
+```
+
+- [ ] **Step 2: 跑测试，确认失败**
+
+Run: `npx vitest run tests/unit/ffn-blocks.test.ts tests/unit/ffn-block.test.tsx`
+Expected：两个文件都因为找不到 `../../src/lib/ffn-blocks`（和 `FfnBlock`）报错，`Test Files  2 failed (2)`。
+
+- [ ] **Step 3: 实现数据和几何**
+
+`src/lib/ffn-blocks.ts`：
+
+```ts
+/**
+ * glu-ffn「图示」：ReLU FFN 和 SwiGLU FFN 的方框图，以及激活函数的小图。
+ * 矩阵画成方块：宽度正比于隐藏维度、高度正比于 d，所以面积正比于参数量，两种结构的总面积相同（8d²）。
+ */
+
+export type FfnKind = 'relu' | 'swiglu';
+/** 联动 key，对应 glu_ffn.py 里 swiglu_ffn 的三行 */
+export type FfnHl = 'gate' | 'up' | 'down';
+
+export interface FfnMatrix {
+  name: string;
+  /** 形状，例如 d×4d */
+  shape: string;
+  /** 隐藏维度，以 d 为单位（4 或 8/3）；矩阵的参数量是 hidden · d² */
+  hidden: number;
+  hl: FfnHl;
+}
+
+export const FFN_NAME: Record<FfnKind, string> = { relu: 'ReLU FFN', swiglu: 'SwiGLU FFN' };
+
+/** 由下往上的顺序：先升维（ReLU 的 W₁；SwiGLU 的 gate、up 两路），最后降维 */
+export function ffnMatrices(kind: FfnKind): FfnMatrix[] {
+  if (kind === 'relu') {
+    return [
+      { name: 'W₁', shape: 'd×4d', hidden: 4, hl: 'up' },
+      { name: 'W₂', shape: '4d×d', hidden: 4, hl: 'down' },
+    ];
+  }
+  return [
+    { name: 'W_gate', shape: 'd×8d/3', hidden: 8 / 3, hl: 'gate' },
+    { name: 'W_up', shape: 'd×8d/3', hidden: 8 / 3, hl: 'up' },
+    { name: 'W_down', shape: '8d/3×d', hidden: 8 / 3, hl: 'down' },
+  ];
+}
+
+/** 参数量，以 d² 为单位（不含偏置） */
+export const ffnParams = (kind: FfnKind): number => ffnMatrices(kind).reduce((s, m) => s + m.hidden, 0);
+
+/**
+ * 方框图的几何（SVG 坐标，y 向下，输入在底部）：每个 d 画 D 像素，矩阵方块宽 hidden·D、高 D。
+ * SwiGLU 的 gate、up 两路的中心在 GX、UX；ReLU 只有中间一路（CX）。
+ */
+export const FB = {
+  W: 260,
+  H: 184,
+  CX: 130,
+  GX: 80,
+  UX: 180,
+  D: 24,
+  /** 降维矩阵（上）和升维矩阵（下）的顶边 y */
+  DOWN_Y: 24,
+  UP_Y: 118,
+  /** 激活函数方块的中心 y、宽、高 */
+  ACT_Y: 94,
+  ACT_W: 40,
+  ACT_H: 16,
+  /** ⊙ 的中心 y 和半径 */
+  MUL_Y: 68,
+  MUL_R: 7,
+  /** 输入分成两路的位置 */
+  SPLIT_Y: 162,
+} as const;
+
+/** 矩阵方块的宽（像素） */
+export const ffnWidth = (m: FfnMatrix): number => Number((m.hidden * FB.D).toFixed(2));
+
+/** 激活函数：ReLU、GELU（tanh 近似）、SiLU */
+export const ACTS = ['relu', 'gelu', 'silu'] as const;
+export type Act = (typeof ACTS)[number];
+export const ACT_NAME: Record<Act, string> = { relu: 'ReLU', gelu: 'GELU', silu: 'SiLU' };
+export const ACT_OF: Record<FfnKind, Act> = { relu: 'relu', swiglu: 'silu' };
+
+export function activation(a: Act, x: number): number {
+  if (a === 'relu') return Math.max(0, x);
+  if (a === 'silu') return x / (1 + Math.exp(-x));
+  return 0.5 * x * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x ** 3)));
+}
+
+/** 激活函数小图：横轴 x ∈ [X_MIN, X_MAX]，纵轴 [Y_MIN, Y_MAX]，画在 (X0..X1, Y1..Y0) 里 */
+export const AC = { W: 260, H: 66, X0: 44, X1: 216, Y0: 58, Y1: 8, X_MIN: -4, X_MAX: 1.5, Y_MIN: -0.5, Y_MAX: 1.5, N: 56 } as const;
+
+export const acX = (x: number): number => AC.X0 + ((x - AC.X_MIN) / (AC.X_MAX - AC.X_MIN)) * (AC.X1 - AC.X0);
+export const acY = (y: number): number => AC.Y0 - ((y - AC.Y_MIN) / (AC.Y_MAX - AC.Y_MIN)) * (AC.Y0 - AC.Y1);
+
+/** 一条激活函数曲线的 SVG path：M x,y L x,y …（坐标保留 1 位小数） */
+export function actPath(a: Act): string {
+  return Array.from({ length: AC.N + 1 }, (_, i) => {
+    const x = AC.X_MIN + ((AC.X_MAX - AC.X_MIN) * i) / AC.N;
+    const y = activation(a, x);
+    if (!(y >= AC.Y_MIN && y <= AC.Y_MAX)) throw new Error(`actPath: ${a}(${x}) = ${y} is outside [${AC.Y_MIN}, ${AC.Y_MAX}]`);
+    return `${i === 0 ? 'M' : 'L'}${acX(x).toFixed(1)},${acY(y).toFixed(1)}`;
+  }).join(' ');
+}
+```
+
+Run: `npx vitest run tests/unit/ffn-blocks.test.ts`
+Expected：`Tests  5 passed (5)`。
+
+- [ ] **Step 4: 实现组件**
+
+`src/components/viz/FfnBlock.tsx`：
+
+```tsx
+import { AC, ACT_NAME, ACT_OF, ACTS, acX, acY, actPath, FB, FFN_NAME, ffnMatrices, ffnParams, ffnWidth, type FfnKind, type FfnMatrix } from '../../lib/ffn-blocks';
+import { Arrow } from './primitives/Arrow';
+import { Block } from './primitives/Block';
+import { Board } from './primitives/Board';
+
+interface Props {
+  kind: FfnKind;
+}
+
+const WHERE: Record<FfnKind, string> = {
+  relu: '升到 4d，过 ReLU，再降回 d，共 2 个矩阵',
+  swiglu: '两路升到 8d/3，gate 那一路过 SiLU，逐元素相乘后降回 d，共 3 个矩阵',
+};
+const HIDDEN: Record<FfnKind, string> = { relu: '4d', swiglu: '8d/3' };
+const SUM: Record<FfnKind, string> = { relu: '2 × 4d²', swiglu: '3 × 8d²/3' };
+
+/** 一个矩阵方块，形状写在旁边：side 是 'left' 时写在左边（gate 那一路），否则写在右边 */
+function Matrix({ m, cx, y, side = 'right' }: { m: FfnMatrix; cx: number; y: number; side?: 'left' | 'right' }) {
+  const w = ffnWidth(m);
+  return (
+    <>
+      <Block x={cx - w / 2} y={y} w={w} h={FB.D} tone={m.hl === 'gate' ? 'accent' : 'muted'} hl={m.hl} label={m.name} className={`ffb__mat ffb__mat--${m.hl}`} />
+      <text className="ffb__shape" x={side === 'left' ? cx - w / 2 - 4 : cx + w / 2 + 4} y={y + FB.D / 2} textAnchor={side === 'left' ? 'end' : 'start'} dominantBaseline="central">
+        {m.shape}
+      </text>
+    </>
+  );
+}
+
+/**
+ * ReLU FFN 或 SwiGLU FFN 的方框图（由下往上：输入 → 升维 → 激活 → 降维 → 输出），下面是激活函数的小图（本结构的主色，另外两种灰色）。
+ * 方块的宽度正比于隐藏维度、高度正比于 d，面积正比于参数量。
+ * 联动 key：gate（W_gate 和 SiLU）、up（升维矩阵）、down（降维矩阵）。
+ */
+export default function FfnBlock({ kind }: Props) {
+  const mats = ffnMatrices(kind);
+  const down = mats[mats.length - 1];
+  const { CX, GX, UX, D, DOWN_Y, UP_Y, ACT_Y, ACT_W, ACT_H, MUL_Y, MUL_R, SPLIT_Y, H } = FB;
+  const actTop = ACT_Y - ACT_H / 2;
+  const actBottom = ACT_Y + ACT_H / 2;
+  const own = ACT_OF[kind];
+  return (
+    <div className="ffb" data-ffb={kind}>
+      <Board width={FB.W} height={H} label={`${FFN_NAME[kind]}：${WHERE[kind]}`} framed={false}>
+        <text className="ffb__io" x={CX} y={8} textAnchor="middle">输出</text>
+        <text className="ffb__io" x={CX} y={H - 2} textAnchor="middle">输入 x</text>
+        <Arrow x1={CX} y1={DOWN_Y} x2={CX} y2={12} />
+        <Matrix m={down} cx={CX} y={DOWN_Y} />
+        {kind === 'relu' ? (
+          <>
+            <Arrow x1={CX} y1={actTop} x2={CX} y2={DOWN_Y + D} />
+            <Block x={CX - ACT_W / 2} y={actTop} w={ACT_W} h={ACT_H} label="ReLU" className="ffb__act" />
+            <Arrow x1={CX} y1={UP_Y} x2={CX} y2={actBottom} />
+            <Matrix m={mats[0]} cx={CX} y={UP_Y} />
+            <Arrow x1={CX} y1={H - 12} x2={CX} y2={UP_Y + D} />
+          </>
+        ) : (
+          <>
+            <Arrow x1={CX} y1={MUL_Y - MUL_R} x2={CX} y2={DOWN_Y + D} />
+            <g className="ffb__mul">
+              <circle cx={CX} cy={MUL_Y} r={MUL_R} />
+              <circle className="ffb__dot" cx={CX} cy={MUL_Y} r={1.6} />
+            </g>
+            {/* gate 那一路：W_gate → SiLU → ⊙ */}
+            <Arrow x1={GX} y1={actTop} x2={GX} y2={MUL_Y} head={false} />
+            <Arrow x1={GX} y1={MUL_Y} x2={CX - MUL_R} y2={MUL_Y} />
+            <Block x={GX - ACT_W / 2} y={actTop} w={ACT_W} h={ACT_H} tone="accent" hl="gate" label="SiLU" className="ffb__act" />
+            <Arrow x1={GX} y1={UP_Y} x2={GX} y2={actBottom} />
+            <Matrix m={mats[0]} cx={GX} y={UP_Y} side="left" />
+            {/* up 那一路：W_up → ⊙ */}
+            <Arrow x1={UX} y1={UP_Y} x2={UX} y2={MUL_Y} head={false} />
+            <Arrow x1={UX} y1={MUL_Y} x2={CX + MUL_R} y2={MUL_Y} />
+            <Matrix m={mats[1]} cx={UX} y={UP_Y} />
+            {/* 输入分成两路 */}
+            <Arrow x1={CX} y1={H - 12} x2={CX} y2={SPLIT_Y} head={false} />
+            <Arrow x1={GX} y1={SPLIT_Y} x2={UX} y2={SPLIT_Y} head={false} />
+            <Arrow x1={GX} y1={SPLIT_Y} x2={GX} y2={UP_Y + D} />
+            <Arrow x1={UX} y1={SPLIT_Y} x2={UX} y2={UP_Y + D} />
+          </>
+        )}
+      </Board>
+      <Board width={AC.W} height={AC.H} label={`激活函数：${ACT_NAME[own]}（主色），以及另外两种（灰色）`} framed={false}>
+        <text className="ffb__tick" x={4} y={AC.Y1 + 6}>激活函数</text>
+        <line className="ffb__axis" x1={AC.X0} y1={acY(0)} x2={AC.X1} y2={acY(0)} />
+        <line className="ffb__axis" x1={acX(0)} y1={AC.Y0} x2={acX(0)} y2={AC.Y1} />
+        <text className="ffb__tick" x={AC.X0} y={acY(0) + 10} textAnchor="middle">−4</text>
+        <text className="ffb__tick" x={acX(0) + 3} y={acY(0) + 10}>0</text>
+        {ACTS.filter((a) => a !== own).map((a) => (
+          <path key={a} className={`ffb__curve ffb__curve--${a}`} d={actPath(a)} />
+        ))}
+        <path className={`ffb__curve ffb__curve--${own} ffb__curve--own`} d={actPath(own)} />
+        <text className="ffb__own" x={AC.X1 + 4} y={acY(1.2)} dominantBaseline="central">
+          {ACT_NAME[own]}
+        </text>
+      </Board>
+      <p className="ffb__val">
+        {mats.length} 个矩阵 · 隐藏维度 <b data-v="hidden">{HIDDEN[kind]}</b> · 参数 {SUM[kind]} = <b data-v="params">{Number(ffnParams(kind).toFixed(6))}d²</b>
+      </p>
+    </div>
+  );
+}
+```
+
+Run: `npx vitest run tests/unit/ffn-blocks.test.ts tests/unit/ffn-block.test.tsx`
+Expected：`Tests  7 passed (7)`。
+
+- [ ] **Step 5: 样式**
+
+`src/styles/viz.css` 末尾追加（前面空一行）：
+
+```css
+/* ---------- glu-ffn：ReLU FFN 和 SwiGLU FFN 的方框图和激活函数小图（FfnBlock，Compare 面板） ---------- */
+.ffb .viz-svg { max-width: 280px; margin: 6px auto 4px; }
+.viz-svg .ffb__io, .viz-svg .ffb__shape, .viz-svg .ffb__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .ffb__act .viz-block__label { font-size: 10px; }
+.ffb__mul circle { fill: var(--surface); stroke: var(--viz-muted); stroke-width: 1.2; }
+.ffb__mul .ffb__dot { fill: var(--text-2); stroke: none; }
+.ffb__axis { stroke: var(--border); stroke-width: 1; }
+.ffb__curve { fill: none; stroke: var(--viz-muted); stroke-width: 1; stroke-opacity: 0.7; stroke-linejoin: round; stroke-linecap: round; }
+.ffb__curve--own { stroke: var(--accent); stroke-width: 2; stroke-opacity: 1; }
+.viz-svg .ffb__own { font-size: 9px; font-weight: 600; fill: var(--accent); }
+.ffb__val { margin: 0; font-size: 0.75rem; text-align: center; }
+.ffb__val b { color: var(--accent); }
+```
+
+- [ ] **Step 6: 确认测试抓得住典型的错误**
+
+每次只做一处改动（`src/lib/ffn-blocks.ts` 里，原文恰好出现一次），跑 `npx vitest run tests/unit/ffn-blocks.test.ts tests/unit/ffn-block.test.tsx`，看完改回去（文件还没提交，不能用 `git checkout` 恢复）：
+
+1. SwiGLU 的 up 那一路还按 $4d$ 算：`{ name: 'W_up', shape: 'd×8d/3', hidden: 8 / 3, hl: 'up' }` 改成 `{ name: 'W_up', shape: 'd×8d/3', hidden: 4, hl: 'up' }`。Expected：`2 failed | 5 passed`（参数量和面积那一条、组件的 SwiGLU 测试）。
+2. SiLU 写成了 sigmoid：`  if (a === 'silu') return x / (1 + Math.exp(-x));` 改成 `  if (a === 'silu') return 1 / (1 + Math.exp(-x));`。Expected：`1 failed | 6 passed`（`activation` 的第一条）。
+
+恢复后再跑一次，`Tests  7 passed (7)`。
+
+- [ ] **Step 7: README**
+
+「各知识点的图」那一组，在 `NormDytExplorer` 之后加一条：
+
+原文：
+
+```markdown
+  - 主色方块（`tone="accent"` 的 `Block`）上的文字由
+```
+
+改成：
+
+```markdown
+  - `FfnBlock`（glu-ffn 的 Compare 面板，静态）：`<FfnBlock kind="relu|swiglu" />`，上面是 FFN 的方框图（矩阵方块的面积正比于参数量），下面是 ReLU、GELU、SiLU 的小图，数据和几何在 `src/lib/ffn-blocks.ts`。
+  - 主色方块（`tone="accent"` 的 `Block`）上的文字由
+```
+
+- [ ] **Step 8: 完整检查**
+
+Run: `npm run typecheck && npx vitest run && npm run build`
+Expected：typecheck 退出码 0；Vitest `Tests  303 passed (303)`；`19 page(s) built`（组件还没有页面用到，E2E 不变，这个任务不用跑）。
+
+- [ ] **Step 9: 提交**
+
+```bash
+git add src/lib/ffn-blocks.ts src/components/viz/FfnBlock.tsx tests/unit/ffn-blocks.test.ts tests/unit/ffn-block.test.tsx src/styles/viz.css README.md
+git commit -m "feat: glu-ffn block diagrams for the ReLU and SwiGLU FFN, with an activation inset"
+```
+
+---
+### Task 7: glu-ffn 知识点（SwiGLU FFN 解法 + 页面 + E2E）+ 全站检查
 
 **推荐模型：** mid（内容照抄，但最后要跑完整检查、把三个新页面和首页、题库过一遍，并判断问题出在哪个任务）
 
@@ -1766,11 +2695,11 @@ git commit -m "feat: rmsnorm-dyt topic with LayerNorm, RMSNorm and DyT backward 
 - Modify: `src/data/glossary.ts`（`FFN` 的 topic、`GLU`、`FP8`）、`src/content/topics/transformer/rmsnorm-dyt.mdx`、`gated-attention.mdx`（`related`）、`README.md`
 
 **Interfaces:**
-- Consumes：Task 4 的 rmsnorm-dyt 页；4a 的 gated-attention 页（`related` 指向它们）；Task 3 登记的 `FFN`。
+- Consumes：Task 5 的 rmsnorm-dyt 页；4a 的 gated-attention 页（`related` 指向它们）；Task 3 登记的 `FFN`；Task 6 的 `FfnBlock`（联动 key `gate`、`up`、`down`）。
 - Produces：
-  - `solutions/transformer/glu_ffn.py`：`n_params(params)`、`init_ffn(d, hidden, seed=0) → {W1, W2}`、`init_swiglu(d, hidden, seed=0) → {W_gate, W_up, W_down}`（这三个在 region 外，只给测试用）；`silu(x)`、`ffn(x, W1, W2)`、`swiglu_ffn(x, W_gate, W_up, W_down)`、`swiglu_hidden(d, multiple_of=256, multiplier=1.0) → int`。region `main`，`@step:1`–`@step:3`，1 个 ⚠️、1 个 💡，没有 `@hl`。
-  - 页面 `/transformer/glu-ffn/`，章节 直觉 / 推导 / 手撕（没有图示），4 道题：`glu-ffn-role`（概念）、`glu-ffn-swiglu-vs-relu`（概念）、`glu-ffn-hidden-dim`（计算）、`glu-ffn-code`（手撕）；10 篇 arXiv 论文；`related: [rmsnorm-dyt, gated-attention]`。
-  - 最终状态：首页 transformer 卡片「7 个知识点 · 37 题」，coding 卡片「10 个知识点 · 14 题」；题库 63 道题：概念 24、对比 10、计算 13、开放 7、手撕 9（都由 `samples.spec.ts` 从内容文件算出来检查）。
+  - `solutions/transformer/glu_ffn.py`：`n_params(params)`、`init_ffn(d, hidden, seed=0) → {W1, W2}`、`init_swiglu(d, hidden, seed=0) → {W_gate, W_up, W_down}`（这三个在 region 外，只给测试用）；`silu(x)`、`ffn(x, W1, W2)`、`swiglu_ffn(x, W_gate, W_up, W_down)`、`swiglu_hidden(d, multiple_of=256, multiplier=1.0) → int`。region `main`，`@step:1`–`@step:3`，1 个 ⚠️、1 个 💡；`swiglu_ffn` 写成 gate、up、down 三行，行尾分别是 `# @hl:gate`、`# @hl:up`、`# @hl:down`（ReLU FFN 那一行同时用到 $W_1$、$W_2$，不写 `@hl`）。
+  - 页面 `/transformer/glu-ffn/`，章节 直觉 / 图示 / 推导 / 手撕，4 道题：`glu-ffn-role`（概念）、`glu-ffn-swiglu-vs-relu`（对比）、`glu-ffn-hidden-dim`（计算）、`glu-ffn-code`（手撕）；10 篇 arXiv 论文；`related: [rmsnorm-dyt, gated-attention]`。
+  - 最终状态：首页 transformer 卡片「7 个知识点 · 37 题」，coding 卡片「10 个知识点 · 14 题」；题库 63 道题：概念 22、对比 12、计算 13、开放 7、手撕 9（都由 `samples.spec.ts` 从内容文件算出来检查）。
 
 - [ ] **Step 1: 写失败的 pytest**
 
@@ -1892,8 +2821,9 @@ def ffn(x, W1, W2):
 def swiglu_ffn(x, W_gate, W_up, W_down):
     # @step:2 SwiGLU：两路投影，一路过 SiLU 当「门」，逐元素相乘后再降维
     # ⚠️ SiLU 只作用在 gate 那一路。从零训练时两路对称，写反了只是换个名字；加载 Llama 的权重时就全错了，测试也会失败
-    h = silu(x @ W_gate) * (x @ W_up)  # (..., hidden)
-    return h @ W_down  # W_gate, W_up: (d, hidden)，W_down: (hidden, d)
+    gate = silu(x @ W_gate)  # (..., hidden) @hl:gate
+    up = x @ W_up  # (..., hidden) @hl:up
+    return (gate * up) @ W_down  # W_gate, W_up: (d, hidden)，W_down: (hidden, d) @hl:down
 
 
 def swiglu_hidden(d, multiple_of=256, multiplier=1.0):
@@ -1912,7 +2842,7 @@ Expected：`10 passed`。
 
 每次只做一处改动，跑 `npm run test:py -- solutions/transformer/test_glu_ffn.py`，看完改回去：
 
-1. gate 和 up 写反：`    h = silu(x @ W_gate) * (x @ W_up)` 改成 `    h = (x @ W_gate) * silu(x @ W_up)`。Expected：`1 failed, 9 passed`（`test_swiglu_matches_a_pytorch_reference_with_named_weights`）。逐 token 的测试仍然通过：写反的 SwiGLU 也是逐 token 的，只有带名字的参考实现能发现。
+1. gate 和 up 写反（SiLU 放到了 up 那一路；这一条要改两行）：`    gate = silu(x @ W_gate)` 改成 `    gate = x @ W_gate`，`    up = x @ W_up` 改成 `    up = silu(x @ W_up)`。Expected：`1 failed, 9 passed`（`test_swiglu_matches_a_pytorch_reference_with_named_weights`）。逐 token 的测试仍然通过：写反的 SwiGLU 也是逐 token 的，只有带名字的参考实现能发现。
 2. 隐藏维度直接用 $4d$：`    hidden = int(2 * (4 * d) / 3)` 改成 `    hidden = 4 * d`。Expected：`5 failed, 5 passed`（4 组隐藏维度和参数量那一条）。
 3. 向下取整：`    return multiple_of * ((hidden + multiple_of - 1) // multiple_of)` 改成 `    return multiple_of * (hidden // multiple_of)`。Expected：`4 failed, 6 passed`（Llama 的 3 组和参数量那一条；$d = 768$、`multiple_of = 1` 那组不受影响）。
 4. SiLU 写成 sigmoid：`    return x / (1.0 + np.exp(-x))` 改成 `    return 1.0 / (1.0 + np.exp(-x))`。Expected：`2 failed, 8 passed`（`test_silu_is_x_times_sigmoid`、`test_swiglu_matches_a_pytorch_reference_with_named_weights`）。
@@ -1925,7 +2855,7 @@ Expected：`10 passed`。
 
 ```ts
 import { expect, test } from '@playwright/test';
-import { expectFiguresFit } from './viz-helpers';
+import { expectFiguresFit, point } from './viz-helpers';
 
 const URL = 'transformer/glu-ffn/';
 const CODE = 'figure.ac';
@@ -1939,10 +2869,49 @@ test('the implementation shows the ReLU FFN, the SwiGLU FFN and the hidden-size 
   await expect(code.locator('.ac__mark--warn')).toHaveCount(1);
   await expect(code.locator('.ac__mark--ask')).toHaveCount(1);
   await expect(code.locator('.ac__code')).not.toContainText('init_swiglu');
-  // 这一页没有图示：代码不带联动 key，也没有对比题和「回看图示」链接
-  await expect(code.locator('.ac__ln[data-hl]')).toHaveCount(0);
-  await expect(page.locator('#interview .qi[data-type="对比"]')).toHaveCount(0);
-  await expect(page.locator('#interview .qi__fig')).toHaveCount(0);
+  // gate、up、down 三行和图示联动；对比题链回图示
+  await expect(code.locator('.ac__ln[data-hl]')).toHaveCount(3);
+  await expect(page.locator('#interview .qi[data-type="对比"]')).toHaveCount(1);
+  await expect(page.locator('#interview .qi__fig')).toHaveCount(1);
+});
+
+test('ReLU FFN and SwiGLU FFN: hidden size 4d versus 8d/3, both 8d² parameters', async ({ page }) => {
+  await page.goto(URL);
+  const fig = page.locator('figure.cmp');
+  await expect(fig.locator('.cmp__name')).toHaveText(['ReLU FFN', 'SwiGLU FFN']);
+  await expect(fig.locator('.cmp__from')).toHaveText(['加一路门']);
+  await expect(fig.locator('thead th.cmp__key')).toHaveText('隐藏维度');
+  const relu = fig.locator('[data-cmp-panel="ReLU FFN"]');
+  const glu = fig.locator('[data-cmp-panel="SwiGLU FFN"]');
+  await expect(relu.locator('.ffb__mat')).toHaveCount(2);
+  await expect(glu.locator('.ffb__mat')).toHaveCount(3);
+  await expect(relu.locator('[data-v="hidden"]')).toHaveText('4d');
+  await expect(glu.locator('[data-v="hidden"]')).toHaveText('8d/3');
+  for (const panel of [relu, glu]) await expect(panel.locator('[data-v="params"]')).toHaveText('8d²');
+  // 只有 SwiGLU 有门：W_gate 和 SiLU
+  await expect(relu.locator('[data-hl="gate"]')).toHaveCount(0);
+  await expect(glu.locator('[data-hl="gate"]')).toHaveCount(2);
+  await expect(relu.locator('.ffb__curve--own.ffb__curve--relu')).toHaveCount(1);
+  await expect(glu.locator('.ffb__curve--own.ffb__curve--silu')).toHaveCount(1);
+});
+
+test('the gate column and the gate, up and down lines of the code light up the matching blocks', async ({ page }, info) => {
+  await page.goto(URL);
+  const mobile = info.project.name === 'mobile';
+  const code = page.locator('figure.ac');
+  await point(page.locator('figure.cmp tbody td[data-hl="gate"]').first(), mobile);
+  await expect(page.locator('.ffb [data-hl-on]')).toHaveCount(2);
+  await expect(page.locator('figure.cmp td[data-hl-on]')).toHaveCount(2);
+  await expect(code.locator('.ac__ln[data-hl-on]')).toHaveCount(1);
+  // up、down：两边的升维矩阵、降维矩阵各一个，加上代码行
+  for (const key of ['up', 'down']) {
+    const line = code.locator(`.ac__ln[data-hl="${key}"]`);
+    await expect(line, key).toHaveCount(1);
+    await line.scrollIntoViewIfNeeded();
+    await point(line.locator('span').first(), mobile);
+    await expect(page.locator(`.ffb__mat--${key}[data-hl-on]`), key).toHaveCount(2);
+    await expect(page.locator('[data-hl-on]'), key).toHaveCount(3);
+  }
 });
 
 test('test mode hides the hidden-size rule until revealed', async ({ page }) => {
@@ -1974,7 +2943,7 @@ test('the figures fit the viewport', async ({ page }) => {
 ```
 
 Run: `npm run build && env -u AI_AGENT -u CLAUDECODE E2E_PORT=4399 npx playwright test tests/e2e/glu-ffn.spec.ts`
-Expected：`8 failed`。
+Expected：`12 failed`。
 
 - [ ] **Step 6: 缩写：`FFN` 的 topic、`GLU`、`FP8`**
 
@@ -2057,7 +3026,7 @@ questions:
 
       追问：MoE 换掉的是哪一部分？就是 FFN：把一个 FFN 换成多个 expert（现在一般也是 SwiGLU），每个 token 只路由到其中几个，总参数变大，每个 token 的计算量基本不变。
   - id: glu-ffn-swiglu-vs-relu
-    type: 概念
+    type: 对比
     q: GLU、SwiGLU 是什么？和 ReLU FFN 相比好在哪里，证据有多强？
     a: |
       **定义。** GLU 出自门控卷积语言模型（1612.08083）：$\mathrm{GLU}(x) = (xW + b)\odot\sigma(xV + c)$，一路是内容，另一路过 sigmoid 当门，逐元素相乘。Shazeer（2002.05202）把它放进 FFN，并试了不同的门函数：
@@ -2136,7 +3105,10 @@ reviewed: false
 updated: 2026-12-15
 ---
 import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
 import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import FfnBlock from '@/components/viz/FfnBlock';
 
 ## 直觉
 
@@ -2147,6 +3119,42 @@ GLU 把「亮多少」交给另一路投影来决定：一路算内容（up）�
 多了一路投影，就多一个 $d\times h$ 的矩阵。把隐藏维度从 $4d$ 缩到 $8d/3$，三个矩阵的总参数和原来两个一样。
 
 <mark>SwiGLU 的收益不来自更多参数：隐藏维度缩到 $8d/3$ 之后，参数量和计算量都和 $4d$ 的 ReLU FFN 一样。</mark>
+
+## 图示
+
+<Compare
+  label="ReLU FFN 和 SwiGLU FFN：矩阵的形状和参数量"
+  legend={[
+    { tone: 'accent', label: '门（gate）' },
+    { tone: 'muted', label: '线性投影' },
+  ]}
+  legendNote="方块的宽度正比于隐藏维度、高度正比于 d，面积就正比于参数量；下方小图里主色是本结构的激活函数，灰色是另外两种"
+  corner="结构"
+  mobile="stack"
+  columns={[
+    { label: '隐藏维度', key: true },
+    { label: '矩阵' },
+    { label: '参数量' },
+    { label: '门', hl: 'gate' },
+    { label: '代表' },
+  ]}
+  rows={[
+    { name: 'ReLU FFN', cells: ['$4d$', '$W_1$、$W_2$', '$2 \\cdot 4d^2 = 8d^2$', '无', '原始 Transformer、T5'] },
+    { name: 'SwiGLU FFN', cells: ['$8d/3$', '$W_{\\text{gate}}$、$W_{\\text{up}}$、$W_{\\text{down}}$', '$3 \\cdot 8d^2/3 = 8d^2$', '$\\mathrm{SiLU}(xW_{\\text{gate}})$', 'Llama、Mistral、Qwen'] },
+  ]}
+>
+  <ComparePanel name="ReLU FFN" note="升维、过 ReLU、再降维">
+    <FfnBlock kind="relu" />
+  </ComparePanel>
+  <ComparePanel name="SwiGLU FFN" note="一路过 SiLU 当门，和另一路逐元素相乘" from="加一路门">
+    <FfnBlock kind="swiglu" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+每个矩阵画成一个方块：宽度正比于隐藏维度，高度正比于 $d$，面积就正比于参数量。ReLU FFN 是两个 $d \times 4d$ 大小的方块；SwiGLU FFN 多一路门，三个方块各缩到 $d \times 8d/3$，总面积不变，都是 $8d^2$。gate 那一路过 SiLU，再和 up 那一路逐元素相乘（⊙），最后由 $W_{\text{down}}$ 降回 $d$ 维。下面的小图是激活函数：ReLU 在负半轴恒为 0；SiLU 在那里有一段小的负值，最低约 −0.28（在 $x \approx -1.28$ 处）；GELU 的负值更浅。电脑上把鼠标移到表格的「门」一列或「手撕」里带琥珀色竖线的代码行上（手机上点一下），图里对应的方块会一起高亮：gate 那一行对应 $W_{\text{gate}}$ 和 SiLU，up 那一行对应两边的升维矩阵（$W_1$ 和 $W_{\text{up}}$），最后一行对应两边的降维矩阵（$W_2$ 和 $W_{\text{down}}$）。
+
+  </Fragment>
+</Compare>
 
 ## 推导
 
@@ -2234,7 +3242,7 @@ related: [attention-basics, qk-norm, glu-ffn]
 - [ ] **Step 9: 跑 E2E**
 
 Run: `npm run build && env -u AI_AGENT -u CLAUDECODE E2E_PORT=4399 npx playwright test tests/e2e/glu-ffn.spec.ts`
-Expected：`20 page(s) built`；`8 passed`。
+Expected：`20 page(s) built`；`12 passed`。
 
 - [ ] **Step 10: README**
 
@@ -2252,13 +3260,27 @@ Expected：`20 page(s) built`；`8 passed`。
 `transformer/rmsnorm_dyt.py`（LayerNorm、RMSNorm、DyT 的前向和反向，NumPy，测试里有中心差分的梯度检查）、`transformer/glu_ffn.py`（ReLU FFN、SwiGLU FFN 和 Llama 取隐藏维度的规则，NumPy）、
 ```
 
+「联动高亮」那一条，在 rmsnorm-dyt 的 key 后面加上本页的：
+
+原文：
+
+```markdown
+`tanh`（DyT 那一排）。
+```
+
+改成：
+
+```markdown
+`tanh`（DyT 那一排）；glu-ffn 的 `gate`（W_gate 和 SiLU）、`up`（两种 FFN 的升维矩阵）、`down`（两种 FFN 的降维矩阵）。
+```
+
 - [ ] **Step 11: 完整检查**
 
 Run: `npm run typecheck && npx vitest run && npm run test:py && npm run build`
-Expected：typecheck 退出码 0；Vitest `Tests  284 passed (284)`；pytest `94 passed`；`20 page(s) built`。
+Expected：typecheck 退出码 0；Vitest `Tests  303 passed (303)`；pytest `94 passed`；`20 page(s) built`。
 
 Run: `env -u AI_AGENT -u CLAUDECODE E2E_PORT=4399 npx playwright test`
-Expected：0 failed，`247 passed`、`11 skipped`。跑完 `lsof -nP -iTCP:4399 -sTCP:LISTEN` 没有输出。
+Expected：0 failed，`255 passed`、`11 skipped`。跑完 `lsof -nP -iTCP:4399 -sTCP:LISTEN` 没有输出。
 
 - [ ] **Step 12: 三个新页面和全站人工过一遍**
 
@@ -2266,7 +3288,7 @@ Expected：0 failed，`247 passed`、`11 skipped`。跑完 `lsof -nP -iTCP:4399 
 - transformer 卡片是「7 个知识点 · 37 题」，coding 卡片是「10 个知识点 · 14 题」。
 - `/transformer/` 模块页的顺序是 SDPA 与 causal mask → QK-norm 与 attention logit 增长 → MHA / MQA / GQA / MLA → Gated attention 与 attention sink → norm 的位置 → LayerNorm、RMSNorm 与 DyT → FFN 与 GLU 变体（SwiGLU）；rmsnorm-dyt、glu-ffn 标「含手撕」，norm-placement 不标。
 - `/coding/` 的「其他模块中的手撕」里多了 rmsnorm-dyt、glu-ffn。
-- 打开 glu-ffn 页，1280 宽和 390 宽、亮色和暗色各看一次：章节 01、03、04、05、06；推导里带 `multiple_of` 的取整公式在自己的框里横向滚动；`FFN`、`GLU` 的弹框里没有指向本页的链接；norm-placement 页 `FFN` 的弹框现在指向本页。
+- 打开 glu-ffn 页，1280 宽和 390 宽、亮色和暗色各看一次：章节 01 到 06；图示里 ReLU FFN 是两个宽方块，SwiGLU FFN 是三个窄方块（gate 那一路的 $W_{\text{gate}}$ 和 SiLU 是主色），方块旁边的形状文字、⊙ 和激活函数小图都不出框，390 宽时两个面板上下排；鼠标移到表格的「门」一列（手机上点一下），$W_{\text{gate}}$、SiLU 和 gate 那行代码一起高亮；移到 up、down 两行代码，两个面板的升维、降维矩阵一起高亮；对比题「GLU、SwiGLU 是什么」下方有「↑ 回看图示对比」；推导里带 `multiple_of` 的取整公式在自己的框里横向滚动；`FFN`、`GLU` 的弹框里没有指向本页的链接；norm-placement 页 `FFN` 的弹框现在指向本页。
 - 三个新页面底部「相关知识点」的链接都能点通，而且对面的页面也链回来（qk-norm ↔ norm-placement、norm-placement ↔ rmsnorm-dyt、rmsnorm-dyt ↔ glu-ffn、glu-ffn ↔ gated-attention）。
 - 题库页（`/quiz/`）：总数 63；按模块筛选 transformer 是 37 道。
 - 搜索页（`/search/`）：搜 `Pre-LN`、`RMSNorm`、`SwiGLU`，结果里分别有 norm-placement、rmsnorm-dyt、glu-ffn。
@@ -2289,15 +3311,16 @@ git commit -m "feat: glu-ffn topic with a SwiGLU FFN solution, tests and E2E; li
 | 需求 | 在哪里 |
 |---|---|
 | norm-placement：5 题、`<Compare>` 四种结构（Post-LN、Pre-LN、Sandwich、Peri-LN）、‖h‖ 随深度的示意图、没有手撕 | Task 2（`NormBlock`）、Task 3 |
-| rmsnorm-dyt：5 题、没有图、手撕 LayerNorm 前向 + 反向、RMSNorm、DyT，按 mlp-backprop 的中心差分做梯度检查 | Task 4（`test_backward_matches_finite_differences` 9 组，`rel < 1e-6`） |
-| glu-ffn：4 题、没有图、手撕 SwiGLU（隐藏维度 $8d/3$），测试参数量等于 4d FFN | Task 5（`test_two_thirds_hidden_matches_a_4d_ffn_in_params_and_flops`） |
-| 测试抓得住：LN 反向漏均值项、ε 在根号外、DyT 梯度漏 α、SwiGLU gate / up 写反 | Task 4 Step 4 的 1、2、3（另有无偏方差、RMS 反向多减均值）；Task 5 Step 4 的 1（另有 4d、向下取整、sigmoid）；预期的失败数都实际跑过 |
-| 反向链接：qk-norm 加 norm-placement；gated-attention 加 glu-ffn；`RMS` 的 topic 是 rmsnorm-dyt | Task 3 Step 4；Task 5 Step 8；Task 4 Step 7 |
+| rmsnorm-dyt：5 题、一张 Explorable（同一个带离群值的向量过 LayerNorm、RMSNorm、DyT）、手撕 LayerNorm 前向 + 反向、RMSNorm、DyT，按 mlp-backprop 的中心差分做梯度检查 | Task 4（`NormDytExplorer`）、Task 5（`test_backward_matches_finite_differences` 9 组，`rel < 1e-6`） |
+| glu-ffn：4 题、`<Compare>` 两个面板（ReLU FFN 和 SwiGLU FFN，面积正比于参数量）、手撕 SwiGLU（隐藏维度 $8d/3$），测试参数量等于 4d FFN | Task 6（`FfnBlock`）、Task 7（`test_two_thirds_hidden_matches_a_4d_ffn_in_params_and_flops`） |
+| 每个知识点至少 1 张图（spec §1） | Task 2、4、6；Design decision 5 |
+| 测试抓得住：LN 反向漏均值项、ε 在根号外、DyT 梯度漏 α、SwiGLU gate / up 写反 | Task 5 Step 4 的 1、2、3（另有无偏方差、RMS 反向多减均值）；Task 7 Step 4 的 1（另有 4d、向下取整、sigmoid）；图的数据也一样（Task 2、4、6 的 Step 6）；预期的失败数都实际跑过 |
+| 反向链接：qk-norm 加 norm-placement；gated-attention 加 glu-ffn；`RMS` 的 topic 是 rmsnorm-dyt | Task 3 Step 4；Task 7 Step 8；Task 5 Step 7 |
 | `related` 双向（D17），并且由测试检查 | Design decision 7；Task 1 的 samples 测试 |
 | `samples.spec.ts` 每个知识点一个测试 + 章节顺序 | Task 1 |
-| 注释标注：`# @step`、⚠️ / 💡 单独一行；有图的页面用 `data-hl` 联动 | 两个解法文件；norm-placement 的联动只在图和维度表之间（这一页没有代码），见「联动 key」 |
+| 注释标注：`# @step`、⚠️ / 💡 单独一行；有图的页面用 `data-hl` 联动 | 两个解法文件，各有三行 `@hl`；norm-placement 的联动只在图和维度表之间（这一页没有代码），见「联动 key」 |
 | 手机上不要有很长的行内代码 | Global Constraints；`smoke.spec.ts` 在每个 Task 的 E2E 全量里检查 390 宽的溢出 |
-| 对比题只比图里画的东西 | Design decision 5；rmsnorm-dyt、glu-ffn 的 E2E 断言对比题为 0 |
+| 对比题只比图里画的东西 | Design decision 5；三个新页面的 E2E 断言对比题和「回看图示」链接一样多（2、1、1） |
 | 研究员面试的深度：推导、追问、具体数字和 arXiv 编号、证据薄时写明规模 | 三个 MDX；「核对过的数字」 |
 | 2026-06 以后的事实只来自前沿文件或 arXiv 摘要 | Design decision 9；「核对过的数字」里 2026 年的 5 篇只用摘要 |
 | 端口：计划里写 4399 | Global Constraints；每个 E2E 步骤 |
@@ -2306,13 +3329,17 @@ git commit -m "feat: glu-ffn topic with a SwiGLU FFN solution, tests and E2E; li
 
 **3. 名字和类型一致性：**
 - 联动 key：`NormBlock` 的 `Block hl="ln"`、`Arrow hl="skip"`、本结构曲线的 `data-hl="depth"` ↔ 维度表三列的 `hl: 'ln'`、`'skip'`、`'depth'` ↔ README 和 `norm-placement.spec.ts`（`.nb__ln[data-hl-on]` 6 个、`.nb .viz-arrow[data-hl-on]` 9 个、`.nb__curve--own[data-hl-on]` 4 个，表格每列 4 格）。
+- 联动 key：`NormDytBars` 的 `data-hl="mean|rms|tanh"` ↔ `rmsnorm_dyt.py` 的三行 `@hl` ↔ README 和 `rmsnorm-dyt.spec.ts`（每个 key 8 根柱子，`mean`、`rms` 另有一条虚线）；`FfnBlock` 的 `hl="gate|up|down"` ↔ `glu_ffn.py` 的三行 `@hl` ↔ 维度表「门」列的 `hl: 'gate'` ↔ README 和 `glu-ffn.spec.ts`（gate 2 个方块，up、down 各 2 个）。
 - E2E 用到的类名和文字都来自同一份组件或内容：`.cmp__name`、`.cmp__from`、`[data-cmp-panel]`、`thead th.cmp__key`、`.nb__ln`、`.nb__f`、`.nb__curve--<rule>`、`[data-v="end"]`；`.ac__file`、`.ac__seg[data-step]`、`.ac__mark--warn|ask`、`[data-ac-reveal][aria-controls$="-sN"]` 的文字和解法里 `@step:2`、`@step:3` 的说明逐字一致；`#gl-ln`、`#gl-rms`、`#gl-ffn`、`#gl-glu` 是缩写转小写。
 - 解法函数名和测试的 import 一致：`layer_norm`、`layer_norm_backward`、`rms_norm`、`rms_norm_backward`、`dyt`、`dyt_backward`；`ffn`、`silu`、`swiglu_ffn`、`swiglu_hidden`、`init_ffn`、`init_swiglu`、`n_params`。
-- 页面引用的数字和单元测试、pytest 锁定的一致：1.00 / 5.00 / 9.92；2048 / 11008 / 14336 / 28672；$8d^2$ 和 1.0078。
-- 测试数量逐任务累加，和 File Structure 里的表一致（Vitest 272 → 284，pytest 68 → 94，页面 17 → 20，E2E 205 → 247 passed，skipped 一直是 11）。
+- 页面引用的数字和单元测试、pytest 锁定的一致：1.00 / 5.00 / 9.92；0.63 / 2.88、1.58 / 0.35、0.72、1.00；2048 / 11008 / 14336 / 28672；$8d^2$ 和 1.0078。
+- 测试数量逐任务累加，和 File Structure 里的表一致（Vitest 272 → 303，pytest 68 → 94，页面 17 → 20，E2E 205 → 255 passed，skipped 一直是 11）。
 
 **4. 已知的取舍：**
 - Sandwich-LN 和 Peri-LN 两个面板的图完全一样（Design decision 2）。如果以后觉得重复，可以合并成三个面板，但要同时改约定文件、维度表、`norm-placement.spec.ts` 和那道对比题。
 - Pre-LN 的指数曲线依赖 $\rho^2 = 0.1$ 这个假设，只表达「训练后可能指数增长」的趋势；真实的增长速度因模型而异。
+- rmsnorm-dyt 的图是一个向量的玩具例子，省掉了 $\gamma$、$\beta$、$\varepsilon$；读数（0.41、0.72 等）只说明趋势，不对应真实模型的激活。
+- glu-ffn 小图里的 GELU 用 tanh 近似；方块的像素宽度只表达比例（$4d : 8d/3 = 3 : 2$）。
+- `swiglu_ffn` 为了三个 `@hl` 从一行拆成三行；`glu-ffn-code` 答案里仍是一行写法，两者等价。
 - 章节顺序的检查只看二级标题的文字；正文里如果写了四种以外的 `## ` 标题，测试会报「正文里多了一节」。
 - `samples.spec.ts` 的双向检查只读内容文件；页面上实际渲染了哪些链接由同一个测试的另一条断言检查。
