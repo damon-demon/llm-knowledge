@@ -30,3 +30,10 @@ test('answers follow read/test mode in bank', async ({ page }) => {
   await page.getByRole('button', { name: '自测' }).click();
   await expect(first).not.toHaveAttribute('open', '');
 });
+
+test('bank group headings carry an English key label', async ({ page }) => {
+  await page.goto('quiz/');
+  const h = page.locator('[data-bank-group] h2').first();
+  await expect(h).toHaveAttribute('data-key', 'concept');
+  expect(await h.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('1px');
+});

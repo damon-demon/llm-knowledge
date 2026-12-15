@@ -51,3 +51,28 @@ test('KaTeX sub/superscripts render smaller than base text (CSS matches HTML)', 
   expect(ratio, '页面上应存在带上下标的公式').not.toBeNull();
   expect(ratio!).toBeLessThan(0.9);
 });
+
+test('section headings show a big number, a key label and a divider', async ({ page }) => {
+  await page.goto(URL);
+  const h = page.locator('h2[data-n="01"]');
+  await expect(h).toHaveAttribute('data-key', 'intuition');
+  const s = await h.evaluate((el) => ({
+    before: getComputedStyle(el, '::before').content,
+    after: getComputedStyle(el, '::after').content,
+    border: getComputedStyle(el).borderTopWidth,
+  }));
+  expect(s.before).toBe('"01"');
+  expect(s.after).toBe('"intuition"');
+  expect(s.border).toBe('1px');
+  await expect(page.locator('#interview h2')).toHaveAttribute('data-n', '05');
+  await expect(page.locator('#references h2')).toHaveAttribute('data-n', '06');
+});
+
+test('overview is a TL;DR box', async ({ page }) => {
+  await page.goto(URL);
+  const box = page.locator('section#overview.tldr');
+  await expect(box).toBeVisible();
+  await expect(box.locator('h2.tldr__title')).toContainText('TL;DR');
+  await expect(box.locator('h2.tldr__title')).toContainText('速览');
+  expect(await box.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('1px');
+});

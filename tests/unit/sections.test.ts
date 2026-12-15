@@ -26,7 +26,7 @@ describe('rehypeSectionLabels', () => {
   }
   it('adds data-label to standard h2 headings only', async () => {
     const html = await run('## 直觉\n\n文字\n\n## 其他\n\n### 推导');
-    expect(html).toContain('<h2 data-label="01 // intuition">直觉</h2>');
+    expect(html).toContain('<h2 data-label="01 // intuition" data-n="01" data-key="intuition">直觉</h2>');
     expect(html).toContain('<h2>其他</h2>');
     expect(html).toContain('<h3>推导</h3>');
   });
