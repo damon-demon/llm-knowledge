@@ -26,7 +26,7 @@ test('every page renders without errors', async ({ page, baseURL }, testInfo) =>
       expect(overflow, `${path} 横向溢出 ${overflow}px`).toBeLessThanOrEqual(1);
     }
 
-    const hrefs = await page.$$eval('a[href]', (as) => as.map((a) => (a as HTMLAnchorElement).href));
+    const hrefs = await page.$$eval('a[href]', (as) => as.map((a) => new URL(a.getAttribute('href')!, document.baseURI).href));
     for (const h of hrefs) {
       const u = new URL(h);
       if (u.origin !== start.origin || !u.pathname.startsWith(start.pathname)) continue;
