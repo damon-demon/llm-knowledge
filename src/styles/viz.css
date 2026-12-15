@@ -293,3 +293,24 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .viz-svg .ffb__own { font-size: 9px; font-weight: 600; fill: var(--accent); }
 .ffb__val { margin: 0; font-size: 0.75rem; text-align: center; }
 .ffb__val b { color: var(--accent); }
+
+/* ---------- residual-stream：残差流的读写方框图和路径长度分布（ResidualStream，静态） ---------- */
+.rsf { margin: 1rem 0 1.25rem; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--surface); }
+.rsf .viz-board { padding: 6px; }
+.rsf .viz-svg { max-width: 340px; margin-inline: auto; }
+.rsf .viz-board + .viz-board { margin-top: 8px; }
+.viz-svg .rsf__io, .viz-svg .rsf__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .rsf__emb .viz-block__label, .viz-svg .rsf__ln .viz-block__label, .viz-svg .rsf__out .viz-block__label, .viz-svg .rsf__lens .viz-block__label { font-size: 9px; }
+.viz-svg .rsf__f .viz-block__label { font-size: 10px; }
+.rsf__bus .viz-arrow__line { stroke-width: 3; stroke-opacity: 0.85; }
+.rsf__add circle { fill: var(--surface); stroke: var(--accent); stroke-width: 1.4; }
+.rsf__add line { stroke: var(--accent); stroke-width: 1.4; }
+.viz-svg .rsf__gap { font-size: 12px; fill: var(--text-2); }
+.viz-svg .rsf__rw { font-size: 10px; fill: var(--text-2); }
+.rsf__axis { stroke: var(--border); stroke-width: 1; }
+.rsf__bar { fill: var(--viz-muted); fill-opacity: 0.7; }
+.rsf__grad { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; }
+.viz-svg .rsf__own { font-size: 9px; font-weight: 600; fill: var(--accent); }
+.rsf__val { margin: 8px 0 0; font-size: 0.75rem; text-align: center; line-height: 1.6; }
+.rsf__val b { color: var(--accent); }
+.rsf__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
