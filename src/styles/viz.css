@@ -223,3 +223,12 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .viz-heat__cell--masked { fill: var(--surface-2); stroke-dasharray: 2 2; }
 .viz-heat__focus { fill: none; stroke: var(--warn-text); stroke-width: 1.5; }
 .viz-svg .viz-heat__label { font-size: 9px; fill: var(--text-2); }
+
+/* ---------- attention-basics：缩放与不缩放的 attention 热力图（SdpaScaleExplorer） ---------- */
+.sdpax .viz-svg { max-width: 440px; margin-inline: auto; }
+.viz-svg .sdpax__title { font-size: 11px; font-weight: 600; }
+.viz-svg .sdpax__formula { font-size: 10px; fill: var(--text-2); }
+.sdpax__read { margin: 10px 0 0; font-size: 0.82rem; line-height: 1.7; }
+.sdpax__read p { margin: 0; }
+.sdpax__read b { color: var(--accent); }
+.sdpax__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }

@@ -44,12 +44,13 @@ E2E 里的站点级数字（题目总数、各题型的题数、可点开的模�
   - `columns` 是维度表的列 `{ label, key?, hl? }`：`key: true` 的列整列高亮（关键差异），`hl` 是联动高亮的 key。`rows` 是 `{ name, cells }`，`cells` 每列一格，支持行内 Markdown 和 `$公式$`；格数不对构建会失败。
   - 图注写在 `<Fragment slot="caption">…</Fragment>` 里，前后各空一行，才会按 Markdown 解析。
   - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺；`kv` 必须整除 `heads`，否则构建失败）。
-- **样例知识点的图**：每张图一个组件，几何和数据放在 `src/lib/` 里、有单元测试。
+- **各知识点的图**：每张图一个组件，几何和数据放在 `src/lib/` 里、有单元测试。
   - `RopeExplorer`（rope）：Explorable，拖动 query 位置 m 和 key 位置 n；画图的是 `RopeClocks`（`m`、`n`），4 对维度各一个钟面，数据在 `src/lib/rope.ts`。
   - `ZeroShards`（zero-fsdp 的 Compare 面板，静态）：`<ZeroShards name stage gpus />`，`stage` 是 0（DDP）到 3。
   - `FsdpStepper`（zero-fsdp 的「图示」，`client:visible`）：Stepper，FSDP（`FULL_SHARD`）一层的 7 步通信过程。两者的数据都在 `src/lib/zero.ts`。
   - `TrainLoop`（ppo-dpo-grpo 的 Compare 面板）：`<TrainLoop method="ppo|grpo|dpo" />`，四个模型各要训练、冻结还是不需要，数据在 `src/lib/alignment.ts`。
   - `MlpBackpropStepper`（`src/components/viz/MlpGraph.tsx` 的默认导出，mlp-backprop）：两层 MLP 的计算图，forward 4 步、backward 5 步，数据在 `src/lib/mlp-graph.ts`。
+  - `SdpaScaleExplorer`（attention-basics）：Explorable，拖动 head 维度 d_k；画图的是 `SdpaHeatmaps`（`dk`），不缩放和除以 √d_k 的两张 causal 热力图，数据在 `src/lib/sdpa-demo.ts`。
   - 主色方块（`tone="accent"` 的 `Block`）上的文字由 `viz.css` 的通用规则改成 `var(--on-accent)`，不用每个组件单独写。
 - **联动高亮**：任何元素写上 `data-hl="<key>"`，全页同一个 key 的元素都会加上 `data-hl-on`，一起高亮：电脑上鼠标悬停，触屏上点一下（再点一次或点空白处取消）。图元的 `hl` 属性、`Compare` 列的 `hl` 都是在写这个属性。目前有高亮样式的是 SVG 图元（`.viz-svg` 内）、Compare 的维度表和 AnnotatedCode 的代码行（`.ac__ln`）；其他地方用 `data-hl` 要自己在 `viz.css` 里补 `[data-hl-on]` 样式。各页用到的 key：attention-variants 的 `q`（query head）、`kv`（缓存的 K/V）、`expand`（query head 读哪组 K/V 的连线）；rope 的 `freq`（每对维度的频率）、`rot`（旋转后的向量）；zero-fsdp 的 `param`、`grad`、`optim`（三种模型状态）和 `ag`、`rs`（all-gather、reduce-scatter）；ppo-dpo-grpo 的 `policy`、`reference`、`reward`、`value`（四个模型）；mlp-backprop 的计算图节点 `z1`、`h`、`z2`、`loss`、`dz2`、`dw2`、`dh`、`dz1`、`dw1`。高亮是全页的：同一页里不要用同一个 key 表示不同的东西。
 - **AnnotatedCode（带标注的手撕代码）**：`import AnnotatedCode from '@/components/code/AnnotatedCode.astro';`，在 `## 手撕` 下写 `<AnnotatedCode src="<模块 id>/<文件名>.py" region="main" />`。构建时读取 `solutions/` 里的文件，用 Shiki 上色；右上角的「复制代码」复制的是去掉标注后的代码。标注写在 Python 注释里，显示时去掉：
