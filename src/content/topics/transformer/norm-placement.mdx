@@ -120,7 +120,7 @@ questions:
       - 训练方式会改变结论：逐层加深、蒸馏、从已有模型扩展时，要重新比较；
       - 看证据的规模：KiteNorm、SiameseNorm 的稠密模型都在 1.3B 以内，2608.13156 的 student 只有 9 层；
       - 决定性的是能不能稳定训完：公开的前沿模型配置里，主流仍是主路径不归一化的结构（Pre-LN、Peri-LN、OLMo 2 的输出 norm）。
-related: [qk-norm]
+related: [rmsnorm-dyt, qk-norm]
 papers:
   - { title: "Layer Normalization", arxiv: "1607.06450", year: 2016 }
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }

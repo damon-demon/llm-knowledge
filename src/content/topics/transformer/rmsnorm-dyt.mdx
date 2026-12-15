@@ -1,0 +1,222 @@
+---
+title: LayerNorm、RMSNorm 与 DyT
+module: transformer
+order: 6
+summary: LayerNorm 减均值、除标准差；RMSNorm 只除以均方根，省掉均值和 β，效果相当、算得更快；DyT 用逐元素的 γ·tanh(αx) + β 取代归一化，不用任何统计量，但收益取决于数据量和规模
+keyPoints:
+  - LayerNorm：$y = \gamma \odot \frac{x - \mu}{\sqrt{\sigma^2 + \varepsilon}} + \beta$，沿特征维、对每个 token 单独算，训练和推理完全一样；不像 BatchNorm 那样依赖 batch 里的其他样本，也不会在 causal 模型里用到未来 token
+  - RMSNorm：$y = \gamma \odot x / \sqrt{\mathrm{mean}(x^2) + \varepsilon}$，只保留缩放不变性。1910.07467 的假设是减均值可有可无，实验里效果与 LN 相当、运行时间少 7% 到 64%；Llama、Mistral、Qwen、DeepSeek 都用它
+  - LN 的反向要经过均值和方差两条路径：$dx = \frac1\sigma\big(g - \mathrm{mean}(g) - \hat x \odot \mathrm{mean}(g \odot \hat x)\big)$（$\sigma = \sqrt{\text{方差}+\varepsilon}$），$g = dy \odot \gamma$；RMSNorm 少了 $\mathrm{mean}(g)$ 那一项
+  - DyT（2503.10622）：$\gamma \odot \tanh(\alpha x) + \beta$，$\alpha$ 是每层一个可学习的标量，动机是 LN 的输入输出关系常呈 tanh 形的 S 曲线；LLaMA 7B 到 70B（200B token）上与 RMSNorm 持平，但 $\alpha$ 的初值要按模型宽度调
+  - DyT 不是处处更好：2604.23434 发现它是依赖 regime 的隐式正则，64M 参数、1M token 时验证 loss 好 27.3%，118M token 时差 18.8%；后继有 Derf（2512.10938）和 BHyT（2601.09719）
+stats:
+  - { value: "7%–64%", label: "RMSNorm 比 LayerNorm 少的运行时间（原论文，不同模型）" }
+  - { value: "−27.3% / +18.8%", label: "DyT 相对 LN 的验证 loss 变化：64M 参数，1M / 118M token（2604.23434）" }
+  - { value: "0.8 / 0.2", label: "LLaMA 7B 上 DyT 的 α 初值：attention 里 / 其他位置（原论文调出来的）" }
+questions:
+  - id: rmsnorm-ln-vs-rms
+    type: 对比
+    q: LayerNorm 和 RMSNorm 有什么区别？为什么大模型几乎都换成了 RMSNorm？
+    a: |
+      $$\mathrm{LN}(x) = \gamma \odot \frac{x - \mu}{\sqrt{\sigma^2 + \varepsilon}} + \beta, \qquad \mathrm{RMSNorm}(x) = \gamma \odot \frac{x}{\sqrt{\frac1d\sum_i x_i^2 + \varepsilon}}$$
+
+      - **不变性。** LN 对输入的整体平移和整体缩放都不变（re-centering 和 re-scaling）；RMSNorm 只对缩放不变。RMSNorm 论文（1910.07467）的假设是：LN 起作用主要靠缩放不变性，减均值可有可无。
+      - **参数和计算。** RMSNorm 少一次求均值的规约和一次减法，也不用加 $\beta$。原论文报告效果与 LN 相当，运行时间少 7% 到 64%（不同模型和任务，2019 年的实现）。在今天的大模型里 norm 只占很小一部分 FLOPs，但它是访存密集的逐元素加规约操作，少一次规约在 kernel 层面仍然有用。DyT 论文的附录 C 也承认：RMSNorm 和 DyT 都用 `torch.compile` 编译之后，两层的延迟几乎一样；省掉规约在 GPU 上换不来多少速度。
+      - **实际效果。** Peri-LN 论文（2502.02732）在 400M 的 Peri-LN 模型上把 RMSNorm 和 LayerNorm 互换，没有看到明显差别。
+
+      所以大模型用 RMSNorm：效果不差，更简单也更快。T5 之后，Llama、Mistral、Qwen、DeepSeek 都用它。
+
+      追问 1：$\gamma$ 能并进下一层的权重吗？能。$\mathrm{RMSNorm}(x)\,W = \frac{x}{\mathrm{rms}(x)}\,\big(\mathrm{diag}(\gamma)\,W\big)$，推理时可以把 $\gamma$ 乘进 $W$ 的行里；QK-Normed MLA 就是这样把 key 一侧的 $\gamma$ 吸收进 query 一侧投影的（见「MHA / MQA / GQA / MLA」那一页）。LN 的 $\beta$ 同理可以并成下一层的偏置。
+
+      追问 2：为什么不用 BatchNorm？BatchNorm 沿 batch 统计均值和方差：结果依赖同一个 batch 里的其他样本，训练和推理要用两套统计量；如果在序列上统计，causal 模型还会用到未来 token 的信息。LN 和 RMSNorm 对每个 token 单独算，没有这些问题。
+  - id: rmsnorm-ln-backward
+    type: 计算
+    q: 推导 LayerNorm 对输入的梯度。为什么 $dx$ 的各分量加起来等于 0？RMSNorm 的梯度有什么不同？
+    a: |
+      记 $v = \frac1d\sum_j (x_j - \mu)^2$，$\sigma = \sqrt{v + \varepsilon}$，$\hat x = (x - \mu)/\sigma$，$g = dy \odot \gamma$ 是对 $\hat x$ 的梯度。$x_j$ 通过三条路径影响 $\hat x_i$：分子里的 $x_i$、均值 $\mu$、方差 $v$。
+
+      $$\frac{\partial \mu}{\partial x_j} = \frac1d, \qquad \frac{\partial v}{\partial x_j} = \frac2d(x_j - \mu), \qquad \frac{\partial \sigma}{\partial x_j} = \frac{x_j - \mu}{d\,\sigma} = \frac{\hat x_j}{d}$$
+
+      于是
+
+      $$\frac{\partial \hat x_i}{\partial x_j} = \frac1\sigma\Big(\delta_{ij} - \frac1d - \frac{\hat x_i\hat x_j}{d}\Big)$$
+
+      乘上 $g_i$ 再对 $i$ 求和（这一步就是一次 VJP）：
+
+      $$dx_j = \frac1\sigma\Big(g_j - \frac1d\sum_i g_i - \hat x_j \cdot \frac1d\sum_i g_i\hat x_i\Big)$$
+
+      中间一项来自均值，最后一项来自方差。参数的梯度：$d\gamma = \sum_{\text{token}} dy \odot \hat x$，$d\beta = \sum_{\text{token}} dy$。
+
+      **为什么加起来是 0。** $\sum_j \hat x_j = 0$，所以 $\sum_j dx_j = \frac1\sigma\big(\sum_j g_j - \sum_i g_i - 0\big) = 0$。直观上：输入整体加一个常数，LN 的输出不变，梯度必然和全 1 方向正交。同理，$\varepsilon = 0$ 时输入整体放大、输出也不变，$dx$ 还和 $\hat x$ 正交（此时 $\sum_j \hat x_j^2 = d$）。这两条都可以写成测试，漏掉某一项时比梯度检查更快暴露。
+
+      **RMSNorm。** $\hat x = x/r$，$r = \sqrt{\frac1d\sum_j x_j^2 + \varepsilon}$，$\partial r/\partial x_j = x_j/(d\,r)$：
+
+      $$dx_j = \frac1r\Big(g_j - \hat x_j \cdot \frac1d\sum_i g_i\hat x_i\Big)$$
+
+      没有均值那一项。RMSNorm 对平移不是不变的，$\sum_j dx_j$ 一般不为 0；$\varepsilon = 0$ 时 $dx$ 和 $x$ 正交。
+
+      追问：反向需要缓存什么？每个 token 的 $1/\sigma$（或 $1/r$），以及 $\hat x$ 或者能重算出它的东西。PyTorch 的 LayerNorm 保存的是输入、每个 token 的均值和 $1/\sigma$，反向时重算 $\hat x$。
+  - id: rmsnorm-dyt-what
+    type: 概念
+    q: DyT 是什么？它凭什么能替代 LayerNorm？它丢掉了归一化的哪些性质？
+    a: |
+      $$\mathrm{DyT}(x) = \gamma \odot \tanh(\alpha x) + \beta$$
+
+      $\alpha$ 是每层一个可学习的标量；$\gamma$、$\beta$ 是逐维的向量，和 LN 的一样，初始化为全 1 和全 0。
+
+      **动机。** 2503.10622 观察到，训练好的 Transformer 里 LN 的输入输出关系常常像一条 tanh 形的 S 曲线：大部分输入落在近似线性的中段，少数极端值被压扁。DyT 直接用 $\tanh(\alpha x)$ 做这件事，不需要算均值和方差。论文在视觉和语言模型、有监督和自监督等多种设置上报告与归一化相当或更好；LLaMA 7B、13B、34B、70B 在 200B token 上的训练 loss 和零样本基准与 RMSNorm 持平。
+
+      **它丢掉了什么。**
+      - **尺度不变性。** $\mathrm{LN}(cx) = \mathrm{LN}(x)$（$c > 0$，忽略 $\varepsilon$），DyT 却对输入尺度敏感：输入整体变大，更多元素进入饱和区。
+      - **按 token 自适应。** LN 每个 token 用自己的统计量；DyT 对所有 token 用同一个 $\alpha$，相当于一个固定的缩放系数：$\alpha$ 越大，越多元素进入饱和区。
+      - **梯度。** 饱和区里 $\tanh' = 1 - \tanh^2 \approx 0$，梯度传不回去（本页「手撕」一节的测试里有这个例子）。
+
+      **实践中的细节。** 非 LLM 模型对 $\alpha$ 的初值不敏感，默认 0.5；LLM 要调：模型越宽，$\alpha_0$ 越小；attention 里的 DyT 用更大的初值（LLaMA 7B 上是 0.8，其他位置 0.2，13B 上是 0.6 和 0.15）。LLaMA 上作者还在嵌入层之后加了一个可学习的标量。
+
+      **后继。**
+      - Derf（2512.10938）：$\mathrm{erf}(\alpha x + s)$。作者先研究逐点函数的哪些性质影响训练，再做大规模搜索，报告它在图像识别与生成、语音表示、基因序列建模上超过 LN、RMSNorm 和 DyT，收益主要来自泛化，而不是更强的拟合能力。摘要里没有 LLM 预训练的结果。
+      - BHyT（2601.09719）：tanh 加上显式的、由数据决定的输入界，让激活停在不饱和的范围，并给出理论上的稳定性保证；每个 block 只精确算一次统计量，第二个 norm 换成轻量的方差近似。作为 Pre-LN 的直接替换，相对 RMSNorm 平均训练快 1.6%、生成吞吐高 1.77%。
+
+      追问：嵌入层后那个可学习标量初始化为 $\sqrt d$，去掉它，训练初期激活太小，loss 几乎降不下去。训练后的 $\alpha$ 大致跟着整层激活标准差的倒数走（DyT §6）：它是对整层一起归一化，不是按 token 自适应，这正是 DyT 相比 LN 丢掉的东西。
+  - id: rmsnorm-dyt-regime
+    type: 开放
+    q: DyT 能在大模型上替代 RMSNorm 吗？你会怎么评估？
+    a: |
+      **证据并不一致。**
+
+      - 原论文（2503.10622）：LLaMA 7B 到 70B、200B token，DyT 与 RMSNorm 持平；前提是按宽度调好 $\alpha$ 的初值，并在嵌入层后加一个可学习的标量。
+      - 2604.23434 认为 DyT 是一种依赖 regime 的隐式正则，不是处处有益的替代。实验覆盖 GPT-2 系列 64M 到 3.78B 参数、1M 到 118M token，另用 Llama 和 ViT 交叉验证：
+        - 64M 参数、1M token 时验证 loss 好 27.3%；同样 64M、118M token 时差 18.8%；
+        - 数据少时的好处随容量消失（3.78B、1M token 时变成 +1.7%，好处基本没了），118M token 时的劣势可以达到 27.9%；
+        - 机制可以测量：1M token 时 49% 的 DyT 激活处于饱和，118M 时是 23%。三个干预支持「有界化」的解释：换成 HardTanh 出现同样的模式；118M 时调大 $\alpha$，DyT 的劣势单调减小；普通模型加上 $p = 0.5$ 的 dropout，在数据多时的 loss 和 DyT 一样；
+        - Llama 上 DyT 的崩溃可以定位到 SwiGLU 的门：在 3 个随机种子的组件消融里，饱和程度能区分崩溃和收敛（$r = 0.94$）；
+        - 范围：所有实验都受算力限制，token 数和参数量之比 $T/P < 1.84$，低于 Chinchilla 最优（大约 20）。
+
+      **两者并不直接矛盾。** 2604.23434 的实验都在 $T/P < 1.84$；原论文的 LLaMA 7B 是 200B token，$T/P$ 约为 30。前者说明 DyT 的效果取决于数据和容量之比，后者说明在一个具体的大规模配方里调好 $\alpha$ 可以持平。两者都没有覆盖「前沿规模、充分训练」这个区域。不过 DyT 论文里 70B 在 200B token 上的 $T/P$ 只有约 2.9（34B 约 5.9），离 1.84 并不远，仍和 RMSNorm 持平；差别也来自配方（按宽度调的 $\alpha_0$、嵌入层后的可学习标量）和模型规模，不只是 $T/P$。
+
+      **我会怎么评估。**
+      1. 在目标的 token / 参数比附近做对照，不只在小数据上比，多跑几个种子；
+      2. 盯饱和比例：2604.23434 用训练前 500 步的饱和程度预测 DyT 的好坏，在 12 组 GPT-2 标定实验上样本内准确率 75%，留一个规模做验证时只有 50%，所以小规模的结论不能直接外推；
+      3. 检查门控 FFN（SwiGLU 的门）里的饱和，以及 $\alpha$ 的初值和学习率；
+      4. 算清楚收益：DyT 省掉的是规约操作，吞吐要实测（BHyT 报告相对 RMSNorm 训练快 1.6%）。DyT 自己的附录 C 里，编译之后也没有加速。
+
+      目前的合理结论：RMSNorm 仍是默认；DyT 一族是值得在特定 regime 下尝试、但需要自己验证的替代。
+  - id: rmsnorm-code
+    type: 手撕
+    q: 手写 LayerNorm 的前向和反向，并说明你会怎么测它。
+    a: |
+      ```python
+      def layer_norm(x, gamma, beta, eps=1e-5):
+          mu = x.mean(-1, keepdims=True)
+          var = ((x - mu) ** 2).mean(-1, keepdims=True)   # 有偏方差
+          sigma = np.sqrt(var + eps)                        # ε 在根号里
+          xhat = (x - mu) / sigma
+          return gamma * xhat + beta, (xhat, sigma)
+
+      def layer_norm_backward(dy, gamma, xhat, sigma):
+          g = dy * gamma
+          dx = (g - g.mean(-1, keepdims=True)
+                - xhat * (g * xhat).mean(-1, keepdims=True)) / sigma
+          d = xhat.shape[-1]
+          dgamma = (dy * xhat).reshape(-1, d).sum(0)
+          dbeta = dy.reshape(-1, d).sum(0)
+          return dx, dgamma, dbeta
+      ```
+
+      **常见错误和抓它的测试：**
+      1. 漏掉 $\mathrm{mean}(g)$ 或 $\hat x \odot \mathrm{mean}(g \odot \hat x)$：中心差分的梯度检查都会失败。更快的检查：漏掉前者时 $\sum_j dx_j \ne 0$；漏掉后者时 $\sum_j dx_j$ 仍为 0，要看 $\varepsilon = 0$ 时 $dx$ 是否和 $\hat x$ 正交。
+      2. $\varepsilon$ 放在根号外面：和 `F.layer_norm` 对不上，输入的方差接近或小于 $\varepsilon$ 时差得最多（方差为 0 时差 $1/\sqrt{\varepsilon}$ 倍）；用了无偏方差（除以 $d - 1$）：$\hat x$ 整体乘上了约 $\sqrt{(d-1)/d}$（忽略 $\varepsilon$；$d = 8$ 时是 0.935），$d$ 小时很明显。
+      3. 沿错的维度归一化（batch 维而不是特征维）：和 PyTorch 对不上，而且一个 token 的输出会依赖别的 token。
+      4. $d\gamma$、$d\beta$ 没有对 batch 和序列维求和：形状就不对。
+
+      梯度检查要用 float64：中心差分的截断误差约为 $h^2$，舍入误差约为机器精度除以 $h$，float32 下两者没法同时压小。本页「手撕」一节的实现和测试覆盖了 LayerNorm、RMSNorm 和 DyT。
+related: [norm-placement]
+papers:
+  - { title: "Layer Normalization", arxiv: "1607.06450", year: 2016 }
+  - { title: "Root Mean Square Layer Normalization", arxiv: "1910.07467", year: 2019 }
+  - { title: "Peri-LN: Revisiting Normalization Layer in the Transformer Architecture", arxiv: "2502.02732", year: 2025 }
+  - { title: "Transformers without Normalization", arxiv: "2503.10622", year: 2025 }
+  - { title: "Stronger Normalization-Free Transformers", arxiv: "2512.10938", year: 2025 }
+  - { title: "Bounded Hyperbolic Tangent: A Stable and Efficient Alternative to Pre-Layer Normalization in Large Language Models", arxiv: "2601.09719", year: 2026 }
+  - { title: "When Does Removing LayerNorm Help? Activation Bounding as a Regime-Dependent Implicit Regularizer", arxiv: "2604.23434", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import NormDytExplorer from '@/components/viz/NormDytExplorer';
+
+## 直觉
+
+归一化层做的事很简单：把每个 token 的特征向量拉回固定的尺度，再交给可学习的 $\gamma$（和 $\beta$）决定最终的尺度。下一层看到的输入分布稳定了，学习率也更好设。
+
+LayerNorm 做两件事：减均值（re-centering），除标准差（re-scaling）。RMSNorm 只做后一件，直接除以均方根。实践表明前一件可有可无，省掉它更快，效果相当。
+
+DyT 走得更远：不算任何统计量，用逐元素的 $\tanh(\alpha x)$ 把输入压进有界的范围。它保留了「压住极端值」这一面，丢掉了「不随输入尺度变化」这一面。
+
+<mark>LN 和 RMSNorm 对输入的整体缩放不敏感；DyT 逐个元素做饱和，输入一变大就更饱和。</mark>
+
+## 图示
+
+<NormDytExplorer client:visible />
+
+同一个 8 维向量分别过三种 norm，第 6 根柱子是离群值。拖动「离群值」：
+
+- LayerNorm 除以 $\sigma$，RMSNorm 除以 RMS，这两个数都是对整个向量算的，都被离群值撑大。离群值从 1 涨到 8，RMS 从 0.63 涨到 2.88，其他 7 个数一起乘上越来越小的 $1/\mathrm{RMS}$（从 1.58 降到 0.35）；
+- LayerNorm 还要先减均值，而均值也被离群值拉高了：离群值为 6 时，其他 7 个数里有 6 个变成负数；
+- DyT 逐个元素算 $\tanh(\alpha x)$，其他 7 个数的输出完全不变，只有离群值本身被压扁：$\alpha = 1$ 时，6 变成 1.00。
+
+拖动「DyT 的 α」：$|\alpha x|$ 小时 $\tanh(\alpha x) \approx \alpha x$，$\alpha$ 就是线性段的斜率；$\alpha$ 越大，越多的数进入饱和区。
+
+电脑上把鼠标移到「手撕」里带琥珀色竖线的代码行上（手机上点一下），图里对应的部分会一起高亮：算均值的那一行对应输入那一排的 $\mu$ 线和 LayerNorm 那一排，算均方根的那一行对应 RMS 线和 RMSNorm 那一排，tanh 那一行对应 DyT 那一排。
+
+## 推导
+
+**前向。** 对每个 token 的 $x \in \mathbb R^d$：
+
+$$
+\mu = \frac1d\sum_i x_i,\qquad \sigma = \sqrt{\frac1d\sum_i (x_i - \mu)^2 + \varepsilon},\qquad \hat x = \frac{x - \mu}{\sigma},\qquad y = \gamma \odot \hat x + \beta
+$$
+
+RMSNorm 去掉 $\mu$ 和 $\beta$：$r = \sqrt{\frac1d\sum_i x_i^2 + \varepsilon}$，$y = \gamma \odot x / r$。DyT：$y = \gamma \odot \tanh(\alpha x) + \beta$。
+
+**LayerNorm 的反向。** 记 $g = dy \odot \gamma$。$x_j$ 通过分子、$\mu$、$\sigma$ 三条路径影响 $\hat x$：
+
+$$
+\frac{\partial \hat x_i}{\partial x_j} = \frac1\sigma\Big(\delta_{ij} - \frac1d - \frac{\hat x_i \hat x_j}{d}\Big)
+\quad\Rightarrow\quad
+dx = \frac1\sigma\big(g - \mathrm{mean}(g) - \hat x \odot \mathrm{mean}(g \odot \hat x)\big)
+$$
+
+$d\gamma$、$d\beta$ 把 $dy \odot \hat x$、$dy$ 对所有 token 求和：forward 里它们被广播到了每个 token。
+
+**RMSNorm 的反向。** 少了 $\mu$ 那条路径：
+
+$$
+dx = \frac1r\big(g - \hat x \odot \mathrm{mean}(g \odot \hat x)\big)
+$$
+
+**DyT 的反向。** 记 $u = \alpha x$，$t = \tanh(u)$，$du = dy \odot \gamma \odot (1 - t^2)$：
+
+$$
+dx = \alpha\, du, \qquad d\alpha = \sum du \odot x, \qquad d\gamma = \sum_{\text{token}} dy \odot t, \qquad d\beta = \sum_{\text{token}} dy
+$$
+
+$\alpha$ 是标量，它的梯度把所有 token、所有维度都加起来。
+
+**不变性给出的检查。** LN 的输出对输入平移不变，所以 $\sum_j dx_j = 0$；$\varepsilon = 0$ 时对缩放也不变，所以 $dx$ 和 $\hat x$ 正交。RMSNorm 只有后一条。DyT 两条都没有：输入放大 1000 倍，它几乎全部饱和。
+
+<Callout type="warn">
+DyT 的 $\alpha$ 出现在两处：$\partial u/\partial x = \alpha$ 和 $\partial u/\partial \alpha = x$。手写反向时最容易漏掉 $dx$ 里的 $\alpha$：传给前面各层的梯度整体多乘了 $1/\alpha$（$\alpha = 0.5$ 时大了一倍），不报错，只有梯度检查能发现。
+</Callout>
+
+## 手撕
+
+三种 norm 的前向和反向，NumPy，沿最后一维计算。测试（同目录的 `test_rmsnorm_dyt.py`）检查：
+
+- LayerNorm、RMSNorm 的前向和 `F.layer_norm`、`F.rms_norm` 一致，包括输入方差和 $\varepsilon$ 同一量级的情形（$\varepsilon$ 放错位置时这里差得很远）；
+- 三种 norm 对输入和每个参数的梯度都和 float64 的中心差分一致（共 9 组）；
+- LayerNorm 的输入梯度和全 1 向量正交；$\varepsilon = 0$ 时也和 $\hat x$ 正交，RMSNorm 的只和 $x$ 正交；
+- 输入放大 1000 倍时 LayerNorm 的输出不变，DyT 则全部饱和，梯度几乎为 0。
+
+<AnnotatedCode src="transformer/rmsnorm_dyt.py" region="main" />

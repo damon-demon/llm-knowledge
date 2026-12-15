@@ -54,6 +54,7 @@ export const GLOSSARY: GlossaryData = {
       full: 'Root Mean Square',
       zh: '均方根',
       desc: '√(mean(x²))：各分量平方的平均再开方。RMSNorm 只除以 RMS、再乘可学习的 scale，不减均值。',
+      topic: 'rmsnorm-dyt',
     },
     {
       term: 'LN',
