@@ -88,7 +88,7 @@ describe('rehypeGlossary', () => {
     expect(p.children[0]).toBe(link);
     expect(link.children).toEqual([{ type: 'text', value: 'GQA' }]);
     expect(p.children[1]).toEqual({ type: 'text', value: ' 与 ' });
-    expect((p.children[2] as { properties: Record<string, unknown> }).properties.dataTerm).toBe('GQA');
+    expect((p.children[2] as unknown as { properties: Record<string, unknown> }).properties.dataTerm).toBe('GQA');
   });
 
   it('writes an empty list for an empty glossary', async () => {
