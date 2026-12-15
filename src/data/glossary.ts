@@ -35,6 +35,13 @@ export const GLOSSARY: GlossaryData = {
       desc: 'DeepSeek-V2 提出：把 K/V 压缩成低秩 latent 向量再缓存。',
       topic: 'attention-variants',
     },
+    {
+      term: 'SDPA',
+      full: 'Scaled Dot-Product Attention',
+      zh: '缩放点积注意力',
+      desc: 'softmax(QKᵀ/√d_k)·V：query 和 key 的点积除以 √d_k，softmax 成权重，再对 value 加权求和。PyTorch 里是 F.scaled_dot_product_attention。',
+      topic: 'attention-basics',
+    },
     { term: 'KV', full: 'Key / Value', zh: '键 / 值', desc: '注意力里的键和值；KV cache 指解码时缓存下来的历史 token 的 K、V。' },
     {
       term: 'RoPE',

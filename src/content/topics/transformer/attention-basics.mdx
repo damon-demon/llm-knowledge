@@ -1,0 +1,200 @@
+---
+title: SDPA 与 causal mask
+module: transformer
+order: 1
+summary: 缩放点积 attention：q·k 除以 √d_k 再做 softmax；causal mask 在 softmax 之前把未来位置填成 −∞；softmax 先减去每行的最大值，防止溢出
+keyPoints:
+  - $\mathrm{Attention}(Q, K, V) = \mathrm{softmax}\big(QK^\top/\sqrt{d_k}\big)\,V$：每个 query 给所有 key 打分，归一化成权重，再对 value 加权求和
+  - 除以 $\sqrt{d_k}$：$q$、$k$ 各分量独立、零均值、单位方差时 $\mathrm{Var}(q\cdot k) = d_k$。不缩放时 $d_k$ 越大，softmax 越接近 one-hot，梯度越小
+  - causal mask 要在 softmax **之前**把 $j > i$ 的 logit 填成 $-\infty$；带 KV cache 时 query 是最后 $T$ 个位置，mask 按右下角对齐
+  - 数值稳定的 softmax 先减去每行的最大值：结果不变，$\exp$ 的输入都不大于 0，不会溢出
+  - 计算量 $O(T^2 d)$，朴素实现要存 $T \times T$ 的权重矩阵；FlashAttention 用 online softmax 分块计算，不存这个矩阵
+stats:
+  - { value: "1/√d_k", label: "logit 的缩放（d_k 是每个 head 的维度）" }
+  - { value: "−∞", label: "被 mask 的位置在 softmax 之前填入的值" }
+  - { value: "O(T²)", label: "朴素实现里 attention 权重矩阵的显存" }
+questions:
+  - id: attn-basics-why-sqrt-dk
+    type: 计算
+    q: attention 为什么要除以 $\sqrt{d_k}$？不除会怎样？
+    a: |
+      **方差。** 设 $q, k \in \mathbb{R}^{d_k}$ 的各分量独立、零均值、单位方差，则
+
+      $$\mathbb{E}[q\cdot k] = 0,\qquad \mathrm{Var}(q\cdot k) = \sum_{i=1}^{d_k}\mathbb{E}[q_i^2]\,\mathbb{E}[k_i^2] = d_k$$
+
+      logit 的标准差是 $\sqrt{d_k}$，除以它之后方差回到 1，和 head 维度无关。
+
+      **不除的后果。** softmax 的雅可比是 $\frac{\partial p_i}{\partial z_j} = p_i(\delta_{ij} - p_j)$，$p$ 越接近 one-hot，所有元素越接近 0。举个例子：$T = 4096$、$d_k = 128$，某个 key 的 logit 比其余 4095 个（都是 0）高 3 个标准差。
+
+      - 缩放后它的 logit 是 3：$p = \frac{e^3}{e^3 + 4095} \approx 0.49\%$，$p(1-p) \approx 4.9\times10^{-3}$；
+      - 不缩放时 logit 是 $3\sqrt{128} \approx 33.9$：$p \approx 1 - 7.4\times10^{-12}$，$p(1-p) \approx 7.4\times10^{-12}$，softmax 这一环的梯度小了约 6.5 亿倍。
+
+      追问：
+
+      - **为什么不是除以 $d_k$？** 初始化时 $q$、$k$ 近似独立，$q\cdot k$ 的尺度是 $\sqrt{d_k}$。训练后 $q$、$k$ 会相关，$q\cdot k$ 可能按 $d_k$ 增长，所以 μP 改用 $1/d_k$，让最优超参数能在不同宽度之间迁移。
+      - **只能除在 logit 上吗？** 不一定。T5 不除 $\sqrt{d_k}$，把这个因子并进了 $W_Q$ 的初始化；前向和初始化时等价（T5 的 Mesh TensorFlow 实现把 $1/\sqrt{d_k}$ 并进了 $W_Q$ 的初始化）；但用 Adam 训练时，$W_Q$ 的有效学习率会变 $\sqrt{d_k}$ 倍左右，学习率要跟着调。
+      - 原论文的动机：加性 attention 在 $d_k$ 大时比不缩放的点积 attention 好，作者猜测正是点积变大、softmax 饱和造成的。
+  - id: attn-basics-causal-mask
+    type: 概念
+    q: causal mask 为什么必须在 softmax 之前加？用 $-\infty$ 还是一个很大的负数？带 KV cache 时 mask 怎么对齐？
+    a: |
+      **先 mask 再 softmax。** 在 logit 上把 $j > i$ 的位置填成 $-\infty$，$e^{-\infty} = 0$，未来位置的权重恰好是 0，剩下的权重加起来仍然是 1。如果先 softmax 再把未来位置置 0：每行的和不再是 1；更糟的是分母 $\sum_j e^{z_{ij}}$ 里已经混进了未来的 logit，位置 $i$ 的输出依赖未来的 token，训练时等于偷看答案。
+
+      **$-\infty$ 还是大负数。**
+
+      - $-\infty$ 最干净，但一整行都被 mask（比如 padding 出来的 query）时，$\max = -\infty$，$-\infty - (-\infty)$ 得到 NaN；
+      - 很多实现用 `torch.finfo(dtype).min`。不要写死 $-10^9$：FP16 的最大值只有 65504，对 FP16 张量 `masked_fill(-1e9)` 会直接报溢出错误，先转成 FP16 的加性 mask 则变成 $-\infty$；
+      - 全被 mask 的行，输出通常直接置 0 或在 loss 里忽略。
+
+      **KV cache。** 一次算 $T$ 个新 query、缓存里一共 $S$ 个 key 时，这 $T$ 个 query 是最后 $T$ 个位置：第 $i$ 个 query 的绝对位置是 $S - T + i$，能看 $j \le S - T + i$ 的 key，也就是 mask 按**右下角**对齐（`tril(k = S - T)`）。逐 token 解码时 $T = 1$，新 token 能看全部缓存，mask 全是 True。
+
+      追问：PyTorch 的 `F.scaled_dot_product_attention(is_causal=True)` 在 $T \ne S$ 时按**左上角**对齐，和 KV cache 的语义不一样，要用 `torch.nn.attention.bias.causal_lower_right`；flash-attn 从 2.1 起按右下角对齐。另外，`F.scaled_dot_product_attention` 的 bool mask 里 True 表示「可以看」，`nn.MultiheadAttention` 正好相反，True 表示「不能看」。
+  - id: attn-basics-stable-softmax
+    type: 概念
+    q: softmax 为什么要先减去最大值？online softmax 是怎么分块计算的？
+    a: |
+      **减最大值。** $\mathrm{softmax}(z) = \mathrm{softmax}(z - c)$ 对任意常数 $c$ 成立。取 $c = \max_j z_j$ 之后，$\exp$ 的输入都不大于 0，不会上溢；最大的那一项是 $e^0 = 1$，分母至少是 1，也不会出现 $0/0$。
+
+      不减的话，$e^{x}$ 在 $x$ 超过约 88.7（FP32，BF16 相同）、11.1（FP16）、709.8（64 位双精度）时就溢出成 inf，inf / inf 得到 NaN。混合精度训练里 softmax 一般在 FP32 里算。
+
+      **online softmax。** 想不存整行 logit、分块算 softmax 加权和，就维护三个量：当前最大值 $m$、分母 $\ell = \sum_j e^{z_j - m}$、加权和 $o = \sum_j e^{z_j - m} v_j$。来了一个新块（块内最大值 $m_b$）：
+
+      $$m' = \max(m, m_b),\quad \ell' = \ell\,e^{m - m'} + \sum_{j \in b} e^{z_j - m'},\quad o' = o\,e^{m - m'} + \sum_{j \in b} e^{z_j - m'}\,v_j$$
+
+      全部处理完后输出 $o / \ell$，和一次性算的结果完全相同。
+
+      FlashAttention 就是用这个递推，把 $Q$、$K$、$V$ 分块搬进 GPU 的片上缓存，不在显存里存 $T \times T$ 的权重矩阵；反向时再按块重算。它省的是显存和显存读写，浮点运算量并没有变少。
+  - id: attn-basics-complexity
+    type: 计算
+    q: 隐藏维度 $d = 4096$、32 个 head、序列长度 $T = 32768$ 时，一层 attention 的计算量和朴素实现的显存各是多少？序列多长时 $T^2$ 项开始占主导？
+    a: |
+      **计算量**（一次乘加算 2 次浮点运算，batch 为 1）：
+
+      - $Q$、$K$、$V$、$O$ 四个投影，每个 $2Td^2$，合计 $8Td^2$；
+      - $QK^\top$ 和权重乘 $V$，每个 $2T^2 d$，合计 $4T^2 d$（与 head 数无关：$H$ 个 head、每个 $d/H$ 维）。
+
+      $T^2$ 项超过投影的条件是 $4T^2 d > 8Td^2$，即 $T > 2d = 8192$。$T = 32768$ 时两者之比是 $T / 2d = 4$，attention 矩阵乘法是投影的 4 倍（不含 MLP）。causal mask 下有一半的块全被遮住，FlashAttention 会跳过它们，实际约省一半。
+
+      **显存。** 每个 head 的权重矩阵是 $T^2 = 2^{30}$ 个数，BF16 每个 2 字节，就是 2 GiB；32 个 head 一层是 64 GiB，训练时还要存下来给反向用。FlashAttention 只存每行的 $m$ 和 $\ell$，额外显存是 $O(T)$。
+
+      追问：推理时每步只有 1 个新 query，打分只是 $1 \times S$ 的一行，attention 的额外显存是 $O(S)$；KV cache 每个 token 存一份 K、V，大小随序列长度线性增长。那时的瓶颈是读 KV cache 的显存带宽，见 MHA / MQA / GQA / MLA 一节。
+  - id: attn-basics-multi-head
+    type: 概念
+    q: 为什么要用多头？多头比单头多花多少计算？
+    a: |
+      **几乎不多花。** $H$ 个 head、每个 $d_k = d/H$ 维：投影矩阵还是 4 个 $d \times d$，参数量 $4d^2$ 和单头一样；$QK^\top$ 和乘 $V$ 的总计算量也一样，只是拆成了 $H$ 个小的批量矩阵乘法。
+
+      这说的是矩阵乘的 FLOPs 和参数量；softmax / exp 的计算和朴素实现里的权重矩阵都是 $H \cdot T^2$，随头数线性增长（上面 32 个头就是 64 GiB）。
+
+      **为什么要拆。** 一个 head 对每个 query 只给出一个权重分布，输出是 value 的一个加权平均。多个 head 可以同时看不同的位置、用不同的子空间打分（比如一个看前一个 token、一个看相同的词），最后由 $W_O$ 合起来。
+
+      追问：
+
+      - **缩放用哪个维度？** 除以的是每个 head 的 $\sqrt{d_k}$，不是 $\sqrt{d}$。这是手写多头时常见的错误，结果不会报错，只是 softmax 偏平。
+      - **head 越多越好吗？** 不是。$d_k$ 太小时，每个 head 的打分矩阵 $QK^\top$ 的秩不超过 $d_k$，表达能力受限（low-rank bottleneck）；也有工作发现训练好的模型在测试时可以删掉很多 head，有的层只留 1 个 head 效果也基本不降。
+      - **K、V 也要 $H$ 份吗？** 不一定。GQA、MQA 让多个 query head 共享 K、V，省的是推理时的 KV cache。
+  - id: attn-basics-sdpa-code
+    type: 手撕
+    q: 用 PyTorch 手写带 causal mask 的 SDPA，并说出最常见的几个 bug。
+    a: |
+      ```python
+      def sdpa(q, k, v, causal=True):
+          # q: (B, H, T, d_k)；k, v: (B, H, S, d_k)
+          scores = q @ k.transpose(-2, -1) / q.shape[-1] ** 0.5  # (B, H, T, S)
+          if causal:
+              T, S = scores.shape[-2:]
+              mask = torch.ones(T, S, dtype=torch.bool, device=scores.device).tril(diagonal=S - T)
+              scores = scores.masked_fill(~mask, float("-inf"))
+          return scores.softmax(dim=-1) @ v
+      ```
+
+      常见的 bug：
+
+      1. **除错维度**：除以 $\sqrt{d_\text{model}}$ 而不是每个 head 的 $\sqrt{d_k}$。
+      2. **softmax 之后才 mask**：每行的和不是 1，未来的 logit 混进了分母；**logit 填 0 而不是 $-\infty$**：未来位置拿到 $e^0$ 的权重，未来的 value 直接混进输出。
+      3. **softmax 的维度写错**：`dim=-2` 是对 query 归一化，每一列加起来是 1，形状不变，不会报错。
+      4. **自己写 softmax 没减最大值**：logit 一大就出 NaN。
+      5. **KV cache 下 mask 没右移**：$T \ne S$ 时用 `tril()` 或 `is_causal=True`（左上角对齐），第 $i$ 个新 query 只能看前 $i + 1$ 个 key，逐 token 解码（$T = 1$）时只看得到第 1 个 key。
+      6. **mask 的语义弄反**：`F.scaled_dot_product_attention` 的 bool mask 里 True 是「可以看」，`nn.MultiheadAttention` 里 True 是「不能看」。
+
+      本页「手撕」一节的 NumPy 实现和测试覆盖了 1–5。
+related: [attention-variants, rope]
+papers:
+  - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
+  - { title: "Online normalizer calculation for softmax", arxiv: "1805.02867", year: 2018 }
+  - { title: "Are Sixteen Heads Really Better than One?", arxiv: "1905.10650", year: 2019 }
+  - { title: "Low-Rank Bottleneck in Multi-head Attention Models", arxiv: "2002.07028", year: 2020 }
+  - { title: "Self-attention Does Not Need O(n²) Memory", arxiv: "2112.05682", year: 2021 }
+  - { title: "Tensor Programs V: Tuning Large Neural Networks via Zero-Shot Hyperparameter Transfer", arxiv: "2203.03466", year: 2022 }
+  - { title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness", arxiv: "2205.14135", year: 2022 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import SdpaScaleExplorer from '@/components/viz/SdpaScaleExplorer';
+
+## 直觉
+
+attention 做的事可以拆成三步：每个 query 和所有 key 做点积，得到一行打分；softmax 把打分变成加起来等于 1 的权重；按权重对 value 求和。打分高的 key，它的 value 在输出里占的比重就大。
+
+语言模型是从左往右生成的，位置 $i$ 只能看到位置 $0$ 到 $i$。所以训练时要用 **causal mask** 把每一行里「未来」的那些 key 遮住，让并行算出来的每个位置都和逐个生成时一样。
+
+还有一个容易被忽略的细节：打分要先除以 $\sqrt{d_k}$。点积是 $d_k$ 项之和，维度越大数值越大，softmax 会被推到只剩一个 key 的极端。
+
+<mark>SDPA 的三个要点：除以 $\sqrt{d_k}$ 控制 logit 的尺度，在 softmax 之前用 $-\infty$ 做 mask，softmax 先减最大值。</mark>
+
+## 图示
+
+<SdpaScaleExplorer client:visible />
+
+两张图用的是同一组打分，行是 query、列是 key，颜色越深权重越大，灰色虚线格是 causal mask 遮住的未来位置。拖动 $d_k$：右图（除以 $\sqrt{d_k}$）不变；左图（不缩放）的 logit 是右图的 $\sqrt{d_k}$ 倍，很快就变成每行只有一个深色格。
+
+- $d_k = 64$ 时，左图各行最大权重的平均是 0.964、平均熵 0.114 nat；右图是 0.661 和 0.833 nat。
+- $d_k = 1024$ 时，左图每一行几乎都是 one-hot（平均最大权重 1.000）。这时梯度几乎传不回 $q$、$k$，见下一节的推导。
+
+电脑上把鼠标移到「手撕」一节带琥珀色竖线的代码行上（手机上点一下），图里对应的格子会一起高亮：除以 $\sqrt{d_k}$ 那一行对应右图的权重，两行 mask 对应虚线格。
+
+## 推导
+
+**为什么是 $\sqrt{d_k}$。** 设 $q, k$ 的各分量独立、零均值、单位方差（初始化时大致如此）：
+
+$$
+\mathrm{Var}(q\cdot k) = \sum_{i=1}^{d_k}\mathrm{Var}(q_i k_i) = \sum_{i=1}^{d_k}\mathbb{E}[q_i^2]\,\mathbb{E}[k_i^2] = d_k
+$$
+
+所以 $q\cdot k$ 的标准差是 $\sqrt{d_k}$。除以 $\sqrt{d_k}$ 之后，logit 的方差是 1，和 head 维度无关。
+
+**不缩放时梯度会消失。** 记 $p = \mathrm{softmax}(z)$，
+
+$$
+\frac{\partial p_i}{\partial z_j} = p_i(\delta_{ij} - p_j)
+$$
+
+$p$ 接近 one-hot 时，这个雅可比的每个元素都接近 0：$p_m \approx 1$ 的那一项是 $p_m(1-p_m) \approx 0$，其余项含有 $p_i \approx 0$。打分的梯度经过 softmax 传回去就没了，$W_Q$、$W_K$ 学不动。
+
+**causal mask。** 把 $j > i$ 的 logit 设为 $-\infty$：
+
+$$
+p_{ij} = \frac{e^{z_{ij}}}{\sum_{j' \le i} e^{z_{ij'}}}\ (j \le i), \qquad p_{ij} = 0\ (j > i)
+$$
+
+**数值稳定。** 对任意常数 $c$，$\mathrm{softmax}(z) = \mathrm{softmax}(z - c)$。取 $c = \max_j z_j$，$\exp$ 的输入都不大于 0。
+
+<Callout type="warn">
+$d_k$ 是**每个 head** 的维度（$d_\text{model}/H$），不是模型的隐藏维度。除错了不会报错，只会让 softmax 偏平、效果悄悄变差。
+</Callout>
+
+## 手撕
+
+用 NumPy 写 SDPA 的四步：数值稳定的 softmax、causal mask、打分 + 缩放 + mask、对 V 加权求和。测试（`solutions/transformer/test_attention_basics.py`）检查五件事：
+
+- 有无 causal mask 时都和 PyTorch 的 `F.scaled_dot_product_attention` 一致；
+- 打分除的正是 $\sqrt{d}$，缩放后 logit 的方差约为 1；
+- 每行的权重加起来是 1，改未来 token 的 K、V 不影响前面的输出；
+- logit 上千时结果仍然有限；
+- 带 KV cache 时只算最后几个 query，结果和完整计算的最后几行相同，而左上角对齐的 mask 会算错。
+
+带琥珀色竖线的行和上面的「图示」联动。⚠️ 是易错点，💡 是面试追问，点开看说明。
+
+<AnnotatedCode src="transformer/attention_basics.py" region="main" />
