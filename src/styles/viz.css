@@ -321,3 +321,15 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .dm .viz-svg .viz-heat__label { font-size: 8px; }
 .dm__val { margin: 0; font-size: 0.75rem; text-align: center; }
 .dm__val b { color: var(--accent); }
+
+/* ---------- weight-tying：不共享和共享的方框图与参数构成条（TieBlock，Compare 面板） ---------- */
+.tbk .viz-svg { max-width: 260px; margin: 4px auto; }
+.viz-svg .tbk__io, .viz-svg .tbk__seg-name, .viz-svg .tbk__seg-pct { font-size: 9px; fill: var(--text-2); }
+.viz-svg .tbk__mat .viz-block__label, .viz-svg .tbk__layers .viz-block__label { font-size: 10px; }
+.tbk__tie path { fill: none; stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 3 2; }
+.viz-svg .tbk__tie-label { font-size: 9px; fill: var(--accent); }
+.tbk__seg { fill: var(--viz-muted); fill-opacity: 0.6; }
+.tbk__seg--we, .tbk__seg--wu { fill: var(--accent); fill-opacity: 0.85; }
+.tbk__seg--wu { fill-opacity: 0.5; }
+.tbk__val { margin: 0; font-size: 0.75rem; text-align: center; }
+.tbk__val b { color: var(--accent); }
