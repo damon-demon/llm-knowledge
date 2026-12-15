@@ -24,7 +24,7 @@ npm run check        # 以上全部
 3. 正文用标准二级标题：`## 直觉`、`## 图示`、`## 推导`、`## 手撕`（会自动显示 `01 // intuition` 这类编号标签）。
 4. 提示框：在 frontmatter 后写 `import Callout from '@/components/content/Callout.astro';`，正文中用 `<Callout type="warn|ask|ok">…</Callout>`。
 5. 缩写：正文里出现的全大写缩写（至少 2 个大写字母，如 GQA、BF16）必须先登记到 `src/data/glossary.ts`（英文全称、中文名、一句话解释、可选的详解知识点）。详解页会在 TL;DR 里列出本页缩写，并在每个缩写第一次出现的地方加虚下划线，点开显示全称。代码和公式里的不算。用 `npm run dev` 预览时，改了 `src/data/glossary.ts` 需要重启 dev server，正文里的标注才会更新。
-6. 并排对比图：在 `## 图示` 下用 `Compare` + `ComparePanel`，写法见下面「组件」一节，例子是 `src/content/topics/transformer/attention-variants.mdx`。有「图示」一节时，对比题下方会自动出现「↑ 回看图示对比」。
+6. 并排对比图：在 `## 图示` 下用 `Compare` + `ComparePanel`，写法见下面「组件」一节，例子是 `src/content/topics/transformer/attention-variants.mdx`、`distributed/zero-fsdp.mdx`（4 个面板，手机上 2×2）和 `alignment-rl/ppo-dpo-grpo.mdx`（3 个面板，`mobile="stack"`）。有「图示」一节时，对比题下方会自动出现「↑ 回看图示对比」。
 7. 新写或修改的内容 `reviewed: false`；审核通过后改为 `true` 并更新 `updated`。
 8. 只用公开资料：网站对整个互联网公开。
 
@@ -42,7 +42,13 @@ npm run check        # 以上全部
   - `columns` 是维度表的列 `{ label, key?, hl? }`：`key: true` 的列整列高亮（关键差异），`hl` 是联动高亮的 key。`rows` 是 `{ name, cells }`，`cells` 每列一格，支持行内 Markdown 和 `$公式$`；格数不对构建会失败。
   - 图注写在 `<Fragment slot="caption">…</Fragment>` 里，前后各空一行，才会按 Markdown 解析。
   - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺；`kv` 必须整除 `heads`，否则构建失败）。
-- **联动高亮**：任何元素写上 `data-hl="<key>"`，全页同一个 key 的元素都会加上 `data-hl-on`，一起高亮：电脑上鼠标悬停，触屏上点一下（再点一次或点空白处取消）。图元的 `hl` 属性、`Compare` 列的 `hl` 都是在写这个属性。目前有高亮样式的是 SVG 图元（`.viz-svg` 内）、Compare 的维度表和 AnnotatedCode 的代码行（`.ac__ln`）；其他地方用 `data-hl` 要自己在 `viz.css` 里补 `[data-hl-on]` 样式。attention-variants 用到的 key：`q`（query head）、`kv`（缓存的 K/V）、`expand`（query head 读哪组 K/V 的连线）。
+- **样例知识点的图**：每张图一个组件，几何和数据放在 `src/lib/` 里、有单元测试。
+  - `RopeExplorer`（rope）：Explorable，拖动 query 位置 m 和 key 位置 n；画图的是 `RopeClocks`（`m`、`n`），4 对维度各一个钟面，数据在 `src/lib/rope.ts`。
+  - `ZeroShards`（zero-fsdp 的 Compare 面板）：`<ZeroShards name stage gpus />`，`stage` 是 0（DDP）到 3；`FsdpStepper`：FSDP 一层的 7 步通信过程。数据在 `src/lib/zero.ts`。
+  - `TrainLoop`（ppo-dpo-grpo 的 Compare 面板）：`<TrainLoop method="ppo|grpo|dpo" />`，四个模型各要训练、冻结还是不需要，数据在 `src/lib/alignment.ts`。
+  - `MlpBackpropStepper`（`src/components/viz/MlpGraph.tsx` 的默认导出，mlp-backprop）：两层 MLP 的计算图，forward 4 步、backward 5 步，数据在 `src/lib/mlp-graph.ts`。
+  - 主色方块（`tone="accent"` 的 `Block`）上的文字由 `viz.css` 的通用规则改成 `var(--on-accent)`，不用每个组件单独写。
+- **联动高亮**：任何元素写上 `data-hl="<key>"`，全页同一个 key 的元素都会加上 `data-hl-on`，一起高亮：电脑上鼠标悬停，触屏上点一下（再点一次或点空白处取消）。图元的 `hl` 属性、`Compare` 列的 `hl` 都是在写这个属性。目前有高亮样式的是 SVG 图元（`.viz-svg` 内）、Compare 的维度表和 AnnotatedCode 的代码行（`.ac__ln`）；其他地方用 `data-hl` 要自己在 `viz.css` 里补 `[data-hl-on]` 样式。各页用到的 key：attention-variants 的 `q`（query head）、`kv`（缓存的 K/V）、`expand`（query head 读哪组 K/V 的连线）；rope 的 `freq`（每对维度的频率）、`rot`（旋转后的向量）；zero-fsdp 的 `param`、`grad`、`optim`（三种模型状态）和 `ag`、`rs`（all-gather、reduce-scatter）；ppo-dpo-grpo 的 `policy`、`reference`、`reward`、`value`（四个模型）；mlp-backprop 的计算图节点 `z1`、`h`、`z2`、`loss`、`dz2`、`dw2`、`dh`、`dz1`、`dw1`。高亮是全页的：同一页里不要用同一个 key 表示不同的东西。
 - **AnnotatedCode（带标注的手撕代码）**：`import AnnotatedCode from '@/components/code/AnnotatedCode.astro';`，在 `## 手撕` 下写 `<AnnotatedCode src="<模块 id>/<文件名>.py" region="main" />`。构建时读取 `solutions/` 里的文件，用 Shiki 上色；右上角的「复制代码」复制的是去掉标注后的代码。标注写在 Python 注释里，显示时去掉：
   - `# @region:<名字>` … `# @endregion`：只显示这一段（不传 `region` 时显示整个文件）。region 不能嵌套。
   - `# @step:<n> 说明`：单独一行，从这里开始是第 n 步（从 1 起连续编号）。自测模式下第 1 步起的代码先隐藏，点「第 n 步：说明 · 点击显示」逐步揭示。
@@ -55,7 +61,7 @@ npm run check        # 以上全部
 
 ## 手撕代码
 
-手撕代码放在 `solutions/<模块 id>/<文件名>.py`，旁边的 `test_<文件名>.py` 是它的 pytest 测试（NumPy + PyTorch CPU）。文件名只用小写字母、数字和下划线，并且全站唯一（测试按文件名导入）。解法和测试的文件名不能和标准库或已安装的包重名（如 `tokenize.py`、`math.py`、`random.py`、`typing.py`、`torch.py`、`numpy.py`），因为 pytest 会把每个目录放到 `sys.path` 最前面，重名会盖掉真正的模块。详解页用 `AnnotatedCode` 组件显示代码，见「组件」一节。
+手撕代码放在 `solutions/<模块 id>/<文件名>.py`，旁边的 `test_<文件名>.py` 是它的 pytest 测试（NumPy + PyTorch CPU）。文件名只用小写字母、数字和下划线，并且全站唯一（测试按文件名导入）。解法和测试的文件名不能和标准库或已安装的包重名（如 `tokenize.py`、`math.py`、`random.py`、`typing.py`、`torch.py`、`numpy.py`），因为 pytest 会把每个目录放到 `sys.path` 最前面，重名会盖掉真正的模块。详解页用 `AnnotatedCode` 组件显示代码，见「组件」一节。现有的 5 份：`transformer/attention_variants.py`（GQA，PyTorch）、`position-encoding/rope.py`（PyTorch）、`distributed/zero_fsdp.py`（用 NumPy 模拟多卡的 ring reduce-scatter / all-gather）、`alignment-rl/ppo_dpo_grpo.py`（DPO loss 和 GRPO，PyTorch）、`coding/mlp_backprop.py`（NumPy，测试里有中心差分的梯度检查）。
 
 `npm run test:py` 运行全部测试：有 `.venv/` 就用里面的 Python，否则用 PATH 里的 `python3`（需要已经装好 `solutions/requirements.txt` 里的包）。建本地虚拟环境（需要 Python ≥ 3.12）：
 

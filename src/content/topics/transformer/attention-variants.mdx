@@ -57,14 +57,14 @@ questions:
       `repeat_interleave` 让相邻的 $H/G$ 个 query head 共享同一组 K/V（query head $h$ 对应 KV 组 $\lfloor h \cdot G / H \rfloor$）。
 
       如果误用 `k.repeat(1, H // G, 1, 1)`，得到的是 kv0, kv1, …, kv0, kv1 交替排列，query head 与 K/V 的对应关系就和分组约定对不上了。
-related: []
+related: [rope]
 papers:
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
   - { title: "Fast Transformer Decoding: One Write-Head is All You Need", arxiv: "1911.02150", year: 2019 }
   - { title: "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints", arxiv: "2305.13245", year: 2023 }
   - { title: "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model", arxiv: "2405.04434", year: 2024 }
 reviewed: false
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 import Callout from '@/components/content/Callout.astro';
 import Compare from '@/components/compare/Compare.astro';
