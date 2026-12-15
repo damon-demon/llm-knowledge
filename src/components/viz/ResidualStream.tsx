@@ -76,7 +76,7 @@ export default function ResidualStream() {
         2<sup>{PATH_N}</sup> 条路径 · 最常见的长度 <b data-v="peak">{peakOf(count)}</b>（28–36 占 <b data-v="mid">{pct(shareIn(count, 28, 36))}</b>）· 按梯度加权后 <b data-v="grad">{peakOf(grad)}</b>（14–28 占 <b data-v="short">{pct(shareIn(grad, 14, 28))}</b>）
       </p>
       <p className="rsf__note">
-        上图：每个子层（attention 或 FFN）先过 norm 读残差流，再把输出加回去，残差流本身不做任何计算。下图：32 层（64 个子层）的模型，把梯度的连乘 ∏(I + J_l) 展开，每一项对应一条路径（每个子层要么经过、要么走恒等路径）。灰色柱是路径条数的比例；主色线假设每经过一个子层梯度乘上 g = {PATH_G}（示意），把每条路径的梯度乘上路径条数。
+        上图：每个子层（attention 或 FFN）先过 norm 读残差流，再把输出加回去，残差流本身不做任何计算。下图：32 层（64 个子层）的模型，把梯度的连乘 ∏(I + J_l) 展开，每一项对应一条路径（每个子层要么经过、要么走恒等路径）。灰色柱是路径条数的比例；主色线假设每经过一个子层梯度乘上 g = {PATH_G}（示意），画的是路径条数乘上 gᵏ（k 是经过的子层数）再归一化后的比例。
       </p>
     </figure>
   );
