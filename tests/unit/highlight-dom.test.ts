@@ -100,4 +100,22 @@ describe('linked highlight DOM', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(added.hasAttribute('data-hl-on')).toBe(false);
   });
+
+  it('(i) changing data-hl on an existing element re-syncs data-hl-on', async () => {
+    const el = document.createElement('div');
+    el.setAttribute('data-hl', 'kv');
+    document.body.append(el);
+    tap(document.getElementById('b')!);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(el.hasAttribute('data-hl-on')).toBe(true);
+    el.setAttribute('data-hl', 'other'); // 换成别的 key：不能再亮
+    await new Promise((r) => setTimeout(r, 0));
+    expect(el.hasAttribute('data-hl-on')).toBe(false);
+    el.setAttribute('data-hl', 'kv'); // 换回当前高亮的 key：补上
+    await new Promise((r) => setTimeout(r, 0));
+    expect(el.hasAttribute('data-hl-on')).toBe(true);
+    el.removeAttribute('data-hl');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(el.hasAttribute('data-hl-on')).toBe(false);
+  });
 });

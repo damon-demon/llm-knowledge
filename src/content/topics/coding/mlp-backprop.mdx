@@ -5,7 +5,7 @@ order: 1
 summary: 用 NumPy 手写两层 MLP 的 forward 和 backward：softmax 交叉熵的梯度、线性层乘转置、ReLU 的掩码，最后用中心差分检查梯度
 keyPoints:
   - softmax 和交叉熵合在一起求导，对 logits 的梯度就是 $(p - Y)/B$，每一行加起来是 0
-  - 线性层 $z = xW + b$ 的反传：$dW = x^\top dz$，$dx = dz\,W^\top$，$db$ 是 $dz$ 沿 batch 求和；梯度的形状总和对应的张量一样
+  - 线性层 $z = xW + b$ 的反传：$dW = x^\top dz$，$dx = dz\,W^\top$，$db$ 是 $dz$ 沿 batch 求和；梯度的形状总是和对应的张量一样
   - ReLU 的反传是乘上 forward 时的掩码 $\mathbb{1}[z > 0]$，所以 forward 要把反传要用的中间值存进 cache
   - 手写的梯度一定要用中心差分检查：float64 下逐个元素扰动，比较相对误差
   - 一步训练的计算量约是 forward 的 3 倍，所以训练每个 token 约 $6N$ 次浮点运算

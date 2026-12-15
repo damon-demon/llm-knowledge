@@ -35,10 +35,16 @@ export function initHighlight(): void {
   if (bound) return;
   bound = true;
   // React 岛重新渲染或水合后会出现新的 [data-hl] 元素：高亮中的 key 也要补上 data-hl-on。
-  // 只改属性不会触发 childList 回调，所以不会循环。
-  new MutationObserver(() => {
+  // 已有元素的 data-hl 被改掉（比如 FsdpStepper 的色条随步骤换 key）时，也要按新值重新判断亮不亮。
+  // 回调只写 data-hl-on，而监听的属性只有 data-hl，所以不会循环。
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === 'attributes' && r.target instanceof Element) {
+        r.target.toggleAttribute('data-hl-on', active !== null && r.target.getAttribute('data-hl') === active);
+      }
+    }
     if (active !== null) mark(active);
-  }).observe(document.body, { childList: true, subtree: true });
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-hl'] });
   document.addEventListener(
     'pointerdown',
     (e) => {

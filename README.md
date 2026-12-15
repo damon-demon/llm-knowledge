@@ -28,6 +28,8 @@ npm run check        # 以上全部
 7. 新写或修改的内容 `reviewed: false`；审核通过后改为 `true` 并更新 `updated`。
 8. 只用公开资料：网站对整个互联网公开。
 
+增删知识点或题目、或者改 `reviewed`，会改变 `tests/e2e/samples.spec.ts` 里写死的总数：题目总数、各题型数量、可点开的模块数、首页的卡片和「未审核」徽标。`quiz-bank.spec.ts` 还要求 `repeat_interleave` 恰好命中一道题。这些要一起更新。
+
 构建时会校验头部字段、`related` 是否存在、题目 id 是否重复、`updated` 是否晚于今天、缩写是否已登记，有错误构建会失败。
 
 ## 组件
@@ -44,7 +46,8 @@ npm run check        # 以上全部
   - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺；`kv` 必须整除 `heads`，否则构建失败）。
 - **样例知识点的图**：每张图一个组件，几何和数据放在 `src/lib/` 里、有单元测试。
   - `RopeExplorer`（rope）：Explorable，拖动 query 位置 m 和 key 位置 n；画图的是 `RopeClocks`（`m`、`n`），4 对维度各一个钟面，数据在 `src/lib/rope.ts`。
-  - `ZeroShards`（zero-fsdp 的 Compare 面板）：`<ZeroShards name stage gpus />`，`stage` 是 0（DDP）到 3；`FsdpStepper`：FSDP 一层的 7 步通信过程。数据在 `src/lib/zero.ts`。
+  - `ZeroShards`（zero-fsdp 的 Compare 面板，静态）：`<ZeroShards name stage gpus />`，`stage` 是 0（DDP）到 3。
+  - `FsdpStepper`（zero-fsdp 的「图示」，`client:visible`）：Stepper，FSDP（`FULL_SHARD`）一层的 7 步通信过程。两者的数据都在 `src/lib/zero.ts`。
   - `TrainLoop`（ppo-dpo-grpo 的 Compare 面板）：`<TrainLoop method="ppo|grpo|dpo" />`，四个模型各要训练、冻结还是不需要，数据在 `src/lib/alignment.ts`。
   - `MlpBackpropStepper`（`src/components/viz/MlpGraph.tsx` 的默认导出，mlp-backprop）：两层 MLP 的计算图，forward 4 步、backward 5 步，数据在 `src/lib/mlp-graph.ts`。
   - 主色方块（`tone="accent"` 的 `Block`）上的文字由 `viz.css` 的通用规则改成 `var(--on-accent)`，不用每个组件单独写。

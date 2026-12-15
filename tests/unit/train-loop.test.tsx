@@ -24,11 +24,11 @@ describe('TrainLoop', () => {
     expect(out).toContain('<div class="tl__count mono">4 个模型 · 2 个训练</div>');
     expect(count(out, /<li>/g)).toBe(4);
   });
-  it('draws GRPO without a value model and labels the reward as RM or rules', () => {
+  it('draws GRPO without a value model and labels the reward model as optionally replaced by rules', () => {
     const out = renderToStaticMarkup(<TrainLoop method="grpo" />);
     expect(out).toContain('class="viz-block viz-tone-muted tl__box tl__box--none" data-hl="value"');
     expect(out).toContain('stroke-dasharray="4 3"');
-    expect(out).toContain('>RM 或规则</text>');
+    expect(out).toContain('>或用规则</text>');
     expect(out).toContain('>不需要</text>');
   });
   it('draws DPO with only the policy and the reference', () => {

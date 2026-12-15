@@ -24,7 +24,7 @@ export const MLP_STEPS: StepDef[] = [
   { title: 'forward ①：第一层线性', caption: 'x 是 (B, D) 的一批输入。z₁ = x·W₁ + b₁，形状 (B, H)。x 要留在 cache 里，最后算 dW₁ 要用。' },
   { title: 'forward ②：ReLU', caption: 'h = max(z₁, 0)。z₁ 也要存下来（或者只存 z₁ > 0 的掩码），反传时靠它决定梯度能不能通过。' },
   { title: 'forward ③：第二层线性', caption: 'z₂ = h·W₂ + b₂，形状 (B, C)，就是 logits。h 也要存，算 dW₂ 要用。' },
-  { title: 'forward ④：softmax + 交叉熵', caption: 'L 是每个样本 −log softmax(z₂)[y] 的平均。先减掉每行的最大值再取指数，避免溢出。' },
+  { title: 'forward ④：softmax + 交叉熵', caption: 'L 是交叉熵（cross-entropy，图中连线上缩写为 CE）：每个样本 −log softmax(z₂)[y] 的平均。先减掉每行的最大值再取指数，避免溢出。' },
   { title: 'backward ①：loss 对 logits 的梯度', caption: 'softmax 和交叉熵合起来求导，结果很简单：dz₂ = (softmax(z₂) − Y) / B，Y 是 one-hot 标签。每一行加起来都是 0。cache 里存的是 softmax 的输出 p（图里记在 z₂ 上）。' },
   { title: 'backward ②：第二层的参数梯度', caption: 'dW₂ = hᵀ·dz₂，db₂ 是 dz₂ 沿 batch 求和。形状和 W₂、b₂ 完全一样，这是手写时最先该检查的地方。' },
   { title: 'backward ③：传回隐藏层', caption: 'dh = dz₂·W₂ᵀ。线性层的反传就是乘转置：对输入的梯度右乘 Wᵀ，对权重的梯度左乘输入的转置。' },

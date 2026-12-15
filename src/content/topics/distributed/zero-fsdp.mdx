@@ -38,7 +38,7 @@ questions:
 
       追问：通信量是 1.5 倍，不代表时间是 1.5 倍。FSDP 会预取下一层的参数，和当前层的计算重叠；每卡算力足够、batch 足够大时，多出来的通信基本能被盖住。
 
-      **梯度累积**：DDP 和 ZeRO-1 可以在本地累积完整梯度，每个 optimizer step 只通信一次；ZeRO-2 每个 micro-batch 都要 reduce-scatter，ZeRO-3 每个 micro-batch 还要 all-gather 参数。所以 $2\Psi$ / $3\Psi$ 是按 micro-batch 算的。
+      **梯度累积**：DDP 和 ZeRO-1 可以在本地累积完整梯度，每个 optimizer step 只通信一次；ZeRO-2 每个 micro-batch 都要 reduce-scatter，ZeRO-3 每个 micro-batch 还要 all-gather 参数。所以累积 $A$ 个 micro-batch 时，每个 optimizer step 的通信量是：DDP / ZeRO-1 仍为 $2\Psi$，ZeRO-2 约 $(A+1)\Psi$，ZeRO-3 约 $3A\Psi$。
   - id: zero-fsdp2-vs-fsdp1
     type: 概念
     q: FSDP1 和 FSDP2 在分片方式上有什么不同？为什么要改？
@@ -91,7 +91,7 @@ questions:
 
       **通信量。** 每张卡发 $N-1$ 片，每片 $\Psi/N$，共 $\frac{N-1}{N}\Psi$。all-gather 也一样，所以 ring all-reduce 是 $2\frac{N-1}{N}\Psi$，几乎和卡数无关。
 
-      **为什么带宽最优。** 做 reduce-scatter 时，每张卡的 $N-1$ 片梯度都必须离开它，否则别的卡没法求和，所以每张卡至少要发 $\frac{N-1}{N}\Psi$；ring 正好达到这个下界。all-reduce 的下界 $2(N-1)/N \cdot \Psi$ 是已知结论（Patarasuk & Yuan 2009）；按 α-β 模型，ring 的总时间是 $2(N-1)\alpha + 2(N-1)/N \cdot \Psi\beta$，前一项是延迟代价，卡数很多时 ring 的延迟会成为瓶颈（所以有 tree / 分层 all-reduce）。
+      **为什么带宽最优。** 做 reduce-scatter 时，每张卡的 $N-1$ 片梯度都必须离开它，否则别的卡没法求和，所以每张卡至少要发 $\frac{N-1}{N}\Psi$；ring 正好达到这个下界。all-reduce 的下界 $2(N-1)/N \cdot \Psi$ 是已知结论（Patarasuk & Yuan 2009）；按 α-β 模型，ring 的总时间是 $2(N-1)\alpha + 2(N-1)/N \cdot \Psi\beta$，前一项就是下面说的延迟代价。
 
       **代价是延迟。** 一共 $2(N-1)$ 轮，每轮都有固定的启动开销。卡很多、消息很小时，树形或分层的算法更好，通信库会按消息大小和拓扑自动选。
 related: [ppo-dpo-grpo, mlp-backprop]

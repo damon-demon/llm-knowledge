@@ -6,6 +6,7 @@
 .viz-tone-warn { --tone: var(--warn); }
 .viz-tone-ok { --tone: var(--ok); }
 .viz-tone-latent { --tone: var(--viz-latent); }
+.ropec .viz-tone-warn { --tone: var(--warn-text); } /* --warn 在白底上只有约 2.2:1，k 指针和图例改用 --warn-text */
 
 .viz-board {
   border: 1px solid var(--border);
@@ -23,7 +24,7 @@
 .viz-tone-muted .viz-block__rect { fill: var(--surface-2); stroke: var(--viz-muted); }
 .viz-arrow__line { stroke: var(--tone); stroke-opacity: 0.6; stroke-width: 1.2; }
 .viz-arrow__head { fill: var(--tone); }
-.viz-svg .viz-arrow__label { font-size: 10px; fill: var(--text-2); }
+.viz-svg .viz-arrow__label { font-size: 10px; fill: var(--text-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
 
 /* ---------- Slider / Explorable / Stepper ---------- */
 .viz-explorable, .viz-stepper { margin: 1rem 0 1.25rem; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--surface); }
@@ -177,7 +178,7 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 
 /* ---------- ZeroShards（zero-fsdp 的 Compare 面板：每卡存什么） ---------- */
 .zs .viz-svg { margin: 6px 0 8px; }
-.viz-svg .zs__gpu, .viz-svg .zs__row { font-size: 9px; fill: var(--text-2); }
+.viz-svg .zs__gpu, .viz-svg .zs__row { font-size: 10px; fill: var(--text-2); }
 .zs__absent .viz-block__rect { fill: none; }
 .zs__absent .viz-block__cell { stroke: var(--viz-muted); stroke-width: 0.6; stroke-dasharray: 2 2; }
 .zs__bar { height: 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); overflow: hidden; }
@@ -210,7 +211,7 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .mlpg__node--todo .viz-block__rect { fill: none; }
 .viz-svg .mlpg__node--todo .viz-block__label { fill: var(--text-2); }
 .mlpg__node--used .viz-block__rect { stroke: var(--accent); stroke-width: 2; }
-.viz-svg .mlpg__row { font-size: 9px; fill: var(--text-2); }
+.viz-svg .mlpg__row { font-size: 10px; fill: var(--text-2); }
 .viz-svg .mlpg__eq { font-size: 11px; white-space: pre; }
 .mlpg__node .viz-block__rect { transition: fill 0.2s, stroke 0.2s; }
 @media (prefers-reduced-motion: reduce) {

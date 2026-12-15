@@ -44,7 +44,7 @@ export default function RopeClocks({ m, n }: Props) {
               </g>
               <circle className="ropec__hub" cx={cx} cy={RC.CY} r={2.5} />
               <text className="ropec__freq" x={cx} y={RC.LY1} textAnchor="middle" data-hl="freq">
-                θ{String.fromCharCode(0x2080 + i)} = {theta}
+                θ{String.fromCharCode(0x2080 + i)} = {fmt(theta)}
               </text>
               <text className="ropec__wave" x={cx} y={RC.LY2} textAnchor="middle">
                 λ ≈ {fmt(ropeWavelength(i, TOY.d, TOY.base))}

@@ -30,7 +30,7 @@ test('the quiz bank holds all 31 questions in five type groups', async ({ page }
   for (const [type, n] of perType) await expect(page.locator(`#bank-root .qi[data-type="${type}"]`)).toHaveCount(n);
 });
 
-test('every sample topic has the six numbered sections, a tested solution and arXiv papers', async ({ page }) => {
+test('every sample topic has the six numbered sections, an annotated solution and arXiv papers', async ({ page }) => {
   for (const s of SAMPLES) {
     await page.goto(`${s.module}/${s.topic}/`);
     await expect(page.locator('h2[data-n]')).toHaveText(['直觉', '图示', '推导', '手撕', '面试追问', '论文']);

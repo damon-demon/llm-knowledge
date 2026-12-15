@@ -17,7 +17,7 @@ def ring_reduce_scatter(chunks, log=None):
             buf[(r + 1) % n][j] += data  # @hl:rs
             if log is not None:
                 log.append((r, (r + 1) % n, j))
-    # 💡 每卡发出 2(N−1)/N·Ψ，基本和卡数无关，且正好等于每卡必须发出的下界，所以 ring 带宽最优
+    # 💡 reduce-scatter 每卡发出 (N−1)/N·Ψ，加上 all-gather 共 2(N−1)/N·Ψ，基本和卡数无关，且正好等于 all-reduce 每卡必须发出的下界，所以 ring 带宽最优
     return [buf[r][r] for r in range(n)]  # 第 r 张卡拿到分片 r 在所有卡上的和
 
 

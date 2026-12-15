@@ -77,6 +77,42 @@ test('the reduce-scatter line in the code lights up the reduce-scatter band', as
   await expect(page.locator('[data-hl-on]')).toHaveCount(2);
 });
 
+test('stepping while a key is highlighted keeps the band in sync with its data-hl', async ({ page }, info) => {
+  const mobile = info.project.name === 'mobile';
+  await page.goto(URL);
+  const fig = await hydrate(page, 'figure.viz-stepper');
+  const next = fig.getByRole('button', { name: '下一步 →' });
+  const press = async () => {
+    // 鼠标仍停在代码行上：用键盘前进，才不会因为指针移开而取消高亮
+    await next.focus();
+    await page.keyboard.press('Enter');
+  };
+  const band = fig.locator('.fsdp__band');
+  const count = fig.locator('.viz-stepper__count');
+
+  // (a) 先高亮再翻页：第 2 步 all-gather 的色条带 ag，翻到第 3 步（无通信）后不能还亮着
+  await next.click();
+  await expect(count).toHaveText('2 / 7');
+  const ag = page.locator('figure.ac .ac__ln[data-hl="ag"]').first();
+  await ag.scrollIntoViewIfNeeded();
+  await point(ag, mobile);
+  await expect(band).toHaveAttribute('data-hl-on', '');
+  await press();
+  await expect(count).toHaveText('3 / 7');
+  await expect(band).not.toHaveAttribute('data-hl');
+  await expect(fig.locator('.fsdp__band[data-hl-on]')).toHaveCount(0);
+
+  // (b) rs 已经在高亮时翻到 reduce-scatter 步：色条要补上高亮
+  const rs = page.locator('figure.ac .ac__ln[data-hl="rs"]');
+  await rs.scrollIntoViewIfNeeded();
+  await point(rs, mobile);
+  await expect(page.locator('html')).toHaveAttribute('data-hl-active', '');
+  for (let i = 0; i < 3; i++) await press();
+  await expect(count).toHaveText('6 / 7');
+  await expect(band).toHaveAttribute('data-hl', 'rs');
+  await expect(band).toHaveAttribute('data-hl-on', '');
+});
+
 test('band labels on the accent color stay readable in dark mode', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(URL);

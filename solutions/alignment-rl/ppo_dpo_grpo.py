@@ -7,8 +7,8 @@ import torch.nn.functional as F
 # @region:main
 def sequence_logprob(logits, labels, mask):
     # logits: (B, T, V)；labels: (B, T)；mask: (B, T)，回答部分为 1，prompt 和 padding 为 0
-    # ⚠️ logits[:, t] 预测的是第 t + 1 个 token：调用前 labels 和 mask 要一起左移一位（labels = ids[:, 1:]，mask = response_mask[:, 1:]，logits 去掉最后一位）
     labels = labels.masked_fill(mask == 0, 0)  # HF 风格的 -100 padding 不能直接拿去 gather
+    # ⚠️ logits[:, t] 预测的是第 t + 1 个 token：调用前 labels 和 mask 要一起左移一位（labels = ids[:, 1:]，mask = response_mask[:, 1:]，logits 去掉最后一位）
     logp = torch.log_softmax(logits.float(), dim=-1)
     token_logp = logp.gather(-1, labels.unsqueeze(-1)).squeeze(-1)  # (B, T)
     return (token_logp * mask).sum(-1)  # (B,)：整条回答的 log π(y|x)

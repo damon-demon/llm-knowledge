@@ -63,7 +63,7 @@ questions:
 
       - 好处：少训练一个大模型；「最后答对没有」这种 reward 用起来很自然。
       - 坏处：每道题要采样很多次（DeepSeekMath 每题采样 64 个）；同一个回答里每个 token 的优势都一样，没有逐 token 的功劳分配。
-      - 同样思路的还有 RLOO：每个样本的 baseline 用同组其余 $k-1$ 个样本的平均，不把自己算进去。不除以 std 时，GRPO 的优势正好是 RLOO 优势的 $(G-1)/G$ 倍（G=5 时是 0.8），两者真正的差别是 std 归一化，这正是 Dr. GRPO 批评的地方。
+      - 同样思路的还有 RLOO：每个样本的 baseline 用同组其余 $G-1$ 个样本的平均，不把自己算进去。不除以 std 时，GRPO 的优势正好是 RLOO 优势的 $(G-1)/G$ 倍（G=5 时是 0.8），两者真正的差别是 std 归一化，这正是 Dr. GRPO 批评的地方。
   - id: align-grpo-variants
     type: 对比
     q: GRPO 的 loss 有哪些已知的偏差？Dr. GRPO 和 DAPO 各自怎么改？
@@ -98,7 +98,7 @@ questions:
 
       $$\mathbb{E}_{\pi_\theta}[k_3] = 1 - \mathbb{E}_{\pi_\theta}\Big[\log\frac{\pi_\text{ref}}{\pi_\theta}\Big] - 1 = \mathbb{E}_{\pi_\theta}\Big[\log\frac{\pi_\theta}{\pi_\text{ref}}\Big] = \mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$$
 
-      - **值无偏，梯度未必是你想要的**：把 $k_3$ 直接放进 loss，期望梯度是 $\nabla \mathrm{KL}[\pi_\text{ref} \| \pi_\theta]$（反向 KL 的梯度方向）；而且 token 是从 $\pi_\text{old}$ 采的，只有 $\pi_\theta = \pi_\text{old}$ 时值才无偏。DeepSeekMath 每轮采样后只更新一次，比值恒为 1，clip 实际不起作用。
+      - **值无偏，梯度未必是你想要的**：把 $k_3$ 直接放进 loss，期望梯度是 $\nabla \mathrm{KL}[\pi_\text{ref} \| \pi_\theta]$（这是 forward KL 的梯度；RLHF 里要估计、要惩罚的 $\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$ 是 reverse KL）；而且 token 是从 $\pi_\text{old}$ 采的，只有 $\pi_\theta = \pi_\text{old}$ 时值才无偏。DeepSeekMath 每轮采样后只更新一次，比值恒为 1，clip 实际不起作用。
 
       对比最直接的估计 $k_1 = -x = \log\frac{\pi_\theta}{\pi_\text{ref}}$：它也无偏，但单个样本可以是负数。$k_3$ 等于 $k_1$ 加上一个期望为 0 的项 $e^x - 1$，每个样本都非负；两个分布接近时方差通常也更小。
 

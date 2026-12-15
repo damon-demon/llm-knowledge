@@ -29,12 +29,12 @@ export const METHODS: Readonly<Record<AlignMethod, MethodSpec>> = {
   ppo: {
     name: 'PPO',
     models: { policy: 'train', reference: 'frozen', reward: 'frozen', value: 'train' },
-    loop: ['在线采样', 'RM 打分 + 逐 token KL', 'GAE 算优势', 'clip 更新 π 和 V'],
+    loop: ['在线采样', 'reward model 打分 + 逐 token KL', 'GAE 算优势', 'clip 更新 π 和 V'],
   },
   grpo: {
     name: 'GRPO',
     models: { policy: 'train', reference: 'frozen', reward: 'frozen', value: 'none' },
-    notes: { reward: 'RM 或规则' },
+    notes: { reward: '或用规则' },
     loop: ['每题采样 G 个', '打分', '组内标准化', 'clip 更新 π，KL 进 loss'],
   },
   dpo: {
