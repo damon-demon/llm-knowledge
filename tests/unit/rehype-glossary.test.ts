@@ -67,4 +67,34 @@ describe('rehypeGlossary', () => {
     const { data } = await run('KV 与 GQA', { glossarySeen: new Set(['GQA']), astro: { frontmatter: {} } });
     expect(data.astro.frontmatter.glossaryMarked).toEqual(['KV']);
   });
+
+  it('marks terms inside nested inline markup', async () => {
+    const { html } = await run('先看 **GQA** 再看 GQA');
+    expect(html).toBe(`<p>先看 <strong>${BTN('GQA', 'gl-gqa')}</strong> 再看 GQA</p>`);
+  });
+
+  it('walks into MDX components but skips MDX JSX elements named like skipped tags', () => {
+    const transform = rehypeGlossary({ glossary });
+    const link = { type: 'mdxJsxTextElement', name: 'a', attributes: [], children: [{ type: 'text', value: 'GQA' }] };
+    const callout = {
+      type: 'mdxJsxFlowElement',
+      name: 'Callout',
+      attributes: [],
+      children: [{ type: 'element', tagName: 'p', properties: {}, children: [link, { type: 'text', value: ' 与 GQA' }] }],
+    };
+    const tree = { type: 'root', children: [callout] };
+    transform(tree as never, { data: {} });
+    const p = callout.children[0];
+    expect(p.children[0]).toBe(link);
+    expect(link.children).toEqual([{ type: 'text', value: 'GQA' }]);
+    expect(p.children[1]).toEqual({ type: 'text', value: ' 与 ' });
+    expect((p.children[2] as { properties: Record<string, unknown> }).properties.dataTerm).toBe('GQA');
+  });
+
+  it('writes an empty list for an empty glossary', async () => {
+    const empty = rehypeGlossary({ glossary: { entries: [], ignore: [] } });
+    const data: Record<string, any> = { astro: { frontmatter: {} } };
+    empty({ type: 'root', children: [{ type: 'text', value: 'GQA' }] } as never, { data });
+    expect(data.astro.frontmatter.glossaryMarked).toEqual([]);
+  });
 });

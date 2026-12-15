@@ -11,6 +11,8 @@ interface AnyNode {
   type: string;
   value?: string;
   tagName?: string;
+  /** MDX JSX 元素的标签名在 name 上 */
+  name?: string;
   properties?: Record<string, unknown>;
   children?: AnyNode[];
 }
@@ -34,7 +36,8 @@ export function glossaryButton(term: string): Element {
 }
 
 function skipped(node: AnyNode): boolean {
-  if (node.tagName && SKIP_TAGS.has(node.tagName)) return true;
+  const tag = node.tagName ?? node.name;
+  if (tag && SKIP_TAGS.has(tag)) return true;
   const cls = node.properties?.className;
   return Array.isArray(cls) && cls.some((c) => String(c).startsWith('katex'));
 }
@@ -56,19 +59,19 @@ function splitText(value: string, pattern: RegExp, seen: Set<string>): AnyNode[]
   return out;
 }
 
-function walk(node: AnyNode, index: GlossaryIndex, seen: Set<string>): void {
+function walk(node: AnyNode, pattern: RegExp, seen: Set<string>): void {
   const children = node.children;
-  if (!children || !index.pattern) return;
+  if (!children) return;
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     if (child.type === 'text') {
-      const parts = splitText(child.value ?? '', index.pattern, seen);
+      const parts = splitText(child.value ?? '', pattern, seen);
       if (parts) {
         children.splice(i, 1, ...parts);
         i += parts.length - 1;
       }
     } else if (child.type === 'element' || child.type === 'mdxJsxFlowElement' || child.type === 'mdxJsxTextElement') {
-      if (!skipped(child)) walk(child, index, seen);
+      if (!skipped(child)) walk(child, pattern, seen);
     }
   }
 }
@@ -83,7 +86,7 @@ export function rehypeGlossary(options: { glossary?: GlossaryData } = {}) {
     const data = file.data as GlossaryFileData;
     const seen = data.glossarySeen ?? new Set<string>();
     const before = seen.size;
-    walk(tree as unknown as AnyNode, index, seen);
+    if (index.pattern) walk(tree as unknown as AnyNode, index.pattern, seen);
     // Set 按插入顺序迭代，新标注的词都在末尾
     const marked = [...seen].slice(before);
     if (data.astro?.frontmatter) data.astro.frontmatter.glossaryMarked = marked;
