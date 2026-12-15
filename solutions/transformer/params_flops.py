@@ -16,7 +16,7 @@ def count_params(cfg):
     elif cfg.get("qkv_bias"):  # Qwen2.5：只有 Q、K、V 投影有偏置
         attn += q + 2 * kv
     norm = (2 * L + 1) * (2 * d if cfg["norm"] == "ln" else d)  # 每层两个，最后再一个
-    head = 0 if cfg["tied"] else V * d
+    head = 0 if cfg["tied"] else V * d  # 不共享时的输出矩阵 @hl:embed
     # ⚠️ 共享时输出矩阵不另占参数，但前向照样要乘：数参数不加 V·d，算 FLOPs 要加
     return embed + L * (attn + ffn) + norm + head
 

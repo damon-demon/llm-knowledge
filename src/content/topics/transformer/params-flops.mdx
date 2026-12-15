@@ -48,7 +48,7 @@ questions:
       - softmax、norm、激活函数、残差相加：每个 token 每层只有 $O(d)$ 次运算（softmax 是 $O(HT)$），比矩阵乘的 $O(d^2)$ 小得多；
       - 重算激活（activation checkpointing）多做的那次前向：MFU 不算它，硬件 FLOPs 利用率才算。
 
-      Chinchilla（2203.15556，附录 F）连嵌入和 softmax 都算上，和 $6ND$ 之比在 73M 到 6.8B 的模型上是 0.99 到 1.10，差别很小。它把输入嵌入按每个 token $2Vd$ 的矩阵乘计入，$N$ 也含嵌入，attention 按完整的 seq_len×seq_len 算。
+      Chinchilla（2203.15556，附录 F）连嵌入和 softmax 都算上，和 $6ND$ 之比在 73M 到 6.8B 的模型上是 0.99 到 1.10，差别很小。它把输入嵌入按每个 token $2Vd$ 的矩阵乘计入，$N$ 也含嵌入，attention 按完整的 $T\times T$ 算。
 
       追问：MoE 的 $N$ 取每个 token 激活的参数；推理只有前向，每个 token 约 $2N$，再加 attention 的 $4LTq$。
   - id: params-flops-attn
@@ -98,9 +98,9 @@ questions:
 
       $$\text{MFU} = \frac{1.22\times10^{14}}{312\times10^{12}} = 39.1\%$$
 
-      论文没说这些 GPU 小时是否含故障重启等开销；若含，稳态 MFU 只会更高，所以这是偏低的估计。（用 2:4 稀疏时峰值是 $624\times10^{12}$，但训练不用它。）
+      论文没说这些 GPU 小时是否含故障重启等开销；若含，稳态 MFU 只会更高，所以这是偏低的估计。（用 2:4 结构化稀疏时峰值是 $624\times10^{12}$，但稠密模型的矩阵乘用不上它。）
 
-      改用本页 attention 那道题的口径（去掉输入嵌入，加上 4096 上下文的 attention，每个 token $4.61\times10^{10}$ FLOPs），同样的时间对应 44.5%；只加 attention、不去掉输入嵌入是 45.3%。MFU 是按约定的公式算的「理论上需要的 FLOPs」，口径不同数字就不同；PaLM 540B 就同时报告了不含 attention 的 45.7% 和含 attention 的 46.2%，而把重算激活也算上的硬件 FLOPs 利用率是 57.8%。
+      改用本页「面试追问」一节 attention 那道题的口径（去掉输入嵌入，加上 4096 上下文的 attention，每个 token $4.61\times10^{10}$ FLOPs），同样的时间对应 44.5%；只加 attention、不去掉输入嵌入是 45.3%。MFU 是按约定的公式算的「理论上需要的 FLOPs」，口径不同数字就不同；PaLM 540B 就同时报告了不含 attention 的 45.7% 和含 attention 的 46.2%，而把重算激活也算上的硬件 FLOPs 利用率是 57.8%。
 
       **反过来估时间。**
 
@@ -129,7 +129,7 @@ questions:
       ```
 
       **怎么验证。**
-      - 公开模型：Llama 2 7B、Llama 3 8B、Llama 3.2 1B、Qwen2.5-0.5B、GPT-2 的参数量要和 Hugging Face 上的总数逐个相等（GPT-2 要加上偏置、LayerNorm 的 β 和位置嵌入）；
+      - 公开模型：Llama 2 7B、Llama 3 8B、Llama 3.2 1B、Qwen2.5-0.5B、GPT-2 的参数量要和 Hugging Face 上的总数逐个相等（GPT-2 要加上偏置、LayerNorm 的 β 和位置嵌入；Qwen2.5 的 Q、K、V 投影有偏置，0.5B 每层多 1,152 个）；
       - 用 PyTorch 搭一个小模型，`sum(p.numel() for p in model.parameters())` 要等于 `count_params`，共享时 `parameters()` 只数一次；
       - 用 `torch.utils.flop_counter.FlopCounterMode` 数一步前向加反向，结果要和 `train_flops` 精确相等：它只数矩阵乘类的算子（mm、bmm、addmm，另有卷积和 SDPA 内核），口径正好一样；小模型的 attention 写成显式的 `q @ k.transpose(-2, -1)`。
 
@@ -169,7 +169,7 @@ import ParamsFlopsExplorer from '@/components/viz/ParamsFlopsExplorer';
 - 只拖序列长度：参数不变，attention 的占比随 $T$ 上升，128K 时占了绝大部分；
 - 把 d 拖小：词表矩阵的占比迅速变大，这正是小模型爱共享嵌入的原因（见「Weight Tying 与 Embedding 设计」那一页）。
 
-电脑上把鼠标移到某一行上（手机上点一下），「手撕」里算这一项的代码行会一起高亮。
+电脑上把鼠标移到参数的某一行或 $QK^\top$ 和 $AV$ 那一行上（手机上点一下），「手撕」里算这一项的代码行会一起高亮；两个词表矩阵共用一组，`embed = …` 和 `head = …` 两行一起亮。
 
 ## 推导
 

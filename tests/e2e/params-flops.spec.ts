@@ -3,7 +3,7 @@ import { expectFiguresFit, hydrate, point } from './viz-helpers';
 
 const URL = 'transformer/params-flops/';
 
-test('the explorer starts at Llama 3 8B and three sliders turn it into Llama 2 7B', async ({ page }) => {
+test('the explorer starts at Llama 3 8B and four sliders turn it into Llama 2 7B', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(URL);
@@ -32,24 +32,24 @@ test('the explorer starts at Llama 3 8B and three sliders turn it into Llama 2 7
   expect(errors).toEqual([]);
 });
 
-test('the implementation has three steps and each explorer row lights up the line that counts it', async ({ page }, info) => {
+test('each explorer row lights up the line in the implementation that counts it', async ({ page }, info) => {
   await page.goto(URL);
   const code = page.locator('figure.ac');
   await expect(code.locator('.ac__file')).toHaveText('solutions/transformer/params_flops.py');
   await expect(code.locator('.ac__ln').first()).toHaveText('def count_params(cfg):');
   await expect(code.locator('.ac__mark--warn')).toHaveCount(1);
   await expect(code.locator('.ac__mark--ask')).toHaveCount(1);
-  for (const key of ['embed', 'attn', 'ffn', 'ctx']) await expect(code.locator(`.ac__ln[data-hl="${key}"]`), key).toHaveCount(1);
+  for (const [key, n] of [['embed', 2], ['attn', 1], ['ffn', 1], ['ctx', 1]] as const) await expect(code.locator(`.ac__ln[data-hl="${key}"]`), key).toHaveCount(n);
 
   const fig = await hydrate(page, 'figure.viz-explorable');
   const mobile = info.project.name === 'mobile';
   await point(fig.locator('[data-pfx="ctx"] .pfx__name'), mobile);
   await expect(code.locator('.ac__ln[data-hl-on]')).toHaveText(/ctx = 12 \* L \* seq_len \* q/);
   await expect(page.locator('[data-hl-on]')).toHaveCount(2);
-  // 两个词表矩阵共用一个 key，对应嵌入那一行
+  // 两个词表矩阵共用一个 key，对应 embed = … 和 head = … 两行
   await point(fig.locator('[data-pfx="we"] .pfx__name'), mobile);
   await expect(fig.locator('.pfx__row[data-hl-on]')).toHaveCount(2);
-  await expect(code.locator('.ac__ln[data-hl-on]')).toHaveText(/embed = V \* d/);
+  await expect(code.locator('.ac__ln[data-hl-on]')).toHaveText([/embed = V \* d/, /head = 0 if cfg/]);
 });
 
 test('MFU is explained on this page; GQA still points to the attention variants page', async ({ page }) => {
