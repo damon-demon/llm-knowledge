@@ -25,3 +25,24 @@ describe('renderInline', () => {
     expect(await renderInline('降为 $1/H$')).toContain('class="katex"');
   });
 });
+
+describe('glossary marking', () => {
+  it('marks first occurrences and records them in the shared seen set', async () => {
+    const seen = new Set<string>();
+    const first = await renderMarkdown('GQA 与 MHA，GQA', { glossarySeen: seen });
+    expect(first.match(/class="gl"/g)).toHaveLength(2);
+    expect(first).toContain('data-term="GQA"');
+    expect(first).toContain('data-term="MHA"');
+    const second = await renderMarkdown('GQA 再次出现', { glossarySeen: seen });
+    expect(second).not.toContain('class="gl"');
+    expect([...seen]).toEqual(['GQA', 'MHA']);
+  });
+  it('does not mark anything without options', async () => {
+    expect(await renderMarkdown('GQA')).toBe('<p>GQA</p>');
+  });
+  it('renderInline passes the seen set through and still drops the paragraph', async () => {
+    const html = await renderInline('BF16 显存', { glossarySeen: new Set() });
+    expect(html.startsWith('<button')).toBe(true);
+    expect(html).toContain('data-term="BF16"');
+  });
+});

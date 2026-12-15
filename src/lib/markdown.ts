@@ -4,17 +4,28 @@ import remarkMath from 'remark-math';
 import remarkRehype from 'remark-rehype';
 import rehypeKatex from 'rehype-katex';
 import rehypeStringify from 'rehype-stringify';
+import { rehypeGlossary } from './rehype-glossary';
 
-const processor = unified().use(remarkParse).use(remarkMath).use(remarkRehype).use(rehypeKatex).use(rehypeStringify);
+const base = () => unified().use(remarkParse).use(remarkMath).use(remarkRehype).use(rehypeKatex);
+const plain = base().use(rehypeStringify);
+const marking = base().use(rehypeGlossary).use(rehypeStringify);
+
+export interface RenderOptions {
+  /** 传入时标注缩写：只标 seen 里还没有的词的第一次出现，并把它们加进 seen */
+  glossarySeen?: Set<string>;
+}
 
 /** 头部字段（keyPoints、问答）里的 Markdown → HTML。内容由我们自己撰写，不处理用户输入。 */
-export async function renderMarkdown(md: string): Promise<string> {
-  return String(await processor.process(md)).trim();
+export async function renderMarkdown(md: string, opts: RenderOptions = {}): Promise<string> {
+  const file = opts.glossarySeen
+    ? await marking.process({ value: md, data: { glossarySeen: opts.glossarySeen } })
+    : await plain.process(md);
+  return String(file).trim();
 }
 
 /** 单段文字的行内渲染：去掉外层 <p>。 */
-export async function renderInline(md: string): Promise<string> {
-  const html = await renderMarkdown(md);
+export async function renderInline(md: string, opts: RenderOptions = {}): Promise<string> {
+  const html = await renderMarkdown(md, opts);
   const m = /^<p>([\s\S]*)<\/p>$/.exec(html);
   return m ? m[1] : html;
 }
