@@ -1,0 +1,266 @@
+---
+title: PPO、DPO 与 GRPO
+module: alignment-rl
+order: 3
+summary: 三种常用的 LLM 对齐方法：PPO 带着 reward model 和 value model 在线优化，DPO 把 RLHF 目标变成偏好对上的分类 loss，GRPO 用组内平均分代替 value model
+keyPoints:
+  - PPO 做 RLHF 要 4 个模型：policy、reference、reward model、value model，其中 policy 和 value model 都要训练
+  - DPO 从带 KL 约束的 RLHF 目标解出最优策略，把 reward 写成 $\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$，只用偏好对和 reference 就能训练
+  - GRPO 每题采样 $G$ 个回答，用组内标准化后的分数当优势，省掉 value model；KL 直接加进 loss
+  - 对 GRPO 的改进主要改 loss 的归一化和 clip：Dr. GRPO 去掉按长度和按标准差的归一化，DAPO 改成 token 级平均并放宽上侧的 clip
+  - 怎么选要看 reward 从哪来：答案能自动判对错时适合 GRPO，只有人工偏好对时 DPO 最省
+stats:
+  - { value: "4 → 3 → 2", label: "PPO、GRPO、DPO 训练时要用的模型个数" }
+  - { value: "36Ψ", label: "PPO 四个同规模模型的模型状态（两个训练各 16Ψ + 两个冻结各 2Ψ）" }
+  - { value: "log 2", label: "DPO 刚开始训练时的 loss（policy 等于 reference）" }
+questions:
+  - id: align-memory-7b
+    type: 计算
+    q: policy、reward model、value model 都是 7B，训练用 BF16 混合精度 + Adam。PPO、GRPO、DPO 各要多少显存放模型状态？
+    a: |
+      沿用 ZeRO 那一页的口径：训练中的模型每参数 16 字节（BF16 参数和梯度各 2，Adam 的 FP32 状态 12），只做推理的模型每参数 2 字节（BF16 权重）。$\Psi = 7\times10^9$，1 GB 按 $10^9$ 字节算：
+
+      - **PPO**：policy 和 value model 要训练（$16\Psi + 16\Psi$），reference 和 reward model 冻结（$2\Psi + 2\Psi$），共 $36\Psi = 252$ GB。
+      - **GRPO**：去掉 value model，$16\Psi + 2\Psi + 2\Psi = 20\Psi = 140$ GB；reward 用规则判分时再省掉 reward model，$18\Psi = 126$ GB。
+      - **DPO**：policy 训练、reference 冻结，$18\Psi = 126$ GB；训练前先把 reference 在所有偏好对上的 log-prob 算好存下来，训练时就只剩 policy，$16\Psi = 112$ GB。
+
+      追问要点：
+
+      - 这只是模型状态。PPO 和 GRPO 还要在线生成回答：生成时的 KV cache 要显存；很多框架用单独的推理引擎生成，又要再放一份 policy 权重。一轮训练里，生成往往是最花时间的部分。
+      - 四个模型不必一样大。InstructGPT 给 175B 的 policy 配的是 6B 的 reward model（论文说 175B 的 reward model 训练不稳定），value model 也从这个 reward model 初始化。
+      - 放不下时，用 ZeRO-3 / FSDP 切分：四个模型都切（冻结的也按 ZeRO-3 切参数）时，8 张卡每卡约 $252/8 \approx 31.5$ GB；只切两个要训练的模型、冻结的每卡留完整一份时，每卡约 $224/8 + 28 = 56$ GB。另外还要算激活值。
+  - id: align-dpo-derivation
+    type: 概念
+    q: DPO 为什么不需要 reward model？从 RLHF 的目标推一遍。
+    a: |
+      RLHF 的目标是在 KL 约束下最大化 reward：
+
+      $$\max_{\pi}\ \mathbb{E}_{x,\, y\sim\pi}\big[r(x,y)\big] - \beta\, \mathbb{D}_\text{KL}\big[\pi(y|x)\,\|\,\pi_\text{ref}(y|x)\big]$$
+
+      1. 这个问题有闭式解：$\pi^*(y|x) = \frac{1}{Z(x)}\pi_\text{ref}(y|x)\exp\big(r(x,y)/\beta\big)$。$Z(x)$ 要对所有可能的回答求和，算不出来。
+      2. 反过来，把 reward 用策略表示：$r(x,y) = \beta\log\frac{\pi^*(y|x)}{\pi_\text{ref}(y|x)} + \beta\log Z(x)$。
+      3. 偏好用 Bradley-Terry 模型：$p(y_w \succ y_l \mid x) = \sigma\big(r(x,y_w) - r(x,y_l)\big)$。两个回答的 reward 相减，$\beta\log Z(x)$ 正好抵消。
+      4. 把 $\pi^*$ 换成要训练的 $\pi_\theta$，在偏好数据上做最大似然：
+
+      $$\mathcal{L}_\text{DPO} = -\mathbb{E}\Big[\log\sigma\Big(\beta\log\frac{\pi_\theta(y_w|x)}{\pi_\text{ref}(y_w|x)} - \beta\log\frac{\pi_\theta(y_l|x)}{\pi_\text{ref}(y_l|x)}\Big)\Big]$$
+
+      reward model 并没有消失，而是藏进了 policy：$\hat r_\theta = \beta\log\frac{\pi_\theta}{\pi_\text{ref}}$ 就是隐式 reward，论文标题 "Your Language Model is Secretly a Reward Model" 说的就是这个。训练变成固定数据集上的二分类问题，不需要采样，也不需要 value model。
+
+      追问：DPO 依赖两点。一是偏好服从 Bradley-Terry 模型。二是偏好数据和 $\pi_\text{ref}$ 的分布接近，所以 DPO 论文在没有现成 SFT 模型时，先在 chosen 回答上做最大似然得到 $\pi_\text{ref}$。另外，偏好几乎是确定的时候（同一对总是同一边赢），IPO 的分析指出 DPO 会把 rejected 回答的概率一直推向 0，$\beta$ 再大也拦不住。实际数据里每对通常只有一次标注，经验偏好就是 0 或 1，正好落在这个退化情形；IPO 改成把 log-ratio 差回归到目标 $1/(2\tau)$。
+  - id: align-ppo-gae
+    type: 概念
+    q: PPO 里的 value model 和 GAE 起什么作用？GRPO 为什么能把 value model 去掉？
+    a: |
+      RLHF 里一个回答的 reward 只在最后一个 token 给出（每个 token 上还有 KL 惩罚）。为了给每个 token 分配功劳，PPO 训练一个 value model $V(s_t)$，预测从第 $t$ 个 token 往后的期望回报，再用 GAE 算优势：
+
+      $$\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t), \qquad \hat A_t = \sum_{l\ge 0}(\gamma\lambda)^l\,\delta_{t+l}$$
+
+      $\lambda$ 在偏差和方差之间折中：$\lambda = 0$ 只看一步，方差小，但准不准全看 $V$；$\lambda = 1$ 就是蒙特卡洛回报减去 $V(s_t)$，无偏但方差大。
+
+      代价是 value model 一般和 policy 差不多大，也要训练，显存和计算都多一份；它还要从只在结尾出现的 reward 里学会给每个前缀打分，本身就不好训。
+
+      GRPO 的做法：同一道题采样 $G$ 个回答，用这组回答的平均分当 baseline，$\hat A_i = \big(r_i - \text{mean}(\mathbf r)\big)/\text{std}(\mathbf r)$，同一个回答的所有 token 共用这个优势。这是蒙特卡洛估计，不用学 $V$。
+
+      - 好处：少训练一个大模型；「最后答对没有」这种 reward 用起来很自然。
+      - 坏处：每道题要采样很多次（DeepSeekMath 每题采样 64 个）；同一个回答里每个 token 的优势都一样，没有逐 token 的功劳分配。
+      - 同样思路的还有 RLOO：每个样本的 baseline 用同组其余 $k-1$ 个样本的平均，不把自己算进去。不除以 std 时，GRPO 的优势正好是 RLOO 优势的 $(G-1)/G$ 倍（G=5 时是 0.8），两者真正的差别是 std 归一化，这正是 Dr. GRPO 批评的地方。
+  - id: align-grpo-variants
+    type: 对比
+    q: GRPO 的 loss 有哪些已知的偏差？Dr. GRPO 和 DAPO 各自怎么改？
+    a: |
+      GRPO 的目标（省略 KL 项）：
+
+      $$\frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\min\Big(\rho_{i,t}\hat A_i,\ \text{clip}(\rho_{i,t}, 1-\varepsilon, 1+\varepsilon)\,\hat A_i\Big),\qquad \hat A_i = \frac{r_i - \text{mean}(\mathbf r)}{\text{std}(\mathbf r)}$$
+
+      $\rho_{i,t}$ 是新旧策略在第 $t$ 个 token 上的概率比。Dr. GRPO 指出两个归一化各带来一种偏差：
+
+      - **除以回答长度 $|o_i|$**：答错（$\hat A_i < 0$）时，回答越长，每个 token 分到的惩罚越小，错误的回答会越写越长；答对时则偏向更短的回答。
+      - **除以组内标准差**：分数几乎一样的组（太简单或太难的题）标准差很小，优势被放大，这些题在更新里的权重反而更高。
+
+      **Dr. GRPO**：两处都去掉。不再除以标准差；也不按每个回答的长度平均，改成除以一个常数（例如最大生成长度）。
+
+      **DAPO** 的四个改动：
+
+      1. **Clip-Higher**：上下界分开设，$\varepsilon_\text{low} = 0.2$，$\varepsilon_\text{high} = 0.28$。放宽上界，原本概率低的 token 也能被明显抬高，保持探索，避免熵塌缩。
+      2. **Dynamic Sampling**：过滤掉全对或全错的组（这些组的优势全是 0，没有梯度），继续采样，直到 batch 里都是有效的组。
+      3. **token 级的 loss**：一组里所有 token 的 loss 加起来，再除以总 token 数 $\sum_i|o_i|$。长回答里的每个 token 不再因为回答长而被稀释。
+      4. **Overlong Reward Shaping**：对超长的回答按长度逐步加罚，减少截断带来的 reward 噪声。论文的 Overlong Reward Shaping 包括两部分：Overlong Filtering 直接屏蔽被截断样本的 loss，Soft Overlong Punishment 对超长样本加按长度递增的惩罚。
+
+      DAPO 还去掉了 KL 项，理由是训练长链推理时，模型本来就要离初始模型很远。
+  - id: align-k3-kl
+    type: 计算
+    q: GRPO 用 $\frac{\pi_\text{ref}}{\pi_\theta} - \log\frac{\pi_\text{ref}}{\pi_\theta} - 1$ 估计 KL 散度。证明它非负，并且是 $\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$ 的无偏估计。
+    a: |
+      记 $x = \log\frac{\pi_\text{ref}(o_t)}{\pi_\theta(o_t)}$，这个估计量是 $k_3 = e^x - x - 1$。
+
+      - **非负**：$f(x) = e^x - x - 1$ 的导数 $f'(x) = e^x - 1$ 在 $x < 0$ 时为负、$x > 0$ 时为正，最小值是 $f(0) = 0$。所以 $k_3 \ge 0$，只有两个分布在这个 token 上概率相同时才等于 0。
+      - **无偏**：token 是从 $\pi_\theta$ 采样的，$\mathbb{E}_{\pi_\theta}\big[\frac{\pi_\text{ref}}{\pi_\theta}\big] = \sum_o \pi_\text{ref}(o) = 1$，所以
+
+      $$\mathbb{E}_{\pi_\theta}[k_3] = 1 - \mathbb{E}_{\pi_\theta}\Big[\log\frac{\pi_\text{ref}}{\pi_\theta}\Big] - 1 = \mathbb{E}_{\pi_\theta}\Big[\log\frac{\pi_\theta}{\pi_\text{ref}}\Big] = \mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$$
+
+      - **值无偏，梯度未必是你想要的**：把 $k_3$ 直接放进 loss，期望梯度是 $\nabla \mathrm{KL}[\pi_\text{ref} \| \pi_\theta]$（反向 KL 的梯度方向）；而且 token 是从 $\pi_\text{old}$ 采的，只有 $\pi_\theta = \pi_\text{old}$ 时值才无偏。DeepSeekMath 每轮采样后只更新一次，比值恒为 1，clip 实际不起作用。
+
+      对比最直接的估计 $k_1 = -x = \log\frac{\pi_\theta}{\pi_\text{ref}}$：它也无偏，但单个样本可以是负数。$k_3$ 等于 $k_1$ 加上一个期望为 0 的项 $e^x - 1$，每个样本都非负；两个分布接近时方差通常也更小。
+
+      GRPO 和 PPO 放 KL 的位置也不一样：PPO（InstructGPT 的做法）把 $-\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$ 加进每个 token 的 reward，经过 GAE 进入优势；GRPO 把 $\beta k_3$ 直接加进 loss，不参与优势的计算。
+  - id: align-dpo-loss-impl
+    type: 手撕
+    q: 给你 policy 和 reference 在一批偏好对上的 logits，实现 DPO loss。哪些地方容易写错？
+    a: |
+      完整代码和测试见本页「手撕」一节，核心只有几行：
+
+      ```python
+      def dpo_loss(pi_chosen, pi_rejected, ref_chosen, ref_rejected, beta=0.1):
+          chosen = beta * (pi_chosen - ref_chosen)        # 隐式 reward
+          rejected = beta * (pi_rejected - ref_rejected)
+          loss = -F.logsigmoid(chosen - rejected).mean()
+          return loss, chosen.detach(), rejected.detach()
+      ```
+
+      容易写错的地方：
+
+      1. **错位**：`logits[:, t]` 预测的是第 $t+1$ 个 token，labels 和回答的 mask 都要左移一位再对齐；只移 labels 会漏掉回答的第一个 token、多算一个 padding。
+      2. **mask**：只算回答部分的 log-prob，prompt 和 padding 都要 mask 掉。
+      3. **求和，不是平均**：序列的 $\log\pi(y|x)$ 是每个 token 的 log-prob 之和。按长度平均就不再是 DPO 的目标，会改变对长短回答的偏好。
+      4. **reference 不带梯度**：在 `torch.no_grad()` 下算，或者训练前一次算好存下来。
+      5. **数值稳定**：用 `logsigmoid`，不要写成 `log(sigmoid(·))`。
+      6. **效率**：chosen 和 rejected 拼进同一个 batch 做一次 forward，比分两次快。
+
+      梯度：
+
+      $$\nabla_\theta\mathcal L = -\beta\,\mathbb E\Big[\sigma\big(\hat r_\theta(x,y_l) - \hat r_\theta(x,y_w)\big)\big(\nabla_\theta\log\pi_\theta(y_w|x) - \nabla_\theta\log\pi_\theta(y_l|x)\big)\Big]$$
+
+      隐式 reward 排错得越厉害（$\hat r_\theta(x,y_l) > \hat r_\theta(x,y_w)$），这一对的权重越大。训练时可以监控 chosen 和 rejected 的隐式 reward、二者之差，以及 chosen 更高的比例。policy 等于 reference 时 loss 正好是 $\log 2$，可以用来检查实现。
+  - id: align-choose-method
+    type: 开放
+    q: 手上有一个 SFT 过的模型，要继续做对齐。什么情况下选 DPO，什么情况下选 PPO 或 GRPO？
+    a: |
+      先看 reward 从哪来：
+
+      - **只有一批人工标注的偏好对，没有可靠的 reward model**：DPO 或它的变体最省事。离线训练，只要 policy 和 reference，超参少。风险一是偏好数据由别的模型生成，和当前 policy 的分布不一致；二是偏好几乎确定时会过拟合，可以换 IPO 这类加了正则的 loss，或者早停。
+      - **答案能自动判对错**（数学题对答案、代码跑单测）：适合 GRPO 这类在线 RL。reward 由规则算，不容易被 hack；不需要 value model，省显存。DeepSeek-R1 走的就是这条路。要注意题目难度：全对或全错的组没有梯度，需要筛题，或者像 DAPO 那样动态采样。
+      - **有训练好的 reward model，任务是开放的**（对话、写作）：用 PPO，或者 GRPO、RLOO 这类不需要 value model 的方法在线优化。在线的好处是 policy 在自己生成的回答上得到反馈，不受离线数据分布的限制。代价是工程量大，还要防 reward hacking：保留 KL 惩罚、监控回答长度、用新数据定期重训 reward model。RLOO 的论文认为，PPO 的很多组件在 LLM 的 RLHF 里并不必要。
+
+      也可以组合起来：先用 DPO 对齐到一个不错的起点，再做在线 RL；或者做迭代式的 DPO，每轮用当前 policy 生成新回答、重新标注偏好，缩小分布差异。
+
+      回答时讲清三点：reward 信号从哪来、可信度如何；在线还是离线（分布偏移）；算力和工程成本。
+related: [zero-fsdp]
+papers:
+  - { title: "High-Dimensional Continuous Control Using Generalized Advantage Estimation", arxiv: "1506.02438", year: 2015 }
+  - { title: "Proximal Policy Optimization Algorithms", arxiv: "1707.06347", year: 2017 }
+  - { title: "Fine-Tuning Language Models from Human Preferences", arxiv: "1909.08593", year: 2019 }
+  - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
+  - { title: "Direct Preference Optimization: Your Language Model is Secretly a Reward Model", arxiv: "2305.18290", year: 2023 }
+  - { title: "A General Theoretical Paradigm to Understand Learning from Human Preferences", arxiv: "2310.12036", year: 2023 }
+  - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
+  - { title: "Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs", arxiv: "2402.14740", year: 2024 }
+  - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
+  - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
+  - { title: "Understanding R1-Zero-Like Training: A Critical Perspective", arxiv: "2503.20783", year: 2025 }
+  - { title: "Group Sequence Policy Optimization", arxiv: "2507.18071", year: 2025 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import TrainLoop from '@/components/viz/TrainLoop';
+
+## 直觉
+
+对齐（alignment）要让模型的回答更符合人的偏好。经典的 RLHF 分三步：先 SFT；再用人工标注的偏好对训练一个 reward model；最后用强化学习（PPO）最大化 reward，同时用 KL 惩罚拉住模型，不让它离 SFT 模型太远。
+
+三种方法的区别，从「一轮训练要几个模型」就能看出来：
+
+- **PPO** 要 4 个：生成回答、被训练的 policy；冻结的 reference（一般就是 SFT 模型，用来算 KL）；冻结的 reward model（给回答打分）；要训练的 value model（估计每个前缀的期望回报，把最终的分数分摊到每个 token）。
+- **GRPO** 去掉 value model：同一道题采样一组回答，比组内平均分高的回答优势为正，低的为负。reward 可以来自 reward model，也可以来自规则（答案对不对）。
+- **DPO** 连 reward model 和在线采样也去掉：RLHF 目标的最优策略和 reward 之间有一一对应的关系，于是可以直接在偏好对上训练 policy，reward 隐含在 $\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$ 里。
+
+<mark>模型越少，训练越省；代价是学习信号从「在线、逐 token」变成「在线、逐回答」，再变成「离线、逐对」。</mark>
+
+## 图示
+
+<Compare
+  label="PPO、GRPO、DPO：一轮训练要用几个模型"
+  legend={[
+    { tone: 'accent', label: '要训练' },
+    { tone: 'muted', label: '冻结，只做推理' },
+  ]}
+  legendNote="虚线框：这种方法不需要这个模型。方块下面是一轮训练的步骤"
+  corner="方法"
+  mobile="stack"
+  columns={[
+    { label: '模型（其中训练）' },
+    { label: 'reward', hl: 'reward' },
+    { label: 'value model', key: true, hl: 'value' },
+    { label: '数据', key: true },
+    { label: '优势 / 学习信号' },
+  ]}
+  rows={[
+    { name: 'PPO', cells: ['4（2）', 'reward model，冻结', '要训练，常用 reward model 初始化', '在线采样', 'GAE 算出的逐 token $\\hat A_t$'] },
+    { name: 'GRPO', cells: ['3（1），规则打分时 2', 'reward model 或规则', '不需要', '在线，每题采样 $G$ 个', '组内标准化 $(r_i - \\bar r)/\\sigma$'] },
+    { name: 'DPO', cells: ['2（1）', '不需要，隐式', '不需要', '离线偏好对', '两个隐式 reward $\\beta\\log\\frac{\\pi_\\theta}{\\pi_\\text{ref}}$ 之差'] },
+  ]}
+>
+  <ComparePanel name="PPO" note="在线 RL，value model 算优势">
+    <TrainLoop method="ppo" />
+  </ComparePanel>
+  <ComparePanel name="GRPO" note="组内平均分当 baseline" from="去掉 value model">
+    <TrainLoop method="grpo" />
+  </ComparePanel>
+  <ComparePanel name="DPO" note="偏好对上的分类 loss" from="再去掉 reward model 和采样">
+    <TrainLoop method="dpo" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+按模型个数从多到少排列（4 → 3 → 2），不是提出的先后：PPO 最早用于语言模型的 RLHF（2019 年的偏好微调、2022 年的 InstructGPT），DPO 发表于 2023 年，GRPO 发表于 2024 年。电脑上把鼠标移到某个模型方块上（手机上点一下），三个面板里的同一个模型和表格里对应的列会一起高亮。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**PPO（RLHF 版）。** 每个 token 的 reward 是：最后一个 token 拿到 reward model 的分数，每个 token 都扣掉 KL 惩罚。
+
+$$
+r_t = \mathbb{1}[t = T]\; r_\phi(x, o) - \beta\log\frac{\pi_\theta(o_t \mid s_t)}{\pi_\text{ref}(o_t \mid s_t)}
+$$
+
+用 value model 和 GAE 算出 $\hat A_t$，再最大化 clip 目标：
+
+$$
+\mathcal{J}_\text{PPO} = \mathbb{E}_t\Big[\min\big(\rho_t\hat A_t,\ \text{clip}(\rho_t, 1-\varepsilon, 1+\varepsilon)\,\hat A_t\big)\Big],\qquad \rho_t = \frac{\pi_\theta(o_t \mid s_t)}{\pi_{\theta_\text{old}}(o_t \mid s_t)}
+$$
+
+value model 同时用回归 loss 拟合回报。clip 的作用：概率比已经越过 $1 \pm \varepsilon$、而且还在朝有利的方向走时，梯度为 0，防止在同一批数据上更新过头。
+
+**GRPO。** 同一道题 $q$ 采样 $G$ 个回答 $\{o_i\}$，打分得到 $\mathbf r$。优势 $\hat A_{i,t} = \frac{r_i - \text{mean}(\mathbf r)}{\text{std}(\mathbf r)}$，对回答里的每个 token 都一样：
+
+$$
+\mathcal{J}_\text{GRPO} = \frac1G\sum_{i=1}^G\frac1{|o_i|}\sum_{t=1}^{|o_i|}\Big[\min\big(\rho_{i,t}\hat A_{i,t},\ \text{clip}(\rho_{i,t}, 1-\varepsilon, 1+\varepsilon)\,\hat A_{i,t}\big) - \beta\,\mathbb{D}_\text{KL}\big[\pi_\theta\,\|\,\pi_\text{ref}\big]\Big]
+$$
+
+KL 用 $k_3$ 估计（推导见面试追问），直接放进 loss，不进 reward。
+
+**DPO。** 从带 KL 约束的 RLHF 目标出发，最优策略是 $\pi^*(y|x) \propto \pi_\text{ref}(y|x)\,e^{r(x,y)/\beta}$。反解出 $r = \beta\log\frac{\pi^*}{\pi_\text{ref}} + \beta\log Z(x)$，代入 Bradley-Terry 偏好模型，$Z(x)$ 抵消：
+
+$$
+\mathcal{L}_\text{DPO} = -\mathbb{E}_{(x, y_w, y_l)}\Big[\log\sigma\Big(\beta\log\frac{\pi_\theta(y_w|x)}{\pi_\text{ref}(y_w|x)} - \beta\log\frac{\pi_\theta(y_l|x)}{\pi_\text{ref}(y_l|x)}\Big)\Big]
+$$
+
+<Callout type="warn">
+三个方法里的 $\beta$ 都在控制「离 reference 多远」，但用法不同：PPO 里它乘每个 token 上的 KL 惩罚；GRPO 里它乘 loss 里的 KL 项（DeepSeekMath 用 0.04）；DPO 里它是原始目标的 KL 系数，训练时不显式算 KL，只体现为隐式 reward 的缩放。三者的数值不能直接比较。
+</Callout>
+
+**之后的改进。**
+
+- **Dr. GRPO**：去掉按回答长度和按组内标准差的归一化，消除「错误回答越写越长」和「难度」两种偏差。
+- **DAPO**：上下界分开的 clip（Clip-Higher）、过滤全对或全错的组、token 级平均的 loss、超长回答的长度惩罚，并去掉 KL 项。
+- **GSPO**：序列似然比按长度做几何平均（$s_i = (\pi_\theta/\pi_\text{old})^{1/|y_i|}$）再 clip，动机是 MoE 模型里专家激活波动导致 token 级比值不稳定。
+
+## 手撕
+
+下面实现最常被要求手写的几部分：序列 log-prob、DPO loss、GRPO 的组内优势，以及带 clip 和 $k_3$ KL 的 GRPO loss。测试检查：policy 等于 reference 时 DPO loss 是 $\log 2$；梯度方向正确，并按「排错的程度」加权；全对或全错的组优势为 0；clip 只在有利的方向截断梯度；$k_3$ KL 在两个方向都非负。带琥珀色竖线的行和上面图里的模型联动：隐式 reward 对应 reward model，组内平均分对应它取代的 value model，$k_3$ KL 对应 reference。
+
+<AnnotatedCode src="alignment-rl/ppo_dpo_grpo.py" region="main" />
