@@ -9,6 +9,7 @@ npm install
 npm run dev          # http://localhost:4321（只监听本机）
 npm run typecheck    # 类型检查（astro sync + tsc；只查 .ts / .tsx）
 npm test             # 单元测试（Vitest）
+npm run test:py      # 手撕代码的测试（pytest，见下文「手撕代码」）
 npm run build        # 构建 + 生成搜索索引（dist/）
 npm run test:e2e     # 端到端测试（会自动启动 npm run preview）
 npm run check        # 以上全部
@@ -43,10 +44,24 @@ npm run check        # 以上全部
   - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺；`kv` 必须整除 `heads`，否则构建失败）。
 - **联动高亮**：任何元素写上 `data-hl="<key>"`，全页同一个 key 的元素都会加上 `data-hl-on`，一起高亮：电脑上鼠标悬停，触屏上点一下（再点一次或点空白处取消）。图元的 `hl` 属性、`Compare` 列的 `hl` 都是在写这个属性。目前只有 SVG 图元（`.viz-svg` 内）和 Compare 的维度表有高亮样式；其他地方用 `data-hl` 要自己在 `viz.css` 里补 `[data-hl-on]` 样式。attention-variants 用到的 key：`q`（query head）、`kv`（缓存的 K/V）、`expand`（query head 读哪组 K/V 的连线）。
 
+## 手撕代码
+
+手撕代码放在 `solutions/<模块 id>/<文件名>.py`，旁边的 `test_<文件名>.py` 是它的 pytest 测试（NumPy + PyTorch CPU）。文件名只用小写字母、数字和下划线，并且全站唯一（测试按文件名导入）。详解页用 `AnnotatedCode` 组件显示代码，见「组件」一节。
+
+`npm run test:py` 运行全部测试：有 `.venv/` 就用里面的 Python，否则用 PATH 里的 `python3`（需要已经装好 `solutions/requirements.txt` 里的包）。建本地虚拟环境（需要 Python ≥ 3.12）：
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r solutions/requirements.txt
+npm run test:py
+```
+
+在 Linux 上，先执行 `.venv/bin/pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu` 装 CPU 版 torch（和 CI 一样），再装 requirements.txt，可以省下几 GB 的 CUDA 依赖。
+
 ## 部署
 
 1. 在 GitHub 新建一个**公开**仓库（免费版 Pages 需要公开仓库）。网站会对整个互联网公开。
 2. 先设置 Pages：仓库 **Settings → Pages → Build and deployment → Source** 选 **GitHub Actions**（必须在第一次 push 之前，否则首次 `deploy-pages` 会失败）。
 3. `git remote add origin <仓库地址> && git push -u origin main`。如果首次运行仍在部署步骤失败，到 **Actions** 页面点 **Re-run all jobs** 即可。
-4. 之后每次 push 到 `main`，`.github/workflows/deploy.yml` 会依次跑类型检查、单元测试、构建、E2E，全部通过才发布，并以匿名身份访问一次确认站点可达。
+4. 之后每次 push 到 `main`，`.github/workflows/deploy.yml` 会依次跑类型检查、单元测试、手撕代码的 pytest、构建、E2E，全部通过才发布，并以匿名身份访问一次确认站点可达。
 5. 网址：`https://<用户名>.github.io/<仓库名>/`。如果仓库名就是 `<用户名>.github.io`，把工作流里的 `SITE_BASE` 改成 `/`。

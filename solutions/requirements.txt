@@ -1,0 +1,5 @@
+# 手撕代码（solutions/）的测试依赖。
+# CI 在 Linux 上先从 PyTorch 的 CPU 索引装 torch（见 .github/workflows/deploy.yml），再装这个文件，torch 那一行就已经满足了。
+numpy==2.5.5
+pytest==9.2.0
+torch==2.15.0

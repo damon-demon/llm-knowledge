@@ -8,7 +8,8 @@
     "build": "astro build && pagefind --site dist",
     "preview": "astro preview --port 4399",
     "test:e2e": "playwright test",
-    "check": "npm run typecheck && npm test && npm run build && npm run test:e2e"
+    "test:py": "node scripts/pytest.mjs",
+    "check": "npm run typecheck && npm test && npm run test:py && npm run build && npm run test:e2e"
   },
   "type": "module",
   "private": true,
