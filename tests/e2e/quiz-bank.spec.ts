@@ -3,8 +3,11 @@ import { expect, test } from '@playwright/test';
 test('bank mode groups questions by type', async ({ page }) => {
   await page.goto('quiz/');
   await expect(page.getByRole('tab', { name: '题库模式' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('[data-bank-group]')).toHaveCount(4);
-  await expect(page.locator('[data-bank-count]')).toHaveText('5');
+  // 每种出现过的题型一组，计数是全部题目数（具体数字由 samples.spec.ts 检查）
+  const questions = page.locator('#bank-root .qi');
+  const types = await questions.evaluateAll((els) => new Set(els.map((el) => (el as HTMLElement).dataset.type)).size);
+  await expect(page.locator('[data-bank-group]')).toHaveCount(types);
+  await expect(page.locator('[data-bank-count]')).toHaveText(String(await questions.count()));
   await expect(page.locator('#bank-root .qi .qi__src').first()).toHaveAttribute('href', /transformer\/attention-variants\/$/);
 });
 

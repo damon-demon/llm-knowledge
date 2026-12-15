@@ -1,0 +1,199 @@
+---
+title: RoPE 旋转位置编码
+module: position-encoding
+order: 3
+summary: 把 q、k 的每两维看成一个平面向量，按 token 的位置旋转相应的角度，让 attention 分数只依赖相对位置
+keyPoints:
+  - 第 $i$ 对维度按频率 $\theta_i = b^{-2i/d}$ 旋转（$b$ 常取 10000）：高频对分辨相邻 token，低频对覆盖长距离
+  - $(R_m q)^\top (R_n k) = q^\top R_{n-m}\, k$：分数只依赖 $m-n$，但每个 token 仍按自己的绝对位置旋转
+  - 只旋转 q 和 k，不旋转 v；KV cache 里存的是旋转后的 k
+  - 低频维度在训练长度内转不满一圈，超出训练长度会遇到没见过的角度，这是直接外推失败的根源
+  - PI 线性压缩位置；NTK-aware 改大 base；YaRN 按波长分段插值，并给 attention 加温度
+stats:
+  - { value: "m − n", label: "q·k 只依赖相对位置" }
+  - { value: "≈ 5.4 万", label: "最低频一对的波长（d_h = 128、b = 10⁴，单位 token）" }
+  - { value: "18 / 64", label: "训练长度 4096 时转不满一圈的维度对" }
+questions:
+  - id: rope-relative-proof
+    type: 概念
+    q: 证明 RoPE 之后 $q_m^\top k_n$ 只依赖相对位置 $m-n$。RoPE 算绝对位置编码，还是相对位置编码？
+    a: |
+      **二维。** 旋转矩阵满足 $R(\alpha)^\top = R(-\alpha)$、$R(\alpha)R(\beta) = R(\alpha+\beta)$，所以
+
+      $$
+      \big(R(m\theta)q\big)^\top \big(R(n\theta)k\big) = q^\top R(-m\theta)R(n\theta)\,k = q^\top R\big((n-m)\theta\big)\,k
+      $$
+
+      **$d$ 维。** $R_m = \mathrm{diag}\big(R(m\theta_0), \dots, R(m\theta_{d/2-1})\big)$ 是分块对角矩阵，每一块都满足上式，所以 $q_m^\top k_n = q^\top R_{n-m}\,k$。
+
+      **复数写法更短。** 把第 $i$ 对看成 $\tilde q_i = q_{2i} + \mathrm{i}\,q_{2i+1}$，RoPE 就是乘以 $e^{\mathrm{i}m\theta_i}$：$q_m^\top k_n = \mathrm{Re}\sum_i \tilde q_i\,\overline{\tilde k_i}\,e^{\mathrm{i}(m-n)\theta_i}$。
+
+      **绝对还是相对？** 实现方式是绝对的：每个 token 只按自己的位置旋转一次，不需要额外的相对位置偏置表。起作用的方式是相对的：分数里位置只以 $m-n$ 出现。正因为如此，它能直接配合 KV cache 使用。
+
+      **有没有远程衰减？** RoFormer §3.4.3 证明了相对分数的一个上界随 $|m-n|$ 衰减，但这只是上界；Barbero 等（2024）指出对一般的 q、k 并不成立。
+
+      追问时可以补一句：「只依赖 $m-n$」说的是单层的 attention 分数。整个模型并不严格平移不变，因果 mask 本身就会泄露位置信息，这也是不加位置编码（NoPE）的 decoder 仍然能工作的原因。
+  - id: rope-wavelength
+    type: 计算
+    q: $d_h = 128$、$b = 10^4$ 时，RoPE 最高频和最低频那一对的波长各是多少个 token？训练长度 4096 时，有多少对维度在训练中转不满一圈？换成 Llama 3 的 $b = 5\times10^5$ 呢？
+    a: |
+      波长是转一整圈需要的 token 数：$\lambda_i = 2\pi/\theta_i = 2\pi\,b^{2i/d}$。
+
+      - 最高频 $i = 0$：$\lambda_0 = 2\pi \approx 6.3$，与 $b$ 无关。
+      - 最低频 $i = 63$：$\lambda_{63} = 2\pi\cdot 10^{4\times126/128} \approx 5.4\times10^4$。
+      - $\lambda_i > 4096 \iff 10^{i/16} > 4096/(2\pi) \approx 652 \iff i > 45.03$，即 $i = 46,\dots,63$，共 **18 对**（36 维）。
+
+      $b = 5\times10^5$ 时，$\lambda_{63} \approx 2.6\times10^6$；在 4096 内转不满一圈的变成 32 对（$i \ge 32$），在 8192 内是 29 对。
+
+      怎么解读：这些低频维度在训练中只见过一段弧。推理时位置超出训练长度，它们就转到训练中从没出现过的角度，attention 分数随之失真，这是直接外推失败的主要原因。YaRN 正是按 $L/\lambda_i$（训练长度内转了几圈）把维度分段处理。调大 $b$ 会降低除 $\theta_0$ 以外的所有频率、拉长波长；Llama 3 把 $b$ 调到 500000，用来更好地支持长上下文。
+  - id: rope-extension-compare
+    type: 对比
+    q: PI、NTK-aware 插值、YaRN 分别怎么改 RoPE？各自的问题是什么？
+    a: |
+      设训练长度 $L$、目标长度 $L' = sL$。
+
+      - **PI**：位置 $m \to m/s$，等价于所有 $\theta_i$ 除以 $s$。角度全部落回训练范围；但高频维度也被压缩，相邻 token 的角度差缩小 $s$ 倍，局部位置分辨率下降，需要微调（论文在 1000 步以内把 LLaMA 扩到 32768）。
+      - **NTK-aware**：不动位置，把 base 改成 $b' = b\cdot s^{d/(d-2)}$。最高频 $\theta_0 = 1$ 不变，最低频恰好变成 $\theta/s$，中间的缩放比例按几何级数从 1 过渡到 $1/s$：高频外推、低频插值。问题是中间频段仍有一部分在外推。例如 $d = 128$、$s = 8$ 时，$b' \approx 8.27\times10^4$。
+      - **YaRN**：按 $r_i = L/\lambda_i$ 分三段：$r_i < \alpha$ 的维度全插值（$\theta_i/s$），$r_i > \beta$ 的维度不动，中间线性过渡；Llama 系列取 $\alpha = 1$、$\beta = 32$。另外把 attention logits 乘以 $1/t$，$\sqrt{1/t} = 0.1\ln s + 1$（论文对 LLaMA 拟合的经验式，$s = 8$ 时 $1/t \approx 1.46$）。论文报告比之前的方法少用 10 倍 token、少 2.5 倍训练步数。
+
+      共同点：都承认问题出在没转满一圈的低频维度上，区别只在于怎么对待不同频段。面试时能把这条主线讲清楚，比背公式更重要。
+  - id: rope-qk-not-v
+    type: 概念
+    q: RoPE 为什么只作用于 q、k，不作用于 v？KV cache 里存的是旋转前还是旋转后的 k？
+    a: |
+      - 位置只需要影响「看谁」，也就是分数 $q^\top k$。$v$ 是被加权求和的内容；如果也旋转 $v$，输出 $\sum_n a_{mn} R_n v_n$ 会带上每个 key 的绝对位置，相对性就没有了，下一层还得想办法「转回来」。
+      - KV cache 存**旋转后**的 $k$。位置 $n$ 的 $k_n$ 只按自己的 $n$ 旋转一次，之后每一步解码都直接复用：分数只依赖 $m-n$，不会因为当前位置 $m$ 变了就要重算。$v$ 不旋转，原样缓存。
+      - 易错点：带 KV cache 解码时，新 token 的位置是**已经缓存的长度**，不是 0。位置传错不会报错，只会让输出悄悄变差。
+      - 和 MLA 的冲突：MLA 想把 $k$ 的上投影矩阵吸收进 $q$ 的投影，但 $q^\top R_{n-m}k$ 中间夹着随位置变化的 $R_{n-m}$，矩阵乘法不能交换顺序，吸收就失效了。DeepSeek-V2 的解法是解耦 RoPE：另用一小段维度单独承载 RoPE，其余维度不旋转。
+  - id: rope-partial
+    type: 概念
+    q: 什么是 partial RoPE？为什么有的模型只旋转一部分维度？
+    a: |
+      partial RoPE 只旋转每个 head 的一部分维度，其余维度不带位置信息，相当于留出一些 NoPE 通道。
+
+      - GPT-NeoX-20B 只旋转前 25% 的维度，论文说初步实验里这样在效果和计算效率之间最平衡。
+      - DeepSeek-V2 的 MLA 为了矩阵吸收，每个 head 的 query / key 由不旋转的部分和单独的 RoPE 部分（$d_h^R = d_h/2 = 64$ 维）拼接而成。RoPE 部分的 key $k_t^R$ 由所有 head 共享，所以每个 token 每层只缓存 $d_c + d_h^R = 512 + 64$ 维。
+      - 一种解释来自 Barbero 等（2024）对 Gemma 7B 的分析：最高频的维度被用来构造纯按位置的注意力模式；最低频的维度在常见距离内几乎不转，更多用来承载语义。他们提出 p-RoPE，去掉最低的一部分频率（$p$ 是保留的比例，$p = 0$ 就是 NoPE），在 Gemma 2B 上 $p = 0.75$ 的验证 perplexity 略低于标准 RoPE（从头训练的 Gemma 2B；0.25-RoPE 反而比 RoPE 差，说明只能去掉一小部分低频）。论文也提醒：perplexity 更低不等于下游任务更好。
+
+      权衡：不旋转的维度不受「位置超出训练范围」的影响；代价是用来分辨位置的维度变少了，所以通常只拿出一部分维度。
+  - id: rope-impl-layout
+    type: 手撕
+    q: 用 PyTorch 实现 `apply_rope(x, cos, sin)`。「相邻两维配对」和 Hugging Face 的 `rotate_half`（前后两半配对）有什么区别？
+    a: |
+      ```python
+      def apply_rope(x, cos, sin):       # x: (..., T, D)；cos, sin: (T, D/2)
+          x1, x2 = x[..., 0::2], x[..., 1::2]
+          out = torch.stack((x1 * cos - x2 * sin, x1 * sin + x2 * cos), dim=-1)
+          return out.flatten(-2)
+
+      def rotate_half(x):                # 第 i 维和第 i + D/2 维配对
+          x1, x2 = x.chunk(2, dim=-1)
+          return torch.cat((-x2, x1), dim=-1)
+      # 用法：x * cat(cos, cos) + rotate_half(x) * cat(sin, sin)
+      ```
+
+      两种写法是**同一个旋转，只差一个固定的维度重排**（偶数维放前一半、奇数维放后一半）。从头训练时用哪种都行，因为 $W_q$、$W_k$ 会学出对应的排列；但用一种写法训练的权重换到另一种实现上，必须先重排 $W_q$、$W_k$ 的输出维，Hugging Face 把 Meta 原版 Llama 权重转过来时做的就是这件事。不重排直接混用不会报错，只是效果变差，很难排查。
+
+      重排在每个 head 内部做：HF 转换脚本把 $W_q$、$W_k$ 按 `view(H, D/2, 2).transpose(1, 2)` 重排输出维；vLLM 等框架用 `is_neox_style` 区分 GPT-J（相邻）和 NeoX（前后两半）两种写法。
+
+      另一个坑是精度：位置乘频率 $m\theta_i$ 要用 FP32 算。BF16 只有 8 位有效二进制位，超过 256 后整数就不能逐个精确表示（256–512 间隔 2），2048–4096 之间相邻可表示值相差 16，角度会被量化。
+  - id: rope-long-context-plan
+    type: 开放
+    q: 一个在 4K 长度上训练的模型，要支持 32K 上下文，你会怎么做？怎么验证效果？
+    a: |
+      1. **先定位置方案。** (a) 调大 base 后在长数据上继续训练（Llama 3 预训练就用 $b = 5\times10^5$）；(b) 用 PI 或 YaRN，$s = 8$，再做少量长文本微调。YaRN 不动高频维度，短文本能力掉得更少，所需数据也更少。只在推理时改缩放、完全不训练也能用一些，但一般不如继续训练。
+      2. **数据。** 长文档（书、代码仓库、长对话）按比例混入，同时保留短数据，防止短上下文能力退化；可以分几个阶段逐步加长。
+      3. **工程。** 32K 下 attention 的计算随长度平方增长，激活显存也大，需要 FlashAttention、activation checkpointing，以及按序列切分的并行（context parallel）。
+      4. **验证。** 看 perplexity 随位置的曲线在 4K 之后是否上翘；做大海捞针类的检索测试；做长文档问答和多跳推理；同时回归短上下文的 benchmark，确认没有退化。
+
+      追问「为什么不一开始就训 32K」：长序列的 attention 成本按平方增长，高质量长文本又少，所以通常先在短序列上训练大部分 token，最后再扩展长度。
+related: [attention-variants]
+papers:
+  - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
+  - { title: "RoFormer: Enhanced Transformer with Rotary Position Embedding", arxiv: "2104.09864", year: 2021 }
+  - { title: "GPT-NeoX-20B: An Open-Source Autoregressive Language Model", arxiv: "2204.06745", year: 2022 }
+  - { title: "Extending Context Window of Large Language Models via Positional Interpolation", arxiv: "2306.15595", year: 2023 }
+  - { title: "YaRN: Efficient Context Window Extension of Large Language Models", arxiv: "2309.00071", year: 2023 }
+  - { title: "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model", arxiv: "2405.04434", year: 2024 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+  - { title: "Round and Round We Go! What makes Rotary Positional Encodings useful?", arxiv: "2410.06205", year: 2024 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RopeExplorer from '@/components/viz/RopeExplorer';
+
+## 直觉
+
+不加 mask 的 attention 对位置不敏感：把输入 token 打乱，每个 token 的输出只是跟着换了位置。所以位置信息必须另外放进模型。
+
+早期做法是把位置向量**加**到输入上（sinusoidal 或可学习的）。这样位置和内容在 $q^\top k$ 里搅在一起，展开后有内容–内容、内容–位置、位置–位置几项。我们真正想要的是：位置 $m$ 的 query 和位置 $n$ 的 key 之间的分数，只取决于两者的内容和<mark>相对距离 $m-n$</mark>。
+
+RoPE 的出发点是平面上的一个事实：两个向量各自旋转 $\alpha$ 和 $\beta$ 之后，内积只取决于夹角的变化，也就是只依赖 $\alpha-\beta$。于是：
+
+- 把 $q$、$k$ 的 $d$ 维拆成 $d/2$ 对，每一对看成一个平面向量；
+- 位置 $m$ 的 token，第 $i$ 对旋转 $m\theta_i$；
+- 旋转不改变长度，只改变方向：内容留在模长和初始方向里，位置变成转过的角度。
+
+不同的对用不同的频率 $\theta_i = b^{-2i/d}$，从 1 一路降到约 $1/b$。就像钟表的秒针、分针和时针：高频对转得快，能分辨相邻的 token；低频对转得慢，负责长距离。
+
+RoPE 没有可学习的参数，在每一层 attention 里作用于 $q$ 和 $k$。它天然适配 KV cache：新 token 的 $k$ 按自己的位置旋转一次就存进 cache，之后不用再改。
+
+## 图示
+
+下面是 $d = 8$ 的玩具版本：4 对维度，频率依次是 1、0.1、0.01、0.001。每个钟面是一对维度，主色指针是位置 $m$ 上的 $q$，琥珀色指针是位置 $n$ 上的 $k$。拖动两个滑块：
+
+<RopeExplorer client:visible />
+
+- 只拖 $m$：最左边的钟（$\theta_0 = 1$）每前进一个位置转约 57°，几步就转一圈；最右边的钟（$\theta_3 = 0.001$）拖满 48 个位置也只转了约 2.75°。
+- 记下 $q\cdot k$，再把 $m$ 和 $n$ 同时加上同一个数：每个钟面上的两根指针一起转，夹角不变，$q\cdot k$ 也不变。
+- 设想训练长度只有 48：4 对里只有最左边那对转满了一圈，最右边那对在训练中只见过 0° 到 2.75° 这一小段角度，位置一旦超过 48，就会转到从没见过的角度。这就是长度外推问题的缩影，见下一节。
+
+## 推导
+
+**二维。** 记 $R(\alpha) = \begin{pmatrix}\cos\alpha & -\sin\alpha \\ \sin\alpha & \cos\alpha\end{pmatrix}$。旋转矩阵满足 $R(\alpha)^\top = R(-\alpha)$、$R(\alpha)R(\beta) = R(\alpha+\beta)$，所以
+
+$$
+\big(R(m\theta)\,q\big)^\top \big(R(n\theta)\,k\big) = q^\top R\big((n-m)\theta\big)\,k
+$$
+
+**$d$ 维。** 把 $d$ 维拆成 $d/2$ 对，用分块对角矩阵
+
+$$
+R_m = \mathrm{diag}\big(R(m\theta_0),\, R(m\theta_1),\, \dots,\, R(m\theta_{d/2-1})\big), \qquad \theta_i = b^{-2i/d}
+$$
+
+每一块都满足上式，所以 $q_m^\top k_n = (R_m q)^\top (R_n k) = q^\top R_{n-m}\,k$：位置只以 $n-m$ 的形式出现。
+
+**复数形式。** 把第 $i$ 对看成复数 $\tilde x_i = x_{2i} + \mathrm{i}\,x_{2i+1}$，RoPE 就是乘以 $e^{\mathrm{i}m\theta_i}$：
+
+$$
+q_m^\top k_n = \mathrm{Re}\sum_{i=0}^{d/2-1} \tilde q_i\,\overline{\tilde k_i}\;e^{\mathrm{i}(m-n)\theta_i}
+$$
+
+**计算量。** $R_m$ 很稀疏，不用真的做矩阵乘法：预先算好 $\cos(m\theta_i)$、$\sin(m\theta_i)$ 两张 $(T, d/2)$ 的表，每个元素只做两次乘法和一次加减，开销是 $O(Td)$，相对 attention 本身可以忽略。
+
+**波长与外推。** 第 $i$ 对转一整圈需要 $\lambda_i = 2\pi/\theta_i = 2\pi\,b^{2i/d}$ 个 token。$d_h = 128$、$b = 10^4$ 时 $\lambda_0 \approx 6.3$、$\lambda_{63} \approx 5.4\times10^4$。训练长度 $L = 4096$ 时，$i \ge 46$ 的 18 对维度在训练中没转满一圈，只见过一段弧；推理位置超过 $L$ 后，它们会出现训练中没见过的角度。
+
+扩展上下文的三种常见改法（目标长度 $L' = sL$）：
+
+- **PI**：把位置线性压缩成 $m/s$，等价于所有 $\theta_i$ 除以 $s$。角度全部落回训练范围，但高频维度也被压缩，相邻 token 的角度差缩小 $s$ 倍，需要微调来适应。
+- **NTK-aware**：不动位置，改大 base：$b' = b\cdot s^{d/(d-2)}$。最高频 $\theta_0 = 1$ 不变，最低频恰好变成原来的 $1/s$：高频外推、低频插值。
+- **YaRN**：按 $r_i = L/\lambda_i$（训练长度内转了几圈）分段：没转满一圈的维度全插值，转了很多圈的维度不动，中间线性过渡；再给 attention logits 乘一个温度系数。
+
+<Callout type="ask">
+partial RoPE（只旋转一部分维度）、NoPE 与交错 NoPE，以及 PI / NTK / YaRN 的细节，会在第二阶段位置编码模块的知识点里单独展开。这里记住一条主线：**外推的麻烦出在没转满一圈的低频维度上**，各种方法的区别在于怎么对待不同的频段。
+</Callout>
+
+## 手撕
+
+先预计算 $\cos(m\theta_i)$ 和 $\sin(m\theta_i)$，再对每一对维度做二维旋转。带琥珀色竖线的代码行和「图示」联动：`inv_freq` 那一行对应钟面下方的 $\theta_i$，`out1`、`out2` 两行对应旋转后的指针。
+
+<AnnotatedCode src="position-encoding/rope.py" region="main" />
+
+测试（`solutions/position-encoding/test_rope.py`）检查六件事：频率表正确；和复数乘法的写法结果一致；旋转不改变每一对的长度；同时平移 $m$、$n$ 不改变分数；`rotate_half` 写法在重排维度之后和本实现相同；$d_h = 128$ 时最低频一对的波长约 5.4 万个 token，4096 内转不满一圈的有 18 对。
+
+<Callout type="warn">
+加载别人的权重时，先确认 RoPE 是「相邻两维配对」还是「前后两半配对」。两种写法混用不会报错，只会让效果悄悄变差。
+</Callout>
