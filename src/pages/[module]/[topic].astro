@@ -28,6 +28,8 @@ if (!entry) throw new Error(`missing topic entry "${t.id}"`);
 const { Content, headings, remarkPluginFrontmatter } = await render(entry);
 const points = await Promise.all(t.keyPoints.map(renderInline));
 const related = t.related.map((id) => site.getTopic(id));
+const visual = headings.find((h) => h.depth === 2 && findSection(h.text)?.key === 'visual');
+const figureHref = visual ? `#${visual.slug}` : undefined;
 
 // 缩写：正文里已标注过的词由插件写入；题目按页面顺序逐题渲染、共享 seen，只标剩下的第一次出现。
 // 不能交给各个 QuestionItem 自己渲染——Astro 并行渲染同级组件，顺序没有保证。
@@ -84,7 +86,7 @@ const tocItems: TocItem[] = [
 
       <section id={INTERVIEW.key}>
         <h2 data-label={formatLabel(INTERVIEW)} data-n={INTERVIEW.n} data-key={INTERVIEW.key}>{INTERVIEW.title}</h2>
-        {t.questions.map((q, i) => <QuestionItem question={q} topicId={t.id} topicTitle={t.title} moduleId={t.module} html={questionHtml[i]} />)}
+        {t.questions.map((q, i) => <QuestionItem question={q} topicId={t.id} topicTitle={t.title} moduleId={t.module} html={questionHtml[i]} figureHref={figureHref} />)}
       </section>
 
       {

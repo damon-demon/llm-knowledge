@@ -1,0 +1,147 @@
+---
+/**
+ * 并排对比"query head 怎么共享 K/V"：每个面板画 query head → KV head 的连线，
+ * 底部条是每个 token、每层要缓存的数（单位 d_h），所有面板同一比例尺。默认 slot 是图注（Markdown）。
+ */
+interface Panel {
+  name: string;
+  note: string;
+  /** KV head 个数；'latent' 表示 MLA 式低秩 latent 缓存 */
+  kv: number | 'latent';
+  /** 每 token、每层缓存的数，单位 d_h */
+  cache: number;
+  /** 数值后面的补充说明，如 '1/8' */
+  ratio?: string;
+}
+interface Props {
+  heads: number;
+  panels: Panel[];
+}
+const { heads, panels } = Astro.props;
+
+const W = 200; // SVG 宽
+const PAD = 14; // 左右留白
+const R = 6; // query head 半径
+const QY = 14; // query head 圆心 y
+const KY = 64; // KV 方块顶边 y
+const KS = 12; // KV 方块边长
+const H = KY + KS + 4; // SVG 高
+
+const qx = (h: number) => PAD + ((W - 2 * PAD) * (h + 0.5)) / heads;
+const maxCache = Math.max(...panels.map((p) => p.cache));
+const fmt = (n: number) => String(Number(n.toFixed(2)));
+
+interface Shape {
+  qs: number[];
+  lines: { from: number; to: number }[];
+  kvs: number[];
+  latent?: { x: number; w: number };
+  label: string;
+}
+
+function shape(p: Panel): Shape {
+  const qs = Array.from({ length: heads }, (_, h) => qx(h));
+  if (p.kv === 'latent') {
+    const x0 = W * 0.28;
+    const x1 = W * 0.66;
+    return {
+      qs,
+      lines: qs.map((x, h) => ({ from: x, to: x0 + ((x1 - x0) * (h + 0.5)) / heads })),
+      kvs: [x1 + 10 + KS / 2], // 所有 head 共享的解耦 RoPE key
+      latent: { x: x0, w: x1 - x0 },
+      label: `${p.name}：${heads} 个 query head，共享一个低秩 latent`,
+    };
+  }
+  const kv = p.kv;
+  const group = (h: number) => Math.floor((h * kv) / heads);
+  const kvs = Array.from({ length: kv }, (_, j) => {
+    const members = qs.filter((_, h) => group(h) === j);
+    return members.reduce((s, x) => s + x, 0) / members.length;
+  });
+  return {
+    qs,
+    lines: qs.map((x, h) => ({ from: x, to: kvs[group(h)] })),
+    kvs,
+    label: `${p.name}：${heads} 个 query head，${kv} 组 K/V`,
+  };
+}
+const shapes = panels.map(shape);
+const cols = Math.min(panels.length, 4);
+---
+<figure class="hsc" style={`--cols: ${cols}`}>
+  <div class="hsc__board">
+    <div class="hsc__grid">
+      {
+        panels.map((p, i) => {
+          const s = shapes[i];
+          const latent = p.kv === 'latent';
+          return (
+            <div class="hsc__panel" data-panel={p.name}>
+              <div class="hsc__name mono">{p.name}</div>
+              <div class="hsc__note">{p.note}</div>
+              <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={s.label}>
+                {s.lines.map((l) => (
+                  <line class:list={['hsc__ln', { 'hsc__ln--dashed': latent }]} x1={l.from} y1={QY + R} x2={l.to} y2={KY} />
+                ))}
+                {s.qs.map((x) => <circle class="hsc__q" cx={x} cy={QY} r={R} />)}
+                {s.latent && <rect class="hsc__lat" x={s.latent.x} y={KY} width={s.latent.w} height={KS} rx="3" />}
+                {s.kvs.map((x) => <rect class="hsc__kv" x={x - KS / 2} y={KY} width={KS} height={KS} rx="2" />)}
+              </svg>
+              <div class="hsc__bar" aria-hidden="true">
+                <span class:list={['hsc__fill', { 'hsc__fill--latent': latent }]} style={`width: ${(p.cache / maxCache) * 100}%`} />
+              </div>
+              <div class="hsc__val mono">
+                {fmt(p.cache)}·d<sub>h</sub>{p.ratio && <span class="hsc__ratio">（{p.ratio}）</span>}
+              </div>
+            </div>
+          );
+        })
+      }
+    </div>
+    <div class="hsc__legend">
+      <span><i class="hsc__sw hsc__sw--q"></i>query head</span>
+      <span><i class="hsc__sw hsc__sw--kv"></i>缓存的 K/V</span>
+      <span><i class="hsc__sw hsc__sw--lat"></i>低秩 latent</span>
+      <span>底部条：每个 token、每层的 KV cache，同一比例尺</span>
+    </div>
+  </div>
+  <figcaption class="hsc__cap"><slot /></figcaption>
+</figure>
+
+<style>
+  .hsc { margin: 1rem 0 1.25rem; }
+  .hsc__board {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    background-color: var(--surface);
+    background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+    background-size: 12px 12px;
+  }
+  .hsc__grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 10px; }
+  .hsc__panel { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px 8px 10px; }
+  .hsc__name { font-weight: 700; font-size: 0.9rem; text-align: center; }
+  .hsc__note { font-size: 0.72rem; line-height: 1.4; min-height: 2.8em; color: var(--text-2); text-align: center; }
+  .hsc svg { display: block; width: 100%; height: auto; margin: 6px 0 8px; }
+  .hsc__ln { stroke: var(--text-2); stroke-opacity: 0.55; stroke-width: 1.2; }
+  .hsc__ln--dashed { stroke-dasharray: 3 2; }
+  .hsc__q { fill: var(--accent); }
+  .hsc__kv { fill: var(--warn); }
+  .hsc__lat { fill: var(--viz-latent); }
+  .hsc__bar { height: 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+  .hsc__fill { display: block; height: 100%; background: var(--warn); }
+  .hsc__fill--latent { background: var(--viz-latent); }
+  .hsc__val { font-size: 0.75rem; margin-top: 4px; }
+  .hsc__ratio { color: var(--text-2); }
+  .hsc__legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 0.75rem; color: var(--text-2); }
+  .hsc__sw { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; border-radius: 2px; }
+  .hsc__sw--q { background: var(--accent); border-radius: 50%; }
+  .hsc__sw--kv { background: var(--warn); }
+  .hsc__sw--lat { background: var(--viz-latent); }
+  .hsc__cap { margin-top: 8px; font-size: 0.85rem; line-height: 1.6; color: var(--text-2); }
+  .hsc__cap :global(p) { margin: 0.2rem 0; }
+  @media (max-width: 600px) {
+    .hsc__board { padding: 8px; }
+    .hsc__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  }
+</style>
