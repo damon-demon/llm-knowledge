@@ -3,7 +3,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from attention_basics import attention_weights, causal_mask, sdpa, stable_softmax
+from attention_basics import attention_weights, causal_mask, rms_norm, sdpa, stable_softmax
 
 
 def rand(*shape, seed=0, scale=1.0):
@@ -69,3 +69,30 @@ def test_decoding_with_a_kv_cache_uses_a_bottom_right_aligned_mask():
     # PyTorch 的 is_causal=True 按左上角对齐：T ≠ S 时和 KV cache 的语义不一样
     top_left = torch_sdpa(q[None, -T:], k[None], v[None], is_causal=True)[0]
     assert not np.allclose(top_left, full[-T:])
+
+
+def test_rms_norm_matches_pytorch():
+    x, w = rand(3, 5, 16, seed=17), rand(16, seed=18)
+    t = torch.from_numpy
+    np.testing.assert_allclose(rms_norm(x, w), F.rms_norm(t(x), (16,), t(w), eps=1e-6).numpy(), rtol=1e-10, atol=1e-12)
+    # 不带 scale 时每个向量的 RMS 是 1，于是 |q·k| / √d ≤ √d
+    q, k = rms_norm(rand(50, 16, seed=19, scale=100.0)), rms_norm(rand(50, 16, seed=20, scale=100.0))
+    np.testing.assert_allclose(np.sqrt(np.mean(q * q, axis=-1)), np.ones(50), rtol=1e-6)
+    assert np.abs(q @ k.T / np.sqrt(16)).max() <= np.sqrt(16)
+
+
+def test_qk_norm_ignores_how_long_each_q_and_k_is():
+    T, d = 6, 16
+    q, k, v = rand(T, d, seed=21), rand(T, d, seed=22), rand(T, d, seed=23)
+    # 每个 token 的 q、k 乘上不同的倍数：QK-norm 之后 attention 不变（只差 ε 带来的微小误差），不加 QK-norm 就变了
+    cq = np.array([1.0, 30.0, 0.5, 7.0, 2.0, 100.0])[:, None]
+    ck = np.array([0.5, 1.0, 50.0, 3.0, 4.0, 8.0])[:, None]
+    mask = causal_mask(T)
+    np.testing.assert_allclose(sdpa(q * cq, k * ck, v, mask, qk_norm=True), sdpa(q, k, v, mask, qk_norm=True), rtol=1e-4, atol=1e-6)
+    assert not np.allclose(sdpa(q * cq, k * ck, v, mask), sdpa(q, k, v, mask))
+
+
+def test_qk_norm_is_off_by_default():
+    q, k, v = rand(4, 8, seed=24, scale=5.0), rand(4, 8, seed=25, scale=5.0), rand(4, 8, seed=26)
+    np.testing.assert_allclose(sdpa(q, k, v), torch_sdpa(q, k, v), rtol=1e-10, atol=1e-12)
+    assert not np.allclose(sdpa(q, k, v, qk_norm=True), sdpa(q, k, v))

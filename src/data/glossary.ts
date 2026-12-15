@@ -42,6 +42,19 @@ export const GLOSSARY: GlossaryData = {
       desc: 'softmax(QKᵀ/√d_k)·V：query 和 key 的点积除以 √d_k，softmax 成权重，再对 value 加权求和。PyTorch 里是 F.scaled_dot_product_attention。',
       topic: 'attention-basics',
     },
+    {
+      term: 'QK',
+      full: 'Query–Key',
+      zh: 'query 与 key',
+      desc: '注意力里的 query 和 key。QK-norm 指打分之前对每个 head 的 q、k 分别做归一化；QK-Clip 指最大 logit 超过阈值时按比例缩小 W_Q、W_K。',
+      topic: 'qk-norm',
+    },
+    {
+      term: 'RMS',
+      full: 'Root Mean Square',
+      zh: '均方根',
+      desc: '√(mean(x²))：各分量平方的平均再开方。RMSNorm 只除以 RMS、再乘可学习的 scale，不减均值。',
+    },
     { term: 'KV', full: 'Key / Value', zh: '键 / 值', desc: '注意力里的键和值；KV cache 指解码时缓存下来的历史 token 的 K、V。' },
     {
       term: 'RoPE',

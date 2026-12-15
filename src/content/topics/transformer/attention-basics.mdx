@@ -118,7 +118,7 @@ questions:
       6. **mask 的语义弄反**：`F.scaled_dot_product_attention` 的 bool mask 里 True 是「可以看」，`nn.MultiheadAttention` 里 True 是「不能看」。
 
       本页「手撕」一节的 NumPy 实现和测试覆盖了 1–5。
-related: [attention-variants, rope]
+related: [qk-norm, attention-variants, rope]
 papers:
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
   - { title: "Online normalizer calculation for softmax", arxiv: "1805.02867", year: 2018 }
@@ -194,6 +194,8 @@ $d_k$ 是**每个 head** 的维度（$d_\text{model}/H$），不是模型的隐�
 - 每行的权重加起来是 1，改未来 token 的 K、V 不影响前面的输出；
 - logit 上千时结果仍然有限；
 - 带 KV cache 时只算最后几个 query，结果和完整计算的最后几行相同，而左上角对齐的 mask 会算错。
+
+`attention_weights` 和 `sdpa` 还有一个 `qk_norm` 开关：打开后先对 $q$、$k$ 做 RMSNorm 再打分，见 QK-norm 一节。
 
 带琥珀色竖线的行和上面的「图示」联动。⚠️ 是易错点，💡 是面试追问，点开看说明。
 
