@@ -108,3 +108,15 @@
   .cmp--stack .cmp__item:first-child > .cmp__arrow { display: none; }
   .cmp--stack .cmp__glyph::before { content: '↓'; }
 }
+
+/* ---------- 联动高亮（src/components/viz/highlight.ts 写 data-hl-on / html[data-hl-active]） ---------- */
+.viz-svg [data-hl] { transition: opacity 0.15s; }
+html[data-hl-active] .viz-svg [data-hl]:not([data-hl-on]) { opacity: 0.25; }
+.viz-svg [data-hl-on]:is(circle, rect, line, polygon, path),
+.viz-svg [data-hl-on] :is(circle, rect, line, polygon, path) {
+  stroke: var(--link-hl);
+  stroke-width: 2.5px;
+  stroke-opacity: 1;
+}
+.cmp__table [data-hl] { cursor: default; }
+.cmp__table [data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }

@@ -29,8 +29,10 @@ const fullTitle = title === SITE_NAME ? title : `${title} · ${SITE_NAME}`;
     <script>
       import { initReveal } from '@/components/layout/reveal';
       import { initTheme } from '@/components/layout/theme';
+      import { initHighlight } from '@/components/viz/highlight';
       initReveal();
       initTheme();
+      initHighlight();
     </script>
   </body>
 </html>
