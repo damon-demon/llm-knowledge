@@ -232,3 +232,15 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .sdpax__read p { margin: 0; }
 .sdpax__read b { color: var(--accent); }
 .sdpax__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- qk-norm：标准 attention 和 QK-norm 的权重柱（QkNormExplorer） ---------- */
+.qkx .viz-svg { max-width: 440px; margin-inline: auto; }
+.qkx__bar { fill: var(--viz-muted); }
+.qkx__row--norm .qkx__bar { fill: var(--accent); }
+.qkx__axis { stroke: var(--border); stroke-width: 1; }
+.viz-svg .qkx__name { font-size: 10px; font-weight: 600; }
+.viz-svg .qkx__cos { font-size: 9px; fill: var(--text-2); }
+.qkx__read { margin: 10px 0 0; font-size: 0.82rem; line-height: 1.7; }
+.qkx__read p { margin: 0; }
+.qkx__read b { color: var(--accent); }
+.qkx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
