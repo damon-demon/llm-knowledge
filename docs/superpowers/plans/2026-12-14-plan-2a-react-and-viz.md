@@ -27,7 +27,7 @@
 
 Spec 留了余地的地方，本计划这样定：
 
-1. **Compare 替换 HeadShareCompare。** 删除 `HeadShareCompare.astro`，K/V 共享图改写成 React 组件 `HeadShare`，放进通用的 `Compare` + `ComparePanel`。`figure.spec.ts` 有意更新：手机上从 2×2 网格改成 spec §7.2 要求的上下堆叠，并加上演变箭头和维度表。
+1. **Compare 替换 HeadShareCompare。** 删除 `HeadShareCompare.astro`，K/V 共享图改写成 React 组件 `HeadShare`，放进通用的 `Compare` + `ComparePanel`。`figure.spec.ts` 有意更新：加上演变箭头和维度表。手机上默认保持用户在效果图里确认过的 2×2 网格（演变箭头在手机上隐藏，差异看维度表）；内容宽的对比可以写 `mobile="stack"`，改成 spec §7.2 的上下堆叠、箭头朝下。（控制者按用户 2026-12-14 确认的效果图修订）
 2. **联动高亮用全页 DOM 模块，不用 spec §7.4 说的 React context。** context 跨不了多个 Astro 岛，也覆盖不到静态 HTML（Compare 的维度表、手撕代码都是静态的）。全页同时只高亮一个 key：电脑上鼠标悬停，触屏上点按切换。
 3. **图元用 React TSX 写。** 不加 client 指令时在构建期渲染成静态 SVG，不发任何 JS。
 4. **不引入 Motion / D3。** 现在的需求用 CSS transition 加手写几何就够了（YAGNI）。
@@ -1614,7 +1614,7 @@ git commit -m "feat: Explorable and Stepper, with a KV cache explorer on attenti
     - props：`{ name: string; heads: number; kv: number | 'latent'; cache: number; max: number; ratio?: string }`；
     - 联动 key：`q`（query head）、`kv`（缓存的 K/V 和 latent）、`expand`（query head → K/V 的连线；MLA 的虚线不带 key）；
   - `Compare.astro`：
-    - props：`{ label; legend?: LegendItem[]; legendNote?; corner?; columns?: CompareColumn[]; rows?: CompareRow[] }`，具名 slot `caption`；
+    - props：`{ label; legend?: LegendItem[]; legendNote?; corner?; columns?: CompareColumn[]; rows?: CompareRow[]; mobile?: 'grid' | 'stack' }`，具名 slot `caption`；
     - 导出类型 `CompareColumn { label; key?; hl? }`、`CompareRow { name; cells: string[] }`、`LegendItem { tone: Tone; label; round? }`；
   - `ComparePanel.astro`：props `{ name; note?; from? }`，必须是 `Compare` 的直接子元素；
   - DOM：`figure.cmp`、`[data-cmp-panel="<name>"]`、`.cmp__arrow`、`.cmp__from`、`table.cmp__table`、带 `hl` 的列的 `th` / `td[data-hl]`。
@@ -1728,7 +1728,7 @@ Expected: PASS（3 个用例）
 - 选择器从 `.hsc*` 换成 `figure.cmp` / `.hs*`；
 - 每个面板多检查连线数；
 - 新增演变箭头和维度表两个用例；
-- 手机上从 2×2 网格改为上下堆叠，箭头朝下；
+- 手机上保持 2×2 网格，演变箭头在手机上隐藏；
 - 最后两个「回看图示」用例不变。
 
 ```ts
@@ -1771,10 +1771,10 @@ test('four panels show how query heads share K/V, with the cache on one scale', 
   await expect(fig.locator('figcaption .katex').first()).toBeVisible();
 });
 
-test('labeled arrows connect neighbouring panels', async ({ page }) => {
+test('labeled arrows connect neighbouring panels on desktop and are hidden in the mobile grid', async ({ page }, info) => {
   await page.goto(URL);
   const fig = page.locator('figure.cmp');
-  await expect(fig.locator('.cmp__arrow:visible')).toHaveCount(3);
+  await expect(fig.locator('.cmp__arrow:visible')).toHaveCount(info.project.name === 'mobile' ? 0 : 3);
   await expect(fig.locator('.cmp__from')).toHaveText(['全部共享 1 组', '放宽到 G 组', '改为压缩 K/V']);
 });
 
@@ -1787,18 +1787,18 @@ test('the dimension table lists every variant and highlights the key columns', a
   await expect(table.locator('tbody tr').nth(2).locator('td').nth(2)).toHaveText('1/4');
 });
 
-test('panels form one row on desktop and stack vertically on mobile without horizontal scroll', async ({ page }, info) => {
+test('panels form one row on desktop and a 2×2 grid on mobile without horizontal scroll', async ({ page }, info) => {
   await page.goto(URL);
   const boxes = await page
     .locator('figure.cmp .cmp__panel')
     .evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), left: Math.round(r.left) }; }));
   expect(boxes).toHaveLength(4);
   if (info.project.name === 'mobile') {
-    for (let i = 1; i < 4; i++) {
-      expect(boxes[i].top).toBeGreaterThan(boxes[i - 1].top);
-      expect(boxes[i].left).toBe(boxes[0].left);
-    }
-    expect(await page.locator('.cmp__glyph').nth(1).evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"↓"');
+    expect(boxes[0].top).toBe(boxes[1].top);
+    expect(boxes[2].top).toBe(boxes[3].top);
+    expect(boxes[2].top).toBeGreaterThan(boxes[0].top);
+    expect(boxes[2].left).toBe(boxes[0].left);
+    expect(boxes[1].left).toBeGreaterThan(boxes[0].left);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   } else {
     expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
@@ -1890,8 +1890,10 @@ interface Props {
   corner?: string;
   columns?: CompareColumn[];
   rows?: CompareRow[];
+  /** 手机上的排法：'grid'（默认，两列网格，4 个面板就是 2×2，箭头隐藏）或 'stack'（上下堆叠，箭头朝下） */
+  mobile?: 'grid' | 'stack';
 }
-const { label, legend = [], legendNote, corner = '', columns = [], rows = [] } = Astro.props;
+const { label, legend = [], legendNote, corner = '', columns = [], rows = [], mobile = 'grid' } = Astro.props;
 for (const r of rows) {
   if (r.cells.length !== columns.length) {
     throw new Error(`Compare "${label}": row "${r.name}" has ${r.cells.length} cells, expected ${columns.length}`);
@@ -1900,7 +1902,7 @@ for (const r of rows) {
 const cells = await Promise.all(rows.map((r) => Promise.all(r.cells.map((c) => renderInline(c)))));
 const hasCaption = Astro.slots.has('caption');
 ---
-<figure class="cmp" aria-label={label}>
+<figure class:list={['cmp', { 'cmp--stack': mobile === 'stack' }]} aria-label={label}>
   <div class="cmp__board">
     <div class="cmp__panels"><slot /></div>
     {
@@ -1962,10 +1964,6 @@ const hasCaption = Astro.slots.has('caption');
 .hs__fill--latent { background: var(--viz-latent); }
 .hs__val { font-size: 0.75rem; margin-top: 4px; }
 .hs__ratio { color: var(--text-2); }
-@media (max-width: 600px) {
-  /* 手机上面板很宽，限制图的高度，避免四个面板堆得太长 */
-  .hs .viz-svg { max-height: 110px; }
-}
 
 /* ---------- Compare：并排面板 + 演变箭头 + 维度表 ---------- */
 .cmp { margin: 1rem 0 1.25rem; }
@@ -1999,10 +1997,14 @@ const hasCaption = Astro.slots.has('caption');
 .cmp__cap p { margin: 0.2rem 0; }
 @media (max-width: 600px) {
   .cmp__board { padding: 8px; }
-  /* 手机：上下堆叠，箭头朝下 */
-  .cmp__panels { grid-auto-flow: row; grid-auto-columns: minmax(0, 1fr); }
-  .cmp__arrow { flex-direction: row; gap: 6px; padding: 4px 0; }
-  .cmp__glyph::before { content: '↓'; }
+  /* 手机默认：两列网格（4 个面板就是用户确认过的 2×2），演变箭头隐藏，差异看维度表 */
+  .cmp__panels { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-columns: auto; gap: 8px; }
+  .cmp__arrow { display: none; }
+  /* mobile="stack"：上下堆叠，箭头朝下 */
+  .cmp--stack .cmp__panels { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .cmp--stack .cmp__arrow { display: flex; flex-direction: row; gap: 6px; padding: 4px 0; }
+  .cmp--stack .cmp__item:first-child > .cmp__arrow { display: none; }
+  .cmp--stack .cmp__glyph::before { content: '↓'; }
 }
 ```
 
@@ -2089,7 +2091,7 @@ Expected: PASS（desktop、mobile 各 7 个）
 
 ```markdown
 - **Compare（并排对比）**：`import Compare from '@/components/compare/Compare.astro';`、`import ComparePanel from '@/components/compare/ComparePanel.astro';`。
-  - `<Compare label legend? legendNote? corner? columns? rows?>` 里直接放若干个 `<ComparePanel name note? from?>…</ComparePanel>`（必须是直接子元素）。电脑上面板排成一行，面板之间的箭头上写 `from`（从上一个变体怎么演变过来）；手机上上下堆叠，箭头朝下。
+  - `<Compare label legend? legendNote? corner? columns? rows?>` 里直接放若干个 `<ComparePanel name note? from?>…</ComparePanel>`（必须是直接子元素）。电脑上面板排成一行，面板之间的箭头上写 `from`（从上一个变体怎么演变过来）；手机上默认排成两列网格（4 个面板就是 2×2），箭头隐藏；面板内容宽时写 `mobile="stack"`，改成上下堆叠、箭头朝下。
   - `columns` 是维度表的列 `{ label, key?, hl? }`：`key: true` 的列整列高亮（关键差异），`hl` 是联动高亮的 key。`rows` 是 `{ name, cells }`，`cells` 每列一格，支持行内 Markdown 和 `$公式$`；格数不对构建会失败。
   - 图注写在 `<Fragment slot="caption">…</Fragment>` 里，前后各空一行，才会按 Markdown 解析。
   - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺）。
@@ -2378,7 +2380,7 @@ git commit -m "feat: page-wide linked highlighting via data-hl"
   - §7.2 组件和手机适配：
     - Explorable 滑块占满整行 → Task 4；
     - Stepper 只有按钮、不自动播放 → Task 4；
-    - Compare 上下堆叠 → Task 5。
+    - Compare 手机布局（默认 2×2 网格；`mobile="stack"` 上下堆叠、箭头朝下）→ Task 5。
   - §7.3 Compare 规则：
     - 同一比例尺 → `HeadShare` 的 `max`；
     - 演变箭头写差异 → `from`；
