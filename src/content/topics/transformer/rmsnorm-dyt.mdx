@@ -21,7 +21,7 @@ questions:
       $$\mathrm{LN}(x) = \gamma \odot \frac{x - \mu}{\sqrt{\sigma^2 + \varepsilon}} + \beta, \qquad \mathrm{RMSNorm}(x) = \gamma \odot \frac{x}{\sqrt{\frac1d\sum_i x_i^2 + \varepsilon}}$$
 
       - **不变性。** LN 对输入的整体平移和整体缩放都不变（re-centering 和 re-scaling）；RMSNorm 只对缩放不变。RMSNorm 论文（1910.07467）的假设是：LN 起作用主要靠缩放不变性，减均值可有可无。
-      - **参数和计算。** RMSNorm 少一次求均值的规约和一次减法，也不用加 $\beta$。原论文报告效果与 LN 相当，运行时间少 7% 到 64%（不同模型和任务，2019 年的实现）。在今天的大模型里 norm 只占很小一部分 FLOPs，但它是访存密集的逐元素加规约操作，少一次规约在 kernel 层面仍然有用。DyT 论文的附录 C 也承认：RMSNorm 和 DyT 都用 `torch.compile` 编译之后，两层的延迟几乎一样；省掉规约在 GPU 上换不来多少速度。
+      - **参数和计算。** RMSNorm 少一次求均值的规约和一次减法，也不用加 $\beta$。原论文报告效果与 LN 相当，运行时间少 7% 到 64%（不同模型和任务，2019 年的实现）。在今天的大模型里 norm 只占很小一部分 FLOPs，但它是访存密集的逐元素加规约操作，在没有融合的实现里，少一次规约仍然有用。不过 DyT 论文的附录 C 显示：RMSNorm 和 DyT 都用 `torch.compile` 编译之后，两层的延迟几乎一样；编译融合之后，省掉规约在 GPU 上换不来多少速度。
       - **实际效果。** Peri-LN 论文（2502.02732）在 400M 的 Peri-LN 模型上把 RMSNorm 和 LayerNorm 互换，没有看到明显差别。
 
       所以大模型用 RMSNorm：效果不差，更简单也更快。T5 之后，Llama、Mistral、Qwen、DeepSeek 都用它。
@@ -87,12 +87,12 @@ questions:
       - 原论文（2503.10622）：LLaMA 7B 到 70B、200B token，DyT 与 RMSNorm 持平；前提是按宽度调好 $\alpha$ 的初值，并在嵌入层后加一个可学习的标量。
       - 2604.23434 认为 DyT 是一种依赖 regime 的隐式正则，不是处处有益的替代。实验覆盖 GPT-2 系列 64M 到 3.78B 参数、1M 到 118M token，另用 Llama 和 ViT 交叉验证：
         - 64M 参数、1M token 时验证 loss 好 27.3%；同样 64M、118M token 时差 18.8%；
-        - 数据少时的好处随容量消失（3.78B、1M token 时变成 +1.7%，好处基本没了），118M token 时的劣势可以达到 27.9%；
+        - 数据少时的好处随容量消失（3.78B、1M token 时差别只剩 1.7%（原文的说法是好处消失了）），118M token 时的劣势可以达到 27.9%；
         - 机制可以测量：1M token 时 49% 的 DyT 激活处于饱和，118M 时是 23%。三个干预支持「有界化」的解释：换成 HardTanh 出现同样的模式；118M 时调大 $\alpha$，DyT 的劣势单调减小；普通模型加上 $p = 0.5$ 的 dropout，在数据多时的 loss 和 DyT 一样；
         - Llama 上 DyT 的崩溃可以定位到 SwiGLU 的门：在 3 个随机种子的组件消融里，饱和程度能区分崩溃和收敛（$r = 0.94$）；
         - 范围：所有实验都受算力限制，token 数和参数量之比 $T/P < 1.84$，低于 Chinchilla 最优（大约 20）。
 
-      **两者并不直接矛盾。** 2604.23434 的实验都在 $T/P < 1.84$；原论文的 LLaMA 7B 是 200B token，$T/P$ 约为 30。前者说明 DyT 的效果取决于数据和容量之比，后者说明在一个具体的大规模配方里调好 $\alpha$ 可以持平。两者都没有覆盖「前沿规模、充分训练」这个区域。不过 DyT 论文里 70B 在 200B token 上的 $T/P$ 只有约 2.9（34B 约 5.9），离 1.84 并不远，仍和 RMSNorm 持平；差别也来自配方（按宽度调的 $\alpha_0$、嵌入层后的可学习标量）和模型规模，不只是 $T/P$。
+      **两者并不直接矛盾。** 2604.23434 的实验都在 $T/P < 1.84$；原论文的 LLaMA 7B 是 200B token，$T/P$ 约为 30。前者说明 DyT 的效果取决于数据和容量之比，后者说明在一个具体的大规模配方里调好 $\alpha$ 可以持平。不过 DyT 论文里 70B 在 200B token 上的 $T/P$ 只有约 2.9（34B 约 5.9），离 1.84 并不远，仍和 RMSNorm 持平；差别也来自配方（按宽度调的 $\alpha_0$、嵌入层后的可学习标量）和模型规模，不只是 $T/P$。两者都没有覆盖「前沿规模、充分训练」这个区域。
 
       **我会怎么评估。**
       1. 在目标的 token / 参数比附近做对照，不只在小数据上比，多跑几个种子；
@@ -125,7 +125,7 @@ questions:
 
       **常见错误和抓它的测试：**
       1. 漏掉 $\mathrm{mean}(g)$ 或 $\hat x \odot \mathrm{mean}(g \odot \hat x)$：中心差分的梯度检查都会失败。更快的检查：漏掉前者时 $\sum_j dx_j \ne 0$；漏掉后者时 $\sum_j dx_j$ 仍为 0，要看 $\varepsilon = 0$ 时 $dx$ 是否和 $\hat x$ 正交。
-      2. $\varepsilon$ 放在根号外面：和 `F.layer_norm` 对不上，输入的方差接近或小于 $\varepsilon$ 时差得最多（方差为 0 时差 $1/\sqrt{\varepsilon}$ 倍）；用了无偏方差（除以 $d - 1$）：$\hat x$ 整体乘上了约 $\sqrt{(d-1)/d}$（忽略 $\varepsilon$；$d = 8$ 时是 0.935），$d$ 小时很明显。
+      2. $\varepsilon$ 放在根号外面：和 `F.layer_norm` 对不上，输入的方差接近或小于 $\varepsilon$ 时差得最多（方差趋于 0 时最多差 $1/\sqrt{\varepsilon}$ 倍）；用了无偏方差（除以 $d - 1$）：$\hat x$ 整体乘上了约 $\sqrt{(d-1)/d}$（忽略 $\varepsilon$；$d = 8$ 时是 0.935），$d$ 小时很明显。
       3. 沿错的维度归一化（batch 维而不是特征维）：和 PyTorch 对不上，而且一个 token 的输出会依赖别的 token。
       4. $d\gamma$、$d\beta$ 没有对 batch 和序列维求和：形状就不对。
 

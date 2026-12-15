@@ -57,6 +57,6 @@ def dyt_backward(dy, cache):
     # ⚠️ 链式法则别漏了 α：∂u/∂x = α，∂u/∂α = x；α 是标量，它的梯度要把所有元素加起来
     dx = alpha * du
     dalpha = np.sum(du * x)
-    # 💡 |αx| 很大时 tanh 饱和，1 − t² ≈ 0，梯度几乎传不回去；归一化层不会饱和：输入放大 c 倍，梯度只按 1/c 缩小，方向信息还在；tanh 的 1-t^2 是指数衰减
+    # 💡 |αx| 很大时 tanh 饱和，1 − t² ≈ 0，梯度几乎传不回去；归一化层不会饱和：输入放大 c 倍，梯度只乘上 1/c，方向信息还在；tanh 的 1 − t² 是指数衰减
     return dx, dalpha, sum_rows(dy * t), sum_rows(dy)
 # @endregion
