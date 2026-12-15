@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { checkContent, folderOf } from '../../src/lib/content-checks';
+import { checkContent, checkGlossary, folderOf } from '../../src/lib/content-checks';
+import type { GlossaryData } from '../../src/lib/types';
 import { makeModule, makeQuestion, makeTopic } from './fixtures';
 
 const today = new Date(2026, 11, 14); // 本地时间 2026-12-14
@@ -65,5 +66,75 @@ describe('checkContent', () => {
     expect(ok).toEqual([]);
     const bad = checkContent({ modules: [makeModule()], topics: [makeTopic({ updated: new Date('2026-12-15T00:00:00Z') })], today });
     expect(bad).toContain('topic "attention-variants": updated date 2026-12-15 is in the future');
+  });
+});
+
+describe('checkGlossary', () => {
+  const entry = (term: string, extra: Partial<GlossaryData['entries'][number]> = {}) => ({
+    term,
+    full: 'full',
+    zh: '中文',
+    desc: '解释',
+    ...extra,
+  });
+  // makeTopic 的标题是 'MHA / MQA / GQA / MLA'
+  const glossary = (extra: GlossaryData['entries'] = [], ignore: string[] = []): GlossaryData => ({
+    entries: [entry('MHA', { topic: 'attention-variants' }), entry('MQA'), entry('GQA'), entry('MLA'), ...extra],
+    ignore,
+  });
+
+  it('accepts a valid glossary and fully covered content', () => {
+    expect(checkGlossary(glossary(), [makeTopic()])).toEqual([]);
+  });
+
+  it('reports an unknown abbreviation in the body once, with the topic id', () => {
+    const t = makeTopic({ body: '## 直觉\n\nTP 和 TP' });
+    expect(checkGlossary(glossary(), [t])).toEqual([
+      'topic "attention-variants": abbreviation "TP" is not in the glossary (src/data/glossary.ts)',
+    ]);
+  });
+
+  it('scans summary, stats labels, key points, questions and answers', () => {
+    const t = makeTopic({
+      summary: 'AAA',
+      stats: [{ value: '1/H', label: 'BBB' }],
+      keyPoints: ['CCC', 'b', 'c'],
+      questions: [
+        makeQuestion({ id: 'q-1', q: 'DDD？' }),
+        makeQuestion({ id: 'q-2', a: 'EEE' }),
+        makeQuestion({ id: 'q-3' }),
+      ],
+    });
+    const unknown = checkGlossary(glossary(), [t]).map((e) => /"([A-Z]+)" is not/.exec(e)?.[1]);
+    expect(unknown).toEqual(['AAA', 'BBB', 'CCC', 'DDD', 'EEE']);
+  });
+
+  it('skips code, math, ignored words and paper titles', () => {
+    const t = makeTopic({
+      body: '```py\nNUM_HEADS = 8\n```\n\n`CUDA` 与 $\\text{FFN}$，显存 80 GB',
+      papers: [{ title: 'XYZ: A Paper', year: 2024 }],
+    });
+    expect(checkGlossary(glossary([], ['GB']), [t])).toEqual([]);
+  });
+
+  it('validates the glossary itself', () => {
+    const bad = glossary(
+      [
+        entry('MHA'),
+        entry('KV cache'),
+        entry('KV-cache'),
+        entry('TP', { zh: ' ' }),
+        entry('SFT', { topic: 'nope' }),
+        entry('GB'),
+      ],
+      ['GB'],
+    );
+    expect(checkGlossary(bad, [makeTopic()])).toEqual([
+      'glossary "MHA": duplicate term',
+      'glossary "KV-cache": id "gl-kv-cache" collides with "KV cache"',
+      'glossary "TP": zh is empty',
+      'glossary "SFT": topic "nope" does not exist',
+      'glossary "GB": also listed in ignore',
+    ]);
   });
 });

@@ -1,4 +1,5 @@
-import { RESERVED_IDS, type ModuleData, type TopicData } from './types';
+import { buildIndex, glossaryId, proseOf, unknownAbbreviations } from './glossary';
+import { RESERVED_IDS, type GlossaryData, type ModuleData, type TopicData } from './types';
 
 export interface CheckInput {
   modules: ModuleData[];
@@ -57,5 +58,46 @@ export function checkContent({ modules, topics, today }: CheckInput): string[] {
     }
   }
 
+  return errors;
+}
+
+/** 缩写表自身是否合法，以及每个知识点里有没有未登记的全大写缩写（论文标题不查） */
+export function checkGlossary(glossary: GlossaryData, topics: TopicData[]): string[] {
+  const errors: string[] = [];
+  const topicIds = new Set(topics.map((t) => t.id));
+  const ignore = new Set(glossary.ignore);
+  const terms = new Set<string>();
+  const ids = new Map<string, string>();
+
+  for (const e of glossary.entries) {
+    const name = `glossary "${e.term}"`;
+    if (terms.has(e.term)) errors.push(`${name}: duplicate term`);
+    terms.add(e.term);
+    const id = glossaryId(e.term);
+    const other = ids.get(id);
+    if (other !== undefined && other !== e.term) errors.push(`${name}: id "${id}" collides with "${other}"`);
+    ids.set(id, e.term);
+    for (const field of ['term', 'full', 'zh', 'desc'] as const) {
+      if (!e[field].trim()) errors.push(`${name}: ${field} is empty`);
+    }
+    if (e.topic !== undefined && !topicIds.has(e.topic)) errors.push(`${name}: topic "${e.topic}" does not exist`);
+    if (ignore.has(e.term)) errors.push(`${name}: also listed in ignore`);
+  }
+
+  const index = buildIndex(glossary);
+  for (const t of topics) {
+    const texts = [
+      t.title,
+      t.summary,
+      ...t.stats.map((s) => s.label),
+      ...t.keyPoints,
+      ...t.questions.flatMap((q) => [q.q, q.a]),
+      t.body,
+    ];
+    const unknown = new Set(texts.flatMap((s) => unknownAbbreviations(proseOf(s), index)));
+    for (const a of unknown) {
+      errors.push(`topic "${t.id}": abbreviation "${a}" is not in the glossary (src/data/glossary.ts)`);
+    }
+  }
   return errors;
 }

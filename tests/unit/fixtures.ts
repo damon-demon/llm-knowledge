@@ -31,6 +31,7 @@ export function makeTopic(overrides: Partial<TopicData> = {}): TopicData {
     papers: [],
     reviewed: false,
     updated: new Date('2026-12-01T00:00:00Z'),
+    body: '',
     ...overrides,
   };
 }

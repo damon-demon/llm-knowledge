@@ -68,4 +68,26 @@ export interface TopicData {
   papers: Paper[];
   reviewed: boolean;
   updated: Date;
+  /** MDX 正文原文（不含 frontmatter），只用于构建期检查 */
+  body: string;
+}
+
+/** 缩写表的一条 */
+export interface GlossaryEntry {
+  /** 原文写法，区分大小写，如 'MHA'、'RoPE'、'BF16' */
+  term: string;
+  /** 英文全称 */
+  full: string;
+  /** 中文名 */
+  zh: string;
+  /** 一句话解释 */
+  desc: string;
+  /** 详解所在的知识点 id */
+  topic?: string;
+}
+
+export interface GlossaryData {
+  entries: GlossaryEntry[];
+  /** 不需要解释的全大写词（单位等）：不检查、不标注 */
+  ignore: string[];
 }

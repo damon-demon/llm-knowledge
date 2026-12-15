@@ -21,10 +21,11 @@ npm run check        # 以上全部
 2. 头部字段：`title`、`module`、`order`、`summary`、`keyPoints`（3–5 条）、`questions`（≥3 道，`id` 全站唯一，`type` ∈ 概念/对比/计算/开放/手撕）、`reviewed`、`updated`；可选 `stats`、`related`、`papers`。
 3. 正文用标准二级标题：`## 直觉`、`## 图示`、`## 推导`、`## 手撕`（会自动显示 `01 // intuition` 这类编号标签）。
 4. 提示框：在 frontmatter 后写 `import Callout from '@/components/content/Callout.astro';`，正文中用 `<Callout type="warn|ask|ok">…</Callout>`。
-5. 新写或修改的内容 `reviewed: false`；审核通过后改为 `true` 并更新 `updated`。
-6. 只用公开资料：网站对整个互联网公开。
+5. 缩写：正文里出现的全大写缩写（至少 2 个大写字母，如 GQA、BF16）必须先登记到 `src/data/glossary.ts`（英文全称、中文名、一句话解释、可选的详解知识点）。详解页会在 TL;DR 里列出本页缩写，并在每个缩写第一次出现的地方加虚下划线，点开显示全称。代码和公式里的不算。
+6. 新写或修改的内容 `reviewed: false`；审核通过后改为 `true` 并更新 `updated`。
+7. 只用公开资料：网站对整个互联网公开。
 
-构建时会校验头部字段、`related` 是否存在、题目 id 是否重复、`updated` 是否晚于今天，有错误构建会失败。
+构建时会校验头部字段、`related` 是否存在、题目 id 是否重复、`updated` 是否晚于今天、缩写是否已登记，有错误构建会失败。
 
 ## 部署
 
