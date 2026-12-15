@@ -14,12 +14,16 @@ export interface TopicInfo {
   module: string;
   title: string;
   questions: { id: string; type: QuestionType }[];
+  /** 论文总数（大于 0 时页面上有「论文」一节） */
+  papers: number;
   /** 有 arXiv 编号的论文数（页面上渲染成 https://arxiv.org/abs/… 链接） */
   arxivPapers: number;
   related: string[];
   reviewed: boolean;
   /** 含手撕：有「手撕」题，或正文里有 `## 手撕` 一节 */
   coding: boolean;
+  /** 正文里的二级标题，按出现顺序，例如 ['直觉', '图示', '推导', '手撕'] */
+  sections: string[];
 }
 
 const CONTENT = fileURLToPath(new URL('../../src/content/', import.meta.url));
@@ -42,10 +46,12 @@ function readTopic(rel: string): TopicInfo {
     module: fm.module,
     title: fm.title,
     questions,
+    papers: (fm.papers ?? []).length,
     arxivPapers: (fm.papers ?? []).filter((p) => p.arxiv).length,
     related: fm.related ?? [],
     reviewed: fm.reviewed,
     coding: questions.some((q) => q.type === '手撕') || /^##[ \t]+手撕[ \t]*$/m.test(m[2]),
+    sections: [...m[2].matchAll(/^##[ \t]+(.+?)[ \t]*$/gm)].map((h) => h[1]),
   };
 }
 

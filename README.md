@@ -28,7 +28,7 @@ npm run check        # 以上全部
 7. 新写或修改的内容 `reviewed: false`；审核通过后改为 `true` 并更新 `updated`。
 8. 只用公开资料：网站对整个互联网公开。
 
-E2E 里的站点级数字（题目总数、各题型的题数、可点开的模块和首页卡片上的数字、每个知识点页的题数、arXiv 论文数、「未审核」徽标和相关链接）由 `tests/e2e/content.ts` 在测试时直接读 `src/content` 算出，增删知识点、题目或改 `reviewed` 不用改测试。它用 `yaml` 包解析头部：`yaml` 是 Astro 自带的依赖，没有单独写进 `package.json`；哪天升级 Astro 后它不在了，E2E 会在 import 时报错。`samples.spec.ts` 只对第一阶段的 5 个样例保留写死的结构要求（六节编号、一份带标注的代码、原有的相关链接）。还有几处写死了 attention-variants 页的细节：`glossary.spec.ts` 的缩写顺序、`figure.spec.ts` 要求只有 1 道对比题、`quiz-bank.spec.ts` 要求 `repeat_interleave` 恰好命中一道题。给 attention-variants 加题、或者在别处写 `repeat_interleave` 时，要一起看这三个文件。
+E2E 里的站点级数字（题目总数、各题型的题数、可点开的模块和首页卡片上的数字、每个知识点页的题数、arXiv 论文数、「未审核」徽标和相关链接）由 `tests/e2e/content.ts` 在测试时直接读 `src/content` 算出，增删知识点、题目或改 `reviewed` 不用改测试。它用 `yaml` 包解析头部：`yaml` 是 Astro 自带的依赖，没有单独写进 `package.json`；哪天升级 Astro 后它不在了，E2E 会在 import 时报错。`samples.spec.ts` 给每个知识点生成一个测试，检查题数、论文数、徽标、相关链接（链接必须双向：A 的 `related` 里有 B，B 的也要有 A）和章节顺序（直觉 / 图示 / 推导 / 手撕 / 面试追问 / 论文，图示和手撕可以没有）；第一阶段的 5 个样例另外保留写死的结构要求（六节编号、一份带标注的代码、原有的相关链接）。还有几处写死了 attention-variants 页的细节：`glossary.spec.ts` 的缩写顺序、`figure.spec.ts` 要求只有 1 道对比题、`quiz-bank.spec.ts` 要求 `repeat_interleave` 恰好命中一道题。给 attention-variants 加题、或者在别处写 `repeat_interleave` 时，要一起看这三个文件。
 
 构建时会校验头部字段、`related` 是否存在、题目 id 是否重复、`updated` 是否晚于今天、缩写是否已登记，有错误构建会失败。
 
