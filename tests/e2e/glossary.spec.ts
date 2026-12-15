@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 const URL = 'transformer/attention-variants/';
-const TERMS = ['MHA', 'MQA', 'GQA', 'MLA', 'KV', 'RoPE', 'BF16', 'TP'];
+// 最后两个来自最后一道题（attn-variants-mla-qk-norm）
+const TERMS = ['MHA', 'MQA', 'GQA', 'MLA', 'KV', 'RoPE', 'BF16', 'TP', 'QK', 'RMS'];
 
 test('the TL;DR box lists every abbreviation on the page in order of appearance', async ({ page }) => {
   await page.goto(URL);
