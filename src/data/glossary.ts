@@ -55,6 +55,19 @@ export const GLOSSARY: GlossaryData = {
       zh: '均方根',
       desc: '√(mean(x²))：各分量平方的平均再开方。RMSNorm 只除以 RMS、再乘可学习的 scale，不减均值。',
     },
+    {
+      term: 'LN',
+      full: 'Layer Normalization',
+      zh: '层归一化',
+      desc: '对每个 token 的特征向量减均值、除以标准差，再乘可学习的 γ、加 β。Pre-LN、Post-LN 说的是它放在残差块的什么位置。',
+      topic: 'norm-placement',
+    },
+    {
+      term: 'FFN',
+      full: 'Feed-Forward Network',
+      zh: '前馈网络',
+      desc: 'Transformer 每层里逐 token 计算的两层 MLP：升维、过激活函数、再降维；现在多用 SwiGLU 这类门控变体。',
+    },
     { term: 'KV', full: 'Key / Value', zh: '键 / 值', desc: '注意力里的键和值；KV cache 指解码时缓存下来的历史 token 的 K、V。' },
     {
       term: 'PPL',

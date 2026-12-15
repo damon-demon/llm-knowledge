@@ -1,0 +1,257 @@
+---
+title: norm 的位置：Post-LN、Pre-LN、Sandwich、Peri-LN
+module: transformer
+order: 5
+summary: norm 放在残差块的哪里，决定了梯度怎么回传、残差流的尺度怎么随深度变化：Post-LN 管住了尺度但难训，Pre-LN 好训但 ‖h‖ 随深度增长、深层被稀释，Sandwich / Peri-LN 再给子层输出加一个 norm
+keyPoints:
+  - Post-LN：$x_{l+1} = \mathrm{LN}(x_l + F(x_l))$，原始 Transformer 的写法。恒等路径上每层都要过一次 LN；初始化时最后一层 FFN 参数的梯度是 $O(d\sqrt{\ln d})$、与层数无关（2002.04745），一上来就用大学习率会不稳，离不开 warmup
+  - Pre-LN：$x_{l+1} = x_l + F(\mathrm{LN}(x_l))$，GPT-2 以来的默认。恒等路径直通，好训；代价是主路径没人归一化，$\|h\|$ 随深度增长，深层对残差流的改变被稀释，越来越接近恒等映射（curse of depth）
+  - Sandwich-LN（CogView，2021）和 Peri-LN（2502.02732）的块结构相同：$x_{l+1} = x_l + \mathrm{LN}(F(\mathrm{LN}(x_l)))$。每层加进主路径的量被固定住，方差每层只加一个常数；Gemma 2 / 3 这样放 norm，OLMo 2 只保留输出的 norm、另加 QK-norm
+  - 让 Post-LN 训得深：DeepNorm 放大恒等路径（$\alpha = (2N)^{1/4}$）、缩小初始化（$\beta = (8N)^{-1/4}$），训到 1000 层；KiteNorm（2611.12729）用方差正则和残差缩放，在 1.3B 以内的 decoder-only 模型上、各自的最优学习率下超过主流基线
+  - norm 的位置和训练方式耦合：一个课程式加深（分阶段追加新的 block）的蒸馏实验里 Post-LN 明显好于 Pre-LN，所有层一起训时两者几乎没有差别（2608.13156）
+stats:
+  - { value: "O(d√ln d)", label: "初始化时 Post-LN 最后一层 FFN 参数的梯度尺度，与层数无关（Pre-LN 还要再除以 √L）" }
+  - { value: "1000 层", label: "DeepNorm 训到的深度（共 2500 个 attention 和前馈子层）" }
+  - { value: "0.5B token", label: "3.2B 的 Pre-LN 模型最大的激活超过 FP16 上限时的训练量；同设置的 Peri-LN 一直没超过" }
+questions:
+  - id: norm-place-pre-vs-post
+    type: 对比
+    q: Post-LN 和 Pre-LN 有什么区别？为什么现在的大模型几乎都用 Pre-LN？Post-LN 有什么是 Pre-LN 没有的？
+    a: |
+      **结构。** $F_l$ 是 attention 或 FFN 子层：
+
+      $$\text{Post-LN: } x_{l+1} = \mathrm{LN}\big(x_l + F_l(x_l)\big), \qquad \text{Pre-LN: } x_{l+1} = x_l + F_l\big(\mathrm{LN}(x_l)\big)$$
+
+      Pre-LN 的主路径从头到尾没有 norm，所以最后一层之后还要再接一个 LN，再进输出层。
+
+      **梯度。** 把 Pre-LN 展开，$x_L = x_l + \sum_{k=l}^{L-1} F_k(\mathrm{LN}(x_k))$，于是
+
+      $$\frac{\partial x_L}{\partial x_l} = I + \sum_{k=l}^{L-1} \frac{\partial F_k(\mathrm{LN}(x_k))}{\partial x_l}$$
+
+      不管中间的子层怎样，总有一个单位矩阵把梯度原样送回去。Post-LN 没有这条路：主路径上每层都要乘一次 LN 的雅可比，它的尺度是 $1/\sigma$，$\sigma$ 是 $x_l + F_l(x_l)$ 的标准差。
+
+      Xiong et al.（2002.04745）用平均场理论算了初始化时的梯度：Post-LN 最后一层 FFN 参数的梯度是 $O(d\sqrt{\ln d})$，与层数 $L$ 无关；Pre-LN 是 $O(d\sqrt{\ln d / L})$。靠近输出的梯度大，一开始就用大学习率会不稳，所以 Post-LN 离不开 warmup；Pre-LN 去掉 warmup 也能训到相当的效果，训练时间和调参都少得多。
+
+      **Post-LN 的长处。** 主路径每层都被归一化，残差流的尺度不随深度增长，深层子层对输出的影响不会被稀释（见本页「面试追问」一节里算 Pre-LN 残差流范数的那道题）。Mix-LN（2412.13795）的观察是：Pre-LN 深层的梯度范数偏小、作用变弱，Post-LN 则是浅层梯度消失；它把 Post-LN 用在浅层（默认前 25% 的层）、Pre-LN 用在深层：71M 到 1B 的模型上困惑度都低于两者（Post-LN 在 250M 及以上已经发散）；7B 只和 Pre-LN 比了 13,000 步，Post-LN 的比例还要降到 6.25% 才稳。
+
+      **为什么还是 Pre-LN。** 大模型最怕训练中途发散，一次失败的代价远大于最终 loss 的一点差距。Pre-LN 不依赖精细的 warmup 和初始化，对学习率更宽容，这是 GPT-2 以来几乎所有 decoder-only 大模型都选它（或它的变体）的原因。
+
+      追问：Post-LN 不稳的根源只是梯度大吗？Liu et al.（2004.08249）认为梯度不平衡不是根本原因，真正的问题是「放大效应」：每层都重度依赖残差分支时，参数的一点小更新会被逐层放大，模型输出剧烈变化；依赖太轻又限制了模型能力。他们的 Admin 初始化在训练早期压低这种依赖，后期再放开。
+  - id: norm-place-depth-growth
+    type: 计算
+    q: Pre-LN 的残差流范数为什么随深度增长？设嵌入的 RMS 为 1，每个子层输出的 RMS 也为 1、彼此不相关，64 个子层之后残差流的 RMS 是多少？最后一个子层还能改变它多少？
+    a: |
+      **为什么会长。** Pre-LN 的主路径上没有任何归一化：
+
+      $$x_L = x_0 + \sum_{l=0}^{L-1} F_l\big(\mathrm{LN}(x_l)\big)$$
+
+      每个子层的输出都直接加进去。它们和残差流不相关时，方差逐项相加：$\mathrm{Var}(x_L) = \mathrm{Var}(x_0) + \sum_l \mathrm{Var}(F_l)$。Xiong et al. 在初始化时证明了 $(1 + l/2)\,d \le \mathbb E\|x_l\|^2 \le (1 + 3l/2)\,d$（2002.04745 的 Lemma 2），平方范数随层数线性增长（这里的 $l$ 数的是整层，每层含 attention 和 FFN 两个子层）。
+
+      **代入数字。** $\mathrm{RMS}(x_{64}) = \sqrt{1 + 64 \times 1} = \sqrt{65} \approx 8.06$。第一个子层加的是 RMS 为 1 的向量，和当时的残差流一样大（100%）；最后一个子层加的仍是 RMS 为 1 的向量，残差流已经是 $\sqrt{64} = 8$，只占 $1/8 = 12.5\%$。
+
+      **反向也被稀释。** LN 不看输入的整体尺度，$\mathrm{LN}(cx) = \mathrm{LN}(x)$，所以它的雅可比带着 $1/\sigma(x)$：
+
+      $$\frac{\partial\,\mathrm{LN}(x)}{\partial x} = \frac{1}{\sigma(x)}\Big(I - \frac1d\mathbf 1\mathbf 1^\top - \frac1d\hat x\hat x^\top\Big) \quad (\gamma = 1)$$
+
+      每个子层对 $x_l$ 的雅可比是 $I + J_{F_l} J_{\mathrm{LN}}(x_l)$，第二项随 $\sigma(x_l)$ 缩小：第 64 个子层的这一项只有第 1 个的约 1/8。越深越接近单位矩阵，这就是 curse of depth（2502.05795）：作者在 Llama、Mistral、DeepSeek、Qwen 上都看到近一半的层没有起到应有的作用。删层实验是旁证：2403.17887 在一些开源模型上删掉多达一半的层、再做少量微调修复，问答基准几乎不掉。
+
+      **训练之后通常更糟。** 上面是子层输出尺度固定的情形。训练中子层的输出不受约束，要想继续改变 $\mathrm{LN}(x)$ 的方向，输出就得跟着 $\|x_l\|$ 变大，增长会超过线性：2502.05795 的理论给出线性到指数之间的界，在训练中的 LLaMA-130M 上实测深层方差近似指数增长；Peri-LN 的论文（2502.02732）也看到 Pre-LN 初始化时近似线性，训练开始后方差突然飙升，变成指数式增长。
+
+      **缓解。** LayerNorm Scaling（2502.05795）把第 $l$ 层 LN 的输出乘 $1/\sqrt l$；Peri-LN 给子层输出再加一个 norm；或者换回改进过的 Post-LN（DeepNorm、KiteNorm）。
+  - id: norm-place-sandwich-peri
+    type: 对比
+    q: Sandwich-LN 和 Peri-LN 有什么区别？给子层输出再加一个 norm 为什么能稳住训练？OLMo 2 的做法和它们一样吗？
+    a: |
+      **块结构没有区别。** 两者都给子层的输入和输出各加一个 norm：
+
+      $$x_{l+1} = x_l + \mathrm{Norm}\big(F_l(\mathrm{Norm}(x_l))\big)$$
+
+      - Sandwich-LN 出自 CogView（2105.13290，40 亿参数的文生图 Transformer）。他们发现 Pre-LN 的主路径会溢出：LN 输出里少数特别大的维度经过残差分支被放大、加回主路径，到下一层又被放大，越往深越大。在每个残差分支的末尾再加一个 LayerNorm，就限制住了每层送回主路径的尺度。
+      - Peri-LN（2502.02732）是 2025 年对同一放置方式的命名和分析，面向 LLM。论文指出 Gemma 2、Gemma 3、OLMo 2 都已经在用子层输出的 norm，只是没有解释为什么；Peri-LN 的定义还可选地对嵌入层的输出也做一次 norm。
+
+      **为什么稳。** 输出的 norm 把每层加进主路径的那一项固定在 $\gamma$ 决定的尺度上。设 $\mathrm{Norm}(F_l(\cdot))$ 的方差近似为常数 $\beta_0$：
+
+      $$\mathrm{Var}(x_{l+1}) \approx \mathrm{Var}(x_l) + \beta_0$$
+
+      方差只线性增长，子层内部出现再大的激活，也先被 norm 压回来。Peri-LN 论文在 400M、1.5B、3.2B 模型（不含嵌入参数，各训 30B token，每种设置 5 个随机种子）上看到：
+      - 初始化时 Pre-LN 和 Peri-LN 的方差都大致线性增长，一开始训练就分开了；
+      - Pre-LN 在训练早期常出现梯度尖峰、loss 突刺，偶尔发散，Peri-LN 稳定得多；
+      - 3.2B 的 Pre-LN 模型训到 0.5B token 时，最大的那些激活就超过了 FP16 的上限 65504，Peri-LN 一直在上限以下。
+
+      **OLMo 2 不一样。** OLMo 2 只在子层输出上做 norm（论文叫 reordered norm）：$x_{l+1} = x_l + \mathrm{RMSNorm}(F_l(x_l))$，子层的输入不归一化，attention 里另对 $q$、$k$ 做 QK-norm。Gemma 2 则是子层的输入和输出都做 RMSNorm，和 Peri-LN 一致。Peri-LN 论文把 OLMo 2 的做法当作一个变体来比较：QK-norm 相当于把输入的 norm 挪进了 attention 里面。
+
+      追问：主路径仍然没有归一化，Peri-LN 的 $\|h\|$ 还会长吗？会，按 $\sqrt l$ 增长（方差线性；假设各层输出 norm 的 $\gamma$ 差不多，实际增长取决于训练出来的 $\gamma$）。而且 Peri-LN 论文指出，Pre-LN 和 Peri-LN 的主路径都不归一化，前面层里出现的大值会一直带到后面层。
+  - id: norm-place-deepnorm
+    type: 概念
+    q: Post-LN 怎么才能训得很深？DeepNorm 做了什么？近两年还有哪些让 Post-LN 复兴的工作？
+    a: |
+      **Warmup 只是权宜之计。** 它让优化器在梯度最大的那段时间里步子小一点（2002.04745），但深到几十层以上，Post-LN 仍然难训。
+
+      **DeepNorm（2203.00555）。**
+
+      $$x_{l+1} = \mathrm{LN}\big(\alpha\,x_l + G_l(x_l)\big)$$
+
+      - 放大恒等路径：$\alpha > 1$，进 LN 之前主路径的占比更大；
+      - 缩小初始化：FFN、$V$ 投影和输出投影的权重初始化时乘 $\beta < 1$，$q$、$k$ 的投影不变；
+      - 只有编码器或只有解码器的 $N$ 层模型取 $\alpha = (2N)^{1/4}$、$\beta = (8N)^{-1/4}$。$N = 1000$ 时 $\alpha \approx 6.69$、$\beta \approx 0.106$。
+
+      作者的理论是：这样能把每一步更新对模型输出的改变量限制在与深度无关的常数以内。他们训到了 1000 层（2500 个 attention 和前馈子层；500 层编码器 + 500 层解码器，解码器每层多一个 cross-attention，用的是编码器-解码器那组公式；上面 $N = 1000$ 的数只是示例）；在 7482 个翻译方向的多语言基准上，200 层、3.2B 参数的模型明显好于 48 层、12B 参数的此前最好模型。
+
+      **2026 年的两条路线。**
+      - KiteNorm（2611.12729）：动机是 LayerNorm 雅可比的一个上界，提示方差增长会加剧梯度消失；实验上它还和秩塌缩相关。方法有三部分：残差缩放、hidden state 的方差正则、给恒等支路和残差支路各一个可学习标量的双重归一化。作者指出，在他们研究的 decoder-only 设置里，已有的 Post-LN 方法都赢不了强的 Pre-LN 基线；KiteNorm 在 1.3B 以内的模型上、各方法都取自己的最优学习率时超过了主流基线，深度、宽度、batch 和训练预算方向上的 scaling law 都对它有利。
+      - SiameseNorm（2602.08064）：认为单条残差流没法同时兼顾 Pre-LN 稳定的恒等梯度和 Post-LN 对主路径的归一化，于是用两条流，一条像 Pre-LN、一条像 Post-LN，共享同一组残差块，每个块同时收到两条路径的梯度。在 400M、1.3B 稠密模型、15B 的 MoE、ViT 和 DiT 上都有提升，额外开销可以忽略，训练配方沿用 Pre-LN 的。
+
+      追问：这些证据的规模都不大，KiteNorm 在 1.3B 以内，SiameseNorm 的稠密模型最大 1.3B、另有一个 15B 的 MoE。更大规模上是否成立，还没有定论。
+  - id: norm-place-coupled
+    type: 开放
+    q: 如果让你给一个新的 LLM 选 norm 的位置，你会怎么选？有没有 Pre-LN 反而不如 Post-LN 的情形？
+    a: |
+      **默认选择。** Pre-LN（RMSNorm）加 QK-norm 是最稳妥的起点：好训、对学习率宽容，配方和 kernel 都现成。如果更在意稳定性、或者担心激活值超出 FP16 的范围，再给子层输出加 norm：Peri-LN（Gemma 2 / 3 的做法），或者 OLMo 2 的「输出 norm + QK-norm」。
+
+      **Pre-LN 不如 Post-LN 的例子。** 2608.13156 在一个蒸馏设定里（Qwen3-8B 当 teacher，9 层的 student）比较了两种训练方式：
+      - 所有层一起训：Pre-LN 和 Post-LN 几乎没有差别，验证集交叉熵只差 0.0004；
+      - 课程式加深（分阶段追加新的 block，先训浅的，再一个个追加新的 block）：Post-LN 好 0.0328，差距大了一个数量级；一个按 student 活跃层的 token 数对齐的 Post-LN 联合训练对照仍然不如它，所以差距不只来自计算量；
+      - 诊断：新追加的 block 接收的是已训练前缀在边界上的表示。Post-LN 的残差尺度稳定，Pre-LN 出现了结构性 token 的尺度漂移；在固定的一批数据上看，课程式加深得到的 Pre-LN 模型，最后一个 block 几乎是恒等映射。
+
+      作者的结论是：至少在这个蒸馏设定里，norm 的位置和训练课程是耦合的设计选择。
+
+      **怎么权衡。**
+      - 浅层和深层的问题不同：Pre-LN 深层被稀释，Post-LN 浅层梯度小，所以有 Mix-LN 这种混合放置；
+      - 训练方式会改变结论：逐层加深、蒸馏、从已有模型扩展时，要重新比较；
+      - 看证据的规模：KiteNorm、SiameseNorm 的稠密模型都在 1.3B 以内，2608.13156 的 student 只有 9 层；
+      - 决定性的是能不能稳定训完：公开的前沿模型配置里，主流仍是主路径不归一化的结构（Pre-LN、Peri-LN、OLMo 2 的输出 norm）。
+related: [qk-norm]
+papers:
+  - { title: "Layer Normalization", arxiv: "1607.06450", year: 2016 }
+  - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
+  - { title: "On Layer Normalization in the Transformer Architecture", arxiv: "2002.04745", year: 2020 }
+  - { title: "Understanding the Difficulty of Training Transformers", arxiv: "2004.08249", year: 2020 }
+  - { title: "CogView: Mastering Text-to-Image Generation via Transformers", arxiv: "2105.13290", year: 2021 }
+  - { title: "DeepNet: Scaling Transformers to 1,000 Layers", arxiv: "2203.00555", year: 2022 }
+  - { title: "The Unreasonable Ineffectiveness of the Deeper Layers", arxiv: "2403.17887", year: 2024 }
+  - { title: "Gemma 2: Improving Open Language Models at a Practical Size", arxiv: "2408.00118", year: 2024 }
+  - { title: "Mix-LN: Unleashing the Power of Deeper Layers by Combining Pre-LN and Post-LN", arxiv: "2412.13795", year: 2024 }
+  - { title: "2 OLMo 2 Furious", arxiv: "2501.00656", year: 2025 }
+  - { title: "Peri-LN: Revisiting Normalization Layer in the Transformer Architecture", arxiv: "2502.02732", year: 2025 }
+  - { title: "The Curse of Depth in Large Language Models", arxiv: "2502.05795", year: 2025 }
+  - { title: "SiameseNorm: Breaking the Barrier to Reconciling Pre/Post-Norm", arxiv: "2602.08064", year: 2026 }
+  - { title: "Rethinking Normalization Placement for LLMs: Post-Norm under Curriculum Depth Growing", arxiv: "2608.13156", year: 2026 }
+  - { title: "KiteNorm: Variance Regularisation for Stable and Scalable Post-LN Transformers", arxiv: "2611.12729", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import NormBlock from '@/components/viz/NormBlock';
+
+## 直觉
+
+Transformer 的每个子层（attention 或 FFN）都写成「主路径 + 分支」：$x_{l+1} = x_l + F_l(x_l)$。LayerNorm 可以放在三个地方：分支的入口、分支的出口、加完残差之后的主路径上。放在哪里，决定了两件事：
+
+- **梯度能不能原样回传。** 主路径上没有 norm 时，$\partial x_{l+1}/\partial x_l$ 里总有一个单位矩阵，梯度可以沿恒等路径直达任何一层。
+- **残差流的尺度由谁管。** norm 在主路径上，每层的输出都被拉回固定尺度；norm 只在分支里，主路径就没人管了，每层加进去的东西会一直累积。
+
+Post-LN 管住了尺度，丢了恒等路径；Pre-LN 保住了恒等路径，尺度随深度增长，越深的层对残差流的改变越小。Sandwich-LN 和 Peri-LN 仍然不碰主路径，但在分支出口再加一个 norm，限制每层加进去的量。
+
+<mark>norm 在主路径上：尺度稳定，梯度难传；norm 只在分支里：梯度好传，尺度要另想办法管。</mark>
+
+## 图示
+
+<Compare
+  label="四种 norm 位置：一个子层的结构，以及残差流的 RMS 随深度怎么变"
+  legend={[
+    { tone: 'accent', label: 'LN' },
+    { tone: 'muted', label: '子层 F（attention 或 FFN）' },
+  ]}
+  legendNote="下方小图：主色是本结构的 ‖h‖/√d，灰色是另外两种规则；四张图同一比例尺，曲线是示意"
+  corner="结构"
+  columns={[
+    { label: '恒等路径上', key: true, hl: 'skip' },
+    { label: 'norm 的位置', hl: 'ln' },
+    { label: '‖h‖ 随深度（示意）', hl: 'depth' },
+    { label: '代表' },
+  ]}
+  rows={[
+    { name: 'Post-LN', cells: ['每层过一次 LN', '加完残差之后', '恒为 1', '原始 Transformer'] },
+    { name: 'Pre-LN', cells: ['直通', '子层之前', '训练后可能指数增长', 'GPT-2、Llama'] },
+    { name: 'Sandwich-LN', cells: ['直通', '子层前、后各一个', '$\\sqrt{1 + l}$', 'CogView'] },
+    { name: 'Peri-LN', cells: ['直通', '同 Sandwich，嵌入后可再加一个', '$\\sqrt{1 + l}$', 'Gemma 2 / 3'] },
+  ]}
+>
+  <ComparePanel name="Post-LN" note="加完残差再归一化">
+    <NormBlock kind="post" />
+  </ComparePanel>
+  <ComparePanel name="Pre-LN" note="只归一化子层的输入" from="norm 移进分支">
+    <NormBlock kind="pre" />
+  </ComparePanel>
+  <ComparePanel name="Sandwich-LN" note="子层的输入、输出各一个 norm" from="子层输出也归一化">
+    <NormBlock kind="sandwich" />
+  </ComparePanel>
+  <ComparePanel name="Peri-LN" note="块内同 Sandwich；嵌入后可再加一个" from="2025 年命名">
+    <NormBlock kind="peri" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+每张图上面是一个子层：左边的竖线是主路径（恒等路径），右边是子层分支 $F$，在 ⊕ 处加回主路径；主色方块是 LN。下面的小图是残差流的 RMS（$\|h\|/\sqrt d$）随子层数 $l$ 的变化，主色是本结构，灰色是另外两种规则作对照。曲线按三条简化规则计算，是示意，不是测量：嵌入的 RMS 为 1，子层输出和残差流不相关；Post-LN 每次加完都归一化回 1；Sandwich / Peri-LN 的子层输出被 norm 固定，方差每层加 1，RMS 为 $\sqrt{1 + l}$；Pre-LN 的子层输出不受约束，假设它的方差除了 1 还有一部分和残差流成正比（$\rho^2 = 0.1$），递推为 $v_{l+1} = 1.1\,v_l + 1$，指数增长。初始化时的 Pre-LN 更接近 $\sqrt{1 + l}$ 那条灰线，指数增长是训练之后的情形（见本页「推导」一节）。电脑上把鼠标移到表格的前三列（手机上点一下），四张图里对应的部分会一起高亮。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**三种写法。** 记子层为 $F_l$：
+
+$$
+\begin{aligned}
+\text{Post-LN:}&\quad x_{l+1} = \mathrm{LN}\big(x_l + F_l(x_l)\big)\\
+\text{Pre-LN:}&\quad x_{l+1} = x_l + F_l\big(\mathrm{LN}(x_l)\big)\\
+\text{Sandwich / Peri-LN:}&\quad x_{l+1} = x_l + \mathrm{LN}\big(F_l(\mathrm{LN}(x_l))\big)
+\end{aligned}
+$$
+
+Pre-LN 和 Peri-LN 在最后一层之后还要再接一个 LN；Peri-LN 还可以选择对嵌入层的输出也做一次。
+
+**LN 的雅可比。** 取 $\gamma = 1$、忽略 $\varepsilon$，$\mathrm{LN}(x) = \hat x = (x - \mu)/\sigma$：
+
+$$
+\frac{\partial \hat x}{\partial x} = \frac{1}{\sigma}\Big(I - \frac1d\mathbf 1\mathbf 1^\top - \frac1d\hat x\hat x^\top\Big)
+$$
+
+括号里是一个投影，去掉了全 1 方向和 $\hat x$ 方向。关键是前面的 $1/\sigma$：输入整体乘上 $c$，输出不变，雅可比乘上 $1/c$。
+
+**Pre-LN：尺度为什么长，长了有什么后果。** 子层输出和残差流不相关时，方差逐层相加：
+
+$$
+\mathrm{Var}(x_{l+1}) = \mathrm{Var}(x_l) + \mathrm{Var}\big(F_l(\mathrm{LN}(x_l))\big)
+$$
+
+初始化时每一项大致是常数，方差线性增长（2002.04745 的 Lemma 2）。第 $l$ 个子层对 $x_l$ 的雅可比是 $I + J_{F_l} J_{\mathrm{LN}}(x_l)$，第二项带着 $1/\sigma(x_l) \propto 1/\sqrt l$：越深越接近单位矩阵，深层还在计算，却几乎改变不了残差流。
+
+训练中，子层要维持对 $\mathrm{LN}(x_{l+1})$ 的影响，输出就得跟着 $\|x_l\|$ 变大。设子层输出的方差是 $\beta + \rho^2\,\mathrm{Var}(x_l)$：
+
+$$
+\mathrm{Var}(x_{l+1}) = (1 + \rho^2)\,\mathrm{Var}(x_l) + \beta
+$$
+
+增长变成指数的。本页「图示」一节里 Pre-LN 的曲线就是 $\beta = 1$、$\rho^2 = 0.1$ 时的这个递推，24 个子层之后 RMS 约为 9.92，同样条件下 $\sqrt{1 + l}$ 是 5。
+
+**Peri-LN：把每一项固定住。** 子层输出先过 norm，加进主路径的那一项方差约为常数 $\beta_0$（由输出 norm 的 $\gamma$ 决定），不管子层内部出现多大的激活：
+
+$$
+\mathrm{Var}(x_{l+1}) \approx \mathrm{Var}(x_l) + \beta_0
+$$
+
+这是 Peri-LN 论文的式 (4)。主路径仍然不归一化，所以 $\|h\|$ 还是按 $\sqrt l$ 增长，但不会指数式地失控。
+
+**Post-LN：尺度固定，恒等路径没了。** 每层的输出都是 LN 的结果，$\gamma = 1$ 时 $\|x_l\| = \sqrt d$。代价在反向：记 $z_k = x_k + F_k(x_k)$，
+
+$$
+\frac{\partial x_L}{\partial x_l} = \prod_{k = l}^{L-1} J_{\mathrm{LN}}(z_k)\,\big(I + J_{F_k}\big)
+$$
+
+（从后往前相乘）每一项都夹着一个 LN 的雅可比，没有一项是单纯的单位矩阵。初始化时 Post-LN 最后一层 FFN 参数的梯度是 $O(d\sqrt{\ln d})$，与层数无关，Pre-LN 是 $O(d\sqrt{\ln d / L})$（2002.04745）。所以 Post-LN 需要 warmup，深了还要 DeepNorm 这类专门的缩放和初始化。
+
+<Callout type="warn">
+本页「图示」一节的曲线只是三条简化规则的示意：真实模型里子层输出和残差流相关，各层的输出尺度也不一样。能下结论的是趋势：Post-LN 恒定，Sandwich / Peri-LN 的方差线性累积，Pre-LN 在训练中可能指数增长。
+</Callout>
