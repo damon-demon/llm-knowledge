@@ -280,3 +280,16 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .ndx__read p { margin: 0; }
 .ndx__read b { color: var(--accent); }
 .ndx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- glu-ffn：ReLU FFN 和 SwiGLU FFN 的方框图和激活函数小图（FfnBlock，Compare 面板） ---------- */
+.ffb .viz-svg { max-width: 280px; margin: 6px auto 4px; }
+.viz-svg .ffb__io, .viz-svg .ffb__shape, .viz-svg .ffb__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .ffb__act .viz-block__label { font-size: 10px; }
+.ffb__mul circle { fill: var(--surface); stroke: var(--viz-muted); stroke-width: 1.2; }
+.ffb__mul .ffb__dot { fill: var(--text-2); stroke: none; }
+.ffb__axis { stroke: var(--border); stroke-width: 1; }
+.ffb__curve { fill: none; stroke: var(--viz-muted); stroke-width: 1; stroke-opacity: 0.7; stroke-linejoin: round; stroke-linecap: round; }
+.ffb__curve--own { stroke: var(--accent); stroke-width: 2; stroke-opacity: 1; }
+.viz-svg .ffb__own { font-size: 9px; font-weight: 600; fill: var(--accent); }
+.ffb__val { margin: 0; font-size: 0.75rem; text-align: center; }
+.ffb__val b { color: var(--accent); }
