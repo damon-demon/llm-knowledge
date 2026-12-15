@@ -83,7 +83,7 @@ questions:
       - 只在需要时打开 QK-norm：QK-Guard（2608.02091），检测到 QK 谱开始失控时才启用。
 
       面试时可以这样总结：QK-norm 是 OLMo 2、Qwen3、Gemma 3 等的默认选项（MLA 系的 Kimi K2 没用，改用 QK-Clip），因为便宜、稳定；它的代价（丢掉范数信息）有新工作在补，但还缺少大规模验证。
-related: [attention-basics, attention-variants]
+related: [attention-basics, gated-attention, attention-variants]
 papers:
   - { title: "Query-Key Normalization for Transformers", arxiv: "2010.04245", year: 2020 }
   - { title: "Scaling Vision Transformers to 22 Billion Parameters", arxiv: "2302.05442", year: 2023 }

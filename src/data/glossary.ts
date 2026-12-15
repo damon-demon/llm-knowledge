@@ -57,6 +57,14 @@ export const GLOSSARY: GlossaryData = {
     },
     { term: 'KV', full: 'Key / Value', zh: '键 / 值', desc: '注意力里的键和值；KV cache 指解码时缓存下来的历史 token 的 K、V。' },
     {
+      term: 'PPL',
+      full: 'Perplexity',
+      zh: '困惑度',
+      desc: '语言模型在测试文本上平均交叉熵的指数 exp(loss)，越低越好；可以理解为模型每一步平均在多少个候选 token 里犹豫。',
+    },
+    { term: 'ICML', full: 'International Conference on Machine Learning', zh: '国际机器学习大会', desc: '机器学习的顶级会议之一，论文集发表在 PMLR 上。' },
+    { term: 'PMLR', full: 'Proceedings of Machine Learning Research', zh: '机器学习研究论文集', desc: 'ICML 等会议论文的开放获取出版平台，网址 proceedings.mlr.press。' },
+    {
       term: 'RoPE',
       full: 'Rotary Position Embedding',
       zh: '旋转位置编码',

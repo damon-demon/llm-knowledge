@@ -1,0 +1,218 @@
+---
+title: Gated attention 与 attention sink
+module: transformer
+order: 4
+summary: 在 SDPA 的输出上乘一个由当前 token 算出的 sigmoid 门：head 可以对某个 query 直接「不输出」，不再需要把权重倒给首 token；loss 更低、训练更稳，attention sink 大幅减弱
+keyPoints:
+  - attention sink：很多 head 把大部分权重给了首 token，它的 value 很小，相当于一次「空操作」；根源是 softmax 的权重必须加起来等于 1
+  - gated attention：$\tilde o_t = o_t \odot \sigma(x_t W_g)$，门乘在 SDPA 的输出上、按 query 的位置取值；head-wise 时每个 token、每个 head 一个标量
+  - 2505.06708 在 15B MoE 和 1.7B 稠密模型、3.5T token 上比较了 30 种变体：SDPA 输出之后的 head-specific sigmoid 门一致更好，训练更稳，能用更大的学习率
+  - 两个原因：在 $W_V W_O$ 这个低秩线性映射里加了非线性；门值稀疏、随 query 变化，head 可以直接关掉，不用靠 sink 空转
+  - 证据并不一边倒：小模型上的复现（2609.08574）没有重现门的去 sink 效果；门能大幅压低 massive activation，但压不掉它的结构（2608.12149）
+stats:
+  - { value: "46.7% → 4.8%", label: "首 token 拿到的 attention：无门 → SDPA 输出门（原论文 15B MoE，elementwise；head-wise 是 7.3%）" }
+  - { value: "30", label: "原论文比较的 gating 变体数" }
+  - { value: "D × H", label: "head-wise 门每层新增的参数（D 是隐藏维度，H 是 head 数）" }
+questions:
+  - id: gated-attn-what-is-sink
+    type: 概念
+    q: 什么是 attention sink？它为什么会出现？
+    a: |
+      **现象。** 很多 head 不管输入是什么，都把很大一部分权重给了第一个 token（有时是分隔符），尽管它在语义上并不重要。StreamingLLM（2309.17453）发现：做滑动窗口推理时，只要把最开始的几个 token 踢出 KV cache，困惑度就会崩；保留前 4 个 token 再加滑动窗口，就能稳定地处理到 400 万 token。
+
+      **成因。** softmax 的权重必须加起来等于 1。一个 head 在某个位置「没什么可看的」时，权重总得放在某个地方。首 token 在 causal mask 下对所有 query 都可见，而且模型可以让它的 value 很小，于是它成了一个天然的「垃圾桶」：权重倒过去，输出接近 0，相当于这个 head 什么都没做。
+
+      **相关证据：**
+
+      - 2410.10781：sink 在充分训练之后才出现，作用像是 key 上的偏置；把 softmax 换成不归一化的 sigmoid attention，到 1B 参数也没有出现 sink；
+      - massive activations（2402.17762）：残差流里少数几个维度、在少数几个 token（首 token、分隔符）上出现可达其他激活的 10 万倍的值，起固定偏置的作用，并且和 sink 同时出现；
+      - 视觉模型里也有类似现象：ViT 会挑一些背景 patch 存全局信息，加几个专门的 register token 就能消掉（2309.16588）。
+
+      追问：sink 不一定是坏事。StreamingLLM 正是利用它来保留少量 KV；很多量化和长上下文的问题，则来自 sink 和 massive activation 带来的离群值。
+  - id: gated-attn-where-gate
+    type: 对比
+    q: 门可以加在 attention 的哪些位置？为什么 SDPA 输出之后最好？
+    a: |
+      Gated attention 论文（2505.06708）比较了 $Q$、$K$、$V$ 投影之后，SDPA 输出之后，以及输出投影 $W_O$ 之后等位置，还比较了门的粒度、是否在 head 之间共享等计算方式。最好的是：**SDPA 输出之后、每个 head 独立参数（head-specific）的 sigmoid 门**。
+
+      为什么是这里，看一个 head 的输出：
+
+      $$\tilde o_t = \sigma(x_t W_g)\odot\sum_{j\le t} p_{tj}\,x_j W_V,\qquad y_t = \tilde o_t\,W_O$$
+
+      - **非线性。** 不加门时 $x_j \mapsto x_j W_V W_O$ 是一个秩不超过 $d_h$ 的线性映射；门插在 $W_V$ 和 $W_O$ 中间，给它加了一个依赖输入的非线性。
+      - **门跟着 query 走。** 门值由 $x_t$（query 所在的 token）算出，可以对某个 query 整个关掉这个 head。乘在 $V$ 上的门由 $x_j$（key 所在的 token）算出，只能调节「每个 key 贡献多少」，做不到「这个 query 什么都不要」。表 4：乘在 V 上的门，首 token attention 仍有 29.7%；SDPA 输出门是 4.8%（elementwise）/ 7.3%（head-wise）。
+      - **放在 $W_O$ 之后太晚。** 那时各个 head 已经混在一起，门没法单独关掉某一个 head。论文的解释是：W_O 之后的门没有在 W_V 和 W_O 之间加非线性；表 1 里它几乎没有收益（PPL 6.017，基线 6.026）。
+
+      论文还发现门值是稀疏的：大多数接近 0。Qwen3-Next 的 full attention 层也采用了 SDPA 输出门（elementwise 版，门由 q_proj 多出的一半输出算出）。
+  - id: gated-attn-why-no-sink
+    type: 概念
+    q: 为什么加了输出门，attention sink 就大幅减弱了？
+    a: |
+      **前向。** 没有门时，head 想在位置 $t$ 输出接近 0，只能让 $\sum_j p_{tj}v_j \approx 0$；在 $\sum_j p_{tj} = 1$ 的约束下，最省事的办法就是把权重集中到一个 value 很小的 key 上，也就是 sink。有了门，令 $\sigma(x_t W_g) \approx 0$ 就行，权重不必再集中。原论文（图 2、表 4，15B MoE）报告：首 token 拿到的 attention 从 46.7% 降到 4.8%（elementwise 门；head-wise 门是 7.3%）。
+
+      **反向。** 记 $\delta_t = \partial L/\partial\tilde o_t$，$g_t$ 是位置 $t$ 的门值，传给首 token value 的梯度是
+
+      $$\frac{\partial L}{\partial v_1} = \sum_t g_t\,p_{t1}\,\delta_t$$
+
+      没有门时 $g_t \equiv 1$，而 $p_{t1}$ 对很多 $t$ 都很大，梯度不断累加到同一个 value 上，进一步强化 sink；有了门，这些项被 $g_t$ 压小。
+
+      2611.20403 给出了更系统的解释：把 sink 看成 token 空间协方差里、与高权重列对齐的低秩模式，SDPA 之后的门是一种按模式收缩的算子。前向时它削弱 sink 对应的谱能量，反向时减小经过 sink 列的 value 梯度；随机矩阵诊断显示离群值的质量下降、有效秩上升。
+
+      追问：这个效果依赖规模吗？2609.08574 在 4 个小模型上没有复现，认为 sink 主要来自训练目标而不是结构。面试时应该说明：原论文的结论来自 1.7B 到 15B 的模型，本页收录的小模型反例只有这一篇。
+  - id: gated-attn-sink-vs-massive
+    type: 开放
+    q: attention sink 和 massive activations 是一回事吗？输出门消掉的到底是哪一个？
+    a: |
+      不是一回事，但关系很紧。
+
+      - **attention sink** 说的是 attention 权重：很多 head 把权重集中给少数几个 token。
+      - **massive activations** 说的是残差流里的值：少数维度、少数 token 上的激活可达其他激活的 10 万倍（2402.17762），起固定偏置的作用。显式地给 attention 加一组 K、V 偏置，massive activations 就会消失。
+
+      两者怎么分工，ICML 2026 的一篇论文（PMLR v306，Towards Understanding Massive Activations in Attention Sink Mechanism，未找到 arXiv 版）给了一种解释：它们共同防止 token 被过度混合，sink 抑制非 sink token 之间的混合，massive activations 抑制 sink 与非 sink token 之间的混合；KV 偏置、门和归一化能去掉 massive activations，sink 却基本保留。
+
+      输出门的实际效果，几篇工作说得不完全一样：
+
+      - 原论文（2505.06708）：sink 大幅减弱，长上下文外推更好；
+      - 2608.12149：在线性 attention（或状态空间层）与 full attention 交替的混合模型里，massive activation 有固定的组织形态，12 个公开 checkpoint（1.2B 到 397B）里都能看到；作者自己预训练的 Gated DeltaNet 混合模型（最大 1.3B）显示，full attention 的输出门能显著压低 massive activation 的幅度，但压不掉这种组织结构；只删掉每个 full attention 输入里最大的 4 个坐标，平均下游准确率就相对下降 21.9% 到 63.6%；
+      - 2609.08574：小模型上门没有复现去 sink 的效果，sink 的质量、massive activation 和位置偏差各自独立变化。
+
+      比较稳妥的说法：门给了 head 一个「不输出」的出口，所以不再需要 sink；massive activation 被大幅削弱但没有消失；效果和规模、训练设置有关。
+
+      原论文表 4 本身就说明两者能分开：head 间共享的门、乘在 V 上的门把最大激活从 1053 压到 286 / 125，首 token attention 却仍约 30%，作者据此认为 massive activation 不是 sink 的前提。PMLR 那篇则说门去掉的是 massive activation、sink 基本保留，和原论文有张力，两边的「门」未必是同一种。
+  - id: gated-attn-alternatives
+    type: 对比
+    q: 除了输出门，还有哪些办法处理 attention sink？各自的代价是什么？
+    a: |
+      - **可学习的 sink logit**（gpt-oss）：每个 head 一个可学习的标量 $b$，加进 softmax 的分母：$p_j = \frac{e^{z_j}}{e^{b} + \sum_k e^{z_k}}$，相当于多了一个 value 为 0 的虚拟 key。每个 head 只多 1 个参数，kernel 改动很小。
+      - **softmax 分母加 1**（off-by-one）：上面 $b = 0$ 的特例，权重加起来可以小于 1。
+      - **Softpick**（2504.20966）：把 softmax 换成整流的、不要求和为 1 的版本；作者在 340M 和 1.8B 模型上报告 sink 比例为 0，也没有 massive activation。改动了归一化方式，现有的 attention kernel 要跟着改。
+      - **专门的 sink token**：StreamingLLM 在预训练时加一个可学习的占位 token，让它专门充当 sink；视觉模型里的 register token 是同一个思路。
+      - **KV 偏置**：给每层的 K、V 拼上一组可学习的偏置，能消掉 massive activations。
+      - **输出门**：多 $D \times H$ 个参数和一次 sigmoid，不改 softmax，现有 kernel 照用；同时还带来非线性和训练稳定性的收益。
+
+      共同点：都是给 head 一个「不看任何 token」的出口，区别在出口放在 softmax 里面（sink logit、加 1、Softpick）还是外面（输出门）。
+  - id: gated-attn-code
+    type: 手撕
+    q: 在多头 attention 里加 head-wise 输出门，写出关键几行并标出形状。门的参数量相对 attention 是多少？
+    a: |
+      ```python
+      # x: (T, D)；o: SDPA 的输出 (H, T, d_h)；W_g: (D, H)；W_o: (D, D)
+      g = torch.sigmoid(x @ W_g)         # (T, H)：每个 token、每个 head 一个门
+      o = o * g.T.unsqueeze(-1)          # (H, T, 1)，广播到 d_h
+      y = o.transpose(0, 1).reshape(T, D) @ W_o
+      ```
+
+      要点：
+
+      1. **门由 query 所在的 token 算**，乘在 SDPA 的输出上，不是乘在 $V$ 上。
+      2. **形状别对错**：`g` 是 $(T, H)$，要先转置成 $(H, T)$ 再加一维。直接 `g.reshape(H, T, 1)` 形状对、不报错，但把不同 token、不同 head 的门搅乱了。
+      3. **参数量**：$D = 4096$、$H = 32$ 时，head-wise 门是 $D \times H = 131072$ 个参数，attention 本身是 $4D^2 \approx 6.7\times10^7$，只多了约 0.2%；elementwise 门（每一维一个，$W_g$ 是 $D \times D$）要多 25%。
+      4. **causal 不受影响**：门只用当前位置的 $x_t$。
+
+      本页「手撕」一节的 NumPy 实现和测试覆盖了这几点。
+related: [attention-basics, qk-norm]
+papers:
+  - { title: "Vision Transformers Need Registers", arxiv: "2309.16588", year: 2023 }
+  - { title: "Efficient Streaming Language Models with Attention Sinks", arxiv: "2309.17453", year: 2023 }
+  - { title: "Massive Activations in Large Language Models", arxiv: "2402.17762", year: 2024 }
+  - { title: "When Attention Sink Emerges in Language Models: An Empirical View", arxiv: "2410.10781", year: 2024 }
+  - { title: "Softpick: No Attention Sink, No Massive Activations with Rectified Softmax", arxiv: "2504.20966", year: 2025 }
+  - { title: "Gated Attention for Large Language Models: Non-linearity, Sparsity, and Attention-Sink-Free", arxiv: "2505.06708", year: 2025 }
+  - { title: "gpt-oss-120b & gpt-oss-20b Model Card", arxiv: "2508.10925", year: 2025 }
+  - { title: "Massive Activations in Hybrid Linear Attention Large Language Models: Pre-Attention Spikes and Inter-Spike Plateaus", arxiv: "2608.12149", year: 2026 }
+  - { title: "Do New Attention Mechanisms Actually Fix Attention Sinks at Million-Token Context?", arxiv: "2609.08574", year: 2026 }
+  - { title: "Towards Understanding Massive Activations in Attention Sink Mechanism", url: "https://proceedings.mlr.press/v306/wang26ed.html", year: 2026 }
+  - { title: "Attention Sinks as Spectral Spikes: A Mechanism Analysis of Gated Attention", arxiv: "2611.20403", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import GateHeatmap from '@/components/viz/GateHeatmap';
+
+## 直觉
+
+softmax 的权重必须加起来等于 1。可是一个 head 并不是在每个位置都有东西要读：有时它学到的模式在这句话里根本没出现。这时它也得把权重放在某个地方。
+
+模型找到的办法是把权重倒给首 token，并让首 token 的 value 很小。这样输出接近 0，相当于「这个 head 这次不说话」。这就是 **attention sink**：大量权重流向一个语义上不重要的 token。
+
+Gated attention 给了 head 一个更直接的出口：在 SDPA 的输出上乘一个门 $\sigma(x_t W_g)$，门值由当前 token 算出，在 0 到 1 之间。想不说话，把门关小就行，权重不必再集中到首 token 上。
+
+<mark>sink 是 softmax「权重和为 1」逼出来的空操作；输出门把「输出多少」从 softmax 里拿出来单独决定，sink 就没必要了。</mark>
+
+## 图示
+
+<Compare
+  label="标准 attention 和加输出门：首 token 拿到多少权重"
+  legend={[{ tone: 'accent', label: 'attention 权重：颜色越深越大' }]}
+  legendNote="框出的是首 token 那一列；右边的条是每个 query 位置的门值。数字是示意"
+  corner="变体"
+  mobile="stack"
+  columns={[
+    { label: '首 token 平均权重（示意）', key: true, hl: 'sink' },
+    { label: '门', hl: 'gate' },
+    { label: '没东西可看时' },
+    { label: '每层新增参数' },
+  ]}
+  rows={[
+    { name: '标准 attention', cells: ['57%', '无（恒为 1）', '权重倒给首 token', '0'] },
+    { name: '加输出门', cells: ['17%', '$\\sigma(x_t W_g)$', '把门关小', '$D \\times H$'] },
+  ]}
+>
+  <ComparePanel name="标准 attention" note="softmax 的权重必须加起来等于 1">
+    <GateHeatmap gated={false} />
+  </ComparePanel>
+  <ComparePanel name="加输出门" note="SDPA 的输出再乘一个 sigmoid 门" from="加 sigmoid 门">
+    <GateHeatmap gated />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+一个 head、6 个 token 的玩具例子：行是 query，列是 key，灰色虚线格是 causal mask 遮住的未来位置。两边的内容打分相同；没有门时，模型学到给首 token 的 logit 额外加 2（sink 偏置），第 2 到 6 行平均把 57% 的权重给了它。有门时不需要这个偏置，首 token 只拿到 17%，每个位置输出多少由右边的门值决定。真实模型里，原论文在 15B MoE 上报告首 token 拿到的 attention 从 46.7% 降到 4.8%（elementwise 门；head-wise 门是 7.3%）。电脑上把鼠标移到表格的「门」一列或「手撕」里带琥珀色竖线的代码行上（手机上点一下），门值条会一起高亮；移到「首 token 平均权重」一列，两边首 token 那一列的框会一起高亮。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**一个 head 的输出。** 记 $p_{tj}$ 为 attention 权重，$v_j = x_j W_V$：
+
+$$
+o_t = \sum_{j \le t} p_{tj}\,v_j, \qquad y_t = o_t W_O
+$$
+
+对固定的权重 $p$，$x_j \mapsto x_j W_V W_O$ 是一个秩不超过 $d_h$ 的线性映射。head-wise 门把它改成
+
+$$
+y_t = \sigma(x_t w_g)\; o_t\,W_O
+$$
+
+$w_g$ 是这个 head 的门向量（$W_g$ 的一列）。门值依赖 query 所在的 token $x_t$，在 $W_V$ 和 $W_O$ 之间加了一个非线性。
+
+**为什么不再需要 sink。** 没有门时，head 想在位置 $t$ 输出接近 0，要满足
+
+$$
+\sum_{j \le t} p_{tj}\,v_j \approx 0, \qquad \sum_{j \le t} p_{tj} = 1
+$$
+
+最省事的解是把权重集中到某个 $v_j \approx 0$ 的 key 上，首 token 对所有 query 都可见，最适合。有了门，令 $\sigma(x_t w_g) \approx 0$ 就行，$p_{tj}$ 可以照常按内容分配。
+
+**梯度。** 记 $g_t = \sigma(x_t w_g)$、$\delta_t = \partial L/\partial(g_t o_t)$，则 $\partial L/\partial v_1 = \sum_t g_t\,p_{t1}\,\delta_t$。没有门时每一项都以 $g_t = 1$ 累加到首 token 的 value 上；门值大多接近 0 时，这条「梯度汇聚」的路径被削弱。
+
+<Callout type="warn">
+「门让 sink 消失」是原论文在 1.7B 到 15B 模型上的结论；2609.08574 在 4 个小模型上没有复现。面试时引用 46.7% → 4.8%（elementwise 门；head-wise 是 7.3%），最好同时说明规模和争议。
+</Callout>
+
+## 手撕
+
+在多头 attention 里加 head-wise 门：投影、拆 head，用 SDPA 与 causal mask 一节的 `sdpa` 算每个 head 的输出，乘上由当前 token 算出的门，再拼回去做输出投影。测试（`solutions/transformer/test_gated_attention.py`）检查四件事：
+
+- head-wise 和 elementwise 两种门都和独立写的 PyTorch 参考实现一致；
+- 门的权重全为 0 时，每个门都是 0.5，输出恰好是不加门时的一半；
+- 把某个 head 的门关到 0，等价于在 $W_O$ 里删掉这个 head 对应的行；
+- 门不破坏 causal：改最后一个 token，前面位置的输出不变。
+
+带琥珀色竖线的两行是门，和上面的门值条、表格的「门」一列联动。
+
+<AnnotatedCode src="transformer/gated_attention.py" region="main" />
