@@ -31,7 +31,7 @@ questions:
       - 带宽紧张：一层 FFN 的神经元通常是残差流维度的几倍（Elhage et al. 写的是 4 倍；SwiGLU 取 $8d/3$，Llama 2 7B 是 11008/4096 ≈ 2.7 倍），所有层都挤在同一条 $d$ 维通道里通信。
 
       **线性可加的用处。**
-      - logit lens：把第 $l$ 层的残差流直接过最后的 norm 和 $W_U$，看模型在这一层打算预测什么；越往后，读出的分布越接近最终输出。它常常不稳定。tuned lens（2303.08112）给每个 block 训一个仿射探针再读：先对 $h_\ell$ 做仿射变换 $A_\ell h_\ell + b_\ell$（论文叫 translator），再走 logit lens，训练目标是让它的输出分布和模型最终输出分布的 KL 最小；在 20B 以内的模型上，它比 logit lens 更准、偏差更小。logit lens 在一些模型（如 GPT-Neo）上读不出合理的预测；即使看起来能用，同一个特征在不同层的表示方式也不一样（representational drift），读出的结果不好解释。
+      - logit lens：把中间某一层的残差流直接过最后的 norm 和 $W_U$，看模型在这一层打算预测什么；越往后，读出的分布越接近最终输出。它常常不稳定。tuned lens（2303.08112）给每个 block 训一个仿射探针再读：先对 $h_\ell$ 做仿射变换 $A_\ell h_\ell + b_\ell$（论文叫 translator），再走 logit lens，训练目标是让它的输出分布和模型最终输出分布的 KL 最小；在 20B 以内的模型上，它比 logit lens 更准、偏差更小。logit lens 在一些模型（如 GPT-Neo）上读不出合理的预测；即使看起来能用，同一个特征在不同层的表示方式也不一样（representational drift），读出的结果不好解释。
       - 直接归因：$\mathrm{logits} = \mathrm{LN}(x_L)\,W_U$。把最后那个 norm 的缩放当作常数，logits 就拆成 $x_0$ 和每个子层输出各自乘上 $W_U$ 的贡献之和，可以直接看是哪个 head、哪层 FFN 把某个 token 的 logit 推高了。
 
       追问：attention 层的输出是所有 head 拼起来再乘 $W_O$，为什么也能说每个 head 各自写残差流？把 $W_O$ 按行切成每个 head 一块：$\mathrm{concat}(o_1, \dots, o_H)\,W_O = \sum_h o_h W_O^{(h)}$。拼接再乘只是为了算得快，数学上等价于每个 head 用自己那块 $W_O^{(h)}$ 独立地把结果加进残差流。

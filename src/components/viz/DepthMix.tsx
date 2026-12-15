@@ -7,7 +7,7 @@ interface Props {
 }
 
 const DEPTH_ROWS = Array.from({ length: DEPTH_L }, (_, r) => String(r + 1));
-const DEPTH_COLS = ['x₀', ...Array.from({ length: DEPTH_L - 1 }, (_, j) => String(j + 1))];
+const DEPTH_COLS = ['v₀', ...Array.from({ length: DEPTH_L - 1 }, (_, j) => String(j + 1))];
 const STREAMS = ['1', '2', '3', '4'];
 
 const WHAT: Record<MixKind, string> = {
@@ -50,7 +50,7 @@ export default function DepthMix({ kind }: Props) {
   return (
     <div className="dm" data-dm={kind}>
       <Board width={DM.W} height={DM.H} label={`${MIX_NAME[kind]}：${WHAT[kind]}`} framed={false}>
-        <text className="dm__axis" x={DM.X + (DEPTH_L * (DM.CELL + DM.GAP)) / 2} y={DM.Y - 16} textAnchor="middle">来源 i（x₀ 是 token 嵌入）</text>
+        <text className="dm__axis" x={DM.X + (DEPTH_L * (DM.CELL + DM.GAP)) / 2} y={DM.Y - 16} textAnchor="middle">来源 i（v₀ 是 token 嵌入）</text>
         <text className="dm__axis" x={8} y={DM.Y + (DEPTH_L * (DM.CELL + DM.GAP)) / 2} textAnchor="middle" transform={`rotate(-90 8 ${DM.Y + (DEPTH_L * (DM.CELL + DM.GAP)) / 2})`}>
           第 l 层
         </text>

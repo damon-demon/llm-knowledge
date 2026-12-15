@@ -36,6 +36,7 @@ test('the implementation has three steps; the two Sinkhorn lines light up the mH
   await expect(code.locator('.ac__ln').first()).toHaveText('def sinkhorn(logits, iters=20):');
   await expect(code.locator('.ac__mark--warn')).toHaveCount(2);
   await expect(code.locator('.ac__mark--ask')).toHaveCount(1);
+  await expect(code.locator('.ac__seg[data-step]')).toHaveCount(4); // 第 0 段加 3 步
   await expect(code.locator('.ac__code')).not.toContainText('def sigmoid');
   await expect(code.locator('.ac__ln[data-hl="ds"]')).toHaveCount(2);
   await expect(code.locator('.ac__ln[data-hl="depth"]')).toHaveCount(1);

@@ -74,5 +74,5 @@ export function fmtSci(x: number): string {
   return `${m.toFixed(2)}×10${String(exp).split('').map((ch) => SUP[Number(ch)]).join('')}`;
 }
 
-/** 序列长度写成 1K、8K、128K */
+/** 序列长度写成 1K、8K、128K；参数 t 是 log₂T（滑块的值），不是 T 本身：fmtK(13) 是 "8K" */
 export const fmtK = (t: number): string => `${2 ** (t - 10)}K`;

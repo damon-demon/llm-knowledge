@@ -15,6 +15,8 @@ describe('ResidualStream', () => {
     expect(out).toMatch(/>Attn 1<\/text>[\s\S]*>FFN 1<\/text>[\s\S]*>Attn L<\/text>[\s\S]*>FFN L<\/text>/);
     expect(count(out, /class="rsf__rw"/g)).toBe(2);
     expect(out).toContain('<g class="rsf__lens">');
+    // logit lens 的箭头和方块是虚线，图里别的都不是
+    expect(count(out, /stroke-dasharray/g)).toBe(2);
     expect(out).toContain('>logit lens</text>');
   });
   it('plots 65 path-length bars and the weighted line, with the readings', () => {

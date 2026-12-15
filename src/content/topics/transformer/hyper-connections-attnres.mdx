@@ -193,7 +193,7 @@ import DepthMix from '@/components/viz/DepthMix';
   </ComparePanel>
   <Fragment slot="caption">
 
-标准残差和 AttnRes 画的是深度矩阵：第 $l$ 行是第 $l$ 层的输入，第 $i$ 列是它从来源 $i$（$x_0$ 是 token 嵌入，$i \ge 1$ 是第 $i$ 层的输出）拿了多少。标准残差每格都是 1，第 $l$ 行的和就是 $l$；AttnRes 每行做一次 softmax，和为 1，图里用的是玩具 logits（偏向嵌入和最近一层）。mHC 画的是 4 条残差流之间的混合矩阵 $H^{\text{res}}$：左边是一层的，由 Sinkhorn 从一组玩具 logits 算出，接近单位矩阵；右边是同一个矩阵连乘 6 次，仍然是双随机矩阵，但更接近平均，第二奇异值从 0.80 降到 0.26。电脑上把鼠标移到「手撕」里带琥珀色竖线的代码行上（手机上点一下）：Sinkhorn 的两行归一化对应 mHC 的两个矩阵，softmax 那一行对应 AttnRes 的矩阵。
+标准残差和 AttnRes 画的是深度矩阵：第 $l$ 行是第 $l$ 层的输入，第 $i$ 列是它从来源 $i$（$v_0$ 是 token 嵌入，$i \ge 1$ 是第 $i$ 层的输出 $v_i$）拿了多少。标准残差每格都是 1，第 $l$ 行的和就是 $l$；AttnRes 每行做一次 softmax，和为 1，图里用的是玩具 logits（偏向嵌入和最近一层）。mHC 画的是 4 条残差流之间的混合矩阵 $H^{\text{res}}$：左边是一层的，由 Sinkhorn 从一组玩具 logits 算出，接近单位矩阵；右边是同一个矩阵连乘 6 次，仍然是双随机矩阵，但更接近平均，第二奇异值从 0.80 降到 0.26。电脑上把鼠标移到「手撕」里带琥珀色竖线的代码行上（手机上点一下）：Sinkhorn 的两行归一化对应 mHC 的两个矩阵，softmax 那一行对应 AttnRes 的矩阵。
 
   </Fragment>
 </Compare>
