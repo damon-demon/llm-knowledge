@@ -130,7 +130,7 @@ questions:
       4. $d\gamma$、$d\beta$ 没有对 batch 和序列维求和：形状就不对。
 
       梯度检查要用 float64：中心差分的截断误差约为 $h^2$，舍入误差约为机器精度除以 $h$，float32 下两者没法同时压小。本页「手撕」一节的实现和测试覆盖了 LayerNorm、RMSNorm 和 DyT。
-related: [norm-placement]
+related: [norm-placement, glu-ffn]
 papers:
   - { title: "Layer Normalization", arxiv: "1607.06450", year: 2016 }
   - { title: "Root Mean Square Layer Normalization", arxiv: "1910.07467", year: 2019 }

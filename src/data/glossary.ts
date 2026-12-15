@@ -68,6 +68,14 @@ export const GLOSSARY: GlossaryData = {
       full: 'Feed-Forward Network',
       zh: '前馈网络',
       desc: 'Transformer 每层里逐 token 计算的两层 MLP：升维、过激活函数、再降维；现在多用 SwiGLU 这类门控变体。',
+      topic: 'glu-ffn',
+    },
+    {
+      term: 'GLU',
+      full: 'Gated Linear Unit',
+      zh: '门控线性单元',
+      desc: '两路线性投影逐元素相乘，其中一路先过 sigmoid 当门。SwiGLU、GeGLU 把 sigmoid 换成 SiLU、GELU，用在 FFN 里。',
+      topic: 'glu-ffn',
     },
     { term: 'KV', full: 'Key / Value', zh: '键 / 值', desc: '注意力里的键和值；KV cache 指解码时缓存下来的历史 token 的 K、V。' },
     {
@@ -136,6 +144,12 @@ export const GLOSSARY: GlossaryData = {
       full: '16-bit floating point (half precision)',
       zh: '16 位半精度浮点数',
       desc: '1 位符号、5 位指数、10 位尾数。动态范围比 BF16 小，混合精度训练时通常要配合 loss scaling。',
+    },
+    {
+      term: 'FP8',
+      full: '8-bit floating point',
+      zh: '8 位浮点数',
+      desc: '常用两种格式：4 位指数加 3 位尾数，5 位指数加 2 位尾数（都另有 1 位符号）。动态范围很窄，用来训练时对激活里的离群值格外敏感。',
     },
     {
       term: 'ZeRO',
