@@ -171,3 +171,25 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .ropec__read { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0 0; font-size: 0.85rem; }
 .ropec__read b { color: var(--accent); }
 .ropec__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- 图元文字：主色填充的方块上，标签用 --on-accent（对比度见 tests/unit/contrast.test.ts） ---------- */
+.viz-svg .viz-block.viz-tone-accent .viz-block__label { fill: var(--on-accent); }
+
+/* ---------- ZeroShards（zero-fsdp 的 Compare 面板：每卡存什么） ---------- */
+.zs .viz-svg { margin: 6px 0 8px; }
+.viz-svg .zs__gpu, .viz-svg .zs__row { font-size: 9px; fill: var(--text-2); }
+.zs__absent .viz-block__rect { fill: none; }
+.zs__absent .viz-block__cell { stroke: var(--viz-muted); stroke-width: 0.6; stroke-dasharray: 2 2; }
+.zs__bar { height: 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.zs__fill { display: block; height: 100%; background: var(--accent); }
+.zs__val { font-size: 0.75rem; margin-top: 4px; }
+.zs__ratio { color: var(--text-2); }
+
+/* ---------- FSDP 分步图（FsdpStepper） ---------- */
+.fsdp .viz-svg { max-width: 520px; margin-inline: auto; }
+.viz-svg .fsdp__gpu, .viz-svg .fsdp__row, .viz-svg .fsdp__held { font-size: 10px; fill: var(--text-2); }
+.fsdp__cell--absent .viz-block__rect { fill: none; }
+.fsdp__cell .viz-block__rect, .fsdp__band .viz-block__rect { transition: fill 0.2s, stroke 0.2s; }
+@media (prefers-reduced-motion: reduce) {
+  .fsdp__cell .viz-block__rect, .fsdp__band .viz-block__rect { transition: none; }
+}
