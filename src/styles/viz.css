@@ -314,3 +314,10 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .rsf__val { margin: 8px 0 0; font-size: 0.75rem; text-align: center; line-height: 1.6; }
 .rsf__val b { color: var(--accent); }
 .rsf__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- hyper-connections-attnres：三种残差连接的混合权重（DepthMix，Compare 面板） ---------- */
+.dm .viz-svg { max-width: 230px; margin: 4px auto; }
+.viz-svg .dm__axis, .viz-svg .dm__title { font-size: 9px; fill: var(--text-2); }
+.dm .viz-svg .viz-heat__label { font-size: 8px; }
+.dm__val { margin: 0; font-size: 0.75rem; text-align: center; }
+.dm__val b { color: var(--accent); }
