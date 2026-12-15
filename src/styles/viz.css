@@ -193,3 +193,14 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 @media (prefers-reduced-motion: reduce) {
   .fsdp__cell .viz-block__rect, .fsdp__band .viz-block__rect { transition: none; }
 }
+
+/* ---------- TrainLoop（ppo-dpo-grpo 的 Compare 面板：训练循环要几个模型） ---------- */
+.tl .viz-svg { max-width: 260px; margin: 6px auto 8px; }
+.viz-svg .tl__box .viz-block__label { font-size: 10.5px; }
+.tl__box--none .viz-block__rect { fill: none; }
+.viz-svg .tl__box--none .viz-block__label { fill: var(--text-2); }
+.viz-svg .tl__tag { font-size: 10px; fill: var(--text-2); }
+.viz-svg .tl__tag--train { fill: var(--accent); font-weight: 600; }
+.tl__loop { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; font-size: 0.72rem; line-height: 1.5; color: var(--text-2); }
+.tl__loop li:not(:last-child)::after { content: '→'; margin: 0 4px; color: var(--accent); }
+.tl__count { margin-top: 6px; font-size: 0.75rem; font-weight: 600; }
