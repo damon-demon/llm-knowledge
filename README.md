@@ -42,18 +42,20 @@ npm run check        # 以上全部
   - `columns` 是维度表的列 `{ label, key?, hl? }`：`key: true` 的列整列高亮（关键差异），`hl` 是联动高亮的 key。`rows` 是 `{ name, cells }`，`cells` 每列一格，支持行内 Markdown 和 `$公式$`；格数不对构建会失败。
   - 图注写在 `<Fragment slot="caption">…</Fragment>` 里，前后各空一行，才会按 Markdown 解析。
   - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺；`kv` 必须整除 `heads`，否则构建失败）。
-- **联动高亮**：任何元素写上 `data-hl="<key>"`，全页同一个 key 的元素都会加上 `data-hl-on`，一起高亮：电脑上鼠标悬停，触屏上点一下（再点一次或点空白处取消）。图元的 `hl` 属性、`Compare` 列的 `hl` 都是在写这个属性。目前只有 SVG 图元（`.viz-svg` 内）和 Compare 的维度表有高亮样式；其他地方用 `data-hl` 要自己在 `viz.css` 里补 `[data-hl-on]` 样式。attention-variants 用到的 key：`q`（query head）、`kv`（缓存的 K/V）、`expand`（query head 读哪组 K/V 的连线）。
+- **联动高亮**：任何元素写上 `data-hl="<key>"`，全页同一个 key 的元素都会加上 `data-hl-on`，一起高亮：电脑上鼠标悬停，触屏上点一下（再点一次或点空白处取消）。图元的 `hl` 属性、`Compare` 列的 `hl` 都是在写这个属性。目前有高亮样式的是 SVG 图元（`.viz-svg` 内）、Compare 的维度表和 AnnotatedCode 的代码行（`.ac__ln`）；其他地方用 `data-hl` 要自己在 `viz.css` 里补 `[data-hl-on]` 样式。attention-variants 用到的 key：`q`（query head）、`kv`（缓存的 K/V）、`expand`（query head 读哪组 K/V 的连线）。
 - **AnnotatedCode（带标注的手撕代码）**：`import AnnotatedCode from '@/components/code/AnnotatedCode.astro';`，在 `## 手撕` 下写 `<AnnotatedCode src="<模块 id>/<文件名>.py" region="main" />`。构建时读取 `solutions/` 里的文件，用 Shiki 上色；右上角的「复制代码」复制的是去掉标注后的代码。标注写在 Python 注释里，显示时去掉：
   - `# @region:<名字>` … `# @endregion`：只显示这一段（不传 `region` 时显示整个文件）。region 不能嵌套。
   - `# @step:<n> 说明`：单独一行，从这里开始是第 n 步（从 1 起连续编号）。自测模式下第 1 步起的代码先隐藏，点「第 n 步：说明 · 点击显示」逐步揭示。
   - 行尾 `# @hl:<key>`（可以跟在普通注释后面，如 `# (B, H, T, D) @hl:expand`）：这一行参与联动高亮，左侧显示一条琥珀色竖线。
   - 单独一行的 `# ⚠️ 说明`（易错点）、`# 💡 说明`（面试追问）：挂到下一行代码的行尾，显示成可以点开的按钮；说明支持行内 Markdown。
+  - 同一页里每个 `src` + `region` 组合最多用一次，组件的 id 由它们生成，重复会冲突。
+  - 标注按行的样子识别，字符串和 docstring 里长得像标注的行也会被当成标注。以 `# @单词` 开头的注释是保留写法，不认识的会让构建失败。
   - 其他注释原样显示。标注写错（未知的 `@xxx`、步号不连续、region 没有闭合等）构建会失败。
-- **颜色**：只用 `src/styles/tokens.css` 里的变量。主色底上的文字用 `var(--on-accent)`；警示色的文字用 `var(--warn-text)`，`--warn` 只用于填充和边框。`tests/unit/contrast.test.ts` 检查两套主题下文字和背景的对比度不低于 4.5:1，新增文字和背景的颜色组合时，把它加进 `PAIRS`。
+- **颜色**：只用 `src/styles/tokens.css` 里的变量。主色底上的文字用 `var(--on-accent)`；警示色的文字用 `var(--warn-text)`，`--warn` 只用于填充和边框。`tests/unit/contrast.test.ts` 检查两套主题下文字和背景的对比度不低于 4.5:1，新增文字和背景的颜色组合时，把它加进 `PAIRS`。`PAIRS` 每项是 `[前景, 背景, 底色?]`：背景是半透明色时，第三项是它叠在上面的不透明底色（默认 `--surface`，叠在页面背景上的写 `--bg`）。
 
 ## 手撕代码
 
-手撕代码放在 `solutions/<模块 id>/<文件名>.py`，旁边的 `test_<文件名>.py` 是它的 pytest 测试（NumPy + PyTorch CPU）。文件名只用小写字母、数字和下划线，并且全站唯一（测试按文件名导入）。详解页用 `AnnotatedCode` 组件显示代码，见「组件」一节。
+手撕代码放在 `solutions/<模块 id>/<文件名>.py`，旁边的 `test_<文件名>.py` 是它的 pytest 测试（NumPy + PyTorch CPU）。文件名只用小写字母、数字和下划线，并且全站唯一（测试按文件名导入）。解法和测试的文件名不能和标准库或已安装的包重名（如 `tokenize.py`、`math.py`、`random.py`、`typing.py`、`torch.py`、`numpy.py`），因为 pytest 会把每个目录放到 `sys.path` 最前面，重名会盖掉真正的模块。详解页用 `AnnotatedCode` 组件显示代码，见「组件」一节。
 
 `npm run test:py` 运行全部测试：有 `.venv/` 就用里面的 Python，否则用 PATH 里的 `python3`（需要已经装好 `solutions/requirements.txt` 里的包）。建本地虚拟环境（需要 Python ≥ 3.12）：
 
@@ -70,5 +72,5 @@ npm run test:py
 1. 在 GitHub 新建一个**公开**仓库（免费版 Pages 需要公开仓库）。网站会对整个互联网公开。
 2. 先设置 Pages：仓库 **Settings → Pages → Build and deployment → Source** 选 **GitHub Actions**（必须在第一次 push 之前，否则首次 `deploy-pages` 会失败）。
 3. `git remote add origin <仓库地址> && git push -u origin main`。如果首次运行仍在部署步骤失败，到 **Actions** 页面点 **Re-run all jobs** 即可。
-4. 之后每次 push 到 `main`，`.github/workflows/deploy.yml` 会依次跑类型检查、单元测试、手撕代码的 pytest、构建、E2E，全部通过才发布，并以匿名身份访问一次确认站点可达。
+4. 之后每次 push 到 `main`，`.github/workflows/deploy.yml` 会跑类型检查、单元测试、构建、E2E（build job），手撕代码的 pytest 在单独的 job 里并行运行；两个 job 都通过才发布，并以匿名身份访问一次确认站点可达。
 5. 网址：`https://<用户名>.github.io/<仓库名>/`。如果仓库名就是 `<用户名>.github.io`，把工作流里的 `SITE_BASE` 改成 `/`。
