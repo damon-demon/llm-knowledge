@@ -45,7 +45,7 @@ questions:
       **为什么好。** 论文的原话是 "We offer no explanation as to why these architectures seem to work; we attribute their success, as all else, to divine benevolence." 下面几点是常见的解释，不是定论：
       - **相乘本身。** 两路线性投影逐元素相乘，输出含 $x$ 的二次项，一个隐藏单元能表达「两个特征同时出现」。证据：完全不加非线性的 Bilinear（1.648）也好于 ReLU（1.677）；ReLU、GELU、Swish 换成门控形式之后都有提升（1.645、1.633、1.636）；
       - **门随输入变化。** 每个 token 自己决定每个隐藏单元放多少，类似 gated attention 在 head 上做的事（见「Gated attention 与 attention sink」那一页）；
-      - **平滑。** SiLU 在负半轴有小的非零值和梯度，ReLU 在那里梯度恒为 0。但 2002.05202 的表 1 里，524,288 步时不带门的 GELU（1.679）、Swish（1.683）和 ReLU（1.677）差不多；65,536 步时 GELU（1.983）比 ReLU（1.997）好 0.014，只有 GeGLU、SwiGLU 相对 ReLU 的提升（约 0.05）的四分之一左右。平滑最多解释一小部分收益，大头出现在加了门之后。
+      - **平滑。** SiLU 在负半轴有小的非零值和梯度，ReLU 在那里梯度恒为 0。但 2002.05202 的表 1 里，524,288 步时不带门的 GELU（1.679）、Swish（1.683）和 ReLU（1.677）差不多；65,536 步时 GELU（1.983）比 ReLU（1.997）好 0.014，只有 GeGLU、SwiGLU 相对 ReLU 的提升（约 0.05）的四分之一左右；SwiGLU 门里用的 Swish（1.994）只好 0.003。平滑最多解释一小部分收益，大头出现在加了门之后。
 
       **代价。** 多一个矩阵乘法的 kernel 调用（总 FLOPs 不变）；实践中 gate 和 up 常拼成一次 $d\times 2h$ 的矩阵乘法（$h$ 为隐藏维度；Megatron 的 `linear_fc1`、vLLM 的 `gate_up_proj`），kernel 数并不增加；反向至少要存 gate、up 两路的投影（各 $8d/3$ 维，共 $16d/3$），比 ReLU FFN 的一份 $4d$ 多三分之一；前提是在反向里重算 SiLU 和乘积（融合 kernel、LLaMA 手写的反向都只存线性层的输出）。直接用 PyTorch 逐算子求导时，autograd 还会另存过了 SiLU 的 gate 和乘积，共 $4\times 8d/3 = 32d/3$，约是 ReLU FFN 的 2.7 倍。稳定性上也有新问题：Fishman et al.（2409.12517）在长达 2T token 的 FP8 训练里发现，SwiGLU 会在长时间训练后放大离群值，作者把它和训练中 SwiGLU 权重逐渐对齐的过程联系起来：对齐之后 SwiGLU 对大输入是二次增长（ReLU、GELU、Swish 至多线性），离群值出现在 down 投影的 FP8 输入上；Llama 2 7B 约 200B token 后才发散。作者提出了 Smooth-SwiGLU：给 linear 分支乘按通道的缩放，在 down 投影之后再除回去，所以函数不变；2604.23434 把 Llama 上 DyT 训练的崩溃定位到 SwiGLU 的门（主实验是 GPT-2 系列、最大 3.78B，Llama 只作交叉验证；都在计算受限的 $T/P < 1.84$；组件消融 3 个种子）。
   - id: glu-ffn-hidden-dim
@@ -153,7 +153,7 @@ GLU 把「亮多少」交给另一路投影来决定：一路算内容（up）�
   </ComparePanel>
   <Fragment slot="caption">
 
-每个矩阵画成一个方块：宽度正比于隐藏维度，高度正比于 $d$，面积就正比于参数量。ReLU FFN 是两个 $d \times 4d$ 大小的方块；SwiGLU FFN 多一路门，三个方块各缩到 $d \times 8d/3$，总面积不变，都是 $8d^2$。gate 那一路过 SiLU，再和 up 那一路逐元素相乘（⊙），最后由 $W_{\text{down}}$ 降回 $d$ 维。下面的小图是激活函数：ReLU 在负半轴恒为 0；SiLU 在那里有一段小的负值，最低约 −0.28（在 $x \approx -1.28$ 处）；GELU 的负值更浅。电脑上把鼠标移到表格的「门」一列或「手撕」里带琥珀色竖线的代码行上（手机上点一下），图里对应的方块会一起高亮：gate 那一行对应 $W_{\text{gate}}$ 和 SiLU，up 那一行对应两边的升维矩阵（$W_1$ 和 $W_{\text{up}}$），最后一行对应两边的降维矩阵（$W_2$ 和 $W_{\text{down}}$）。
+每个矩阵画成一个方块：宽度正比于隐藏维度，高度正比于 $d$，面积就正比于参数量。ReLU FFN 是两个 $d \times 4d$ 大小的方块；SwiGLU FFN 多一路门，三个方块各缩到 $d \times 8d/3$，总面积不变，都是 $8d^2$。gate 那一路过 SiLU，再和 up 那一路逐元素相乘（⊙），最后由 $W_{\text{down}}$ 降回 $d$ 维。下面的小图是激活函数：ReLU 在负半轴恒为 0；SiLU 在那里有一段小的负值，最低约 −0.28（在 $x \approx -1.28$ 处）；GELU 的负值更浅，最低约 −0.17（在 $x \approx -0.75$ 处）：ReLU 面板里两条灰线中凹得浅的那条就是它。电脑上把鼠标移到表格的「门」一列或「手撕」里带琥珀色竖线的代码行上（手机上点一下），图里对应的方块会一起高亮：gate 那一行对应 $W_{\text{gate}}$ 和 SiLU，up 那一行对应两边的升维矩阵（$W_1$ 和 $W_{\text{up}}$），最后一行对应两边的降维矩阵（$W_2$ 和 $W_{\text{down}}$）。
 
   </Fragment>
 </Compare>

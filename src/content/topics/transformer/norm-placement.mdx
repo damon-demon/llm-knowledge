@@ -7,7 +7,7 @@ keyPoints:
   - Post-LN：$x_{l+1} = \mathrm{LN}(x_l + F(x_l))$，原始 Transformer 的写法。恒等路径上每层都要过一次 LN；初始化时最后一层 FFN 参数的梯度是 $O(d\sqrt{\ln d})$、与层数无关（2002.04745），一上来就用大学习率会不稳，离不开 warmup
   - Pre-LN：$x_{l+1} = x_l + F(\mathrm{LN}(x_l))$，GPT-2 以来的默认。恒等路径直通，好训；代价是主路径没人归一化，$\|h\|$ 随深度增长，深层对残差流的改变被稀释，越来越接近恒等映射（curse of depth）
   - Sandwich-LN（CogView，2021）和 Peri-LN（2502.02732）的块结构相同：$x_{l+1} = x_l + \mathrm{LN}(F(\mathrm{LN}(x_l)))$。每层加进主路径的量被固定住，方差每层只加一个常数；Gemma 2 / 3 这样放 norm，OLMo 2 只保留输出的 norm、另加 QK-norm
-  - 让 Post-LN 训得深：DeepNorm 放大恒等路径（$\alpha = (2N)^{1/4}$）、缩小初始化（$\beta = (8N)^{-1/4}$），训到 1000 层；KiteNorm（2611.12729）用方差正则和残差缩放，在 1.3B 以内的 decoder-only 模型上、各自的最优学习率下超过主流基线
+  - 让 Post-LN 训得深：DeepNorm 放大恒等路径（$\alpha = (2N)^{1/4}$）、缩小初始化（$\beta = (8N)^{-1/4}$），训到 1000 层（编码器、解码器各 500 层）；KiteNorm（2611.12729）用方差正则和残差缩放，在 1.3B 以内的 decoder-only 模型上、各自的最优学习率下超过主流基线
   - norm 的位置和训练方式耦合：一个课程式加深（分阶段追加新的 block）的蒸馏实验里 Post-LN 明显好于 Pre-LN，所有层一起训时两者几乎没有差别（2608.13156）
 stats:
   - { value: "O(d√ln d)", label: "初始化时 Post-LN 最后一层 FFN 参数的梯度尺度，与层数无关（Pre-LN 还要再除以 √L）" }
@@ -49,7 +49,7 @@ questions:
 
       **代入数字。** $\mathrm{RMS}(x_{64}) = \sqrt{1 + 64 \times 1} = \sqrt{65} \approx 8.06$。第一个子层加的是 RMS 为 1 的向量，和当时的残差流一样大（100%）；最后一个子层加的仍是 RMS 为 1 的向量，残差流已经是 $\sqrt{64} = 8$，只占 $1/8 = 12.5\%$。
 
-      **反向也被稀释。** LN 不看输入的整体尺度，$\mathrm{LN}(cx) = \mathrm{LN}(x)$，所以它的雅可比带着 $1/\sigma(x)$：
+      **反向也被稀释。** LN 不看输入的整体尺度，$\mathrm{LN}(cx) = \mathrm{LN}(x)$（$c > 0$，忽略 $\varepsilon$），所以它的雅可比带着 $1/\sigma(x)$：
 
       $$\frac{\partial\,\mathrm{LN}(x)}{\partial x} = \frac{1}{\sigma(x)}\Big(I - \frac1d\mathbf 1\mathbf 1^\top - \frac1d\hat x\hat x^\top\Big) \quad (\gamma = 1)$$
 
@@ -110,14 +110,14 @@ questions:
 
       **Pre-LN 不如 Post-LN 的例子。** 2608.13156 在一个蒸馏设定里（Qwen3-8B 当 teacher，9 层的 student）比较了两种训练方式：
       - 所有层一起训：Pre-LN 和 Post-LN 几乎没有差别，验证集交叉熵只差 0.0004；
-      - 课程式加深（分阶段追加新的 block，先训浅的，再一个个追加新的 block）：Post-LN 好 0.0328，差距大了一个数量级；一个按 student 活跃层的 token 数对齐的 Post-LN 联合训练对照仍然不如它，所以差距不只来自计算量；
+      - 课程式加深（先训浅的，再分阶段追加新的 block）：Post-LN 好 0.0328，差距大了一个数量级以上；一个按 student 活跃层的 token 数对齐的 Post-LN 联合训练对照仍然不如它，所以差距不只来自计算量；
       - 诊断：新追加的 block 接收的是已训练前缀在边界上的表示。Post-LN 的残差尺度稳定，Pre-LN 出现了结构性 token 的尺度漂移；在固定的一批数据上看，课程式加深得到的 Pre-LN 模型，最后一个 block 几乎是恒等映射。
 
       作者的结论是：至少在这个蒸馏设定里，norm 的位置和训练课程是耦合的设计选择。
 
       **怎么权衡。**
       - 浅层和深层的问题不同：Pre-LN 深层被稀释，Post-LN 浅层梯度小，所以有 Mix-LN 这种混合放置；
-      - 训练方式会改变结论：逐层加深、蒸馏、从已有模型扩展时，要重新比较；
+      - 训练方式会改变结论：课程式加深、蒸馏、从已有模型扩展时，要重新比较；
       - 看证据的规模：KiteNorm、SiameseNorm 的稠密模型都在 1.3B 以内，2608.13156 的 student 只有 9 层；
       - 决定性的是能不能稳定训完：公开的前沿模型配置里，主流仍是主路径不归一化的结构（Pre-LN、Peri-LN、OLMo 2 的输出 norm）。
 related: [rmsnorm-dyt, qk-norm]
@@ -218,7 +218,7 @@ $$
 \frac{\partial \hat x}{\partial x} = \frac{1}{\sigma}\Big(I - \frac1d\mathbf 1\mathbf 1^\top - \frac1d\hat x\hat x^\top\Big)
 $$
 
-括号里是一个投影，去掉了全 1 方向和 $\hat x$ 方向。关键是前面的 $1/\sigma$：输入整体乘上 $c$，输出不变，雅可比乘上 $1/c$。
+括号里是一个投影，去掉了全 1 方向和 $\hat x$ 方向。关键是前面的 $1/\sigma$：输入整体乘上一个正数 $c$，输出不变，雅可比乘上 $1/c$。
 
 **Pre-LN：尺度为什么长，长了有什么后果。** 子层输出和残差流不相关时，方差逐层相加：
 
@@ -228,13 +228,13 @@ $$
 
 初始化时每一项大致是常数，方差线性增长（2002.04745 的 Lemma 2）。第 $l$ 个子层对 $x_l$ 的雅可比是 $I + J_{F_l} J_{\mathrm{LN}}(x_l)$，第二项带着 $1/\sigma(x_l) \propto 1/\sqrt l$：越深越接近单位矩阵，深层还在计算，却几乎改变不了残差流。
 
-训练中，子层要维持对 $\mathrm{LN}(x_{l+1})$ 的影响，输出就得跟着 $\|x_l\|$ 变大。设子层输出的方差是 $\beta + \rho^2\,\mathrm{Var}(x_l)$：
+训练中，子层要维持对 $\mathrm{LN}(x_{l+1})$ 的影响，输出就得跟着 $\|x_l\|$ 变大。设子层输出的方差是 $\beta_0 + \rho^2\,\mathrm{Var}(x_l)$：
 
 $$
-\mathrm{Var}(x_{l+1}) = (1 + \rho^2)\,\mathrm{Var}(x_l) + \beta
+\mathrm{Var}(x_{l+1}) = (1 + \rho^2)\,\mathrm{Var}(x_l) + \beta_0
 $$
 
-增长变成指数的。本页「图示」一节里 Pre-LN 的曲线就是 $\beta = 1$、$\rho^2 = 0.1$ 时的这个递推，24 个子层之后 RMS 约为 9.92，同样条件下 $\sqrt{1 + l}$ 是 5。
+增长变成指数的。本页「图示」一节里 Pre-LN 的曲线就是 $\beta_0 = 1$、$\rho^2 = 0.1$ 时的这个递推，24 个子层之后 RMS 约为 9.92，同样条件下 $\sqrt{1 + l}$ 是 5。
 
 **Peri-LN：把每一项固定住。** 子层输出先过 norm，加进主路径的那一项方差约为常数 $\beta_0$（由输出 norm 的 $\gamma$ 决定），不管子层内部出现多大的激活：
 
@@ -242,7 +242,7 @@ $$
 \mathrm{Var}(x_{l+1}) \approx \mathrm{Var}(x_l) + \beta_0
 $$
 
-这是 Peri-LN 论文的式 (4)。主路径仍然不归一化，所以 $\|h\|$ 还是按 $\sqrt l$ 增长，但不会指数式地失控。
+这是 Peri-LN 论文的式 (4)。主路径仍然不归一化，所以 $\|h\|$ 还是按 $\sqrt l$ 增长（各层输出 norm 的 $\gamma$ 相近时），但不会指数式地失控。
 
 **Post-LN：尺度固定，恒等路径没了。** 每层的输出都是 LN 的结果，$\gamma = 1$ 时 $\|x_l\| = \sqrt d$。代价在反向：记 $z_k = x_k + F_k(x_k)$，
 

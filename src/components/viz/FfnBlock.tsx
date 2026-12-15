@@ -79,7 +79,7 @@ export default function FfnBlock({ kind }: Props) {
           </>
         )}
       </Board>
-      <Board width={AC.W} height={AC.H} label={`激活函数：${ACT_NAME[own]}（主色），以及另外两种（灰色）`} framed={false}>
+      <Board width={AC.W} height={AC.H} label={`激活函数：${ACT_NAME[own]}（主色），以及 ${ACTS.filter((a) => a !== own).map((a) => ACT_NAME[a]).join('、')}（灰色）`} framed={false}>
         <text className="ffb__tick" x={4} y={AC.Y1 + 6}>激活函数</text>
         <line className="ffb__axis" x1={AC.X0} y1={acY(0)} x2={AC.X1} y2={acY(0)} />
         <line className="ffb__axis" x1={acX(0)} y1={AC.Y0} x2={acX(0)} y2={AC.Y1} />

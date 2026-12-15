@@ -24,7 +24,7 @@ questions:
       - **参数和计算。** RMSNorm 少一次求均值的规约和一次减法，也不用加 $\beta$。原论文报告效果与 LN 相当，运行时间少 7% 到 64%（不同模型和任务，2019 年的实现）。在今天的大模型里 norm 只占很小一部分 FLOPs，但它是访存密集的逐元素加规约操作，在没有融合的实现里，少一次规约仍然有用。不过 DyT 论文的附录 C 显示：RMSNorm 和 DyT 都用 `torch.compile` 编译之后，两层的延迟几乎一样；编译融合之后，省掉规约在 GPU 上换不来多少速度。
       - **实际效果。** Peri-LN 论文（2502.02732）在 400M 的 Peri-LN 模型上把 RMSNorm 和 LayerNorm 互换，没有看到明显差别。
 
-      所以大模型用 RMSNorm：效果不差，更简单也更快。T5 之后，Llama、Mistral、Qwen、DeepSeek 都用它。
+      所以大模型用 RMSNorm：效果不差，更简单，在没有融合的实现里也更快。T5 之后，Llama、Mistral、Qwen、DeepSeek 都用它。
 
       追问 1：$\gamma$ 能并进下一层的权重吗？能。$\mathrm{RMSNorm}(x)\,W = \frac{x}{\mathrm{rms}(x)}\,\big(\mathrm{diag}(\gamma)\,W\big)$，推理时可以把 $\gamma$ 乘进 $W$ 的行里；QK-Normed MLA 就是这样把 key 一侧的 $\gamma$ 吸收进 query 一侧投影的（见「MHA / MQA / GQA / MLA」那一页）。LN 的 $\beta$ 同理可以并成下一层的偏置。
 
@@ -87,7 +87,7 @@ questions:
       - 原论文（2503.10622）：LLaMA 7B 到 70B、200B token，DyT 与 RMSNorm 持平；前提是按宽度调好 $\alpha$ 的初值，并在嵌入层后加一个可学习的标量。
       - 2604.23434 认为 DyT 是一种依赖 regime 的隐式正则，不是处处有益的替代。实验覆盖 GPT-2 系列 64M 到 3.78B 参数、1M 到 118M token，另用 Llama 和 ViT 交叉验证：
         - 64M 参数、1M token 时验证 loss 好 27.3%；同样 64M、118M token 时差 18.8%；
-        - 数据少时的好处随容量消失（3.78B、1M token 时差别只剩 1.7%（原文的说法是好处消失了）），118M token 时的劣势可以达到 27.9%；
+        - 数据少时的好处随容量消失（3.78B、1M token 时差别只剩 1.7%，原文的说法是好处消失了），118M token 时的劣势可以达到 27.9%；
         - 机制可以测量：1M token 时 49% 的 DyT 激活处于饱和，118M 时是 23%。三个干预支持「有界化」的解释：换成 HardTanh 出现同样的模式；118M 时调大 $\alpha$，DyT 的劣势单调减小；普通模型加上 $p = 0.5$ 的 dropout，在数据多时的 loss 和 DyT 一样；
         - Llama 上 DyT 的崩溃可以定位到 SwiGLU 的门：在 3 个随机种子的组件消融里，饱和程度能区分崩溃和收敛（$r = 0.94$）；
         - 范围：所有实验都受算力限制，token 数和参数量之比 $T/P < 1.84$，低于 Chinchilla 最优（大约 20）。
