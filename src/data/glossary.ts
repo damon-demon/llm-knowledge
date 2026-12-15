@@ -324,6 +324,26 @@ export const GLOSSARY: GlossaryData = {
       zh: '大规模多任务语言理解',
       desc: '覆盖 57 个学科的多项选择题基准，测知识和理解。',
     },
+    {
+      term: 'HC',
+      full: 'Hyper-Connections',
+      zh: '超连接',
+      desc: '把一条残差流扩成 n 条，每层学习怎样读、写这些流，以及流之间怎样混合；mHC 把流之间的混合矩阵约束成双随机矩阵。',
+      topic: 'hyper-connections-attnres',
+    },
+    {
+      term: 'KDA',
+      full: 'Kimi Delta Attention',
+      zh: 'Kimi 的 delta 线性注意力',
+      desc: 'Kimi Linear 提出的线性注意力，在 Gated DeltaNet 的基础上用了更细粒度的门控；Kimi Linear 把 KDA 层和 MLA 层按 3:1 交替。',
+    },
+    {
+      term: 'MSAR',
+      full: 'Multi-Stream Attention Residuals',
+      zh: '多流注意力残差',
+      desc: '把 AttnRes 沿深度的单头 softmax 推广成多头：不同的头用多尺度因果卷积取不同的上下文视角，去检索之前各层的输出。',
+      topic: 'hyper-connections-attnres',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

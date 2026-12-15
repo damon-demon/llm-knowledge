@@ -1,0 +1,240 @@
+---
+title: 残差连接的扩展：HC / mHC / AttnRes
+module: transformer
+order: 9
+summary: 标准残差把之前所有层的输出等权相加，权重写死为 1。HC 把残差流加宽成 n 条、学习流之间怎样混合，mHC 再把混合矩阵投到双随机矩阵，找回恒等映射的稳定性；AttnRes 沿深度做 softmax，让每层自己选读哪些之前的输出
+keyPoints:
+  - 标准残差：第 $l$ 层的输入是嵌入和之前所有输出的等权和，权重写死为 1；Pre-LN 下 hidden state 的大小随深度增长（AttnRes 论文写 $O(L)$；各子层输出互不相关时 RMS 按 $\sqrt L$ 增长），每层的相对贡献被稀释
+  - HC（2409.19606）把残差流扩成 $n$ 条，学习每层怎样读、写这些流和流之间怎样混合；不加约束的混合矩阵 $H^{\text{res}}$ 连乘几十层后偏离恒等映射，mHC 论文在 27B 模型上看到 HC 的复合映射增益峰值达到 3000
+  - mHC（2512.24880）用 Sinkhorn-Knopp 把 $H^{\text{res}}$ 投到双随机矩阵：谱范数不超过 1，连乘仍是双随机矩阵，$n$ 条流的均值就像一条普通残差流；$n = 4$ 时训练时间只多 6.7%；DeepSeek-V4（2606.19348）用了 mHC
+  - AttnRes（2603.15031）：$h_l = \sum_{i<l}\alpha_{i\to l}v_i$，权重由每层一个伪 query 对 RMSNorm 之后的各层输出做 softmax 得到；Block AttnRes 把显存和通信从 $O(Ld)$ 降到 $O(Nd)$，$N \approx 8$；Kimi K3（2607.24653）以 KDA 和 AttnRes 为基础
+  - 还没定论的：多条流常常塌缩成一条主导流（2606.03483）；xHC 把流数推到 16；DepthBench（2609.32534）在 400M 的模型上发现 HC 和 Full AttnRes 越深越窄越好，mHC 和 Block AttnRes 没有这个趋势
+stats:
+  - { value: "3000", label: "27B 模型里 HC 的复合残差映射的增益峰值（mHC 最大约 1.6）" }
+  - { value: "6.7%", label: "mHC 在 n = 4 时额外的训练时间" }
+  - { value: "1.25×", label: "Block AttnRes 的 loss 相当于多用这么多计算训练的基线" }
+questions:
+  - id: hc-attnres-mhc
+    type: 计算
+    q: HC 是什么？它为什么会破坏恒等映射？如果每层混合矩阵的行和都是 1.05，60 层之后信号放大多少倍？mHC 怎样修好它？
+    a: |
+      **HC（2409.19606）。** 把一条残差流扩成 $n$ 条（hidden state 复制 $n$ 份），每层学三组系数：怎样把 $n$ 条流合成子层的输入、怎样把子层的输出分回 $n$ 条流、$n$ 条流之间怎样混合。作者的动机是 Pre-Norm 和 Post-Norm 在梯度消失和表示塌缩之间此消彼长，而普通残差把连接强度写死了；HC 让网络自己学这些强度，还能把层重新排成顺序或并行。1B 的 OLMo 训 500B token：$n = 1$ 不如基线，$n > 1$ 明显更好，$n = 4$ 就拿到大部分收益，$n = 8$ 的验证 loss 和它相差在 0.003 以内，下游平均分反而更低（62.8 对 63.8）；OLMoE-1B-7B 换成动态 HC（$n = 4$）收敛快 1.8 倍。
+
+      **为什么会破坏恒等映射。** 用 mHC 论文的记号，$x_l \in \mathbb R^{n\times C}$ 是 $n$ 条流：
+
+      $$x_{l+1} = H^{\text{res}}_l x_l + H^{\text{post}\top}_l F\big(H^{\text{pre}}_l x_l\big)$$
+
+      从第 $l$ 层到第 $L$ 层，恒等路径上乘的是这些 $H^{\text{res}}$ 的连乘。HC 不约束 $H^{\text{res}}$，连乘会偏离单位矩阵：mHC 论文在 27B 模型上量了复合映射的增益（行和、列和绝对值的最大值），HC 的峰值达到 3000；大规模实验里 HC 在 12k 步左右 loss 突然上升，和梯度范数的不稳定高度相关。
+
+      **算一下。** 每层矩阵的各行和都等于 $r$（$H\mathbf 1 = r\mathbf 1$）时，连乘后的行和是各层 $r$ 的乘积。每层行和都是 1.05：$1.05^{60} \approx 18.7$；都是 0.95：$0.95^{60} \approx 0.046$。每层只大 5% 或小 5%，60 层后信号就放大约 19 倍，或者缩到不到 5%。
+
+      **mHC（2512.24880）。** 把 $H^{\text{res}}$ 投到双随机矩阵（元素非负，行和、列和都是 1；这些矩阵构成 Birkhoff 多面体，也就是置换矩阵的凸包）：
+      - 先取 exp 变成正数，再交替做列归一化、行归一化（Sinkhorn-Knopp），取 20 轮；
+      - 谱范数不超过 1，不会放大；双随机矩阵相乘还是双随机矩阵，任意多层的连乘都稳定；$n = 1$ 时它就是标量 1，回到普通的恒等映射；
+      - $H^{\text{pre}} = \sigma(\cdot)$、$H^{\text{post}} = 2\sigma(\cdot)$，都非负，避免正负系数互相抵消；
+      - 实验用的是借鉴 DeepSeek-V3 架构的 3B、9B、27B MoE；27B 模型上复合映射的增益最大约 1.6（Sinkhorn 只迭代 20 轮，有一点偏差）；最终 loss 比基线低 0.021；$n = 4$ 时训练时间只多 6.7%。
+
+      追问：为什么要双随机，只要行和为 1 不行吗？行和为 1 只管前向（每条流是所有 $n$ 条流（包括它自己）的凸组合）；列和为 1 才让反向的增益也是 1，并且让 $n$ 条流的平均值在混合时不变。2610.06653 把这一点讲得更清楚：在均值通道上，mHC 恰好就是普通的残差网络；差分通道每层至多乘上第二奇异值 $\sigma_2$，相当于一段视野约 $1/(1-\sigma_2)$ 层的衰减记忆；在非负的混合矩阵里，只有置换矩阵不会塌缩。
+
+      追问：为什么不干脆让 $H^{\text{res}} = I$？mHC 论文表 1 对 HC 的三个映射做了消融：$H^{\text{res}}$ 的收益最大（只开它 loss 低 0.022，三个都开低 0.027）。单位矩阵稳定，但流之间不再交换信息。
+  - id: hc-attnres-attnres
+    type: 概念
+    q: AttnRes 怎么做？Full AttnRes 和 Block AttnRes 有什么区别，各要多少额外开销？
+    a: |
+      **出发点。** 标准残差让每层收到之前所有输出的等权和。AttnRes 的作者（2603.15031）指出，PreNorm 下 hidden state 的大小随深度增长（论文写 $O(L)$；各子层输出大小相近、互不相关时 RMS 按 $\sqrt L$ 增长，「norm 的位置：Post-LN、Pre-LN、Sandwich、Peri-LN」那一页算过 64 个子层后约 8.06），每层的相对贡献被逐步稀释。
+
+      **Full AttnRes。** 把等权和换成沿深度的 softmax：
+
+      $$h_l = \sum_{i=0}^{l-1}\alpha_{i\to l}\,v_i, \qquad \alpha_{i\to l} = \frac{\exp\big(w_l^\top\mathrm{RMSNorm}(v_i)\big)}{\sum_{j=0}^{l-1}\exp\big(w_l^\top\mathrm{RMSNorm}(v_j)\big)}$$
+
+      - $v_0$ 是 token 嵌入，$v_i = f_i(h_i)$ 是第 $i$ 层的输出；
+      - $w_l \in \mathbb R^d$ 是每层一个学出来的伪 query，不依赖输入；key 先过 RMSNorm，输出大的层不会因为大就占满权重；
+      - $w_l$ 必须初始化为 0：一开始各来源的权重相同，等于取平均，作者的实验表明这样能避免训练波动；
+      - 每层只多一个 RMSNorm 和一个 $d$ 维向量，参数可以忽略。
+
+      论文把每个 attention 和每个 MLP 各算一层：Kimi Linear 48B 的 27 个 block 是 54 层，Block AttnRes 每 6 层一块，9 块加嵌入共 10 个来源。块内第 2 层起还多一个来源：本块到目前为止的部分和。
+
+      开销：每个 token 要 $O(L^2 d)$ 的计算和 $O(Ld)$ 的显存（存之前各层的输出）。深度远小于序列长度，计算量不大；普通训练里这些输出本来就要为反向保留，不额外占显存。但大规模训练会重算激活、做流水线并行：这些输出必须一直留着，还要跨流水线阶段传输，显存和通信都是 $O(Ld)$。
+
+      **Block AttnRes。** 把 $L$ 层分成 $N$ 块：块内照常求和，块之间只对 $N$ 个块的表示和 token 嵌入做 attention，显存和通信降到 $O(Nd)$。$N = L$ 就是 Full AttnRes，$N = 1$ 退化成普通残差（嵌入单独作为一个来源）。$N \approx 8$ 就拿到大部分收益，每个 token 只存 8 个 hidden state。
+
+      **效果。** Block AttnRes 的 loss 和多用 1.25 倍计算训练的基线相当。在 Kimi Linear（48B 总参数、3B 激活，训 1.4T token）上，各层输出的大小保持有界，梯度在各层之间分布更均匀；推理延迟的额外开销在典型负载上不到 2%。Kimi K3（2607.24653，2.8T 总参数、104B 激活）以 KDA 和 AttnRes 为基础，整体 scaling 效率约为 Kimi K2 的 2.5 倍（这是所有改进合在一起的结果，不只是 AttnRes）。
+
+      追问：既然是「沿深度的 attention」，能不能也做成多头？MSAR（2610.13630）就是这样：用多尺度的因果卷积从序列上下文里取不同的视角，让不同的 head 检索不同的历史表示，再轻量地混合成单流的层输入，不需要持久保存多条流。18B、28B 的 MoE 上，12 个下游基准都超过标准残差、mHC 和 AttnRes；同样 loss 下，相对标准残差的计算加速是 1.58 倍（AttnRes 1.35 倍、mHC 1.30 倍）。MSAR 和 xHC 的作者高度重合，这些互相比较的数字要谨慎看。
+  - id: hc-attnres-compare
+    type: 对比
+    q: HC / mHC 和 AttnRes 都在改残差连接，区别在哪里？各自的代价是什么？
+    a: |
+      **混合的方向不同。**
+      - mHC 在宽度方向混合：残差流变成 $n$ 条（$n\cdot d$ 维的状态），每层在这 $n$ 条流之间重新分配信息；
+      - AttnRes 在深度方向混合：残差流仍是 $d$ 维，第 $l$ 层直接从之前各层的输出里挑。
+
+      **权重怎么来、受什么约束。**
+      - mHC：系数由当前的 hidden state 算出（动态部分）再加可学的偏置；$H^{\text{res}}$ 投到双随机矩阵，行和、列和都是 1；
+      - AttnRes：每层一个固定的伪 query，和各来源的 key（RMSNorm 之后的输出）做内积再 softmax，行和为 1，没有列的约束。
+
+      **图里的样子。** 标准残差的深度矩阵是全 1 的下三角，行和 1、2、…、6 一直增长；AttnRes 每行和为 1，可以集中在嵌入和最近一层（图里是玩具 logits）；mHC 的混合矩阵接近单位矩阵，行和、列和都是 1，连乘 6 层后第二奇异值从 0.80 降到 0.26：流之间的差别逐渐被抹平，均值保持不变。
+
+      **代价。**
+      - mHC：每个子层残差部分的显存读写从 $3C$ 涨到约 $34C$（$n = 4$，$C$ 是 hidden 维度，不含子层内部的读写）（这是 mHC 论文表 2 按未融合的 HC 算的数，xHC、AttnRes 都拿它当 mHC 的开销；mHC 自己的融合 kernel 会把这一步的读写再降下来）；系数要为反向保存激活；流水线并行时通信多 $n$ 倍。DeepSeek 用 kernel 融合、混合精度、选择性重算和 DualPipe 里的通信重叠，把训练时间的额外开销压到 6.7%；
+      - AttnRes：Full 版要保存并在流水线阶段之间传输所有 $L$ 个输出；Block 版降到 $N$ 个，流水线并行时训练的端到端开销不到 4%，推理延迟多不到 2%。
+
+      AttnRes 论文表 1 按两阶段推理算了每层残差部分的读写（$L = 128$、$N = 8$，以 hidden 维度为单位）：标准残差 3、Block AttnRes 5.5、Full AttnRes 24、mHC（4 条流）34。
+  - id: hc-attnres-open
+    type: 开放
+    q: HC 多出来的那些流真的被用上了吗？把残差流加宽、或者把模型加深，能成为新的 scaling 轴吗？
+    a: |
+      **多流会塌缩。** 2606.03483 指出 HC 的多条流有排列对称性。实际训练里，早期的「播种」阶段之后，残差混合矩阵常常停在单位矩阵附近，信号和可解释的特征都集中在一条主导流上，名义上的多流退化成接近单流。在初始化时打破对称性可以减轻这种主导现象，并提升各种 mHC 变体的效果。
+
+      **加宽。**
+      - xHC（2607.14530）：现有方法停在 $n = 4$，因为 mHC 再加流收益递减、训练成本快速上升：写回的信息不够，生成混合矩阵的成本随 $n$ 立方增长。xHC 用时间方向的特征增强来丰富写回，并且每层只更新 16 条流中的 4 条，同时保留对全部状态的读取。18B 的 MoE 上，下游平均分比 mHC 高 4.0；scaling law 实验里，达到同样的 loss，普通残差和 mHC 分别需要 xHC 的 1.50 倍和 1.19 倍计算。xHC-Flash 把每个子层的显存读写从 $73.5C$ 降到 $40C$，接近 mHC 在 $n = 4$ 时的 $34C$；
+      - HiRes（2610.41711）只用标准算子：块内是普通的 $d$ 维 PreNorm 层，块之间是一条更宽的 $D$ 维 PostNorm 外层残差，块边界用学到的读写投影连接。拟合的 scaling law 显示 FLOPs 效率提高 1.30 倍；OLMoE-1B-7B 训 500B token，训练 loss 低 0.0208、下游准确率高 1.14 分；和 mHC、AttnRes 等残差改法效果相当，激活显存和读写开销更小，也不需要专门的 kernel。
+
+      **加深。** DepthBench（2609.32534）固定模型大小和训练配方，把宽深比从浅而宽扫到深而窄，比较了 10 种结构（主实验是 400M 参数、8B token）：标准 Pre-LN 和多数基于 norm、缩放的变体越深越窄时收益很小，甚至变差；HC 和 Full AttnRes 在极深的形状下仍持续变好，层级分析显示多出来的层仍在起作用；它们的变体没有这个趋势，Block AttnRes 和 mHC 的最好形状都在中间。1.6B 上只比了 Pre-LN、HC 和 Full AttnRes：Full AttnRes 仍越深越好，HC 不再明显。作者的结论是：残差连接的设计是深度能否成为一条有意义的 scaling 轴的关键因素。
+
+      **怎么看这些证据。**
+      - 规模：多数结果在 28B 以内的 MoE 上，由提出方法的团队自己报告；xHC 和 MSAR 的作者高度重合；
+      - 真正上了前沿规模的：AttnRes 进了 Kimi K3（2.8T 总参数），mHC 进了 DeepSeek-V4（2606.19348；V4-Pro 1.6T 总参数、49B 激活，V4-Flash 284B 总参数、13B 激活）。两份摘要都没有单独报这一项带来多少收益；
+      - 代价不只是 FLOPs：显存读写、流水线通信、kernel 支持往往才是能不能用的关键；
+      - 塌缩问题提醒我们，「加宽」带来的收益可能有一部分来自别的因素（比如更好的信号传播），而不是真的多了 $n$ 倍的通道。
+  - id: hc-attnres-code
+    type: 手撕
+    q: 手写 Sinkhorn 投影和 Full AttnRes 的一层输入，并说明要测哪些性质。
+    a: |
+      ```python
+      def sinkhorn(logits, iters=20):
+          M = np.exp(logits - logits.max())          # 先变成正数
+          for _ in range(iters):
+              M = M / M.sum(axis=0, keepdims=True)   # 列和为 1
+              M = M / M.sum(axis=1, keepdims=True)   # 行和为 1
+          return M
+
+      def attn_res(V, w, eps=1e-6):
+          # V: (l, d) 之前各层的输出，V[0] 是 token 嵌入；w: (d,) 本层的伪 query
+          K = V / np.sqrt((V**2).mean(axis=-1, keepdims=True) + eps)   # RMSNorm
+          alpha = softmax(K @ w)                     # 沿深度
+          return alpha @ V, alpha
+      ```
+
+      **要测的性质。**
+      - Sinkhorn：元素全为正，行和精确为 1，列和近似为 1；很多个这样的矩阵连乘，行和、列和仍是 1，谱范数不超过 1；
+      - mHC 一层：$n$ 条流的平均值只受子层输出影响；$n = 1$、读写系数取 1 时就是 $x + f(x)$；
+      - AttnRes：权重和为 1；某层输出整体放大，权重不变（key 过了 RMSNorm）；$w = 0$ 时就是平均；和 PyTorch 写的参考实现一致。
+
+      **常见错误。**
+      1. 只做行归一化：前向每条流是凸组合，但列和不是 1，反向的增益和流的均值都不再守恒；
+      2. 忘了 exp：logits 有正有负时，列和可能接近 0 甚至为负，结果有负元素，不是双随机矩阵；如果已经减了最大值，所有元素都 ≤ 0，归一化后虽然非负，但大小顺序反了，最大的 logit 反而得到 0 权重；
+      3. key 不过 RMSNorm：输出大的层会因为大而占满权重；
+      4. $w$ 随机初始化：一开始就偏向某几层，训练不稳。论文要求初始化为 0。
+related: [residual-stream, norm-placement]
+papers:
+  - { title: "Hyper-Connections", arxiv: "2409.19606", year: 2024 }
+  - { title: "Kimi Linear: An Expressive, Efficient Attention Architecture", arxiv: "2510.26692", year: 2025 }
+  - { title: "mHC: Manifold-Constrained Hyper-Connections", arxiv: "2512.24880", year: 2025 }
+  - { title: "Attention Residuals", arxiv: "2603.15031", year: 2026 }
+  - { title: "Analyzing Stream Collapse in Hyper-Connections: From Diagnosis to Mitigation", arxiv: "2606.03483", year: 2026 }
+  - { title: "DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence", arxiv: "2606.19348", year: 2026 }
+  - { title: "xHC: Expanded Hyper-Connections", arxiv: "2607.14530", year: 2026 }
+  - { title: "Kimi K3: Open Frontier Intelligence", arxiv: "2607.24653", year: 2026 }
+  - { title: "DepthBench: Measuring How Residual Connections Enable More Computational Depth", arxiv: "2609.32534", year: 2026 }
+  - { title: "The Birkhoff Geometry of Manifold-Constrained Hyper-Connections: Two Channels, Vertex Viscosity, and Sinkhorn as a Retraction", arxiv: "2610.06653", year: 2026 }
+  - { title: "Multi-Stream Attention Residuals", arxiv: "2610.13630", year: 2026 }
+  - { title: "Hierarchical Residuals: A Minimalist Decoupling of Residual Width from Compute Width", arxiv: "2610.41711", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import DepthMix from '@/components/viz/DepthMix';
+
+## 直觉
+
+标准残差像一个只会做加法的收件箱：每层把自己的结果丢进去，下一层收到的是到目前为止所有结果的总和，每份结果的权重都是 1。层一多，总和越来越大，新来的那一份越来越不显眼，而且谁也没法挑着读。
+
+有两种改法：
+
+- **加宽（HC / mHC）。** 开 $n$ 个收件箱，每层学着从哪几个箱子里取、往哪几个箱子里放，箱子之间还可以互相倒。倒的规则要守恒（每个箱子倒出去的和收进来的都是一份），不然层一多，箱子里的东西就会越倒越多或越倒越少。
+- **按需读取（AttnRes）。** 只留一个收件箱，但不再只给总和：每层看一遍之前每层各自的结果，用 softmax 决定各取多少。
+
+<mark>标准残差：权重写死为 1；mHC：在 n 条流之间混合，混合矩阵是双随机的；AttnRes：沿深度做 softmax，权重和为 1。</mark>
+
+## 图示
+
+<Compare
+  label="标准残差、mHC 和 AttnRes 的混合权重"
+  legend={[
+    { tone: 'accent', label: '混合权重（颜色越深越大）' },
+  ]}
+  legendNote="虚线格是这一层还看不到的来源；mHC 面板的行和列是 4 条残差流"
+  corner="结构"
+  mobile="stack"
+  columns={[
+    { label: '混合什么' },
+    { label: '权重', key: true },
+    { label: '残差流的状态' },
+    { label: '额外开销' },
+  ]}
+  rows={[
+    { name: '标准残差', cells: ['之前各层的输出（深度）', '都是 1，行和随层数增长', '$d$', '无'] },
+    { name: 'mHC', cells: ['$n$ 条流之间（宽度）', '双随机矩阵，行和、列和都是 1', '$n \\cdot d$', '$n = 4$ 时训练多 6.7%'] },
+    { name: 'AttnRes', cells: ['之前各层的输出（深度）', '伪 query 做 softmax，行和为 1', '$d$，另存之前的输出', 'Block 版训练多不到 4%（流水线并行时）、推理多不到 2%'] },
+  ]}
+>
+  <ComparePanel name="标准残差" note="每层的输入：之前所有输出之和">
+    <DepthMix kind="residual" />
+  </ComparePanel>
+  <ComparePanel name="mHC" note="4 条流，每层在流之间混合" from="加宽成 n 条流">
+    <DepthMix kind="mhc" />
+  </ComparePanel>
+  <ComparePanel name="AttnRes" note="每层用 softmax 挑之前的输出" from="沿深度做 softmax">
+    <DepthMix kind="attnres" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+标准残差和 AttnRes 画的是深度矩阵：第 $l$ 行是第 $l$ 层的输入，第 $i$ 列是它从来源 $i$（$x_0$ 是 token 嵌入，$i \ge 1$ 是第 $i$ 层的输出）拿了多少。标准残差每格都是 1，第 $l$ 行的和就是 $l$；AttnRes 每行做一次 softmax，和为 1，图里用的是玩具 logits（偏向嵌入和最近一层）。mHC 画的是 4 条残差流之间的混合矩阵 $H^{\text{res}}$：左边是一层的，由 Sinkhorn 从一组玩具 logits 算出，接近单位矩阵；右边是同一个矩阵连乘 6 次，仍然是双随机矩阵，但更接近平均，第二奇异值从 0.80 降到 0.26。电脑上把鼠标移到「手撕」里带琥珀色竖线的代码行上（手机上点一下）：Sinkhorn 的两行归一化对应 mHC 的两个矩阵，softmax 那一行对应 AttnRes 的矩阵。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**三种写法。** 记第 $i$ 层的输出为 $v_i$（$v_0$ 是 token 嵌入），第 $l$ 层的输入为 $h_l$：
+
+$$
+\begin{aligned}
+\text{标准残差：}&\quad h_l = \textstyle\sum_{i=0}^{l-1} v_i\\
+\text{AttnRes：}&\quad h_l = \textstyle\sum_{i=0}^{l-1} \alpha_{i\to l}\,v_i,\qquad \alpha_{\cdot\to l} = \mathrm{softmax}_i\big(w_l^\top \mathrm{RMSNorm}(v_i)\big)\\
+\text{mHC：}&\quad x_{l+1} = H^{\text{res}}_l x_l + H^{\text{post}\top}_l F\big(H^{\text{pre}}_l x_l\big),\qquad x_l \in \mathbb R^{n\times C}
+\end{aligned}
+$$
+
+**mHC 的恒等路径。** 从第 $l$ 层到第 $L$ 层，残差部分乘的是 $\prod H^{\text{res}}$。设 $\mathbf 1$ 是全 1 向量：
+
+- 行和为 1：$H\mathbf 1 = \mathbf 1$，前向每条流是所有 $n$ 条流（包括它自己）的凸组合；
+- 列和为 1：$\mathbf 1^\top H = \mathbf 1^\top$，于是 $\frac1n\mathbf 1^\top H x = \frac1n\mathbf 1^\top x$，混合不改变 $n$ 条流的平均值，反向的增益也是 1；
+- 两者都满足的矩阵相乘还满足，谱范数不超过 1，所以任意多层的连乘都不会放大。
+
+不加约束时，行和每层乘上 $r$，$L$ 层后就是 $r^L$：$1.05^{60} \approx 18.7$。
+
+**Sinkhorn-Knopp。** 从 $M^{(0)} = \exp(\tilde H)$ 开始，交替归一化：
+
+$$M^{(t)} = \mathcal T_r\big(\mathcal T_c(M^{(t-1)})\big)$$
+
+$\mathcal T_c$ 让每列和为 1，$\mathcal T_r$ 让每行和为 1。正矩阵上它收敛到一个双随机矩阵；mHC 取 20 轮。最后一步是行归一化，所以行和精确、列和近似。
+
+<Callout type="warn">
+只做行归一化的 Sinkhorn，在一层上看不出问题：每行和为 1，输出的尺度正常。但列和不是 1，流的均值和反向的增益都不再守恒，连乘几十层后就会偏离。测试要检查列和，以及很多层连乘之后的行和、列和。
+</Callout>
+
+## 手撕
+
+mHC 的 Sinkhorn 投影和一层 mHC，Full AttnRes 的一层输入，NumPy。测试（同目录的 `test_hyper_connections_attnres.py`）检查：
+
+- Sinkhorn 的结果元素全为正，行和、列和都是 1；和图里用的是同一组玩具 logits；
+- 60 个这样的矩阵连乘，行和、列和仍是 1，谱范数不超过 1；每层的行和只要大 5%，连乘 60 层就放大约 18.7 倍；
+- mHC 一层：$n$ 条流的平均值只受子层输出影响；一条流、读写系数取 1 时就是 $x + f(x)$；
+- AttnRes：和 PyTorch 写的参考实现一致；某层输出放大 10 倍，权重不变；$w = 0$ 时就是平均。
+
+<AnnotatedCode src="transformer/hyper_connections_attnres.py" region="main" />

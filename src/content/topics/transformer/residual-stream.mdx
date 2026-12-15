@@ -88,7 +88,7 @@ questions:
       **和普通残差的区别。** 普通残差在 hidden state 上累加，深层读到的是之前所有输出的和，浅层的 token 信息已经被稀释；value residual 走 attention 内部的 value 通道，让深层直接拿到第一层（或者与上下文无关）的 token 信息。
 
       追问：它和 AttnRes 是什么关系？都是跨层复用前面的结果，作用的地方不同：AttnRes 在 hidden state 上沿深度做 softmax，决定每层的输入；value residual 和 Depth-Attention 只改 attention 用到的 value。
-related: [norm-placement]
+related: [norm-placement, hyper-connections-attnres]
 papers:
   - { title: "Residual Networks Behave Like Ensembles of Relatively Shallow Networks", arxiv: "1605.06431", year: 2016 }
   - { title: "A Mathematical Framework for Transformer Circuits", url: "https://transformer-circuits.pub/2021/framework/index.html", year: 2021 }
