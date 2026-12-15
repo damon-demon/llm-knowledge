@@ -4,9 +4,10 @@ import remarkMath from 'remark-math';
 import remarkRehype from 'remark-rehype';
 import rehypeKatex from 'rehype-katex';
 import rehypeStringify from 'rehype-stringify';
+import { rehypeCode } from './rehype-code';
 import { rehypeGlossary } from './rehype-glossary';
 
-const base = () => unified().use(remarkParse).use(remarkMath).use(remarkRehype).use(rehypeKatex);
+const base = () => unified().use(remarkParse).use(remarkMath).use(remarkRehype).use(rehypeKatex).use(rehypeCode);
 const plain = base().use(rehypeStringify);
 const marking = base().use(rehypeGlossary).use(rehypeStringify);
 

@@ -7,9 +7,22 @@ describe('renderMarkdown', () => {
     expect(html).toContain('class="katex"');
     expect(html).toContain('katex-display');
   });
-  it('renders fenced code blocks with a language class', async () => {
+  it('highlights fenced code blocks with Shiki, like MDX code blocks', async () => {
     const html = await renderMarkdown('```python\nprint(1)\n```');
-    expect(html).toContain('<pre><code class="language-python">');
+    expect(html.startsWith('<pre ')).toBe(true);
+    expect(html).toContain('class="astro-code shiki shiki-themes github-light github-dark"');
+    expect(html).toContain('--shiki-dark-bg:');
+    expect(html).toContain('data-language="python"');
+    expect(html).toMatch(/<span style="color:#[0-9A-F]{6};--shiki-dark:#[0-9A-F]{6}">print<\/span>/i);
+    expect(html).not.toContain('language-python');
+  });
+  it('leaves code blocks without a known language alone', async () => {
+    expect(await renderMarkdown('```\nplain\n```')).toBe('<pre><code>plain\n</code></pre>');
+    expect(await renderMarkdown('```nope\nx\n```')).toBe('<pre><code class="language-nope">x\n</code></pre>');
+  });
+  it('does not mark glossary terms inside highlighted code', async () => {
+    const html = await renderMarkdown('GQA\n\n```python\nGQA = 1\n```', { glossarySeen: new Set() });
+    expect(html.match(/class="gl"/g)).toHaveLength(1);
   });
   it('renders lists and bold text', async () => {
     const html = await renderMarkdown('- **a**\n- b');
