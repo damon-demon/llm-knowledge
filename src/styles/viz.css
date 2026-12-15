@@ -264,3 +264,19 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .nb__curve--own { stroke: var(--accent); stroke-width: 2; stroke-opacity: 1; }
 .nb__val { font-size: 0.75rem; text-align: center; }
 .nb__val b { color: var(--accent); }
+
+/* ---------- NormDytExplorer（rmsnorm-dyt 页「图示」） ---------- */
+.ndx .viz-svg { max-width: 400px; margin-inline: auto; }
+.ndx__bar { fill: var(--accent); }
+.ndx__row--x .ndx__bar { fill: var(--viz-muted); }
+.ndx__row .ndx__bar--out { fill: var(--warn); }
+.ndx__axis { stroke: var(--border); stroke-width: 1; }
+.ndx__stat line { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 2; }
+.ndx__bound { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 2 2; }
+.viz-svg .ndx__name { font-size: 10px; font-weight: 600; }
+.viz-svg .ndx__stat text, .viz-svg .ndx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .ndx__clip { font-size: 9px; font-weight: 600; fill: var(--warn-text); }
+.ndx__read { margin: 10px 0 0; font-size: 0.82rem; line-height: 1.7; }
+.ndx__read p { margin: 0; }
+.ndx__read b { color: var(--accent); }
+.ndx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
