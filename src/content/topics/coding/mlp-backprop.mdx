@@ -1,0 +1,195 @@
+---
+title: MLP 反向传播
+module: coding
+order: 1
+summary: 用 NumPy 手写两层 MLP 的 forward 和 backward：softmax 交叉熵的梯度、线性层乘转置、ReLU 的掩码，最后用中心差分检查梯度
+keyPoints:
+  - softmax 和交叉熵合在一起求导，对 logits 的梯度就是 $(p - Y)/B$，每一行加起来是 0
+  - 线性层 $z = xW + b$ 的反传：$dW = x^\top dz$，$dx = dz\,W^\top$，$db$ 是 $dz$ 沿 batch 求和；梯度的形状总和对应的张量一样
+  - ReLU 的反传是乘上 forward 时的掩码 $\mathbb{1}[z > 0]$，所以 forward 要把反传要用的中间值存进 cache
+  - 手写的梯度一定要用中心差分检查：float64 下逐个元素扰动，比较相对误差
+  - 一步训练的计算量约是 forward 的 3 倍，所以训练每个 token 约 $6N$ 次浮点运算
+stats:
+  - { value: "(p − Y)/B", label: "softmax 交叉熵对 logits 的梯度" }
+  - { value: "≈ 3×", label: "一步训练的计算量（相对 forward）" }
+  - { value: "6N", label: "训练每个 token 的浮点运算次数（N 为参数量）" }
+questions:
+  - id: mlp-softmax-ce-grad
+    type: 计算
+    q: 推导 softmax + 交叉熵对 logits 的梯度。为什么实现时要把两者合在一起算？
+    a: |
+      一个样本的 logits 是 $z \in \mathbb{R}^C$，标签是 $y$。$p_j = \frac{e^{z_j}}{\sum_k e^{z_k}}$，loss 是
+
+      $$L = -\log p_y = -z_y + \log\sum_k e^{z_k}$$
+
+      对 $z_j$ 求导：第一项给出 $-\mathbb{1}[j = y]$，第二项给出 $\frac{e^{z_j}}{\sum_k e^{z_k}} = p_j$。所以
+
+      $$\frac{\partial L}{\partial z_j} = p_j - \mathbb{1}[j = y], \qquad \frac{\partial L}{\partial z} = p - Y$$
+
+      $Y$ 是 one-hot 标签。对 batch 取平均时再除以 $B$。每个分量都在 $[-1, 1]$ 里，每一行加起来是 0。
+
+      如果分开算：先求 softmax 的雅可比矩阵 $\frac{\partial p_i}{\partial z_j} = p_i(\delta_{ij} - p_j)$（$C \times C$），再乘交叉熵的梯度 $-\frac{1}{p_y}$。结果一样，但有两个问题：
+
+      1. **数值**：$p_y$ 很小时会下溢成 0，$\log 0$ 和 $1/p_y$ 都会出问题。合起来用 log-sum-exp（先减去每行的最大值）就没有这个问题。
+      2. **开销**：分开算时 autograd 也不会真的构造 $C \times C$ 雅可比（softmax 的 VJP 是 $p \odot (u - \langle u, p\rangle)$，$O(C)$），但要多存一份 $p$、多走几遍 kernel；合起来只需一次逐元素的 $p - Y$。
+
+      所以 PyTorch 的 `F.cross_entropy` 接收的是 logits，不是概率。
+  - id: mlp-linear-backward
+    type: 概念
+    q: 线性层 $Y = XW$ 的反传为什么是 $dX = dY\,W^\top$、$dW = X^\top dY$？偏置的梯度呢？
+    a: |
+      按下标写：$Y_{ij} = \sum_k X_{ik}W_{kj}$。
+
+      - $\frac{\partial L}{\partial X_{ik}} = \sum_j \frac{\partial L}{\partial Y_{ij}}W_{kj} = (dY\,W^\top)_{ik}$
+      - $\frac{\partial L}{\partial W_{kj}} = \sum_i X_{ik}\frac{\partial L}{\partial Y_{ij}} = (X^\top dY)_{kj}$
+
+      **用形状记。** $X$ 是 $(B, D)$，$W$ 是 $(D, H)$，$dY$ 是 $(B, H)$。$dW$ 必须是 $(D, H)$，能拼出这个形状的只有 $X^\top dY$；$dX$ 必须是 $(B, D)$，只能是 $dY\,W^\top$。
+
+      **偏置。** forward 时 $b$ 被广播到 batch 的每一行，反传时就沿 batch 求和：$db = \sum_i dY_i$。规律是：forward 里的广播，backward 里就是求和；forward 里的求和，backward 里就是广播。
+
+      **计算量。** forward 是一次 $(B, D) \times (D, H)$ 的矩阵乘法，约 $2BDH$ 次浮点运算；backward 要算 $dX$ 和 $dW$ 两次同样大小的乘法，约 $4BDH$。所以 backward 大约是 forward 的 2 倍，这就是「训练 ≈ 3 倍 forward」的来源。
+  - id: mlp-flops-6n
+    type: 计算
+    q: 训练一个参数量为 $N$ 的稠密 Transformer，每个 token 大约要多少次浮点运算？7B 模型训练 1T token 呢？
+    a: |
+      **forward 约 $2N$。** 每个参数对每个 token 做一次乘加，算 2 次浮点运算。（Kaplan 的 $N$ 不含 embedding 参数；forward 还有一项上下文开销 $2n_\text{layer}n_\text{ctx}d_\text{attn}$，$d_\text{model} > n_\text{ctx}/12$ 时占比很小。）
+
+      **backward 约 $4N$。** 每个线性层都要对输入和权重各求一次梯度（见上一题），是 forward 的 2 倍。
+
+      **合计约 $6N$ 每 token。** 7B 模型训练 1T token：$6 \times 7\times10^9 \times 10^{12} = 4.2\times10^{22}$ 次浮点运算。假设集群的有效算力是每秒 $10^{18}$ 次，约需 $4.2\times10^4$ 秒，也就是 11.7 小时。
+
+      追问：
+
+      - 开 activation checkpointing 时，backward 前要把 forward 重算一遍，变成约 $8N$。
+      - 推理（只做 forward）每个生成的 token 约 $2N$。
+      - 实际训练时间还要除以硬件利用率：通信、数据加载、流水线的空泡都会吃掉一部分算力。
+  - id: mlp-grad-check
+    type: 手撕
+    q: 你手写了一个层的 backward，怎么确认梯度是对的？
+    a: |
+      用中心差分和解析梯度逐个元素比较：
+
+      ```python
+      def numerical_grad(f, theta, eps=1e-6):
+          grad = np.zeros_like(theta)
+          for idx in np.ndindex(theta.shape):
+              old = theta[idx]
+              theta[idx] = old + eps
+              up = f()
+              theta[idx] = old - eps
+              down = f()
+              theta[idx] = old
+              grad[idx] = (up - down) / (2 * eps)
+          return grad
+      ```
+
+      要点：
+
+      1. **用中心差分**：误差是 $O(\varepsilon^2)$，单边差分是 $O(\varepsilon)$。
+      2. **用 float64**：$\varepsilon$ 取 $10^{-6}$ 左右。截断误差约 $\varepsilon^2$，舍入误差约 $10^{-16}/\varepsilon$，两者都很小；float32 下舍入误差会大到看不出 bug，调大 ε 也只能到 $10^{-4}$ 左右。
+      3. **看相对误差**：$\frac{\max|g_a - g_n|}{\max|g_a| + \max|g_n|}$。梯度本身很小时，绝对误差没有意义。
+      4. **固定随机性**：dropout、数据增强都要固定种子或关掉，否则两次 forward 不是同一个函数。
+      5. **注意不可导点**：ReLU 在 0 处不可导，扰动刚好跨过 0 的元素会对不上。偶尔一两个元素不对时先检查是不是这个原因。
+      6. **大模型只抽查**：每个元素要两次 forward，只能随机抽一部分元素查。
+      7. **测试形状别退化**：batch 至少取 2，$D, H, C$ 互不相同。$B=1$ 时漏掉 $1/B$ 根本查不出来；维度相同时转置写错不会报形状错。
+
+      本页「手撕」一节的测试就是这样检查 $W_1, b_1, W_2, b_2$ 的梯度的。用 PyTorch 写的自定义算子可以用 `torch.autograd.gradcheck`，它的默认容差也是按 float64 设计的。
+  - id: mlp-vanishing-grad
+    type: 概念
+    q: 深层网络为什么会梯度消失或爆炸？初始化、归一化和残差连接各怎么缓解？
+    a: |
+      反传时梯度逐层乘雅可比矩阵：$dh_{l-1} = \big(dh_l \odot \sigma'(z_l)\big)\,W_l^\top$。每层如果都让梯度的尺度缩小一点，深度一大就指数级地消失；放大一点就指数级地爆炸。sigmoid 的导数最大只有 $1/4$，堆多层就很容易消失。
+
+      - **初始化**：让每一层前后的方差保持不变。tanh 这类以 0 为中心的激活函数用 Xavier 初始化（方差 $\frac{2}{d_\text{in} + d_\text{out}}$）；ReLU 会把一半的输入截成 0、二阶矩减半，所以 Kaiming 初始化把方差取成 $\frac{2}{d_\text{in}}$。
+      - **归一化**：LayerNorm、BatchNorm 把每层的激活值拉回固定的尺度，不再依赖初始化一直保持住。
+      - **残差连接**：$x_{l+1} = x_l + F(x_l)$ 的雅可比是 $I + \frac{\partial F}{\partial x_l}$，梯度总有一条恒等的通路直接传回浅层。现在的 LLM 大多把归一化放在残差分支里面（pre-norm），这条恒等通路不经过归一化，深层也好训练。
+      - **RNN**：每步乘同一个 $W$。设 $\gamma$ 是 $|\sigma'|$ 的上界（tanh 为 1，sigmoid 为 1/4），最大奇异值 $< 1/\gamma$ 是梯度消失的充分条件，$> 1/\gamma$ 是爆炸的必要条件（Pascanu 等）。裁剪只治爆炸，不治消失。
+      - **梯度裁剪**：对付爆炸的直接办法，梯度范数超过阈值时按比例缩小。Pascanu 等人在分析 RNN 的训练难点时提出了按范数裁剪，现在训练 LLM 也很常用。
+  - id: mlp-autodiff-modes
+    type: 对比
+    q: 反向模式和前向模式的自动微分有什么区别？深度学习为什么用反向模式？
+    a: |
+      设函数 $f: \mathbb{R}^n \to \mathbb{R}^m$，雅可比矩阵 $J$ 是 $m \times n$。
+
+      - **前向模式**：和 forward 一起传播「切向量」，一次得到 $Jv$（JVP，雅可比乘向量）。要完整的 $J$ 需要 $n$ 次，每次对应一个输入方向。
+      - **反向模式**：先 forward，再从输出往回传「伴随向量」，一次得到 $u^\top J$（VJP，向量乘雅可比）。要完整的 $J$ 需要 $m$ 次，每次对应一个输出。
+
+      训练时 $f$ 是 loss，$m = 1$，$n$ 是参数量（几十亿）。反向模式一次就得到全部梯度，开销是 forward 的常数倍（约 2 到 3 倍）；前向模式要几十亿次。这就是反向传播。
+
+      代价是显存：反传要用 forward 的中间结果，必须存下来，和层数、batch、序列长度成正比。activation checkpointing 只存一部分，反传时重算，用计算换显存。
+
+      前向模式也有用处：输入少、输出多的时候更省；和反向模式组合，可以不构造 Hessian 就算出 Hessian 乘向量。
+related: [zero-fsdp]
+papers:
+  - { title: "On the difficulty of training Recurrent Neural Networks", arxiv: "1211.5063", year: 2012 }
+  - { title: "Automatic differentiation in machine learning: a survey", arxiv: "1502.05767", year: 2015 }
+  - { title: "Delving Deep into Rectifiers: Surpassing Human-Level Performance on ImageNet Classification", arxiv: "1502.01852", year: 2015 }
+  - { title: "Deep Residual Learning for Image Recognition", arxiv: "1512.03385", year: 2015 }
+  - { title: "Training Deep Nets with Sublinear Memory Cost", arxiv: "1604.06174", year: 2016 }
+  - { title: "Scaling Laws for Neural Language Models", arxiv: "2001.08361", year: 2020 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import MlpBackpropStepper from '@/components/viz/MlpGraph';
+
+## 直觉
+
+反向传播就是链式法则，只是换了一个计算顺序：从 loss 出发往回走，每一步都复用后一步已经算好的梯度。
+
+把网络看成一张计算图。forward 从左往右算出每个节点的值，同时把反传要用的中间值存下来；backward 从右往左，每个节点拿到「loss 对我的梯度」，乘上自己这一步的局部导数，再交给前一个节点。每种运算只需要知道自己的局部规则：
+
+- 线性层：对输入的梯度乘 $W^\top$，对权重的梯度是输入的转置乘回传的梯度；
+- 逐元素的激活函数：乘上它在 forward 输入处的导数（ReLU 就是一个 0/1 掩码）；
+- forward 里的广播（加偏置）：backward 里沿广播的维度求和。
+
+<mark>手写 backward 时，先写出每个梯度的形状，再拼矩阵乘法，大部分错误都能在形状这一步发现。</mark>
+
+## 图示
+
+下面是一个两层 MLP：$x \to z_1 = xW_1 + b_1 \to h = \text{ReLU}(z_1) \to z_2 = hW_2 + b_2 \to L$。上行是 forward 的值，中间一行是传回去的梯度，下行是参数的梯度。主色是这一步正在算的节点和它的入边，灰色是已经算好的，虚线框还没算；backward 时要从 cache 里读的 forward 值，会描一圈主色边。按「下一步」走一遍：
+
+<MlpBackpropStepper client:visible />
+
+- forward 4 步，backward 5 步。backward 每一步都只用到后一步传来的梯度和 forward 存下的值，不需要重新算 forward。
+- 中间一行从右往左：$dz_2 \to dh \to dz_1$，每一步都乘一个局部导数；下行的 $dW_2$、$dW_1$ 是旁支，算完就交给优化器，不再往回传。
+- 电脑上把鼠标移到某个节点上（手机上点一下），「手撕」一节里算这个节点的那一行代码会一起高亮。
+
+## 推导
+
+记 batch 大小为 $B$，输入维度 $D$，隐藏层 $H$，类别数 $C$。
+
+**forward**（括号里是形状）：
+
+$$
+z_1 = xW_1 + b_1\ (B, H), \quad h = \max(z_1, 0)\ (B, H), \quad z_2 = hW_2 + b_2\ (B, C), \quad L = -\frac{1}{B}\sum_{i=1}^{B}\log \text{softmax}(z_2)_{i, y_i}
+$$
+
+**backward**，从 loss 开始：
+
+$$
+\begin{aligned}
+dz_2 &= \frac{1}{B}\big(\text{softmax}(z_2) - Y\big) && (B, C) \\
+dW_2 &= h^\top dz_2 \quad (H, C), \qquad db_2 = \textstyle\sum_i dz_{2,i} && (C) \\
+dh &= dz_2\,W_2^\top && (B, H) \\
+dz_1 &= dh \odot \mathbb{1}[z_1 > 0] && (B, H) \\
+dW_1 &= x^\top dz_1 \quad (D, H), \qquad db_1 = \textstyle\sum_i dz_{1,i} && (H)
+\end{aligned}
+$$
+
+每个参数梯度的形状都和参数本身一样，这是最先该检查的。
+
+**为什么 $dz_2$ 这么简单。** 对一个样本，$L = -z_y + \log\sum_k e^{z_k}$，求导得到 $p - Y$（推导见面试追问）。softmax 的雅可比和交叉熵的梯度相乘后，大部分项都消掉了。
+
+**forward 要存什么。** backward 用到了 $x$（算 $dW_1$）、$z_1$ 或它的掩码（穿过 ReLU）、$h$（算 $dW_2$）和 softmax 的输出 $p$（算 $dz_2$）。这些就是 cache，也就是训练时激活值占显存的来源。
+
+<Callout type="warn">
+ReLU 在 $z = 0$ 处不可导，实现里约定导数取 0（`z1 > 0`）。用 `h > 0` 判断结果一样，但如果换成 GELU 这类处处可导的激活函数，就必须存 $z_1$，用它在 $z_1$ 处的导数。
+</Callout>
+
+## 手撕
+
+下面是完整的 NumPy 实现：初始化、forward、backward 和一步 SGD。测试用中心差分在 float64 下逐个元素检查四个参数的梯度，还检查了：logits 很大时不溢出；所有隐藏单元都「死掉」时梯度为 0；在三团可分的数据上训练 200 步，loss 降到初始值的十分之一以下、全部分类正确。带琥珀色竖线的行和上面分步图里的节点联动。
+
+<AnnotatedCode src="coding/mlp_backprop.py" region="main" />
