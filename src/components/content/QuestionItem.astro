@@ -22,8 +22,8 @@ const text = `${q.q} ${topicTitle}`.toLowerCase();
   </div>
   <details class="qi__answer" data-reveal open>
     <summary>显示答案</summary>
-    <div class="answer" set:html={answer} />
-    <button type="button" class="qi__more" data-more hidden>展开全文 ↓</button>
+    <div class="answer"><div class="answer__body" set:html={answer} /></div>
+    <button type="button" class="qi__more" data-more aria-expanded="false" hidden>展开全文 ↓</button>
     {showSource && <a class="qi__src mono" href={withBase(`${moduleId}/${topicId}/`)}>去知识点详解 · {topicTitle} →</a>}
   </details>
 </div>
@@ -45,11 +45,11 @@ const text = `${q.q} ${topicTitle}`.toLowerCase();
   .qi__answer > summary { font-size: 0.8rem; color: var(--accent); margin-top: 6px; }
   .qi__answer[open] > summary { color: var(--text-2); }
   .answer { font-size: 0.94rem; line-height: 1.7; border-top: 1px dashed var(--border); margin-top: 6px; padding-top: 6px; }
-  .answer > :global(:first-child) { margin-top: 0; }
-  .answer > :global(:last-child) { margin-bottom: 0; }
+  .answer__body > :global(:first-child) { margin-top: 0; }
+  .answer__body > :global(:last-child) { margin-bottom: 0; }
   /* 只在阅读模式下截断；自测模式揭晓答案时显示全文 */
   :global(html[data-mode='read']) .qi[data-clamp='on']:not([data-expanded='true']) .answer {
-    max-height: 5.1em; /* 3 行 × 1.7 */
+    max-height: calc(5.1em + 7px); /* 3 行 × 1.7 + 1px 边框 + 6px 内边距 */
     overflow: hidden;
     -webkit-mask-image: linear-gradient(#000 55%, transparent);
     mask-image: linear-gradient(#000 55%, transparent);

@@ -7,6 +7,10 @@ describe('shouldClamp', () => {
     expect(shouldClamp(80, 20)).toBe(false); // 正好 4 行：展开后只多一行，不截断
     expect(shouldClamp(60, 20)).toBe(false); // 3 行
   });
+  it('tolerates sub-pixel rounding at the boundary', () => {
+    expect(shouldClamp(80.6, 20)).toBe(false);
+    expect(shouldClamp(81.5, 20)).toBe(true);
+  });
   it('respects a custom line count', () => {
     expect(shouldClamp(70, 20, 2)).toBe(true);
     expect(shouldClamp(60, 20, 2)).toBe(false);
