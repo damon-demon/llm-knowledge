@@ -1,0 +1,176 @@
+---
+title: Weight Tying 与 Embedding 设计
+module: transformer
+order: 10
+summary: 输入嵌入 W_E 把 token 变成向量，输出矩阵 W_U 把最后的 hidden state 变成 logits，两者形状互为转置。weight tying 让它们共用一个矩阵，省下 V·d 个参数；小模型里这能占到总参数的一成以上，大模型多数不共享
+keyPoints:
+  - 输入嵌入 $W_E \in \mathbb R^{V\times d}$ 按 token id 取一行；输出矩阵 $W_U \in \mathbb R^{d\times V}$ 把最后的 hidden state 乘成 $V$ 个 logits。weight tying 取 $W_U = W_E^\top$，省下 $V\cdot d$ 个参数
+  - Press & Wolf（1608.05859）：输出矩阵本身就是合格的词向量；他们建议共享，多种语言模型的 perplexity 明显下降，翻译模型能缩到原来的一半以下而效果不变。原始 Transformer 也共享，并在嵌入层把权重乘上 $\sqrt{d_{\text{model}}}$（论文没给理由）
+  - 训练时，不共享的输入嵌入每步只有本批出现的 token 那几行收到梯度，输出矩阵每步每行都收到梯度；共享后每行每步都收到梯度，而且大多数行只收到输出端的梯度
+  - 小模型的嵌入占比大，所以常共享：Llama 3.2 1B 共享后嵌入占 21.3%（不共享时两个矩阵要占 35.1%），Qwen2.5 的 0.5B、1.5B、3B 共享，7B 起不共享
+  - 代价：2603.26663 在十亿级模型上发现共享的矩阵更像输出矩阵而不像输入嵌入，因为训练早期输出端的梯度占主导；早期层因此对残差流的贡献变差。这有助于解释为什么规模大了共享反而会伤效果
+stats:
+  - { value: "21.3%", label: "Llama 3.2 1B（共享）的嵌入矩阵占总参数的比例" }
+  - { value: "35.1%", label: "同一个配置不共享时，两个矩阵合起来的占比" }
+  - { value: "13.1%", label: "Llama 3 8B（不共享）两个矩阵合起来的占比" }
+questions:
+  - id: weight-tying-what
+    type: 概念
+    q: 什么是 weight tying？为什么输入嵌入和输出矩阵可以共用一个？
+    a: |
+      **两个矩阵。** 语言模型的两头各有一个和词表一样大的矩阵：
+      - 输入嵌入 $W_E \in \mathbb R^{V\times d}$：token id 为 $t$ 时取第 $t$ 行，作为残差流的起点；
+      - 输出矩阵 $W_U \in \mathbb R^{d\times V}$：最后一层（再过一个 norm）的 hidden state $h$ 乘上 $W_U$，得到 $V$ 个 logits，第 $v$ 个是 $h$ 和 $W_U$ 第 $v$ 列的内积。
+
+      两者形状互为转置，每个 token 都对应一个 $d$ 维向量。weight tying 就是取 $W_U = W_E^\top$：token $v$ 的输入向量和输出向量是同一个。
+
+      **为什么可以。** Press & Wolf（1608.05859）研究了输出矩阵，发现它本身就是合格的词向量（他们在 Simlex999 等词语相似度评测上检验过）。他们建议共享这两个矩阵：
+      - 在多种神经网络语言模型上，他们的方法让 perplexity 明显下降；
+      - 翻译模型能缩到原来的一半以下，效果不变；
+      - 分析更新规则后发现，共享的矩阵演化得更像不共享时的输出矩阵，而不像输入嵌入。
+
+      Inan et al.（1611.01462）从另一个角度推出同样的做法：按 one-hot 目标训练时，每个词作为输入和作为输出被孤立地表示，信息没用全、参数也多；他们提出的损失框架推导出应该把输入嵌入和输出投影绑在一起，在 Penn Treebank 上取得了当时最好的结果。原始 Transformer（1706.03762，3.4 节）沿用了这个做法：编码器、解码器的嵌入层和 softmax 前的线性层共用一个矩阵。
+
+      追问：共享以后，「直接路径」有什么特别？token 嵌入不经过任何层、直接走到输出矩阵的那一项是 $W_E W_U$，Elhage et al. 指出它只能影响二元统计（当前 token 后面接什么），比如「Barack」后面常接「Obama」。共享后它变成 $W_E W_E^\top$（忽略最后的 norm），是对称矩阵：a 后面接 b 的打分和 b 后面接 a 一样，对角线 $\|e_a\|^2$ 还总是正的，偏向重复当前 token。真实的二元统计并不对称，同一个词也很少连着出现两次，所以这些都得靠各层去纠正。（从「共享后」起是推论；Elhage et al. 没有讨论共享的情形。）
+  - id: weight-tying-compare
+    type: 对比
+    q: 共享和不共享，在参数量和训练时的更新上有什么区别？哪些模型共享？
+    a: |
+      **参数量。** 不共享：$W_E$、$W_U$ 各 $V\cdot d$，共 $2Vd$；共享：只有 $Vd$。以 Llama 3.2 1B 的配置为例（$V = 128256$、$d = 2048$，16 层）：
+      - $Vd = 262{,}668{,}288$；
+      - 共享（它本来的样子）：总参数 1,235,814,400，嵌入矩阵占 21.3%；
+      - 改成不共享：总参数 1,498,482,688，两个矩阵合起来占 35.1%。
+
+      **每步哪些行收到梯度。** Press & Wolf 分析过更新规则：
+      - 不共享：输入嵌入每步只有当前输入的 token 那一行收到梯度，罕见词的向量很少收到梯度；输出矩阵的 softmax 梯度每步都落到所有行上；
+      - 共享：每一行每一步都收到梯度。不是当前输入的那些行只收到输出端的梯度，和不共享时的输出矩阵一样；当前输入那一行收到两份；只要目标不是它自己（同一个词很少连着出现两次），输出端那份很小，以输入端为主。所以整个矩阵更像输出矩阵。
+      - 上面按 SGD 说；用 AdamW 时，动量会让最近收到过梯度的行继续变化，嵌入如果参与 weight decay，每步所有行都会被改动。
+
+      **谁在用。**
+      - 共享：Llama 3.2 1B；Qwen2.5 的 0.5B、1.5B、3B；Gemma（技术报告说是为了减小模型），2B 的嵌入占 20.9%；
+      - 不共享：Llama 2 7B、Llama 3 8B；Qwen2.5 的 7B 到 72B。
+
+      也有例外：Gemma 7B 同样共享（嵌入占 9.2%），PaLM 540B 也共享输入和输出嵌入；GPT-2 各个尺寸都共享，T5 v1.1 则改成了不共享。
+
+      规律是模型越小越倾向共享：嵌入的大小只取决于 $V$ 和 $d$，层数和宽度一大，它占的比例就小了。Llama 3 8B 不共享，两个矩阵合起来也只占 13.1%；共享的话只能把总参数减少 6.5%。
+  - id: weight-tying-scale
+    type: 计算
+    q: 原始 Transformer 在嵌入层把共享的矩阵乘上 $\sqrt{d_{\text{model}}}$。设 $d = 512$，如果按「logits 的量级是 1」来初始化这个矩阵，嵌入向量多大？乘上 $\sqrt d$ 以后呢？为什么要乘？
+    a: |
+      **论文怎么说。** 1706.03762 的 3.4 节只写了「在嵌入层，把这些权重乘上 $\sqrt{d_{\text{model}}}$」，没有给理由。下面是常见的解释（推论，不是论文的说法）。
+
+      **按输出端初始化。** 最后的 hidden state $h$ 经过 norm，每维的 RMS 约为 1。logit $z_v = \sum_{i=1}^{d} h_i w_{v,i}$；如果 $w_{v,i}$ 独立、标准差为 $\sigma$，那么 $\mathrm{Var}(z_v) \approx d\sigma^2$。要让 logits 的标准差约为 1，取
+      $$\sigma = \frac{1}{\sqrt d} = \frac{1}{\sqrt{512}} \approx 0.0442$$
+
+      **同一个矩阵当输入嵌入。** 嵌入向量每维的 RMS 也是 0.0442。原始 Transformer 把嵌入和正弦位置编码相加，位置编码每一对维度是 $(\sin\theta, \cos\theta)$，平方和为 1，所以每维的 RMS 是 $1/\sqrt2 \approx 0.707$。不缩放的话，位置编码是嵌入的 $0.707 / 0.0442 = 16$ 倍（正好是 $\sqrt{512/2}$），token 本身的信息几乎被淹没。
+
+      **乘上 $\sqrt d \approx 22.6$。** 嵌入每维的 RMS 变成 $0.0442 \times 22.6 = 1$，和位置编码同一个量级。
+
+      共享带来了这个矛盾：输出端希望元素小（logits 不能太大），输入端希望向量和残差流里其他东西一样大。乘一个常数就能同时满足两头。不共享时，两个矩阵各自初始化，就没有这个问题。
+
+      追问：现在的模型还乘 $\sqrt d$ 吗？不一定。Gemma 共享，查表后乘 $\sqrt d$；Llama 3.2 1B 也共享，但不缩放；T5 v1.0 共享，改在输出端把 decoder 的输出乘上 $d^{-1/2}$。原论文给出的代码库 tensor2tensor 正是按标准差 $d^{-1/2}$ 初始化这个矩阵、查表后乘 $\sqrt d$，和上面的解释一致。
+  - id: weight-tying-tradeoff
+    type: 开放
+    q: 为什么小模型常共享、大模型多数不共享？共享除了省参数，还有什么代价？
+    a: |
+      **省下的比例差很多。** 嵌入矩阵的大小只取决于 $V$ 和 $d$：
+      - Qwen2.5-0.5B（$V = 151936$、$d = 896$，共享）：嵌入占 27.6%；
+      - Gemma 2B（$V = 256128$、$d = 2048$，共享）：嵌入占 20.9%；
+      - Llama 3.2 1B（共享）：21.3%，不共享时两个矩阵要占 35.1%；
+      - Llama 3 8B（不共享）：两个矩阵合起来 13.1%，共享只能省 6.5%。
+
+      词表越来越大（Llama 3 是 128256，Gemma 是 256128），小模型不共享的话，三分之一的参数都在两头。共享省下的参数可以拿去加层、加宽。
+
+      **共享的代价。** 2603.26663 比较了十亿级的共享和不共享模型（OLMo-1B 的两次训练、GPT-Neo 2.7B 对 Pythia 2.8B、Qwen3-4B 对 8B）：
+      - 共享的矩阵和不共享模型的输出矩阵更接近，而不是和输入嵌入接近：它主要是为预测输出而塑造的；
+      - 原因是训练早期输出端的梯度占主导；
+      - 用 tuned lens 分析，早期层的计算因此受损，对残差流的贡献变差；
+      - 训练时把输入端的梯度放大，偏差就减小，说明原因确实在梯度不平衡上。
+
+      作者认为这有助于解释为什么规模大了共享会伤效果，也提醒训练小模型时要注意：小模型里嵌入占的参数最多，正是最想共享的时候。
+
+      **怎么选。**
+      - 参数预算紧、词表大：共享。但别指望简单的修正：2603.26663 在 OLMo-1B 上把输入端的梯度放大 5 倍，共享的矩阵偏向输出端的程度确实减小了，下游效果却没有稳定的提升；
+      - 参数预算宽：不共享，两头各自学，多出来的参数占比不大；
+      - 输入和输出的需求本来就不一样：输入嵌入要给第一层提供好用的表示，输出矩阵要把最后的 hidden state 分到 $V$ 类。Elhage et al. 也提醒，虽然 $W_U$ 常被叫作「反嵌入」，但不应该指望它是 $W_E$ 的逆。
+related: [residual-stream]
+papers:
+  - { title: "Using the Output Embedding to Improve Language Models", arxiv: "1608.05859", year: 2016 }
+  - { title: "Tying Word Vectors and Word Classifiers: A Loss Framework for Language Modeling", arxiv: "1611.01462", year: 2016 }
+  - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
+  - { title: "A Mathematical Framework for Transformer Circuits", url: "https://transformer-circuits.pub/2021/framework/index.html", year: 2021 }
+  - { title: "Gemma: Open Models Based on Gemini Research and Technology", arxiv: "2403.08295", year: 2024 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+  - { title: "Qwen2.5 Technical Report", arxiv: "2412.15115", year: 2024 }
+  - { title: "Weight Tying Biases Token Embeddings Towards the Output Space", arxiv: "2603.26663", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import TieBlock from '@/components/viz/TieBlock';
+
+## 直觉
+
+模型的入口和出口各有一本「词典」：入口那本按 token 查出一个向量，出口那本拿最后的 hidden state 和每个词条比相似度，越像的 token 概率越高。两本词典的词条一一对应，形状也一样。weight tying 的想法很直接：干脆用同一本。
+
+好处是省一半的地方，而且出口那本每一步都被所有词条的梯度翻一遍，学得比入口那本充分；Press & Wolf 发现它当词向量不比入口那本差。坏处是一本词典要同时服务两种用途：入口要的是「给下一层好用的表示」，出口要的是「方便分类」，两者不完全一样，共享以后出口的需求占了上风。
+
+<mark>共享：$W_U = W_E^\top$，省 $V\cdot d$ 个参数；小模型里嵌入占比大，所以常共享，大模型多数不共享。</mark>
+
+## 图示
+
+<Compare
+  label="不共享和共享：输出矩阵和参数构成"
+  legend={[
+    { tone: 'accent', label: '和词表一样大的矩阵' },
+    { tone: 'muted', label: '其余各层' },
+  ]}
+  legendNote="参数条按 Llama 3.2 1B 的配置算"
+  corner="写法"
+  mobile="stack"
+  columns={[
+    { label: '嵌入相关的参数', key: true, hl: 'emb' },
+    { label: '每步哪些行收到梯度' },
+    { label: '例子' },
+  ]}
+  rows={[
+    { name: '不共享', cells: ['$2Vd$', '$W_E$：本批出现的 token；$W_U$：每一行', 'Llama 3 8B、Qwen2.5 7B 起'] },
+    { name: '共享', cells: ['$Vd$', '每一行，大多只来自输出端', 'Llama 3.2 1B、Gemma'] },
+  ]}
+>
+  <ComparePanel name="不共享" note="W_E、W_U 是两个矩阵">
+    <TieBlock kind="untied" />
+  </ComparePanel>
+  <ComparePanel name="共享" note="输出矩阵就是 W_E 的转置" from="W_U = W_Eᵀ">
+    <TieBlock kind="tied" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+由下往上：token id 在 $W_E$ 里查出一行，经过 $L$ 层，最后乘上输出矩阵得到 $V$ 个 logits。共享时输出矩阵画成虚线，它就是 $W_E^\top$，不另占参数。下面的参数条都按 Llama 3.2 1B 的配置算（$V = 128256$、$d = 2048$、16 层）：它本来就共享，总参数 12.36 亿，嵌入占 21.3%；把同一个配置改成不共享，总参数变成 14.98 亿，两个矩阵合起来占 35.1%。电脑上把鼠标移到表格的「嵌入相关的参数」一列上（手机上点一下），两边的词表矩阵和参数条里对应的段会一起高亮。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**参数量。** 每层的参数和词表无关；嵌入相关的参数是
+
+$$
+P_{\text{emb}} = \begin{cases} 2Vd & \text{不共享} \\ Vd & \text{共享} \end{cases}
+$$
+
+Llama 3.2 1B：$V = 128256$、$d = 2048$，$Vd = 262{,}668{,}288$。16 层每层 attention $10{,}485{,}760$（32 个 query head、8 个 KV head，每个 head 64 维）、FFN $3 \cdot 2048 \cdot 8192 = 50{,}331{,}648$、两个 RMSNorm $4096$，再加最后一个 norm：
+
+$$1{,}235{,}814{,}400 = 262{,}668{,}288 + 16 \times 60{,}821{,}504 + 2048$$
+
+和 Hugging Face 上的总数一致。嵌入占 $262{,}668{,}288 / 1{,}235{,}814{,}400 = 21.3\%$。
+
+**梯度。** 设输入 token 是 $t$，目标是 $o$，softmax 输出 $p$。损失对输出矩阵第 $v$ 列的梯度是 $(p_v - \mathbb 1[v = o])\,h$：每一列都非零。对输入嵌入的梯度只落在第 $t$ 行。共享后第 $v$ 行的梯度是两者之和：
+
+- $v \ne t$：只有输出端那一项；
+- $v = t$：目标 $o \ne t$ 时（同一个词很少连着出现两次），输出端那一项乘的是 $p_t$（模型给「重复当前 token」的概率），通常很小，以输入端为主。
+
+所以共享的矩阵大部分时候在按输出矩阵的方式更新。2603.26663 进一步发现训练早期输出端的梯度占主导，共享的矩阵最终更像输出矩阵。
+
+**为什么要乘 $\sqrt d$。** 输出端：$h$ 每维的 RMS 约为 1，元素标准差为 $\sigma$ 时 logit 的方差约 $d\sigma^2$，要它约为 1 就得 $\sigma = 1/\sqrt d$。同一个矩阵到了输入端，嵌入每维的 RMS 只有 $1/\sqrt d$，而正弦位置编码每维的 RMS 是 $1/\sqrt 2$，是嵌入的 $\sqrt{d/2}$ 倍（$d = 512$ 时是 16 倍）。乘上 $\sqrt d$ 正好拉回 1。这是常见的解释，原论文没有写理由。
