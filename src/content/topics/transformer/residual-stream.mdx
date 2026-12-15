@@ -1,0 +1,144 @@
+---
+title: 残差流视角
+module: transformer
+order: 8
+summary: 把残差流看成各层读写的共享通道：每个子层经过 norm 和投影把它读出来，再把结果加回去。残差流是线性可加的，所以能把最终的 logits 拆成各层的贡献；展开以后是很多条长短不一的路径，很多深层删掉影响也不大；value residual 让深层直接复用浅层的 value
+keyPoints:
+  - 读写视角（Elhage et al. 2021）：Pre-LN 下 $x_{l+1} = x_l + f_l(\mathrm{LN}(x_l))$，展开就是 $x_L = x_0 + \sum_l f_l$。残差流自己不做计算，各子层用线性投影从里面读，再把输出加回去；写进去的信息一直留着，除非后面的层主动把它删掉
+  - 线性可加带来的工具：logit lens 把中间层的残差流直接过最后的 norm 和 $W_U$，看模型在这一层打算预测什么；tuned lens（2303.08112）给每层训一个仿射探针，比 logit lens 可靠。把最后那个 norm 的缩放当常数，最终 logits 就拆成嵌入 $x_0$ 和每个子层输出各自乘上 $W_U$ 的贡献之和（直接归因）
+  - 恒等路径：$\partial x_L/\partial x_0 = \prod_l (I + J_l)$，64 个子层展开成 $2^{64}$ 条路径，总有一条是单位矩阵。Veit et al.（1605.06431）发现 110 层的 ResNet 里大部分梯度来自只有 10–34 层深的路径
+  - 层冗余：2403.17887 在一些开源模型上删掉多达一半的层、再用 QLoRA 少量微调修复，问答基准下降很小；2602.05970 认为多数层功能相似、靠集成平均降低误差，loss 与深度成反比
+  - value residual：ResFormer（2410.17897）在 attention 之前把第一层的 value 混进当前层的 value；Depth-Attention（2606.05014）在同一位置对之前各层做 attention、混入它们的 value，不增加推理状态；BoV（2606.02780）让最后三分之一的层直接按 token 查表取 value
+stats:
+  - { value: "2⁶⁴", label: "32 层（64 个子层）的 Pre-LN 模型，把梯度的连乘展开后的路径数" }
+  - { value: "一半", label: "2403.17887 在一些开源模型上删掉、再少量微调后问答基准下降很小的层数（最多）" }
+  - { value: "16.11%", label: "82M–468M、20B token 时，ResFormer 达到同样验证 loss 少用的参数（468M 上另比：少用 20.3% 的训练 token）" }
+questions:
+  - id: resid-read-write
+    type: 概念
+    q: 什么是残差流？各层怎样「读」和「写」它？为什么说它是线性可加的，这能用来做什么？
+    a: |
+      **定义。** Pre-LN 的每个子层（attention 或 FFN）是 $x_{l+1} = x_l + f_l(\mathrm{LN}(x_l))$。把递推展开：
+
+      $$x_L = x_0 + \sum_{l=0}^{L-1} f_l\big(\mathrm{LN}(x_l)\big)$$
+
+      $x_0$ 是 token 嵌入。Elhage et al.（2021，*A Mathematical Framework for Transformer Circuits*）把这条贯穿所有层的向量叫残差流：它就是嵌入加上之前所有子层的输出，自己不做任何计算，各层通过它通信。
+
+      **读和写。** 每个子层开头用线性投影从残差流里读（$W_Q$、$W_K$、$W_V$，FFN 的升维矩阵）；LN 除了一个标量缩放，是一个固定的仿射变换，可以并进这个投影。子层结尾再用线性投影写回去（$W_O$、FFN 的降维矩阵），写就是相加。由此有几个推论：
+      - 没有特权基：把残差流整体旋转，同时旋转所有读写它的矩阵，模型的行为不变。这是结构上的对称性；实际训练出来的模型里，残差流的少数坐标常有很大的离群值。Elhage、Lasenby、Olah 2023 年的 *Privileged Bases in the Transformer Residual Stream* 初步认为原因是 Adam 按坐标归一化更新，并排除了 LayerNorm 和浮点精度；
+      - 子空间：残差流有几千维，一个 head 只在 64 或 128 维里工作，不同的层可以把信息放进不同的子空间，互不干扰；
+      - 写进去的信息会一直留着，除非后面有层读出它、再写入相反的量把它删掉。Elhage et al. 看到一些 MLP 神经元和 head 像在做这种「内存管理」；
+      - 带宽紧张：一层 FFN 的神经元通常是残差流维度的几倍（Elhage et al. 写的是 4 倍；SwiGLU 取 $8d/3$，Llama 2 7B 是 11008/4096 ≈ 2.7 倍），所有层都挤在同一条 $d$ 维通道里通信。
+
+      **线性可加的用处。**
+      - logit lens：把第 $l$ 层的残差流直接过最后的 norm 和 $W_U$，看模型在这一层打算预测什么；越往后，读出的分布越接近最终输出。它常常不稳定。tuned lens（2303.08112）给每个 block 训一个仿射探针再读，在 20B 以内的模型上更准、偏差更小。tuned lens 先对 $h_\ell$ 做仿射变换 $A_\ell h_\ell + b_\ell$（论文叫 translator），再走 logit lens；训练目标是让它的输出分布和模型最终输出分布的 KL 最小。logit lens 在一些模型（如 GPT-Neo）上读不出合理的预测，原因之一是同一个特征在不同层的表示方式不一样（representational drift）。
+      - 直接归因：$\mathrm{logits} = \mathrm{LN}(x_L)\,W_U$。把最后那个 norm 的缩放当作常数，logits 就拆成 $x_0$ 和每个子层输出各自乘上 $W_U$ 的贡献之和，可以直接看是哪个 head、哪层 FFN 把某个 token 的 logit 推高了。
+
+      追问：attention 层的输出是所有 head 拼起来再乘 $W_O$，为什么也能说每个 head 各自写残差流？把 $W_O$ 按行切成每个 head 一块：$\mathrm{concat}(o_1, \dots, o_H)\,W_O = \sum_h o_h W_O^{(h)}$。拼接再乘只是为了算得快，数学上等价于每个 head 用自己那块 $W_O^{(h)}$ 独立地把结果加进残差流。
+  - id: resid-paths
+    type: 计算
+    q: 残差连接为什么能让梯度传回去？一个 32 层（64 个子层）的 Pre-LN 模型，把 $\partial x_L/\partial x_0$ 展开有多少项，经过 $k$ 个子层的有多少项？如果每经过一个子层梯度乘上 $g = 0.5$，梯度主要来自多长的路径？
+    a: |
+      **展开。** 每个子层的雅可比是 $I + J_l$，$J_l$ 是分支（norm 加子层）的雅可比。所以
+
+      $$\frac{\partial x_L}{\partial x_0} = \prod_{l} (I + J_l) = I + \sum_l J_l + \sum_{l < m} J_m J_l + \cdots$$
+
+      乘积按层的顺序排，后面的层在左边。每一项对应一条路径：每个子层要么经过（乘 $J_l$），要么走恒等路径（乘 $I$）。不管 $J_l$ 多小，总有一项是 $I$，梯度可以原样传回 $x_0$。
+
+      **数一数。** 64 个子层，每个两种选择，共 $2^{64} \approx 1.8\times10^{19}$ 项；恰好经过 $k$ 个子层的有 $\binom{64}{k}$ 项。路径长度服从 $n = 64$、$p = 1/2$ 的二项分布：均值 32，标准差 4，长度在 28 到 36 之间的占 74.0%（本页「图示」一节的灰色柱）。
+
+      **加权。** 假设每经过一个子层，梯度的大小乘上 $g$（$g = 0.5$ 只是示意），长度为 $k$ 的路径一共贡献 $\binom{64}{k}g^k$。归一化以后是 $p = g/(1+g) = 1/3$ 的二项分布：均值 $64/3 \approx 21.3$，最常见的长度是 21，14 到 28 之间占 95.3%（图里的主色线）。路径的条数集中在中等长度，梯度却集中在更短的路径上。
+
+      **实测。** Veit et al.（1605.06431）在 ResNet 上把残差网络改写成路径的集合：损伤实验显示这些路径像集成一样，彼此依赖不强；训练时只有短路径在起作用，更长的路径几乎不贡献梯度，110 层的网络里大部分梯度来自只有 10–34 层深的路径。Transformer 的残差结构和它一样，这个视角常被用来解释层冗余（本页「面试追问」一节里删层的那道题）。
+
+      追问：恒等路径保证了梯度不消失，Pre-LN 还有什么问题？每个子层的输出都以权重 1 累加，残差流的范数随深度增长，后面的层被稀释。「norm 的位置：Post-LN、Pre-LN、Sandwich、Peri-LN」那一页算过：嵌入和 64 个子层的输出 RMS 都是 1、彼此不相关时，残差流的 RMS 是 $\sqrt{65} \approx 8.06$，最后一个子层加的量只占 12.5%，它的雅可比那一项也只有第 1 个子层的约 1/8。AttnRes（2603.15031）就是从这里出发，把固定的权重 1 换成沿深度的 softmax。
+  - id: resid-redundancy
+    type: 开放
+    q: 为什么删掉很多深层，模型的效果下降不大？这说明了什么？继续加深还值得吗？
+    a: |
+      **现象。**
+      - 2403.17887：按层间的相似度找出最该删的一段连续的层，删掉之后用 QLoRA 少量微调「修复」。在一些开源模型上，删掉多达一半的层，常见问答基准的下降都很小。能删多少因模型而异：Llama-2 系列在 45%–55% 附近才断崖式掉到随机水平，Mistral 7B 约 35%，Phi-2 约 25%，Qwen 系列约 20%。作者的解释是二选一：要么现在的预训练没有用好深层的参数，要么知识主要存在浅层。
+      - 2502.05795（curse of depth）：在 Llama、Mistral、DeepSeek、Qwen 上都看到近一半的层没有起到应有的作用，归因于 Pre-LN：输出方差随深度增长，深层子层的雅可比接近单位矩阵。
+
+      **一种解释。** 2602.05970 分析了 LLM 和玩具残差网络，发现在 LLM 里 loss 与深度成反比。作者认为这多半是因为功能相似的层通过集成平均降低误差，而不是逐层组合出新的计算，也不是在离散化一个光滑的动力学。这种用法效率低但稳健，可能来自残差网络的结构偏置，以及和光滑动力学不相容的目标函数；要更高效地用上深度，也许需要新的结构。
+
+      **和残差流的关系。**
+      - Pre-LN 下每层只往残差流里加一个相对越来越小的量，相邻层的输入几乎一样，删掉一层，后面的层看到的输入变化不大；
+      - 从路径的角度看，删掉一个子层只去掉经过它的那一半路径，删掉一整层（attention 和 FFN 两个子层）去掉四分之三，不经过它们的路径照常工作（本页「推导」一节）。
+
+      **继续加深还值得吗？** 取决于残差怎么连。DepthBench（2609.32534）固定模型大小和训练配方，把宽深比 $d_{\text{model}}/n_{\text{layer}}$ 从浅而宽扫到深而窄，比较了 10 种结构（主实验是 400M 参数、8B token）：标准 Pre-LN 和多数基于 norm、缩放的变体，越深越窄时收益很小、甚至变差；Hyper-Connections 和 Full AttnRes 在极深的形状下仍然持续变好，层级分析显示多出来的层仍在起作用；它们的约束版、分块版（mHC、Block AttnRes）没有这个趋势，最好的形状在中间。1.6B 上只比了 Pre-LN、Hyper-Connections 和 Full AttnRes，只有 Full AttnRes 仍是越深越好。作者的结论是：残差连接的设计是深度能否成为一条有意义的 scaling 轴的关键因素。
+
+      追问：删层实验的结论能推广到所有任务吗？不能，2403.17887 自己就测了。问答基准有一段平坦区，但 C4 验证集上的 next-token loss 随删掉的层数平滑变差。在 Llama-2-70B 上，GSM8K 和 HellaSwag 只要删层就立刻下降；带思维链的 MMLU 和普通问答一样，有一段相对平坦的区间。作者把这当作初步证据：深层可能对数学推理这类更高层的计算更重要，对知识密集的问答没那么重要。
+  - id: resid-value-residual
+    type: 概念
+    q: 什么是 value residual？ResFormer、Depth-Attention、BoV 各做了什么，和普通的残差连接有什么不同？
+    a: |
+      **动机。** ResFormer（2410.17897）的出发点是：普通的 hidden state 残差往往不能把初始的 token 级信息很好地带到深层。
+
+      **ResFormer。** 在 hidden state 残差之外，再在 value 上加一条残差：第 $n$ 层在做 attention 之前，把第一层的 value 混进来，
+
+      $$V_n' = \lambda_{n,1}V_1 + \lambda_{n,2}V_n$$
+
+      两部分共用第 $n$ 层的 attention 矩阵。$\lambda$ 可以是常数，也可以学；所有层都取 $\lambda_{n,1} = \lambda_{n,2}$（默认都是 0.5）的版本叫 Identity-ResFormer；λ 都是预先定好的常数时叫 Constant-ResFormer，可学时叫 Learnable-ResFormer。82M 到 468M 的模型各训 20B token，ResFormer 达到同样的验证 loss 少用 16.11% 的参数；另一组比较里，468M 的模型达到同样的验证 loss 少用 20.3% 的训练 token。显存和计算量相近。8 层模型上的消融显示：只有来自第一层 value 的残差有明显收益，最后几层最需要它。变体 SVFormer 让所有层共用第一层的 value，KV cache 差不多减半，效果只略差。
+
+      **Depth-Attention（2606.05014）。** 在 attention 模块里先沿深度做一次选择：同一个 token 位置上，query 对之前各层的 key 做 attention，把那些层的 value 混进来，然后再做序列方向的 attention。它复用标准的 Q、K、V 投影和 KV cache 的槽位，不加参数，推理时也不增加 KV cache 以外的常驻状态。在 1.5B 和 3B 的 Qwen3 式模型上，下游最多高 2.3 分，额外的 FLOPs 不到 0.01%。
+
+      **BoV（2606.02780）。** 更进一步：作者发现深层只要学一个与上下文无关的、按 token 的 value 向量，效果就明显变好，再加回依赖上下文的部分收益很小。于是最后三分之一的层直接按 token 查表取 value。这张表是稀疏参数，不用重算，也不用缓存。135M 和 780M 的模型上，验证 loss 都比标准 attention 低；780M 时 21 个基准的平均分也比标准 attention 高，和此前最好的、往 value 里补 token 信息的方法持平，计算和显存更少。
+
+      **和普通残差的区别。** 普通残差在 hidden state 上累加，深层读到的是之前所有输出的和，浅层的 token 信息已经被稀释；value residual 走 attention 内部的 value 通道，让深层直接拿到第一层（或者与上下文无关）的 token 信息。
+
+      追问：它和 AttnRes 是什么关系？都是跨层复用前面的结果，作用的地方不同：AttnRes 在 hidden state 上沿深度做 softmax，决定每层的输入；value residual 和 Depth-Attention 只改 attention 用到的 value。
+related: [norm-placement]
+papers:
+  - { title: "Residual Networks Behave Like Ensembles of Relatively Shallow Networks", arxiv: "1605.06431", year: 2016 }
+  - { title: "A Mathematical Framework for Transformer Circuits", url: "https://transformer-circuits.pub/2021/framework/index.html", year: 2021 }
+  - { title: "Privileged Bases in the Transformer Residual Stream", url: "https://transformer-circuits.pub/2023/privileged-basis/index.html", year: 2023 }
+  - { title: "Eliciting Latent Predictions from Transformers with the Tuned Lens", arxiv: "2303.08112", year: 2023 }
+  - { title: "The Unreasonable Ineffectiveness of the Deeper Layers", arxiv: "2403.17887", year: 2024 }
+  - { title: "Value Residual Learning", arxiv: "2410.17897", year: 2024 }
+  - { title: "The Curse of Depth in Large Language Models", arxiv: "2502.05795", year: 2025 }
+  - { title: "Inverse Depth Scaling From Most Layers Being Similar", arxiv: "2602.05970", year: 2026 }
+  - { title: "Attention Residuals", arxiv: "2603.15031", year: 2026 }
+  - { title: "Do Value Vectors in Deep Layers Need Context from the Residual Stream?", arxiv: "2606.02780", year: 2026 }
+  - { title: "Depth-Attention: Cross-Layer Value Mixing for Language Models", arxiv: "2606.05014", year: 2026 }
+  - { title: "DepthBench: Measuring How Residual Connections Enable More Computational Depth", arxiv: "2609.32534", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import ResidualStream from '@/components/viz/ResidualStream';
+
+## 直觉
+
+把 Transformer 想成一块共享的白板：token 嵌入先写在白板上，之后每个子层（attention 或 FFN）走过来，读一读白板（先过 norm，再做投影），算点东西，把结果加到白板上，然后走开。白板本身不做任何计算，所有层都通过它交流。
+
+这块白板就是残差流。因为写就是相加，最后的结果是所有人写的东西之和：可以在任何时候拿起白板读出当时的预测（logit lens），也可以把最终的 logits 按「谁写的」拆开。
+
+相加还意味着每一层都可以被绕过：梯度沿着「什么都不做」的那条路直接回到底层。代价是，层数一多，每层加的那一笔在总和里越来越不显眼。
+
+<mark>残差流是各层共享的、线性可加的通道：每层读它、往里加东西，自己不做计算。</mark>
+
+## 图示
+
+<ResidualStream />
+
+## 推导
+
+**展开。** Pre-LN 的一个子层是 $x_{l+1} = x_l + f_l(\mathrm{LN}(x_l))$，所以
+
+$$x_L = x_0 + \sum_{l=0}^{L-1} f_l\big(\mathrm{LN}(x_l)\big), \qquad \mathrm{logits} = \mathrm{LN}(x_L)\,W_U$$
+
+**直接归因。** 以 RMSNorm 为例，最后那个 norm 是 $\gamma\odot x/r$，$r = \mathrm{RMS}(x_L)$。把这个 token 的 $r$ 当作常数，它就是线性的：
+
+$$\mathrm{logits} = \frac{1}{r}\Big[\gamma\odot x_0 + \sum_l \gamma\odot f_l\Big]W_U$$
+
+方括号里每一项单独乘上 $W_U$，就是嵌入和每个子层对 logits 的直接贡献。经过后面层的间接影响不在这一项里。
+
+**梯度的路径。** 每个子层的雅可比是 $I + J_l$，于是
+
+$$\frac{\partial x_L}{\partial x_0} = \prod_l (I + J_l) = \sum_{S} \prod_{l\in S} J_l$$
+
+本页公式里的下标数的是子层；图里的「Attn L」「FFN L」指最后一层。
+
+$S$ 取遍所有子层的子集（乘积按层的顺序排）。$S = \varnothing$ 那一项就是 $I$：不管分支的雅可比多小，梯度都能原样回到底层。$n$ 个子层一共 $2^n$ 项，经过 $k$ 个子层的有 $\binom{n}{k}$ 项。
+
+**删层。** 在路径的视角下（忽略删层之后其他子层的输入跟着变），删掉第 $m$ 个子层，就是去掉所有 $m\in S$ 的项，正好一半；另一半路径不受影响。Pre-LN 下后面的层每层只加一个相对很小的量，所以很多深层删掉以后，模型还能工作。

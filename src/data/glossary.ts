@@ -312,6 +312,18 @@ export const GLOSSARY: GlossaryData = {
       desc: '计算 Jv 而不显式构造雅可比矩阵 J；前向模式自动微分每次传播的就是一个 JVP。',
       topic: 'mlp-backprop',
     },
+    {
+      term: 'GSM8K',
+      full: 'Grade School Math 8K',
+      zh: '小学数学应用题',
+      desc: '小学数学应用题基准，答案是一个数，常用来测多步推理。',
+    },
+    {
+      term: 'MMLU',
+      full: 'Massive Multitask Language Understanding',
+      zh: '大规模多任务语言理解',
+      desc: '覆盖 57 个学科的多项选择题基准，测知识和理解。',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
