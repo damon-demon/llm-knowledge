@@ -62,6 +62,7 @@ const text = `${q.q} ${topicTitle}`.toLowerCase();
   /* 键盘焦点落在被截断的部分时显示全文，避免内部滚动 */
   :global(html[data-mode='read']) .qi[data-clamp='on']:has(.answer :focus-visible) .answer {
     max-height: none;
+    overflow: visible;
     -webkit-mask-image: none;
     mask-image: none;
   }

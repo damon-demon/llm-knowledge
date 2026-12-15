@@ -28,10 +28,16 @@ describe('renderCodeHtml', () => {
     expect(renderCodeHtml(p, plain(p.code), note, 'ac-x')).toBe(
       '<div class="ac__seg" data-step="0"><div class="ac__ln">a = 1</div></div>' +
         '<button type="button" class="ac__reveal" data-ac-reveal aria-controls="ac-x-s1">第 1 步：加一 · 点击显示</button>' +
-        '<div class="ac__seg" data-step="1" id="ac-x-s1"><div class="ac__ln">b = a + 1</div></div>' +
+        '<div class="ac__seg" data-step="1" id="ac-x-s1" tabindex="-1"><div class="ac__ln">b = a + 1</div></div>' +
         '<button type="button" class="ac__reveal" data-ac-reveal aria-controls="ac-x-s2">第 2 步 · 点击显示</button>' +
-        '<div class="ac__seg" data-step="2" id="ac-x-s2"><div class="ac__ln">c = b</div></div>',
+        '<div class="ac__seg" data-step="2" id="ac-x-s2" tabindex="-1"><div class="ac__ln">c = b</div></div>',
     );
+  });
+  it('escapes HTML in step titles', () => {
+    const p = parseAnnotatedCode('a = 1\n# @step:1 x <&"\nb = 2');
+    const html = renderCodeHtml(p, plain(p.code), note, 'ac-x');
+    expect(html).toContain('第 1 步：x &lt;&amp;&quot; · 点击显示');
+    expect(html).not.toContain('x <&"');
   });
   it('rejects tokens that do not match the code lines', () => {
     const p = parseAnnotatedCode('a = 1\nb = 2');

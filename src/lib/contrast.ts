@@ -20,7 +20,7 @@ export function over(fg: string, bg: string): [number, number, number] {
 function luminance([r, g, b]: [number, number, number]): number {
   const lin = (v: number) => {
     const x = v / 255;
-    return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
   };
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }

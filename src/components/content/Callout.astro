@@ -23,4 +23,6 @@ const meta = META[type];
   .callout--ok { --c: var(--ok); --c-bg: var(--ok-bg); }
   .callout__title { font-weight: 600; color: var(--c-text, var(--c)); font-size: 0.85rem; }
   .callout__body :global(p) { margin: 0.3rem 0; }
+  /* 提示框底色是半透明的，暗色下 accent 文字压在 accent-soft 上不够 4.5:1：行内代码改用不透明的 --surface 底 */
+  .callout__body :global(code:not(pre code)) { background: var(--surface); }
 </style>

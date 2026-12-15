@@ -41,7 +41,7 @@ export function renderCodeHtml(parsed: ParsedCode, tokens: CodeToken[][], noteHt
       const lines = s.lines.map(line).join('');
       if (s.n === 0) return `<div class="ac__seg" data-step="0">${lines}</div>`;
       const label = s.title ? `第 ${s.n} 步：${esc(s.title)} · 点击显示` : `第 ${s.n} 步 · 点击显示`;
-      return `<button type="button" class="ac__reveal" data-ac-reveal aria-controls="${id}-s${s.n}">${label}</button><div class="ac__seg" data-step="${s.n}" id="${id}-s${s.n}">${lines}</div>`;
+      return `<button type="button" class="ac__reveal" data-ac-reveal aria-controls="${id}-s${s.n}">${label}</button><div class="ac__seg" data-step="${s.n}" id="${id}-s${s.n}" tabindex="-1">${lines}</div>`;
     })
     .join('');
 }

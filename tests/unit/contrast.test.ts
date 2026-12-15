@@ -15,7 +15,8 @@ describe('contrast helpers', () => {
 });
 
 // 文字和它所在背景的组合，两套主题都要达到 WCAG AA（4.5:1）
-const PAIRS: [string, string][] = [
+// [前景, 背景, 合成用的底色（默认 --surface）]
+const PAIRS: [string, string, string?][] = [
   ['--text', '--bg'],
   ['--text-2', '--bg'],
   ['--text-2', '--surface'],
@@ -28,15 +29,20 @@ const PAIRS: [string, string][] = [
   ['--warn-text', '--surface'],
   ['--ok', '--ok-bg'],
   ['--ask', '--ask-bg'],
+  ['--text', '--surface'],
+  ['--text', '--surface-2'],
+  ['--accent', '--bg'],
+  ['--accent', '--accent-soft', '--bg'],
+  ['--warn-text', '--bg'],
 ];
 
 describe('theme tokens', () => {
   const css = readFileSync('src/styles/tokens.css', 'utf8');
   for (const selector of [':root', "html[data-theme='dark']"]) {
     const t = readTokens(css, selector);
-    for (const [fg, bg] of PAIRS) {
-      it(`${selector}: ${fg} on ${bg} is at least 4.5:1`, () => {
-        expect(contrast(t[fg], t[bg], t['--surface'])).toBeGreaterThanOrEqual(4.5);
+    for (const [fg, bg, base = '--surface'] of PAIRS) {
+      it(`${selector}: ${fg} on ${bg}${base === '--surface' ? '' : ` over ${base}`} is at least 4.5:1`, () => {
+        expect(contrast(t[fg], t[bg], t[base])).toBeGreaterThanOrEqual(4.5);
       });
     }
   }

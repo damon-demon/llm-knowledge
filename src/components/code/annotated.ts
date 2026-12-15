@@ -19,15 +19,21 @@ export function initAnnotatedCode(root: ParentNode = document): void {
     fig.dataset.acReady = '1';
 
     const copy = fig.querySelector<HTMLButtonElement>('[data-ac-copy]');
+    const status = fig.querySelector<HTMLElement>('.ac__status');
+    let timer: ReturnType<typeof setTimeout> | undefined;
     copy?.addEventListener('click', async () => {
+      let result = COPIED;
       try {
         await navigator.clipboard.writeText(fig.dataset.acCode ?? '');
-        copy.textContent = COPIED;
       } catch {
-        copy.textContent = FAILED;
+        result = FAILED;
       }
-      setTimeout(() => {
+      copy.textContent = result;
+      if (status) status.textContent = result;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
         copy.textContent = COPY;
+        if (status) status.textContent = '';
       }, 1500);
     });
 
@@ -43,8 +49,11 @@ export function initAnnotatedCode(root: ParentNode = document): void {
 
     fig.querySelectorAll<HTMLButtonElement>('[data-ac-reveal]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.getElementById(btn.getAttribute('aria-controls') ?? '')?.setAttribute('data-shown', '');
+        const seg = document.getElementById(btn.getAttribute('aria-controls') ?? '');
+        seg?.setAttribute('data-shown', '');
         btn.hidden = true;
+        // 按钮隐藏后焦点会丢，移到刚揭示的这一步
+        seg?.focus();
       });
     });
   });

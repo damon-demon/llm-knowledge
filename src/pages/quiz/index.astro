@@ -96,6 +96,9 @@ const modulesWithQ = site.modules.filter((m) => all.some((q) => q.moduleId === m
   .tabs { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 16px; }
   .tabs button { font: inherit; font-size: 0.9rem; padding: 6px 18px; border: 0; background: var(--surface); color: var(--text); cursor: pointer; }
   .tabs button[aria-selected='true'] { background: var(--accent); color: var(--on-accent); }
+  /* .tabs 有 overflow:hidden：描边收到按钮里面 */
+  .tabs button:focus-visible { outline-offset: -2px; }
+  .tabs button[aria-selected='true']:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }
   .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
   .filters select, .filters input { font: inherit; font-size: 0.9rem; padding: 5px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); }
   .filters input { flex: 1 1 200px; }

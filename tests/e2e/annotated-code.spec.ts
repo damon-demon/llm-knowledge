@@ -70,6 +70,20 @@ test('test mode hides the numbered steps until revealed, and hides them again on
   await expect(reveal1).toBeVisible();
 });
 
+test('revealing a step keeps keyboard focus inside the code', async ({ page }, info) => {
+  test.skip(info.project.name === 'mobile', 'keyboard only');
+  await page.goto(URL);
+  await page.getByRole('button', { name: '自测' }).click();
+  const step1 = page.locator(`${CODE} .ac__seg[data-step="1"]`);
+  const reveal1 = page.locator(`${CODE} [data-ac-reveal][aria-controls$="-s1"]`);
+  await reveal1.focus();
+  await page.keyboard.press('Enter');
+  await expect(step1).toBeVisible();
+  await expect(step1).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(step1.locator('.ac__mark--warn')).toBeFocused();
+});
+
 test('code lines and the figure highlight each other', async ({ page }, info) => {
   await page.goto(URL);
   const line = page.locator(`${CODE} .ac__ln[data-hl="expand"]`).first();

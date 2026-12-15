@@ -34,10 +34,11 @@ const hasSteps = parsed.steps.some((s) => s.n > 0);
 <figure class="ac" id={id} data-ac data-ac-code={parsed.code}>
   <figcaption class="ac__bar">
     <span class="ac__file mono">{file}</span>
-    {hasSteps && <span class="ac__hint">自测：按步骤揭示</span>}
-    <button type="button" class="ac__copy" data-ac-copy>复制代码</button>
+    {hasSteps && <span class="ac__hint" data-pagefind-ignore>自测：按步骤揭示</span>}
+    <button type="button" class="ac__copy" data-ac-copy data-pagefind-ignore>复制代码</button>
+    <span class="ac__status" role="status" data-pagefind-ignore></span>
   </figcaption>
-  <div class="ac__code"><div class="ac__inner" set:html={html} /></div>
+  <div class="ac__code" tabindex="0" role="region" aria-label={`代码：${file}`}><div class="ac__inner" set:html={html} /></div>
 </figure>
 
 <script>
