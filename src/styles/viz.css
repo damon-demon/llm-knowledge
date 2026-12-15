@@ -253,3 +253,14 @@ html[data-mode='test'] .ac__seg:not([data-step='0']):not([data-shown]) { display
 .gh__gate--off .gh__fill { fill: var(--viz-muted); }
 .gh__val { font-size: 0.75rem; text-align: center; }
 .gh__val b { color: var(--warn-text); }
+
+/* ---------- norm-placement：四种 norm 位置的方框图和 ‖h‖ 随深度的示意小图（NormBlock，Compare 面板） ---------- */
+.nb .viz-svg { max-width: 200px; margin: 6px auto 4px; }
+.viz-svg .nb__io, .viz-svg .nb__tick { font-size: 9px; fill: var(--text-2); }
+.nb__add circle { fill: var(--surface); stroke: var(--viz-muted); stroke-width: 1.2; }
+.nb__add line { stroke: var(--text-2); stroke-width: 1.2; }
+.nb__axis { stroke: var(--border); stroke-width: 1; }
+.nb__curve { fill: none; stroke: var(--viz-muted); stroke-width: 1; stroke-opacity: 0.7; stroke-linejoin: round; stroke-linecap: round; }
+.nb__curve--own { stroke: var(--accent); stroke-width: 2; stroke-opacity: 1; }
+.nb__val { font-size: 0.75rem; text-align: center; }
+.nb__val b { color: var(--accent); }
