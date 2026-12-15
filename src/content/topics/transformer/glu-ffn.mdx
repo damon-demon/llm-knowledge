@@ -91,7 +91,7 @@ questions:
       3. 把 SiLU 写成 sigmoid：就成了原始的 GLU，函数变了，在 2002.05202 的比较里也更差（1.663 对 1.636）。
 
       本页「手撕」一节的实现和测试覆盖了这些情形，还检查了隐藏维度为 $8d/3$ 时参数量恰好等于 $4d$ 的标准 FFN。
-related: [rmsnorm-dyt, gated-attention]
+related: [rmsnorm-dyt, gated-attention, params-flops]
 papers:
   - { title: "Language Modeling with Gated Convolutional Networks", arxiv: "1612.08083", year: 2016 }
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }

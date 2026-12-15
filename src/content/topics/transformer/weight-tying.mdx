@@ -93,7 +93,7 @@ questions:
       - 参数预算紧、词表大：共享。但别指望简单的修正：2603.26663 在 OLMo-1B 上把输入端的梯度放大 5 倍，共享的矩阵偏向输出端的程度确实减小了，但训到 1 万步（约 200 亿 token）时，下游效果没有稳定的提升；
       - 参数预算宽：不共享，两头各自学，多出来的参数占比不大；
       - 输入和输出的需求本来就不一样：输入嵌入要给第一层提供好用的表示，输出矩阵要把最后的 hidden state 分到 $V$ 类。Elhage et al. 也提醒，虽然 $W_U$ 常被叫作「反嵌入」，但不应该指望它是 $W_E$ 的逆。
-related: [residual-stream]
+related: [residual-stream, params-flops]
 papers:
   - { title: "Using the Output Embedding to Improve Language Models", arxiv: "1608.05859", year: 2016 }
   - { title: "Tying Word Vectors and Word Classifiers: A Loss Framework for Language Modeling", arxiv: "1611.01462", year: 2016 }

@@ -118,7 +118,7 @@ questions:
       6. **mask 的语义弄反**：`F.scaled_dot_product_attention` 的 bool mask 里 True 是「可以看」，`nn.MultiheadAttention` 里 True 是「不能看」。
 
       本页「手撕」一节的 NumPy 实现和测试覆盖了 2–5；第 1 条发生在拆 head 的代码里（`sdpa` 只看得到每个 head 的 $d$），要在那里检查。
-related: [qk-norm, gated-attention, attention-variants, rope]
+related: [qk-norm, gated-attention, attention-variants, rope, params-flops]
 papers:
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
   - { title: "Online normalizer calculation for softmax", arxiv: "1805.02867", year: 2018 }

@@ -1,0 +1,210 @@
+---
+title: 参数量与 FLOPs（6ND）
+module: transformer
+order: 11
+summary: 从模型配置数参数：每层约 12d²，再加 V·d 的嵌入；训练一个 token 约 6N FLOPs（前向 2N、反向 4N），总量 6ND。attention 里 token 之间的两次矩阵乘另加 12LTd，和 6N 之比约 T/(6d)。再加上 GPU 峰值和 MFU，就能估出训练要多久
+keyPoints:
+  - 每层参数：attention 的 4 个投影共 $4d^2$（GQA 时 K、V 投影变小），FFN 是 $8d^2$（$4d$ 的两个矩阵，或 SwiGLU 的 $8d/3$ 三个矩阵），合计约 $12d^2$；Llama 3 8B 是 $2.5d^2 + 10.5d^2 = 13d^2$。另有嵌入 $Vd$，不共享时输出矩阵再 $Vd$
+  - 训练 FLOPs ≈ $6ND$：一次乘加算 2 FLOPs，每个参数对每个 token 前向 2、反向 4。Kaplan（2001.08361）的 $N$ 不含嵌入；输入嵌入是查表，不算 FLOPs，但输出矩阵那次矩阵乘要算（Kaplan 的 $6N$ 不含它）
+  - attention 的 $QK^\top$ 和 $AV$ 每个 token 另加 $12LTd$（PaLM 写成 $12LHQT$），和 $6N$ 之比约 $T/(6d)$：Llama 2 7B 在 4096 上下文时占总量的 14.0%，32K 时超过一半
+  - Chinchilla（2203.15556）：算力固定时，参数和 token 数按同样的比例增长，约每个参数 20 个 token（1B 配 20.2B，10B 配 205.1B）；70B 的 Chinchilla 训了 1.4T token
+  - MFU = 实际吞吐 × 每个 token 理论上需要的 FLOPs ÷ 峰值算力，不算重算激活的那部分。Llama 2 7B 按 $6ND$（$N$ 是总参数）和公开的 184,320 个 A100 GPU 小时反推约 39.1%；去掉输入嵌入、加上 4096 上下文的 attention 约 44.5%
+stats:
+  - { value: "6ND", label: "训练总 FLOPs：每个参数对每个 token 前向 2、反向 4" }
+  - { value: "8,030,261,248", label: "按配置算出的 Llama 3 8B 参数量，和 Hugging Face 上的总数一致" }
+  - { value: "39.1%", label: "Llama 2 7B 按 6ND 和公开的 GPU 小时反推的 MFU" }
+questions:
+  - id: params-flops-count
+    type: 计算
+    q: Llama 3 8B：$d = 4096$、32 层、32 个 query head、8 个 KV head、FFN 隐藏维度 14336、词表 128256、不共享嵌入。算出总参数量，并说出每层大约是多少个 $d^2$。
+    a: |
+      **每层。** 每个 head 128 维，8 个 KV head 一共 1024 维：
+      - attention：$W_Q$、$W_O$ 各 $4096 \times 4096 = 16{,}777{,}216$，$W_K$、$W_V$ 各 $4096 \times 1024 = 4{,}194{,}304$，合计 $41{,}943{,}040 = 2.5d^2$；
+      - FFN（SwiGLU，3 个矩阵）：$3 \times 4096 \times 14336 = 176{,}160{,}768 = 10.5d^2$；
+      - 两个 RMSNorm：$2 \times 4096 = 8192$；
+      - 每层 $218{,}112{,}000 \approx 13d^2$，32 层共 $6{,}979{,}584{,}000$。
+
+      **两头。** 嵌入和输出矩阵各 $128256 \times 4096 = 525{,}336{,}576$，最后一个 norm 4096：
+
+      $$6{,}979{,}584{,}000 + 2 \times 525{,}336{,}576 + 4096 = 8{,}030{,}261{,}248$$
+
+      和 Hugging Face 上的总数完全一致。两个矩阵占 13.1%。
+
+      **经验公式。** 标准 MHA（$4d^2$）加 $4d$ 的 FFN（$8d^2$）是每层 $12d^2$，所以 $N \approx 12Ld^2$（Kaplan 的写法，不含嵌入）。Llama 3 8B 用 GQA 省掉 $1.5d^2$，又把 FFN 放大到 $10.5d^2$，每层成了 $13d^2$。
+
+      追问：Llama 2 7B 呢？32 个 KV head（没有 GQA），FFN 隐藏维度 11008，词表 32000：每层 $4d^2 + 3 \times 4096 \times 11008 + 8192 = 202{,}383{,}360 \approx 12.06d^2$，总数 $32 \times 202{,}383{,}360 + 2 \times 32000 \times 4096 + 4096 = 6{,}738{,}415{,}616$。常见的错法：K、V 按 query head 数算（Llama 3 8B 每层多算 $1.5d^2$）；SwiGLU 只算 2 个矩阵；共享嵌入的模型把输出矩阵又算一遍。
+  - id: params-flops-6nd
+    type: 概念
+    q: 为什么训练一个 token 大约要 $6N$ FLOPs？这里的 $N$ 指什么，哪些计算没算进去？
+    a: |
+      **前向 $2N$。** 一个 $m\times n$ 的矩阵乘上一个向量，要做 $mn$ 次乘加，一次乘加算 2 FLOPs。每个权重对每个 token 恰好参与一次乘加，所以前向每个 token 约 $2N$ FLOPs。
+
+      **反向 $4N$。** 前向的每次矩阵乘 $y = xW$，反向要做两次：对输入求梯度 $\partial x = \partial y\, W^\top$（传给前一层），对权重求梯度 $\partial W = x^\top \partial y$。两次各 $2N$，共 $4N$。训练一个 token 就是 $6N$，$D$ 个 token 共 $6ND$。
+
+      **$N$ 指什么。** Kaplan et al.（2001.08361）的 $N$ 是不含嵌入的参数，$N \approx 2d_{\text{model}}n_{\text{layer}}(2d_{\text{attn}} + d_{ff}) = 12 n_{\text{layer}} d_{\text{model}}^2$；他们写出前向 $C_{\text{forward}} \approx 2N + 2n_{\text{layer}}n_{\text{ctx}}d_{\text{model}}$，认为 $d_{\text{model}} > n_{\text{ctx}}/12$ 时和上下文有关的那一项占比较小，于是取 $C \approx 6N$。表 1 其实列了输出矩阵（De-embed）每个 token $2d_{\text{model}}n_{\text{vocab}}$ 的前向 FLOPs，但 $C \approx 6N$ 是「不含嵌入的算力」，这一项也没算进去。精确地说，参与矩阵乘的参数是各层的投影和 FFN，再加输出矩阵 $Vd$；输入嵌入只是按 token id 取一行，没有乘法。
+
+      **没算进去的。**
+      - attention 里的 $QK^\top$ 和 $AV$：它们没有权重，FLOPs 和上下文长度成正比，PaLM 另加 $12LHQT$（见本页「面试追问」一节 attention 那道题）；
+      - softmax、norm、激活函数、残差相加：每个 token 每层只有 $O(d)$ 次运算（softmax 是 $O(HT)$），比矩阵乘的 $O(d^2)$ 小得多；
+      - 重算激活（activation checkpointing）多做的那次前向：MFU 不算它，硬件 FLOPs 利用率才算。
+
+      Chinchilla（2203.15556，附录 F）连嵌入和 softmax 都算上，和 $6ND$ 之比在 73M 到 6.8B 的模型上是 0.99 到 1.10，差别很小。它把输入嵌入按每个 token $2Vd$ 的矩阵乘计入，$N$ 也含嵌入，attention 按完整的 seq_len×seq_len 算。
+
+      追问：MoE 的 $N$ 取每个 token 激活的参数；推理只有前向，每个 token 约 $2N$，再加 attention 的 $4LTq$。
+  - id: params-flops-attn
+    type: 计算
+    q: attention 的 $QK^\top$ 和 $AV$ 每个 token 要多少训练 FLOPs？Llama 2 7B 在 4096 和 32768 的上下文下，它们各占总量的多少？
+    a: |
+      **每个 token。** 设每层 query 的总维度是 $q = H \cdot d_h$（通常等于 $d$）。一个 token 的 query 要和 $T$ 个 key 做内积，$qT$ 次乘加；再用 $T$ 个权重加权 $T$ 个 value，又是 $qT$ 次。前向每层 $4qT$ FLOPs，$L$ 层、再乘 3（反向是前向的 2 倍）：
+
+      $$C_{\text{attn}} = 12\,L\,T\,q$$
+
+      这就是 PaLM 附录 B 的 $6LH(2QT) = 12LHQT$。这里按完整的 $T\times T$ 算，不按 causal 减半，和「SDPA 与 causal mask」那一页每层每条序列 $4T^2d$ 的写法一致。GQA 不改变这一项：K、V 共享，但每个 query head 还是要和所有 key 做内积。
+
+      **和 $6N$ 比。** 每层矩阵乘约 $12d^2$ 个参数时，$6N \approx 72Ld^2$：
+
+      $$\frac{12LTd}{72Ld^2} = \frac{T}{6d}$$
+
+      **Llama 2 7B。** 参与矩阵乘的参数 $N_{\text{mm}} = 6{,}607{,}077{,}376$（各层投影和 FFN 加上输出矩阵，不含输入嵌入），$6N_{\text{mm}} = 3.96\times10^{10}$：
+      - $T = 4096$：$12 \times 32 \times 4096 \times 4096 = 6.44\times10^{9}$，是矩阵乘的 16.3%（$T/(6d) = 1/6$），占总量 14.0%；
+      - $T = 32768$：$5.15\times10^{10}$，比所有矩阵乘加起来还多，占总量 56.5%。
+
+      所以上下文到了几万，就不能再只用 $6ND$。Kaplan 表 1 里这一项是 $2n_{\text{layer}}n_{\text{ctx}}d_{\text{attn}}$，是这里前向 $4LTq$ 的一半，数值上相当于按 causal 只算一半的位置，也相当于 $QK^\top$ 和 $AV$ 只算了一个（表里没写原因，两种都是推论）。
+  - id: params-flops-chinchilla
+    type: 概念
+    q: Chinchilla 说的「每个参数大约 20 个 token」是怎么来的？算力给定时，参数和数据应该怎么分？
+    a: |
+      **问题。** 训练算力 $C \approx 6ND$ 固定，选 $N$ 和 $D$ 让最终的 loss 最低。Chinchilla（2203.15556）根据 400 多个模型（不到 70M 到 16B 以上的参数，5B 到 400B 以上的 token）的 loss，用三种方法拟合 $N_{\text{opt}} \propto C^a$、$D_{\text{opt}} \propto C^b$：
+      - 三种方法得到的 $a$ 是 0.50、0.49、0.46，$b$ 是 0.50、0.51、0.54，都接近 0.5：参数和 token 数按同样的比例增长；
+      - Kaplan et al. 的结果是 $a = 0.73$、$b = 0.27$，主张把多出来的算力主要用来加大模型。
+
+      **20 是怎么来的。** 方法一给出的配比（表 3）：
+      - 1B 参数配 20.2B token，$6 \times 10^9 \times 20.2\times10^{9} = 1.21\times10^{20}$ FLOPs；
+      - 10B 配 205.1B token；
+      - 67B 配 1.5T token，正好是 Gopher 的算力 $5.76\times10^{23}$。
+
+      都是每个参数约 20 个 token。按这个结论，他们用 Gopher 的算力训练了 70B 参数、1.4T token 的 Chinchilla，而当时的大模型多数只训了约 300B token（Gopher 是 280B 参数、300B token）。
+
+      **现在的模型为什么远超 20。** Chinchilla 只优化训练算力。模型训完要部署很久，推理成本和参数量成正比，所以宁可用更多 token 训一个小一点的模型：Llama 2 7B 训了 2.0T token，约每个参数 297 个。Llama 3 论文（2407.21783）也写明：较小的模型训得远比算力最优更久；405B 的旗舰按他们自己的 scaling law 大致是这份算力下的最优大小（外推到 $3.8\times10^{25}$ FLOPs 得到 402B 参数、16.55T token）。405B 实际训了 15.6T token，$6 \times 405\times10^9 \times 15.6\times10^{12} = 3.79\times10^{25}$，和论文写的 $3.8\times10^{25}$ FLOPs 对得上。
+  - id: params-flops-time
+    type: 计算
+    q: Llama 2 7B 训了 2.0T token，论文报告用了 184,320 个 A100-80GB 的 GPU 小时。A100 的矩阵乘峰值（16 位浮点、不用 2:4 稀疏）按每秒 $312\times10^{12}$ FLOPs 算（PaLM 附录 B 用的数），反推 MFU 是多少？如果换成 2048 张卡、MFU 40%，要训几天？
+    a: |
+      **总 FLOPs。** $N = 6{,}738{,}415{,}616$，$D = 2.0\times10^{12}$：
+
+      $$6ND = 6 \times 6.738\times10^{9} \times 2.0\times10^{12} = 8.09\times10^{22}$$
+
+      **每张卡每秒做了多少。** $184{,}320$ GPU 小时是 $6.64\times10^{8}$ GPU 秒，平均每张卡每秒 $8.09\times10^{22} / 6.64\times10^{8} = 1.22\times10^{14}$ FLOPs：
+
+      $$\text{MFU} = \frac{1.22\times10^{14}}{312\times10^{12}} = 39.1\%$$
+
+      论文没说这些 GPU 小时是否含故障重启等开销；若含，稳态 MFU 只会更高，所以这是偏低的估计。（用 2:4 稀疏时峰值是 $624\times10^{12}$，但训练不用它。）
+
+      改用本页 attention 那道题的口径（去掉输入嵌入，加上 4096 上下文的 attention，每个 token $4.61\times10^{10}$ FLOPs），同样的时间对应 44.5%；只加 attention、不去掉输入嵌入是 45.3%。MFU 是按约定的公式算的「理论上需要的 FLOPs」，口径不同数字就不同；PaLM 540B 就同时报告了不含 attention 的 45.7% 和含 attention 的 46.2%，而把重算激活也算上的硬件 FLOPs 利用率是 57.8%。
+
+      **反过来估时间。**
+
+      $$\text{天数} = \frac{6ND}{\text{卡数} \times \text{峰值} \times \text{MFU}} \div 86400 = \frac{8.09\times10^{22}}{2048 \times 312\times10^{12} \times 0.4} \div 86400 \approx 3.7$$
+
+      **MFU 是什么。** PaLM 提出的指标：实际吞吐（每秒训练多少 token）乘上每个 token 理论上需要的 FLOPs（$6N + 12LHQT$），除以硬件峰值。它不算重算激活多做的 FLOPs，所以不同的实现、不同的重算策略之间可以公平比较。
+  - id: params-flops-code
+    type: 手撕
+    q: 手写两个函数：从模型配置数参数，估算训练 FLOPs。怎么验证它们是对的？
+    a: |
+      ```python
+      def count_params(cfg):
+          d, L, V = cfg["d"], cfg["layers"], cfg["vocab"]
+          q, kv = cfg["heads"] * cfg["head_dim"], cfg["kv_heads"] * cfg["head_dim"]
+          attn = 2 * d * q + 2 * d * kv                   # W_Q、W_O 和 W_K、W_V
+          ffn = (3 if cfg["gated"] else 2) * d * cfg["d_ff"]
+          norm = (2 * L + 1) * d                          # RMSNorm：每层两个，最后一个
+          head = 0 if cfg["tied"] else V * d
+          return V * d + L * (attn + ffn) + norm + head
+
+      def train_flops(cfg, tokens, seq_len):
+          d, L = cfg["d"], cfg["layers"]
+          q, kv = cfg["heads"] * cfg["head_dim"], cfg["kv_heads"] * cfg["head_dim"]
+          n_mm = L * (2 * d * q + 2 * d * kv + (3 if cfg["gated"] else 2) * d * cfg["d_ff"]) + cfg["vocab"] * d
+          return (6 * n_mm + 12 * L * seq_len * q) * tokens
+      ```
+
+      **怎么验证。**
+      - 公开模型：Llama 2 7B、Llama 3 8B、Llama 3.2 1B、Qwen2.5-0.5B、GPT-2 的参数量要和 Hugging Face 上的总数逐个相等（GPT-2 要加上偏置、LayerNorm 的 β 和位置嵌入）；
+      - 用 PyTorch 搭一个小模型，`sum(p.numel() for p in model.parameters())` 要等于 `count_params`，共享时 `parameters()` 只数一次；
+      - 用 `torch.utils.flop_counter.FlopCounterMode` 数一步前向加反向，结果要和 `train_flops` 精确相等：它只数矩阵乘类的算子（mm、bmm、addmm，另有卷积和 SDPA 内核），口径正好一样；小模型的 attention 写成显式的 `q @ k.transpose(-2, -1)`。
+
+      **常见错误。**
+      1. GQA 时 K、V 按 query head 数算；
+      2. 共享嵌入时，数参数把输出矩阵算两遍，或者算 FLOPs 时把输出矩阵那次矩阵乘漏掉；
+      3. 把输入嵌入也当成矩阵乘算 FLOPs（Chinchilla 附录 F 就这样计入，属于口径约定；实际执行的只是查表）；
+      4. attention 那一项写成 $6LTq$（只算了 $QK^\top$，或按 causal 减了半却没说明口径）。
+related: [glu-ffn, weight-tying, attention-variants, attention-basics]
+papers:
+  - { title: "Scaling Laws for Neural Language Models", arxiv: "2001.08361", year: 2020 }
+  - { title: "Training Compute-Optimal Large Language Models", arxiv: "2203.15556", year: 2022 }
+  - { title: "PaLM: Scaling Language Modeling with Pathways", arxiv: "2204.02311", year: 2022 }
+  - { title: "Llama 2: Open Foundation and Fine-Tuned Chat Models", arxiv: "2307.09288", year: 2023 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+reviewed: false
+updated: 2026-12-15
+---
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import ParamsFlopsExplorer from '@/components/viz/ParamsFlopsExplorer';
+
+## 直觉
+
+参数量是一张清单：每层有几个矩阵、每个矩阵多大，加起来就是。现代 LLM 几乎全是矩阵，每层大约 $12d^2$ 个参数，两头再各挂一个 $V\times d$ 的词表矩阵。
+
+算力是按「每个参数对每个 token 做几次乘加」来数的：前向一次乘加，反向两次（一次把梯度传给前一层，一次算权重的梯度），每次乘加算 2 FLOPs，合起来是 6。所以训练总量约 $6ND$，几乎只和参数量、token 数有关，和模型长什么样关系不大。唯一的例外是 attention 里 token 和 token 之间的那两次矩阵乘：它们没有参数，开销和上下文长度成正比，上下文长了就不能忽略。
+
+<mark>每层约 $12d^2$；训练 FLOPs ≈ $6ND$；attention 的 $QK^\top$ 和 $AV$ 另加 $12LTd$，和 $6N$ 之比约 $T/(6d)$。</mark>
+
+## 图示
+
+<ParamsFlopsExplorer client:visible />
+
+默认是 Llama 3 8B 的配置，参数量 80.30 亿，和 Hugging Face 上的总数一致。上面一组条是参数分在哪里：FFN 占七成，两个词表矩阵各 6.5%。下面一组是每个 token 的训练 FLOPs：8K 上下文时，attention 的 $QK^\top$ 和 $AV$ 占 22.2%。
+
+- 词表 V 拖到 32000、KV head 拖到 MHA、FFN 拖到「SwiGLU 8d/3」、序列长度拖到 4K，就是 Llama 2 7B：67.38 亿参数，attention 占 14.0%；
+- 只拖序列长度：参数不变，attention 的占比随 $T$ 上升，128K 时占了绝大部分；
+- 把 d 拖小：词表矩阵的占比迅速变大，这正是小模型爱共享嵌入的原因（见「Weight Tying 与 Embedding 设计」那一页）。
+
+电脑上把鼠标移到某一行上（手机上点一下），「手撕」里算这一项的代码行会一起高亮。
+
+## 推导
+
+**参数。** 设每个 head $d_h$ 维，$H$ 个 query head、$G$ 个 KV head，FFN 隐藏维度 $d_{ff}$，门控 FFN 有 3 个矩阵（否则 2 个）：
+
+$$
+N = \underbrace{Vd}_{\text{嵌入}} + L\big(\underbrace{2dHd_h + 2dGd_h}_{\text{attention}} + \underbrace{3\,d\,d_{ff}}_{\text{FFN}} + 2d\big) + d + \underbrace{Vd}_{\text{不共享时}}
+$$
+
+$H d_h = d$、$G = H$、$d_{ff} = 8d/3$ 时，括号里约 $4d^2 + 8d^2 = 12d^2$。
+
+**FLOPs。** 参与矩阵乘的参数 $N_{\text{mm}}$ 是各层的投影和 FFN 加上输出矩阵（共享时它也要乘一次），不含输入嵌入。每个 token：
+
+$$
+C_{\text{fwd}} = 2N_{\text{mm}} + 4LTq, \qquad C_{\text{train}} = 3\,C_{\text{fwd}} = 6N_{\text{mm}} + 12LTq
+$$
+
+其中 $q = Hd_h$。$12LTq$ 和 $6N_{\text{mm}} \approx 72Ld^2$ 之比是 $T/(6d)$：$d = 4096$ 时，$T = 4096$ 只多约 17%，$T = 24576$ 时两者一样大。
+
+**训练时间。**
+
+$$
+\text{时间} = \frac{D \cdot C_{\text{train}}}{\text{卡数} \times \text{每张卡的峰值} \times \text{MFU}}
+$$
+
+MFU 的分子只算模型本身需要的 FLOPs，重算激活多做的不算：同样的训练时间对应同样的 MFU，重算越多，硬件 FLOPs 利用率比 MFU 高得越多。
+
+## 手撕
+
+纯 Python。测试（同目录的 `test_params_flops.py`）检查：
+
+- 6 个公开模型的参数量和 Hugging Face 上的总数逐个相等，Llama 的 FFN 隐藏维度用「FFN 与 GLU 变体（SwiGLU）」那一页的 `swiglu_hidden` 算；
+- 标准 MHA 加 $4d$ FFN 每层正好 $12d^2$，Llama 3 8B 每层 $13d^2$；
+- 和一个 PyTorch 搭的小 Llama 比：参数个数相等（共享、不共享各一次），一步前向加反向的 FLOPs 和 `FlopCounterMode` 数出来的精确相等；
+- 序列长度从 4096 加到 8192，多出来的正好是 attention 那一项；
+- Llama 2 7B：$6ND = 8.09\times10^{22}$，按公开的 GPU 小时反推 MFU 39.1%，按 `train_flops` 的口径（4096 上下文）44.5%。
+
+<AnnotatedCode src="transformer/params_flops.py" region="main" />

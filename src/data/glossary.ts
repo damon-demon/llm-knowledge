@@ -344,6 +344,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '把 AttnRes 沿深度的单头 softmax 推广成多头：不同的头用多尺度因果卷积取不同的上下文视角，去检索之前各层的输出。',
       topic: 'hyper-connections-attnres',
     },
+    {
+      term: 'MFU',
+      full: 'Model FLOPs Utilization',
+      zh: '模型 FLOPs 利用率',
+      desc: '每秒训练的 token 数乘上每个 token 理论上需要的 FLOPs（6N，再加 attention 那一项），除以硬件的峰值算力；不算重算激活多做的 FLOPs。PaLM 提出。',
+      topic: 'params-flops',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
