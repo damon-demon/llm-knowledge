@@ -249,7 +249,7 @@ export const GLOSSARY: GlossaryData = {
       term: 'PRM',
       full: 'Process Reward Model',
       zh: '过程奖励模型',
-      desc: '给解答的每一步打分（这一步正确的概率），再聚合成整条的分；能定位第一个出错的步骤，但要步级标签。',
+      desc: '给解答的每一步打分，再聚合成整条的分；能定位第一个出错的步骤，一般要步级标签。',
       topic: 'prm-orm',
     },
     {

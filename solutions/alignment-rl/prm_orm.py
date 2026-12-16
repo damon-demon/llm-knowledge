@@ -5,10 +5,10 @@
 def mc_step_labels(success, n):
     # success[i]：从第 i 步之后续写 n 次，有几次得到正确答案
     # @step:1 硬标签：只要有一次续写答对，这一步就算对
+    # ⚠️ 错的一步之后也可能碰巧答对（本页图里的步骤 3 是 1/8），硬标签会把它判成对的
     hard = [1 if s > 0 else 0 for s in success]
     # @step:2 软标签：续写答对的比例
     soft = [s / n for s in success]  # @hl:mc
-    # ⚠️ 错的一步之后也可能碰巧答对（本页图里的步骤 3 是 1/8），硬标签会把它判成对的
     return hard, soft
 
 

@@ -20,6 +20,7 @@ def test_mc_labels_can_go_up_again_after_a_failed_step():
     hard, soft = mc_step_labels([8, 0, 3], 8)  # 续写有噪声：后面的步骤可能比前面的成功率高
     assert hard == [1, 0, 1]
     assert soft == [1.0, 0.0, 0.375]
+    assert mc_step_labels([2, 1], 4)[1] == [0.5, 0.25]  # n 不是 8 时也按 n 算比例
 
 
 def test_aggregations_of_the_example():
@@ -27,6 +28,7 @@ def test_aggregations_of_the_example():
     assert math.isclose(prm_aggregate(SCORES, "prod"), 0.95 * 0.90 * 0.20 * 0.30 * 0.25)
     assert math.isclose(prm_aggregate(SCORES, "prod"), 0.012825)
     assert prm_aggregate(SCORES, "last") == 0.25
+    assert prm_aggregate(SCORES) == 0.20  # 默认取 min
     with pytest.raises(ValueError):
         prm_aggregate(SCORES, "mean")
 
