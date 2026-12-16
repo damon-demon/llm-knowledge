@@ -76,7 +76,7 @@ questions:
       **二、从源头减小不一致。**
 
       - **R3**（2510.11370）：记录推理时每层选中的专家，训练时照着这个 mask 选专家，softmax 仍然用训练端的 logits，保留梯度。`Qwen3-30B-A3B` 的训推 KL 从 $1.5\times10^{-3}$ 降到 $7.5\times10^{-4}$，接近 dense 模型；训推比值大的 token 只有原来的约 1/10；端到端的训练吞吐只降低了 3.45%（`Qwen3-30B-A3B`，最长生成 32K）。
-      - **R3 的代价**：2512.01374 指出，回放路由让 trainer 优化的已经不是原来的策略，引入了偏差；on-policy 时 R3 没有带来提升。off-policy（一批回答分几个 mini-batch 更新）时，Routing Replay 和 clip 都是稳定训练必需的：off-policy 程度小时只回放训练端路由的 R2 更好，程度大时 R3 更好、也变得必需；论文的解释是，程度小时 R3 改变目标策略的坏处超过了它带来的好处（见本页「推导」一节）。2610.21682（`RDC`）认为 R3 丢掉了「训练端选了、推理端没选」的专家的梯度贡献，改为按两边路由的分歧在序列级丢掉分歧大的回答；异步训练中和 TIS 一起用，AIME 2024/2025 的平均峰值比只用 TIS 高 5.5 分，比 R3 高 4.5 分。
+      - **R3 的代价**：2512.01374 指出，回放路由让 trainer 优化的已经不是原来的策略，引入了偏差；on-policy 时 R3 没有带来提升。off-policy（一批回答分几个 mini-batch 更新）时，Routing Replay 和 clip 都是稳定训练必需的：在它的设置里（`Qwen3-30B-A3B-Base` 冷启动，推理用 FP8 做压力测试），一批回答分 2 个 mini-batch 更新时只回放训练端路由的 R2 更好，分 4 个、8 个时 R3 更好、也变得必需；论文的解释是，程度小时 R3 改变目标策略的坏处超过了它带来的好处（见本页「推导」一节）。2610.21682（`RDC`）认为 R3 丢掉了「训练端选了、推理端没选」的专家的梯度贡献，改为按两边路由的分歧在序列级丢掉分歧大的回答；异步训练中和 TIS 一起用，AIME 2024/2025 的平均峰值比只用 TIS 高 5.5 分，比 R3 高 4.5 分。
       - **改用 FP16**（2510.26788）：训练和推理都用 FP16，不一致小得多，序列比值也集中得多。在它的测试里，FP16 下所有测过的算法都更稳定、收敛更快，彼此几乎没有差别；最基本的、不截断的重要性加权策略梯度（无偏的估计）在 FP16 下就好过 BF16 下的所有基线。代价是 FP16 只有 5 位指数，数值范围小，容易上溢和下溢，主要的问题是梯度下溢：通常要配合（动态的）loss scaling，分布式训练里还要多一次全局同步。只提高推理精度（FP32 推理、BF16 训练）也能稳定，但 FP32 推理的耗时是 FP16 或 BF16 推理的近 3 倍。
       - **batch 不变的 kernel**：让推理结果不随 batch 变化，代价是吞吐。只在推理端打开时，消掉的只是推理自己随 batch 的变化；要让两边一致，训练端也要用同样的 kernel 和归约顺序。
 
@@ -96,19 +96,19 @@ questions:
       完整代码和测试见本页「手撕」一节。核心几行：
 
       ```python
-      log_rho = ((logp_train - logp_infer) * mask).detach()
+      log_rho = torch.where(mask.bool(), logp_train - logp_infer, 0.0).detach()
       w_tis = log_rho.exp().clamp(max=c) * mask
       rho = log_rho.exp()
-      w_mask = rho * ((rho >= low) & (rho <= high)) * mask
-      rho_seq = log_rho.sum(-1).exp()
+      w_mask = torch.where((rho >= low) & (rho <= high), rho, 0.0) * mask
+      rho_seq = log_rho.sum(-1, keepdim=True).exp()
       loss = -(w * torch.min(r * a, r.clamp(1 - eps, 1 + eps) * a) * mask).sum() / mask.sum()
       ```
 
       容易写错的地方：
 
-      1. **在 log 空间相减**：序列级尤其要先对 log 比值求和再取指数，直接连乘概率会下溢。
+      1. **在 log 空间相减**：序列级尤其要先对 log 比值求和再取指数，直接连乘概率会下溢。反过来，比值本身也可能上溢成 inf，所以 mask 要用 `torch.where` 选，不能乘布尔值：inf 乘 0 得 NaN。
       2. **权重要 detach**：它是对采样分布的修正，不是要优化的量；不 detach 的话，梯度会流进 trainer 重算的 logprob。
-      3. **padding 的 log 比值记成 0**：否则 padding 上的随便什么数会进到序列比值里。
+      3. **padding 的 log 比值记成 0**：否则 padding 上残留的数会进到序列比值里。要按 mask 选，不能乘 mask：padding 上的 logprob 可能是 −inf，乘 0 得 NaN。
       4. **区间的两端算在里面**：比值正好等于 $C$ 时，TIS 和 mask 都保留它。TIS 只有上限；token 级 mask 两边都有，序列级 mask（2510.26788 的式 10）只设上限。
       5. **序列级是求和，不是平均**：按长度平均得到的是 GSPO 的几何平均，那是另一种比值。
       6. **训推比值用 trainer 在采样时的权重上的 logprob**：policy lag 交给 PPO 的比值 $r_t$ 和 clip，两者分开乘。
@@ -166,7 +166,7 @@ $$
 \nabla_\theta\,\mathbb E_{y\sim\mu_{\theta_\text{old}}}\Big[\sum_t \frac{\pi_\theta(y_t)}{\mu_{\theta_\text{old}}(y_t)}\,R(y)\Big]
 $$
 
-这就是带 token 级权重的策略梯度。一阶近似成立的条件是每个 $\delta_t$ 都小，也就是训推的数值差和 policy lag 都小。按回答长度做归一化会破坏这个近似；2512.01374 的实验里，加了长度归一化训练仍然稳定，但成绩变差。
+这就是带 token 级权重的策略梯度。一阶近似要求每个 $\delta_t$ 都小（训推的数值差和 policy lag 都小），而且所有 $\delta_t$ 加起来也小：丢掉的二阶项 $\sum_{s<t}\delta_s\delta_t$ 随回答长度增长。本页「手撕」一节的测试里，每个 token 的 $\log\rho$ 是标准差 0.05 的噪声时，1000 个 token 的回答约 2/3 的序列比值落在 $[0.5, 2]$ 之外。按回答长度做归一化会破坏这个近似；2512.01374 的实验里，加了长度归一化训练仍然稳定，但成绩变差。
 
 **把权重乘进 PPO 的目标**（2510.26788 的式 9）。TIS 的写法是把训推比值截断以后，乘在 PPO 的 clip 目标外面：
 
@@ -188,7 +188,7 @@ $$
 「同一份权重」不等于「同一个分布」。训练框架里常说的 on-policy，只是采样时和训练时加载的权重相同；只要推理和训练是两套实现，重要性权重里的数值差这一项就一直在。
 </Callout>
 
-**MoE 的路由。** 对 MoE 模型，token 级比值里还带着两边各自选中的专家（2512.01374 的式 6）。回放路由让两边用同一组专家：只回放训练端在采样权重上的路由叫 R2（Vanilla Routing Replay），回放推理端的路由叫 R3（Rollout Routing Replay）。R2 在第一个 mini-batch 上不改目标策略，之后的 mini-batch 会改；R3 在每个 mini-batch 上都改。2512.01374 用这一点解释它的结果：off-policy 程度小时，R3 改变目标策略的坏处超过了它带来的好处，R2 更好；程度大时 R3 更好，也变得必需。
+**MoE 的路由。** 对 MoE 模型，token 级比值里还带着两边各自选中的专家（2512.01374 的式 6）。回放路由让两边用同一组专家：只回放训练端在采样权重上的路由叫 R2（Vanilla Routing Replay），回放推理端的路由叫 R3（Rollout Routing Replay）。R3 换来的是训推两边的路由完全一致；R2 回放的是训练端的路由，推理端和训练端选的专家仍可能不同。代价方面，R2 在第一个 mini-batch 上不改目标策略，之后的 mini-batch 会改；R3 在每个 mini-batch 上都改。2512.01374 用这一点解释它的结果：off-policy 程度小时，R3 改变目标策略的坏处超过了它带来的好处，R2 更好；程度大时 R3 更好，也变得必需。
 
 ## 手撕
 

@@ -49,10 +49,14 @@ def test_both_ends_of_the_range_are_kept():
     # 序列级 mask 只设上限：比值正好等于 C 的回答留下，比值很小的回答也留下
     assert seq_weights(torch.tensor([[math.log(5.0)]]), c=5.0)[1].item() == pytest.approx(5.0)
     assert seq_weights(torch.tensor([[math.log(0.01)]]), c=5.0)[1].item() == pytest.approx(0.01)
+    # 比值上溢成 inf 时 mask 的权重是 0，不是 NaN（inf 乘 False 得 NaN）
+    seq_tis, seq_mis = seq_weights(torch.full((1, 100), 0.9), c=5.0)  # 序列的 log ρ 是 90，float32 里 exp(90) 是 inf
+    assert seq_tis.item() == 5.0 and seq_mis.item() == 0
+    assert token_mask(torch.tensor([[100.0]]), torch.ones(1, 1), low=0.5, high=5.0).item() == 0
 
 
 def test_padding_gets_no_weight_and_does_not_enter_the_sequence_ratio():
-    lt = torch.tensor([PI + [-0.1, 5.0]]).log_softmax(-1)  # padding 位置上随便什么数
+    lt = torch.tensor([PI + [-0.1, 5.0]]).log_softmax(-1)  # padding 位置上的数没有意义
     li = torch.tensor([MU + [-30.0, 2.0]]).log_softmax(-1)
     mask = torch.tensor([[1.0] * 6 + [0.0, 0.0]])
     log_rho = mismatch_log_ratio(lt, li, mask)
@@ -62,6 +66,12 @@ def test_padding_gets_no_weight_and_does_not_enter_the_sequence_ratio():
     # 序列比值只看前 6 个 token
     rho_seq = (lt[0, :6] - li[0, :6]).exp().prod()
     assert seq_weights(log_rho, c=100.0)[0].item() == pytest.approx(rho_seq.item(), rel=1e-5)
+    # padding 上是 −inf 也一样：按 mask 选，不是乘 mask（−inf 减 −inf 再乘 0 得 NaN）
+    lt_inf, li_inf = lt.clone(), li.clone()
+    lt_inf[0, 6:], li_inf[0, 6:] = -math.inf, -math.inf
+    log_rho_inf = mismatch_log_ratio(lt_inf, li_inf, mask)
+    assert (log_rho_inf[0, 6:] == 0).all()
+    assert seq_weights(log_rho_inf, c=100.0)[0].item() == pytest.approx(rho_seq.item(), rel=1e-5)
 
 
 def test_the_weights_carry_no_gradient_and_scale_each_token_s_gradient():
@@ -118,3 +128,7 @@ def test_with_unit_weights_the_loss_is_the_token_mean_ppo_objective():
     adv, mask = torch.tensor([1.0, -1.0, 0.5, 2.0]), torch.ones(4, 6)
     mask[1, 4:] = 0
     torch.testing.assert_close(corrected_pg_loss(logp, old, adv, torch.ones(4, 1), mask), dapo_loss(logp, old, adv, mask, eps_low=0.2, eps_high=0.2))
+    # 序列级权重是 (N, 1)：同一条回答的所有 token 共用一个权重
+    w_seq, _ = seq_weights(0.1 * torch.randn(4, 6, generator=g), c=5.0)
+    assert w_seq.shape == (4, 1)
+    torch.testing.assert_close(corrected_pg_loss(logp, old, adv, w_seq, mask), corrected_pg_loss(logp, old, adv, w_seq.expand(4, 6), mask))
