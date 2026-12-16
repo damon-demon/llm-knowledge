@@ -738,3 +738,17 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .hyb__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .hyb__dec--ext .viz-block__rect { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
 .viz-svg .viz-block.viz-tone-accent.hyb__dec--ext .viz-block__label { fill: var(--accent); }
+
+/* ---------- BudgetStepper（thinking-budget 的「图示」：budget forcing 的上限、下限和「Wait」） ---------- */
+.viz-svg .bfs__name { font-size: 9.5px; font-weight: 700; fill: var(--text-2); }
+.bfs__tok rect { fill: var(--surface-2); stroke: var(--viz-muted); stroke-width: 1; }
+.bfs__tok--end rect { fill: var(--surface); stroke: var(--text-2); }
+.bfs__tok--wait rect, .bfs__tok--forced rect { fill: var(--accent); stroke: var(--accent); }
+.viz-svg .bfs__tok text { font-size: 8.5px; font-weight: 600; fill: var(--text); }
+.viz-svg .bfs__tok--wait text, .viz-svg .bfs__tok--forced text { fill: var(--on-accent); }
+.bfs__mark line { stroke: var(--warn-text); stroke-width: 1.2; stroke-dasharray: 3 2; }
+.viz-svg .bfs__mark text { font-size: 8.5px; font-weight: 700; fill: var(--warn-text); }
+.bfs__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.bfs__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.bfs__read b { color: var(--accent); }
+.bfs__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
