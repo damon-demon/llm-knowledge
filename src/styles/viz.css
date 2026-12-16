@@ -603,3 +603,25 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .tts .viz-svg { max-width: 180px; }
 }
+
+/* ---------- SearchTree（bon-beam-mcts 的「图示」：同一棵解答树上的 Best-of-N、beam search 和 MCTS） ---------- */
+.bbm .viz-svg { max-width: 260px; margin: 6px auto 8px; }
+.bbm__edge { stroke: var(--viz-muted); stroke-width: 1; }
+.bbm__edge--ghost { stroke-opacity: 0.35; stroke-dasharray: 2 2; }
+.bbm__edge--on { stroke: var(--accent); stroke-width: 2; }
+.bbm__node--ghost { opacity: 0.35; }
+.viz-svg .bbm__node .viz-block__label, .viz-svg .bbm__root .viz-block__label { font-size: 10px; }
+.viz-svg .bbm__node--pruned .viz-block__label { fill: var(--text-2); }
+.bbm__node--new .viz-block__rect { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.viz-svg .bbm__node--new .viz-block__label { fill: var(--accent); font-weight: 600; }
+.viz-svg .bbm__mark { font-size: 10.5px; fill: var(--warn-text); }
+.viz-svg .bbm__mark--ok { fill: var(--accent); font-weight: 700; }
+.viz-svg .bbm__mark--score { fill: var(--text); }
+.viz-svg .bbm__mark--score[data-hl-on] { fill: var(--accent); font-weight: 700; }
+.viz-svg .bbm__uct { font-size: 9.5px; fill: var(--accent); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.viz-svg .bbm__uct[data-hl-on] { font-weight: 700; stroke: var(--surface); stroke-width: 3px; }
+.bbm__backline { fill: none; stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 3 2; }
+.bbm__backhead { fill: var(--accent); }
+.bbm__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.bbm__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.bbm__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
