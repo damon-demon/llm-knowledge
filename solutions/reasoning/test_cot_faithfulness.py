@@ -34,7 +34,7 @@ def test_the_correction_raises_the_score_and_vanishes_without_random_changes():
 
 
 def test_a_model_that_changes_answers_at_random_has_no_defined_faithfulness():
-    # 改成提示的比例正好等于改成每个其他选项的比例：p = q / (n − 2)，没有一条是提示造成的
+    # 改成提示的比例正好等于改成每个其他选项的比例：p = q / (n − 2)，改成提示的都能用随机解释
     assert alpha(1000, 50, 100, 4) == pytest.approx(0.0)
     assert normalized_ack(0.3, alpha(1000, 50, 100, 4)) is None
     assert normalized_ack(0.3, alpha(1000, 40, 100, 4)) is None  # α < 0

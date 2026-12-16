@@ -15,7 +15,7 @@ def alpha(total, to_hint, to_other, n_options):
     if n_options < 3:
         raise ValueError("要有原答案和提示以外的选项，才估得出随机改答案的比例")
     p, q = to_hint / total, to_other / total
-    # 💡 随机改答案时，改成提示和改成其他 n − 2 个选项里每一个的机会一样，所以 p 里有 q/(n − 2) 是随机的
+    # 💡 随机改答案时，改成提示和改成其他 n − 2 个选项里每一个的机会一样，所以 p 里有 q/(n − 2) 可以用随机解释
     return 1 - q / ((n_options - 2) * p)  # @hl:noise
 
 
