@@ -31,12 +31,12 @@ def kto_loss(pi_logp, ref_logp, desirable, z0, beta=0.1, lam_d=1.0, lam_u=1.0):
 
 
 def average_logprob(logits, labels, mask):
-    # @step:4 SimPO：不要 reference，隐式 reward 用按长度平均的 log-prob
+    # @step:4 SimPO：不要 reference，隐式 reward 用 β 乘上按长度平均的 log-prob
     return sequence_logprob(logits, labels, mask) / mask.sum(-1)  # @hl:len
 
 
 def simpo_loss(avg_chosen, avg_rejected, beta=2.0, gamma=1.0):
-    # ⚠️ 不按长度平均，长回答的 log-prob 之和天然更低，隐式 reward 就和长度绑在一起；γ 要求 chosen 至少高出这么多
+    # ⚠️ 不按长度平均，长回答的 log-prob 之和天然更低，隐式 reward 就和长度绑在一起；γ 把 DPO 的曲线右移：chosen 高出 γ 时 loss 才回到 log 2，之后照样往上推
     margin = beta * (avg_chosen - avg_rejected)
     return -F.logsigmoid(margin - gamma).mean()  # @hl:margin
 # @endregion

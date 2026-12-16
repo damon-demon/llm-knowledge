@@ -69,7 +69,10 @@ test('the glossary sends IPO, KTO and ORPO here, and the PPO, DPO and GRPO page 
   await expect(page.locator('#gl-ipo .gl-pop__link')).toHaveAttribute('href', /\/alignment-rl\/dpo-variants\/$/);
   await expect(page.locator('#interview .qi[data-qid="align-choose-method"]')).toContainText('「DPO 变体：IPO / KTO / SimPO」那一页');
   await page.goto(URL);
-  for (const id of ['ipo', 'kto', 'orpo']) await expect(page.locator(`#gl-${id} .gl-pop__link`), id).toHaveCount(0);
+  for (const id of ['ipo', 'kto', 'orpo']) {
+    await expect(page.locator(`#gl-${id}`), id).toHaveCount(1);
+    await expect(page.locator(`#gl-${id} .gl-pop__link`), id).toHaveCount(0);
+  }
 });
 
 test('the panels sit in a row on desktop and in a 2 × 2 grid on mobile, and the figures fit', async ({ page }, info) => {

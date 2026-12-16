@@ -63,6 +63,10 @@ def test_kto_is_one_half_when_policy_equals_reference_and_moves_each_answer_its_
     g2 = grad_of(lambda p: kto_loss(p, lp, desirable, zero, lam_d=2.0), lp)[0]
     torch.testing.assert_close(g2[desirable], 2 * g[desirable])
     torch.testing.assert_close(g2[~desirable], g[~desirable])
+    # λ_U 加倍，只有坏的回答的梯度加倍
+    g3 = grad_of(lambda p: kto_loss(p, lp, desirable, zero, lam_u=2.0), lp)[0]
+    torch.testing.assert_close(g3[~desirable], 2 * g[~desirable])
+    torch.testing.assert_close(g3[desirable], g[desirable])
 
 
 def test_kto_matches_the_formula():
@@ -108,4 +112,4 @@ def test_the_page_example():
     assert simpo_loss(avg_c, avg_r, beta=2.0, gamma=1.0).item() == pytest.approx(math.log(1 + math.exp(0.2)), abs=1e-6)  # 0.798
     # 不做长度归一化、也没有 reference 时（β = 0.1）：margin = 0.1 × (−60 + 20) = −4
     sum_c, sum_r = avg_c * 100, avg_r * 20
-    assert -torch.nn.functional.logsigmoid(0.1 * (sum_c - sum_r)).item() == pytest.approx(math.log(1 + math.exp(4)), abs=1e-6)  # 4.018
+    assert simpo_loss(sum_c, sum_r, beta=0.1, gamma=0.0).item() == pytest.approx(math.log(1 + math.exp(4)), abs=1e-6)  # 4.018

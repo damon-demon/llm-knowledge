@@ -7,8 +7,8 @@ keyPoints:
   - IPO（2310.12036）指出偏好确定时，DPO 的最优解把 rejected 回答的概率推到 0，KL 正则拦不住；IPO 把 log-ratio 之差平方回归到 $1/(2\tau)$
   - KTO（2402.01306）不要成对数据，只要每条回答是好是坏；参考点 $z_0$ 用 batch 里错开配对的回答估计 KL，截到不小于 0，不反传梯度
   - SimPO（2405.14734）用按长度平均的 log-prob 当隐式 reward，不要 reference，再要求 chosen 至少高出 $\gamma$；摘要报告它在 AlpacaEval 2 上最多比 DPO 高 6.4 分
-  - DPO 会利用长度：2403.19159 发现 DPO 明显偏向更长的回答，加上长度正则后，在摘要和对话数据上，控制长度的胜率最多提高 20%
-  - DPO 训练时 chosen 的概率也常常下降：2607.16240 发现似然的变化很大一部分来自少数离群 token，并用一个保持长度归一化概率的正则来缓解
+  - DPO 会利用长度：2403.19159 在摘要和对话数据上发现 DPO 明显偏向更长的回答，加上长度正则后，控制长度的胜率最多提高 20%
+  - DPO 训练时 chosen 的概率也常常下降：2607.16240 发现似然的变化很大一部分来自少数离群 token，并用一个保持 chosen 和 rejected 的长度归一化总概率的正则来缓解
 stats:
   - { value: "0.69 / 4 / 0.5", label: "policy 等于 reference 时 DPO、IPO（τ = 0.25）、KTO 的 loss" }
   - { value: "1.31", label: "margin 为 0 时 SimPO 的 loss（γ = 1），比 DPO 的 log 2 高" }
@@ -56,7 +56,7 @@ questions:
 
       margin 还没到 $\gamma = 1$，loss 比 $\log 2 \approx 0.693$ 还高，梯度继续把 chosen 的平均 log-prob 往上推。
 
-      **用 log-prob 之和、没有 reference。** chosen 的和是 $-60$，rejected 是 $-20$，$0.1 \times (-60 + 20) = -4$，loss 是 $\log(1 + e^{4}) \approx 4.018$。chosen 看起来差得多，只是因为它长：每多一个 token，log-prob 之和就少一截。隐式 reward 和长度绑在了一起，梯度会大幅推高这条长回答的总概率。DPO 减去了 reference 在同一批 token 上的 log-prob，抵消了一部分长度的影响，但抵消不干净：2403.19159 发现 DPO 仍然明显偏向更长的回答。
+      **用 log-prob 之和、没有 reference。** chosen 的和是 $-60$，rejected 是 $-20$，$0.1 \times (-60 + 20) = -4$，loss 是 $\log(1 + e^{4}) \approx 4.018$。chosen 看起来差得多，只是因为它长：每多一个 token，log-prob 之和就少一截。隐式 reward 和长度绑在了一起，梯度会大幅推高这条长回答的总概率。DPO 减去了 reference 在同一批 token 上的 log-prob，抵消了一部分长度的影响，但抵消不干净：2403.19159 在摘要和对话数据上发现 DPO 仍然明显偏向更长的回答。
 
       **IPO，$h = 3$。** 目标是 $1/(2\tau) = 2$，loss $(3 - 2)^2 = 1$，对 $h$ 的导数 $2(h - 2) = 2 > 0$：梯度下降会把 $h$ 往回拉。同样的 $h$ 放进 DPO（$\beta = 0.1$）：$-\log\sigma(0.3) \approx 0.554$，梯度仍然要把 $h$ 往上推。
 
@@ -67,10 +67,10 @@ questions:
     a: |
       四个面板的纵轴都是 loss。DPO、IPO、SimPO 的横轴是 chosen 比 rejected 好多少，KTO 是单条回答的隐式 reward 比参考点高多少。圆点是 margin 为 0 的位置：对 DPO、IPO、KTO 就是 policy 等于 reference；SimPO 没有 reference，圆点只表示两个平均 log-prob 相等：
 
-      - **DPO**：$-\log\sigma(m)$，起点 $\log 2 \approx 0.69$，margin 越大 loss 越小，一直降到 0 也不停，梯度始终把 margin 往上推。
+      - **DPO**：$-\log\sigma(m)$，起点 $\log 2 \approx 0.69$，margin 越大 loss 越小，一直往 0 降，不会停，梯度始终把 margin 往上推。
       - **IPO**：$(h - 2)^2$（$\tau = 0.25$），起点 4，在目标 2 处为 0，过了目标反而变大。
       - **KTO**：横轴是 $\beta(r_\theta - z_0)$。实线是好的回答，越过参考点后饱和；点线是坏的回答，方向相反。两条都从 0.5 出发，loss 不超过 1。
-      - **SimPO**：$-\log\sigma(m - \gamma)$，就是 DPO 的曲线往右平移 $\gamma = 1$，起点 1.31：margin 至少要拉开 $\gamma$，loss 才降到 $\log 2$ 以下；过了 $\gamma$ 以后和 DPO 一样继续往上推，没有 IPO 那样的停点。
+      - **SimPO**：$-\log\sigma(m - \gamma)$，就是 DPO 的曲线往右平移 $\gamma = 1$，圆点处是 1.31：margin 至少要拉开 $\gamma$，loss 才降到 $\log 2$ 以下；过了 $\gamma$ 以后和 DPO 一样继续往上推，没有 IPO 那样的停点。
 
       数据和 reference（表格的前三列）：DPO、IPO、SimPO 用成对偏好，KTO 只要单条回答和好坏标签；只有 SimPO 不要 reference，也只有它按长度平均 log-prob。不要 reference 省掉一次前向和一份显存，代价是没有 KL 那样的项把 policy 拴在初始模型附近。
   - id: dpo-chosen-down
@@ -212,7 +212,7 @@ $$
 \mathcal L_\text{SimPO} = -\log\sigma\Big(\frac{\beta}{|y_w|}\log\pi_\theta(y_w|x) - \frac{\beta}{|y_l|}\log\pi_\theta(y_l|x) - \gamma\Big)
 $$
 
-没有 $\pi_\text{ref}$：隐式 reward 就是按长度平均的 log-prob，和生成、打分时看的似然是同一个量。论文在 Mistral 的两个设置上做消融，去掉长度归一化的影响最大，模型会生成又长又重复的回答，质量明显下降。
+没有 $\pi_\text{ref}$：隐式 reward 就是 $\beta$ 乘上按长度平均的 log-prob，和生成、打分时看的似然是同一个量。论文在 Mistral 的两个设置上做消融，去掉长度归一化的影响最大，模型会生成又长又重复的回答，质量明显下降。
 
 <Callout type="warn">
 这几个 loss 的超参数不能互相照搬：DPO 的 $\beta$ 常取 0.1 左右，SimPO 的 $\beta$ 在 2 左右（平均 log-prob 之差小得多），IPO 用 $\tau$、没有 $\beta$。KTO 的 $\beta$ 默认 0.1，另外还有 $\lambda_D$、$\lambda_U$ 两个权重。
