@@ -1,0 +1,192 @@
+---
+title: RLHF 流程、RLAIF 与 Constitutional AI
+module: alignment-rl
+order: 1
+summary: RLHF 的三个阶段（SFT、训练 reward model、PPO）各用什么数据；RLAIF 把偏好标签换成 LLM 给的，Constitutional AI 再用一份原则清单代替有害性的人工标签
+keyPoints:
+  - InstructGPT 的 RLHF 分三步：约 13k 个 prompt 的人写示范做 SFT，33k 个 prompt 上的人工排序训练 6B 的 reward model，31k 个 prompt 上用 PPO 优化
+  - 一个 prompt 排 $K$ 个回答（$K$ = 4 到 9）得到 $\binom{K}{2}$ 对比较；同一个 prompt 的比较放进同一个 batch 元素，打散了训练一个 epoch 就过拟合
+  - RL 阶段每个 token 扣掉对 SFT 模型的 KL 惩罚，防止过度优化 reward model；PPO-ptx 再混入预训练数据的梯度，减轻在公开评测集上的退步（alignment tax）
+  - RLAIF 只换掉偏好标签的来源：在 RLAIF 论文的摘要和有用性对话任务上，RLAIF 和 RLHF 对 SFT 的胜率接近（71% 对 73%、63% 对 64%）
+  - Constitutional AI 分两段：先按原则批评、修改回答再做 SFT，再用按原则给出的 AI 偏好标签训练偏好模型做 RL；有害性不再需要人工标签
+stats:
+  - { value: "13k / 33k / 31k", label: "InstructGPT 的 SFT、reward model、PPO 三个阶段各用的 prompt 数" }
+  - { value: "6 到 36", label: "InstructGPT 一个 prompt 排 4 到 9 个回答，得到的比较对数" }
+  - { value: "16", label: "Constitutional AI 为有害性写的原则条数，每次比较随机抽一条" }
+questions:
+  - id: rlhf-stages
+    type: 概念
+    q: InstructGPT 的 RLHF 分哪三个阶段？每个阶段用什么数据、训练出什么模型？
+    a: |
+      三个阶段都从 prompt 出发，区别在于人要做什么（数字都是 InstructGPT 论文的设置）：
+
+      1. **SFT**：标注员为约 13k 个 prompt 写示范回答，在上面做监督微调，得到 SFT 模型。
+      2. **训练 reward model**：在 33k 个 prompt 上，每个 prompt 采样 $K$ 个回答（$K$ = 4 到 9），标注员把它们排序，一组排序拆成 $\binom{K}{2}$ 对比较。reward model 去掉最后的 unembedding 层，输出一个标量。正文说它从 SFT 模型初始化；附录说最终用的 6B reward model 其实从一个在多个公开数据集上微调过的 6B GPT-3 初始化，主要是历史原因，从 GPT-3 或 SFT 模型初始化结果相近。loss 是每对比较 $-\log\sigma\big(r_\theta(x, y_w) - r_\theta(x, y_l)\big)$ 的平均，$y_w$ 是排在前面的回答。
+      3. **PPO**：在 31k 个 prompt 上（全部来自 OpenAI 接口上的用户请求，这一步不需要人工标签）采样回答，reward model 打分，PPO 优化 policy，每个 token 扣掉对 SFT 模型的 KL 惩罚。
+
+      追问要点：
+
+      - **同一个 prompt 的比较为什么要放在一起**：$\binom{K}{2}$ 对比较彼此高度相关，打散后当成独立样本，模型一个 epoch 后就过拟合。放进同一个 batch 元素，每个回答只前向一次，而不是每对比较各前向一次，验证集上的准确率和 log loss 也好得多。
+      - **reward model 多大**：InstructGPT 只用 6B 的 reward model。论文说 175B 的训练可能不稳定，也就不适合在 RL 时当 value function；PPO 的 value function 从 reward model 初始化。
+      - **效果**：在 InstructGPT 自己的 prompt 分布上，标注员更喜欢 1.3B InstructGPT 的回答，而不是 175B GPT-3 的。
+  - id: rlhf-kl-ptx
+    type: 概念
+    q: RLHF 的 RL 阶段为什么要加 KL 惩罚？PPO-ptx 又在解决什么问题？
+    a: |
+      InstructGPT 的 RL 目标：
+
+      $$\text{objective}(\phi) = \mathbb{E}_{(x,y)\sim\pi_\phi^\text{RL}}\Big[r_\theta(x,y) - \beta\log\frac{\pi_\phi^\text{RL}(y\mid x)}{\pi^\text{SFT}(y\mid x)}\Big] + \gamma\,\mathbb{E}_{x\sim D_\text{pretrain}}\big[\log\pi_\phi^\text{RL}(x)\big]$$
+
+      - **KL 项（系数 $\beta$）**：reward model 只在已有模型（SFT 等）的回答上训练过，policy 走远之后，它的分数就不可靠了，policy 会找到 reward model 打高分、人并不喜欢的回答，这叫过度优化 reward model。KL 惩罚按 token 计算，把 policy 拉在 SFT 模型附近。
+      - **预训练项（系数 $\gamma$）**：只做 PPO 时，模型在 SQuAD、HellaSwag 等公开评测集上的成绩会下降，论文称之为 alignment tax（对齐税）。PPO-ptx 在 PPO 的梯度里混入预训练数据上的语言模型梯度，在论文的评测里大幅减轻了这种退步，标注员的偏好评分没有下降。$\gamma = 0$ 就是普通的 PPO。
+
+      追问：KL 也是「policy 走了多远」的度量。Anthropic 训练有用、无害助手的论文（2204.05862）在它的设置里发现，RL 阶段的 reward 在训练的大部分时间里和 $\sqrt{D_\text{KL}(\pi\,\|\,\pi_0)}$ 大致成线性关系，$\pi_0$ 是 RL 的初始模型。所以比较两次 RL 训练时，要看相同 KL 下的 reward，只看 reward 会偏向走得更远的那次。KL 怎么估计见「PPO、DPO 与 GRPO」那一页。
+  - id: rlhf-compare
+    type: 对比
+    q: 对照本页「图示」，RLHF、RLAIF、Constitutional AI 三条流程哪几步一样、哪几步不一样？人工分别花在哪里？
+    a: |
+      采两个回答、训练偏好模型、带 KL 惩罚的 RL 这三步，三者一样（InstructGPT 和 CAI 用 PPO，RLAIF 论文用的是带基线的策略梯度）。不同的只有两处：
+
+      - **第 3 步，偏好标签从哪来**：RLHF 由人比较两个回答；RLAIF 换成一个现成的 LLM 来比较，人只写标注用的提示词和少量示例；CAI 也让 LLM 比较，但每次比较都附上一条从原则清单里随机抽的原则。
+      - **第 1 步，RL 从哪个模型开始**：RLHF 和 RLAIF 从 SFT 模型开始。CAI 先做一轮 SL：让只训练过有用性的模型回答有害的 prompt，按原则批评、修改自己的回答，在修改后的回答上做 SFT，RL 从这个模型开始。
+
+      人工的去向：RLHF 每一对都要人标；RLAIF 把标注换成写提示词；CAI 在有害性上只写原则，有用性的偏好标签仍是人工标的，论文把 AI 给的有害性标签和人工的有用性标签混在一起训练偏好模型。
+  - id: rlhf-cai
+    type: 概念
+    q: Constitutional AI 的两个阶段分别做什么？为什么不直接按原则做 RL，而要先做一轮 SL？
+    a: |
+      1. **SL-CAI（批评、修改）**：用只训练过有用性的 RLHF 模型回答有害的 prompt，这些回答往往有害。让模型按一条原则批评自己的回答，再按批评修改；修改反复几轮，每轮随机抽一条原则。最后在修改后的回答上微调一个预训练模型。为了保住有用性，这份 SFT 数据里还混入了有用性 RLHF 模型在约 13.5 万个人写的有用性 prompt 上的回答。
+      2. **RL-CAI（也就是 RLAIF）**：用 SL 阶段的模型对每个有害 prompt 生成两个回答，写成一道选择题，让反馈模型按一条原则选出更好的那个。反馈模型是一个预训练模型；要用思维链标注时，才换成有用性 RLHF 模型。论文为有害性写了 16 条原则，每个比较随机抽一条。这些 AI 标签和人工的有用性标签一起训练偏好模型，再从 SL 阶段的模型出发做 RL。
+
+      为什么先做 SL：论文说，这一阶段的主要目的是先把模型回答的分布改到想要的方向上，减少第二阶段 RL 需要的探索和训练长度。
+
+      几个细节：
+
+      - **软标签**：不用思维链时，用反馈模型对两个选项的归一化 log-prob 当软标签，效果比 0/1 的硬标签好得多。用思维链时，模型往往在推理里直接写出选哪个，概率接近 0 或 1，论文把它截到 40% 到 60% 之间，否则 RL-CAI 模型会学出更极端的回答。
+      - **原则的集成**：每次随机抽一条原则，论文说，定性上训练出的偏好模型比所有标签都用同一条原则时明显更稳健。
+      - **目标是「无害但不回避」**：遇到有害请求时说明为什么拒绝，而不是一句话拒绝了事。论文摘要说「唯一的人工监督是一份规则或原则的清单」，指的是有害性这一侧。
+  - id: rlhf-ai-labeler
+    type: 开放
+    q: 用 LLM 代替人来标偏好，要注意哪些偏差？RLAIF 为什么能起作用？
+    a: |
+      先看效果。RLAIF 论文（2309.00267）用 PaLM 2 Large 当标注模型，policy 和 reward model 都从 PaLM 2 Extra-Small 初始化（论文用到的最小一档）。在这个设置里，RLAIF 和 RLHF 对 SFT 的胜率接近：摘要任务 71% 对 73%，有用性对话 63% 对 64%，差别不显著；无害对话的无害率 RLAIF 88%、RLHF 76%、SFT 64%。
+
+      要注意的偏差和对应的做法：
+
+      - **位置偏差**：交换两个回答的顺序后，模型仍然偏向同一个位置，标注模型越小越明显。做法是每对推理两次，第二次交换顺序，两次的结果取平均。
+      - **标签太硬**：直接解析「第一个更好」只能得到 0 或 1。做法是取「1」「2」两个 token 的 log-prob 做 softmax，把得到的概率当软标签训练 reward model。CAI 用的也是软标签。
+      - **规则没写到的地方**：标注模型按写下来的提示词或原则判断，没写到的地方由它自己的偏好决定。CAI 每次随机抽一条原则，减少单条原则带来的偏差。
+      - **标注模型的大小**：摘要任务上，AI 标签和人工标签的一致率随标注模型变小而下降：PaLM 2 Large 78.0%、Small 73.8%、Extra-Small 62.7%。提示词也要做实验：论文发现加少量示例在摘要和有用性任务上反而让一致率下降。
+      - **长度**：RLAIF 和 RLHF 训出的 policy 都比 SFT 写得更长；论文事后控制长度之后，两者相对 SFT 的优势仍在。
+
+      为什么能起作用：
+
+      - **不只是大模型教小模型**：摘要任务上，把标注模型换成和 policy 一样大的 PaLM 2 Extra-Small，RLAIF 对 SFT 的胜率仍有 68%（PaLM 2 Large 标注时是 71%）；有用性对话上，用 policy 的初始 checkpoint 直接给回答打分（d-RLAIF，见追问），对 SFT 的胜率是 66%。
+      - **一种理论解释**：2603.03000 提出「潜在价值」假说：预训练已经把人的价值判断编码成表示空间里的方向，原则清单的作用是把这些方向投影出来。在它的线性模型下，RLAIF 能达到的对齐程度有一个上限，由表示把价值编码得多好决定；如果编码质量随模型规模提高，这个上限也随之提高（论文把这当作待检验的预测）。也存在能激活有害方向的对抗性原则。这是单篇论文在简化模型下的分析，不是实验结论。
+
+      追问：可以连 reward model 也不训练。RLAIF 论文的 d-RLAIF 在 RL 时直接让 LLM（PaLM 2 Extra-Small）给每个回答打 1 到 10 分，按概率加权、缩放到 $[-1, 1]$ 当 reward。摘要任务上它对 SFT 的胜率是 74%，同样大小标注模型的普通 RLAIF 是 68%，两者直接比较时 60% 更喜欢 d-RLAIF；有用性对话上没有和普通 RLAIF 直接比较。
+related: [ppo-dpo-grpo]
+papers:
+  - { title: "Deep reinforcement learning from human preferences", arxiv: "1706.03741", year: 2017 }
+  - { title: "Fine-Tuning Language Models from Human Preferences", arxiv: "1909.08593", year: 2019 }
+  - { title: "Learning to summarize from human feedback", arxiv: "2009.01325", year: 2020 }
+  - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
+  - { title: "Training a Helpful and Harmless Assistant with Reinforcement Learning from Human Feedback", arxiv: "2204.05862", year: 2022 }
+  - { title: "Constitutional AI: Harmlessness from AI Feedback", arxiv: "2212.08073", year: 2022 }
+  - { title: "RLAIF vs. RLHF: Scaling Reinforcement Learning from Human Feedback with AI Feedback", arxiv: "2309.00267", year: 2023 }
+  - { title: "Direct Language Model Alignment from Online AI Feedback", arxiv: "2402.04792", year: 2024 }
+  - { title: "Why Does RLAIF Work At All?", arxiv: "2603.03000", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import FeedbackFlow from '@/components/viz/FeedbackFlow';
+
+## 直觉
+
+「好的回答」很难写成一个 loss，但让人比较两个回答哪个更好很容易。RLHF 就利用这一点：把人的比较训练成一个 reward model，再用强化学习让模型往 reward 高的方向走。深度强化学习里的代表性工作在 Atari 和 MuJoCo 上用不到 1% 的交互拿人工反馈（1706.03741），之后用到了语言模型的续写和摘要（1909.08593、2009.01325），InstructGPT 把它变成了指令跟随模型的标准流程。
+
+InstructGPT 的流程分三步：人写示范做 SFT；人给同一个 prompt 的几个回答排序，训练 reward model；用 PPO 最大化 reward model 的分数，同时用 KL 惩罚拉住模型。其中最贵的是第二步：每一对比较都要人来做。
+
+RLAIF 和 Constitutional AI（CAI）都在省这一步的人工：
+
+- **RLAIF**：让一个现成的 LLM 来比较两个回答，其余不变。
+- **CAI**：LLM 比较时要按一份写好的原则清单来判断；而且在 RL 之前，先让模型按这些原则批评、修改自己的回答，在修改后的回答上做一轮 SFT。
+
+<mark>三条流程的骨架一样：采两个回答、训练偏好模型、带 KL 惩罚的 RL。区别只在「谁来比较」，以及 CAI 在 RL 之前多做了一轮按原则的自我修改。</mark>
+
+## 图示
+
+<Compare
+  label="RLHF、RLAIF、CAI：偏好标签从哪来"
+  legend={[{ tone: 'accent', label: '偏好标签从哪来' }]}
+  legendNote="紫色边框：CAI 在 RL 之前多做的一轮 SFT；虚线框：原则清单。方块下面是偏好标签的来源和人工要做的事"
+  corner="方法"
+  mobile="stack"
+  columns={[
+    { label: '偏好标签从哪来', key: true, hl: 'label' },
+    { label: 'RL 的起点', hl: 'sl' },
+    { label: '人工成本' },
+    { label: '要注意的偏差' },
+  ]}
+  rows={[
+    { name: 'RLHF', cells: ['人比较两个回答', 'SFT 模型', '每一对都要人标', '标注员彼此不一致'] },
+    { name: 'RLAIF', cells: ['LLM 比较', 'SFT 模型', '写提示词和示例', '位置偏差'] },
+    { name: 'CAI', cells: ['LLM 按原则比较', '按原则修改过的 SFT', '有害性只写原则', '取决于原则怎么写'] },
+  ]}
+>
+  <ComparePanel name="RLHF" note="人工偏好对">
+    <FeedbackFlow kind="rlhf" />
+  </ComparePanel>
+  <ComparePanel name="RLAIF" note="AI 偏好对" from="人换成 LLM">
+    <FeedbackFlow kind="rlaif" />
+  </ComparePanel>
+  <ComparePanel name="CAI" note="按原则的 AI 偏好" from="再加原则清单">
+    <FeedbackFlow kind="cai" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到「谁来比较」那一行（手机上点一下），三个面板的这一行和表格的第一列会一起高亮；CAI 的第一行对应表格的「RL 的起点」一列。
+
+图里每次只比较两个回答。InstructGPT 实际上让人给 4 到 9 个回答排序，再拆成两两比较。RLAIF 论文的标注模型是 PaLM 2 Large，取「1」「2」两个 token 的概率当软标签，每对按两种顺序各问一次取平均。RLAIF 论文的 RL 一步用的是带基线的策略梯度，不是 PPO；它的回答对直接取自现成的人工偏好数据集，只把标签换成 LLM 给的。CAI 的偏好模型用 AI 给的有害性标签和人工的有用性标签一起训练，所以「有害性只写原则」：有用性仍然要人标。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**reward model 的 loss。** 偏好用 Bradley-Terry 模型描述：$y_w$ 胜过 $y_l$ 的概率是两个分数之差过 sigmoid。InstructGPT 一个 prompt 有 $K$ 个排好序的回答，loss 对 $\binom{K}{2}$ 对比较取平均：
+
+$$
+\mathcal{L}(\theta) = -\frac{1}{\binom{K}{2}}\,\mathbb{E}_{(x, y_w, y_l)\sim D}\Big[\log\sigma\big(r_\theta(x, y_w) - r_\theta(x, y_l)\big)\Big]
+$$
+
+loss 只依赖分数之差，所有分数加同一个常数时 loss 不变。InstructGPT 因此在 RL 之前给 reward model 加一个偏置，让标注员示范回答的平均分是 0。
+
+**RL 阶段。** 回答 $y$ 的 reward 是 reward model 的分数减去 KL 惩罚，PPO-ptx 再加上预训练数据的似然：
+
+$$
+\text{objective}(\phi) = \mathbb{E}_{(x,y)\sim\pi_\phi^\text{RL}}\Big[r_\theta(x,y) - \beta\log\frac{\pi_\phi^\text{RL}(y\mid x)}{\pi^\text{SFT}(y\mid x)}\Big] + \gamma\,\mathbb{E}_{x\sim D_\text{pretrain}}\big[\log\pi_\phi^\text{RL}(x)\big]
+$$
+
+**AI 偏好标签。** RLAIF 论文把两个回答 A、B 放进提示词，让标注模型输出「1」或「2」，取这两个 token 的 logit $\ell_1, \ell_2$ 做 softmax；再把 A、B 交换顺序问一次，两次平均：
+
+$$
+p(A \succ B) = \frac12\Big(\frac{e^{\ell_1}}{e^{\ell_1} + e^{\ell_2}}\Big|_{A\text{ 在前}} + \frac{e^{\ell_2}}{e^{\ell_1} + e^{\ell_2}}\Big|_{B\text{ 在前}}\Big)
+$$
+
+reward model 用交叉熵拟合这个软标签，记 $p = p(A \succ B)$：
+
+$$
+\mathcal{L} = -\Big[p\log\sigma(r_A - r_B) + (1 - p)\log\sigma(r_B - r_A)\Big]
+$$
+
+$p$ 取 0 或 1 时就是上面的 Bradley-Terry loss。
+
+<Callout type="warn">
+本页的效果数字都只在原论文的设置里成立：InstructGPT 的 prompt 分布和 GPT-3 系列模型；RLAIF 论文的摘要、有用性对话、无害对话三个任务和 PaLM 2 系列模型；CAI 的有害性评测。换了任务或标注模型，RLAIF 和 RLHF 谁更好要重新测。
+</Callout>
+
+**之后的方向。** 偏好标签从离线变成在线：2402.04792 在 DPO 这类直接对齐方法的每一步，都用当前 policy 采样、让 LLM 在线标注偏好，在 Reddit 摘要任务的一次人工评测里胜过离线的 DPO、RLHF 和 RLAIF。DPO 不训练 reward model，见「PPO、DPO 与 GRPO」那一页。

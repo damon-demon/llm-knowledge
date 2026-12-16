@@ -144,7 +144,7 @@ questions:
       也可以组合起来：先用 DPO 对齐到一个不错的起点，再做在线 RL；或者做迭代式的 DPO，每轮用当前 policy 生成新回答、重新标注偏好，缩小分布差异。
 
       回答时讲清三点：reward 信号从哪来、可信度如何；在线还是离线（分布偏移）；算力和工程成本。
-related: [zero-fsdp]
+related: [zero-fsdp, rlhf-rlaif]
 papers:
   - { title: "High-Dimensional Continuous Control Using Generalized Advantage Estimation", arxiv: "1506.02438", year: 2015 }
   - { title: "Proximal Policy Optimization Algorithms", arxiv: "1707.06347", year: 2017 }
@@ -169,7 +169,7 @@ import TrainLoop from '@/components/viz/TrainLoop';
 
 ## 直觉
 
-对齐（alignment）要让模型的回答更符合人的偏好。经典的 RLHF 分三步：先 SFT；再用人工标注的偏好对训练一个 reward model；最后用强化学习（PPO）最大化 reward，同时用 KL 惩罚拉住模型，不让它离 SFT 模型太远。
+对齐（alignment）要让模型的回答更符合人的偏好。经典的 RLHF 分三步：先 SFT；再用人工标注的偏好对训练一个 reward model；最后用强化学习（PPO）最大化 reward，同时用 KL 惩罚拉住模型，不让它离 SFT 模型太远。三个阶段各用什么数据，以及怎么用 LLM 代替人来标偏好，见「RLHF 流程、RLAIF 与 Constitutional AI」那一页。
 
 三种方法的区别，从「一轮训练要几个模型」就能看出来：
 
