@@ -243,6 +243,7 @@ export const GLOSSARY: GlossaryData = {
       full: 'Reward Model',
       zh: '奖励模型',
       desc: '给（prompt, 回答）打一个标量分的模型，一般在偏好对上训练；RL 阶段把它的分数当 reward。',
+      topic: 'reward-models',
     },
     {
       term: 'KL',

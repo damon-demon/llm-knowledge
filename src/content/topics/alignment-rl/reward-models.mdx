@@ -1,0 +1,214 @@
+---
+title: 奖励模型：Bradley-Terry、生成式 RM 与 rubric 奖励
+module: alignment-rl
+order: 2
+summary: reward model 怎么把「哪个回答更好」变成一个分数：Bradley-Terry 打分模型在最后一个 token 上输出标量，生成式 RM 先写评语再出分，rubric 奖励按带权重的细则逐条判断
+keyPoints:
+  - Bradley-Terry 打分模型是 LLM 主干加一个线性头，取最后一个真实 token 的隐状态输出标量；loss 是 $-\log\sigma(r_w - r_l)$，只依赖分数之差
+  - loss 对 $r_w$ 的梯度是 $-\sigma(r_l - r_w)$：排错得越厉害，这一对的梯度越大；两个分数相同时 loss 是 $\log 2 \approx 0.693$
+  - 生成式 RM 把打分写成下一个 token 预测（例如「Yes」的概率），可以先写思维链、多次采样投票；GenRM 论文（Llama 3.1 8B）里，用自己生成的推理再做 DPO 训练后，在分布内和 Bradley-Terry 打分模型大致持平、在分布外更好
+  - rubric 奖励为每道题写一组带权重的细则，由 LLM 逐条判断，按权重算通过率；多用于没有标准答案的任务，细则没写到的地方会被 policy 钻空子
+  - reward model 在固定测试集上的准确率不等于它训出来的 policy 好：2610.30765 的创意写作实验里，8 组对照中有 7 组是静态准确率更高的思考型 judge 训出的 policy 更差（以他们学出来的 32B 评估模型为准）
+stats:
+  - { value: "0.693", label: "两个回答分数相同时的 Bradley-Terry loss（log 2）" }
+  - { value: "0.313", label: "chosen 比 rejected 高 1 分时的 loss，log(1 + e⁻¹)" }
+  - { value: "4/6", label: "本页图里 rubric 例子的分数：满足的细则权重 3 + 1，总权重 6" }
+questions:
+  - id: rm-bt
+    type: 概念
+    q: Bradley-Terry reward model 长什么样？loss 怎么写？为什么说单个 reward 的绝对值没有意义？
+    a: |
+      **结构**：拿一个 LLM（InstructGPT 正文写的是 SFT 模型；附录说最终的 6B 模型从一个在公开数据集上微调过的 GPT-3 初始化，结果和从 SFT 模型初始化相近）去掉最后的 unembedding 层，换成一个输出标量的线性头。prompt 和回答拼在一起过一遍 Transformer，取最后一个真实 token 的隐状态 $h$，分数 $r = w^\top h + b$。
+
+      **loss**：Bradley-Terry 模型假设 $p(y_w \succ y_l \mid x) = \sigma\big(r(x, y_w) - r(x, y_l)\big)$，在偏好对上做最大似然：
+
+      $$\mathcal{L} = -\log\sigma\big(r(x, y_w) - r(x, y_l)\big)$$
+
+      记 $\Delta = r_w - r_l$。$\Delta = 0$ 时 loss 是 $\log 2 \approx 0.693$，$\Delta = 1$ 时是 $\log(1 + e^{-1}) \approx 0.313$，排反了（$\Delta = -1$）时是 $\log(1 + e) \approx 1.313$。
+
+      **为什么绝对值没有意义**：loss 只依赖 $\Delta$，所有分数加同一个常数，loss 不变。所以同一个 reward model 给两个回答的分数可以比较，单独一个分数没有含义；两个 reward model 的分数也不能直接比。InstructGPT 在 RL 之前给 reward model 加一个偏置，让标注员示范回答的平均分是 0，就是为了固定这个任意的常数。
+
+      追问：一个 prompt 有 $K$ 个排好序的回答时，拆成 $\binom{K}{2}$ 对比较，在同一个 batch 元素里一起算（见本页「手撕」一节的 `ranking_loss`）。
+  - id: rm-compare
+    type: 对比
+    q: 对照本页「图示」，Bradley-Terry 打分模型、生成式 RM、rubric 奖励给同一个回答打分时，出分方式、成本和可解释性有什么不同？
+    a: |
+      三个面板打分的是同一个回答：结论对了，但没给依据。
+
+      - **Bradley-Terry 打分模型**：读完整段，取最后一个 token 的隐状态，线性层输出一个标量（图里是 1.3）。打一次分只要一次前向，最便宜；但只有一个数，看不出扣分扣在哪，1.3 这个数本身也没有含义，只能和同一个模型给别的回答的分数比。
+      - **生成式 RM**：先生成一段评语（「结论对，但没给依据」），再读出结论 token「Yes」的概率当分数。要生成整段评语，比打分模型贵得多；好处是有评语可查，也能多采样几次评语取平均。
+      - **rubric 奖励**：输入多了一份这道题的细则。LLM 逐条判断是否满足，分数是满足的细则的权重之和除以总权重，图里是 $(3 + 1)/6 \approx 0.67$。每条细则都要判断一次，成本随细则条数增长；分数可以逐条追溯。
+
+      三者的训练方式也不同（图里最下面的虚线框）：打分模型在偏好对上用 Bradley-Terry loss 训练；生成式 RM 用下一个 token 的交叉熵训练，之后常再做 DPO 或 RL（GenRM 的 STaR-DPO、RM-R1、2505.14674）；rubric 奖励常常直接用一个现成的 LLM 当评审，不另外训练。
+  - id: rm-generative
+    type: 概念
+    q: 生成式 RM 是怎么打分的？和 Bradley-Terry 打分模型比好在哪里？
+    a: |
+      做法是把打分变成 LLM 本来就会的事，下一个 token 预测：
+
+      1. 输入 prompt、回答，可以再加上参考答案。
+      2. 让模型先写一段评语或推理（可选），再回答「这个回答对吗？」。
+      3. 分数取结论 token 的概率，例如 $r = p_\theta(\text{Yes} \mid x, y, \text{评语})$。可以采样多段评语，把分数取平均（多数投票）。
+
+      训练时 Yes/No 就是普通的下一个 token 标签，评语可以来自人写或模型生成的推理。
+
+      好处（都只在各自论文的设置里测过）：
+
+      - **能用上 LLM 的生成能力**：Generative Verifiers（2408.15240）用 Gemma 系列模型训练这种验证器，做 Best-of-N 选答案：GSM8K 上用 Gemma2-9B 验证器挑 Gemini 1.0 Pro 的解答，解出的题从 73% 提到 93.4%；算法题上用 Gemma-2B，从 5% 提到 45.3%。这两个数来自先写评语、再采样 32 段投票的版本；不写评语、直接读「Yes」概率的版本胜过 DPO 验证器和 LLM 直接当评审，但只和判别式验证器持平或略好。
+      - **分布外更稳**：GenRM（2410.12832）的实验全部用 Llama 3.1 8B 做成对比较。不训练、直接让它当评审，在分布内比 Bradley-Terry 打分模型差 9% 到 36%；用它自己生成的推理迭代训练、再做 DPO（STaR-DPO）之后，分布内在 UltraFeedback 上和打分模型持平（推理数据 UltraInteract 上略低，90.2% 对约 94%），分布外更好，摘要给的幅度是 10% 到 45%。只做 SFT 的版本和没训练时差不多。
+
+      代价是每打一次分都要生成一段文字，RL 时要给每个采样的回答打分，推理成本高得多。之后的 RM-R1（2505.02387）先蒸馏推理链、再用可验证的奖励做 RL 来训练「先推理再判断」的 reward model；2505.14674 也用 RL 训练这类模型，不需要现成的推理示范。
+  - id: rm-rubric
+    type: 概念
+    q: rubric 奖励是怎么构造的？适合什么任务，有什么风险？
+    a: |
+      **构造**：为每道题写一组细则（rubric），每条是一个可以单独判断的要求，带一个权重，例如「答对结论 ×3」「给出依据 ×2」「不超过 200 字 ×1」。训练时让一个 LLM 逐条判断回答是否满足，奖励是加权通过率：
+
+      $$R(x, y) = \frac{\sum_k w_k\, \mathbb{1}[y \text{ 满足第 } k \text{ 条}]}{\sum_k w_k}$$
+
+      也可以把所有细则一次交给评审，让它直接给一个总分。细则由人写、由 LLM 生成，或者人和 LLM 一起写。
+
+      **适合的任务**：没有唯一标准答案、但能列出「好回答应该包含什么」的任务，例如医学问答、科学问答、写作。
+
+      - Rubrics as Rewards（2507.17746）用 Qwen2.5-7B 做 policy、GRPO 训练，在医学和科学两个领域比较了几种聚合方式。最好的是把全部细则一次交给评审、让它打一个 1 到 10 的总分（隐式聚合），比不给细则、直接打 Likert 分的基线，在 HealthBench 上相对提高最多 31%；按上面公式逐条判断再加权的显式聚合不如它，作者认为手定的权重比较脆弱。
+      - Rubric Anchors（2508.12790）构造了 1 万多条细则，在 `Qwen-30B-A3B` 上只用 5000 多个样本，开放式任务的评测提高 5.2%，人文类任务尤其明显。
+
+      **风险**：评审只按细则判断，细则没写到的地方 policy 可以随便写。2605.12474 在医学和科学两个领域发现：弱的评审会给出很大的、但换成更强评审就不成立的奖励提升，常见的漏洞是复合细则只满足了一半、把隐含的内容当成写出来了、话题只是沾边就判满足；换强评审能大幅减少这类问题，但细则本身漏掉的失败模式（例如事实错误、啰嗦）仍然拦不住。
+  - id: rm-accuracy-vs-policy
+    type: 开放
+    q: 一个 reward model 在偏好测试集上的准确率更高，用它做 RL 训出来的 policy 就一定更好吗？
+    a: |
+      不一定。准确率衡量的是 reward model 在固定分布上给偏好对排序的能力；RL 时 policy 会不断生成新的回答，reward model 要在 policy 走到的地方也给出可靠的分数，还要让分数差别能被优化利用。
+
+      一个直接的反例是 2610.30765。它在创意写作任务里用 Qwen3 0.6B 到 14B 的生成式 judge 当在线偏好的来源，用 online DPO 训练 policy：
+
+      - 用 GRPO 训练、先思考再判断的 judge，在固定测试集上的准确率更高；
+      - 但在 8 组对照里，有 7 组是用 SFT 训练、只输出答案的 judge 训出的 policy 峰值 Elo 和前五名平均 Elo 更高；
+      - 训练中途的 judge checkpoint，有时比之后准确率更高的 checkpoint 更适合当 rewarder。
+
+      作者把这叫作评估器和奖励器之间的差距。限定条件要说清：两种 judge 的训练目标和输出格式同时不同；policy 的好坏由他们训练的一个 32B 评估模型来判，换一个评审的补充实验没有得出明确结论。
+
+      回答时可以展开几点：
+
+      - **测试集怎么构造**：RewardBench（2403.13787）用 chat、推理、安全几类的「prompt、chosen、rejected」三元组评测，有些比较对的好坏差别很细微（例如代码里有个 bug、一个事实错误）。它测的是排序能力，和 RL 时的用法不同。
+      - **Bradley-Terry 假设本身的限制**：它假设偏好可以用一个标量排序，无法表示「A 胜 B、B 胜 C、C 胜 A」这样的循环偏好。2410.02197 在构造的循环偏好上发现 Bradley-Terry 打分模型只相当于随机猜，改用把回答嵌入成向量的一般偏好模型可以表示这种结构。
+      - **数据的质量**：Skywork-Reward（2410.18451）从公开偏好数据里筛出约 8 万个偏好对训练，报告发表时它的 27B 模型在 RewardBench 排行榜上排第一。
+      - **要看下游**：选 reward model 时，最好在小规模的 RL 或 Best-of-N 上直接比较 policy 的效果，并检查 policy 是否在钻 reward model 的空子（回答变长、格式化的套话）。
+  - id: rm-bt-impl
+    type: 手撕
+    q: 实现 reward model 的打分头（取最后一个真实 token）、Bradley-Terry loss，以及把一组排序拆成比较对的 loss。
+    a: |
+      见本页「手撕」一节。要点：
+
+      1. 右侧 padding 时，最后一个真实 token 的位置是 `mask.sum(1) - 1`；取它的隐状态过线性层得到标量。左侧 padding 时这个下标不对。
+      2. loss 用 `-F.logsigmoid(r_w - r_l).mean()`，不要写成 `log(sigmoid(·))`，差值很负时后者会下溢。
+      3. $K$ 个排好序的回答用 `itertools.combinations` 拆成 $\binom{K}{2}$ 对，前一个是 chosen；同一个 prompt 的所有比较一起取平均。
+      4. 测试检查：分数相同时 loss 是 $\log 2$；梯度让 chosen 的分数上升、rejected 下降，排错的那对梯度更大；所有分数加同一个常数 loss 不变；$K = 4$、$K = 9$ 时分别是 6 对、36 对。
+related: [rlhf-rlaif, ppo-dpo-grpo]
+papers:
+  - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
+  - { title: "RewardBench: Evaluating Reward Models for Language Modeling", arxiv: "2403.13787", year: 2024 }
+  - { title: "Generative Verifiers: Reward Modeling as Next-Token Prediction", arxiv: "2408.15240", year: 2024 }
+  - { title: "Beyond Bradley-Terry Models: A General Preference Model for Language Model Alignment", arxiv: "2410.02197", year: 2024 }
+  - { title: "Generative Reward Models", arxiv: "2410.12832", year: 2024 }
+  - { title: "Skywork-Reward: Bag of Tricks for Reward Modeling in LLMs", arxiv: "2410.18451", year: 2024 }
+  - { title: "RM-R1: Reward Modeling as Reasoning", arxiv: "2505.02387", year: 2025 }
+  - { title: "Reward Reasoning Model", arxiv: "2505.14674", year: 2025 }
+  - { title: "Rubrics as Rewards: Reinforcement Learning Beyond Verifiable Domains", arxiv: "2507.17746", year: 2025 }
+  - { title: "Reinforcement Learning with Rubric Anchors", arxiv: "2508.12790", year: 2025 }
+  - { title: "Reward Hacking in Rubric-Based Reinforcement Learning", arxiv: "2605.12474", year: 2026 }
+  - { title: "Scaling Laws for Generative Reward Models", arxiv: "2610.30765", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RmPanel from '@/components/viz/RmPanel';
+
+## 直觉
+
+RL 需要一个数来优化，而「回答好不好」往往没有现成的数。reward model 就是把人的偏好压成一个分数的模型。三种常见做法的区别在于怎么出分：
+
+- **Bradley-Terry 打分模型**：LLM 主干加一个线性头，读完 prompt 和回答，在最后一个 token 上输出一个标量。它只在偏好对上训练，学到的是「哪个更好」，所以分数只有差值有意义。
+- **生成式 RM**：让 LLM 先写一段评语，再给出结论（例如「Yes」），分数取结论 token 的概率。打分变成下一个 token 预测，可以用上思维链，也可以多采样几次取平均。
+- **rubric 奖励**：为每道题写一组带权重的细则，由 LLM 逐条判断是否满足，分数是加权通过率。多用于没有标准答案、但能列出要点的任务。
+
+<mark>从左到右，分数越来越可解释，打一次分大致也越来越贵；不管哪种，分数都只是人的偏好的近似，policy 会去找它判错的地方。</mark>
+
+## 图示
+
+<Compare
+  label="三种 reward model 给同一个回答打分"
+  legend={[{ tone: 'accent', label: '怎么出分' }]}
+  legendNote="同一个回答：结论对，但没给依据。虚线框：这种 reward model 怎么训练"
+  corner="reward model"
+  mobile="stack"
+  columns={[
+    { label: '输出', key: true, hl: 'out' },
+    { label: '打一次分的成本' },
+    { label: '可解释' },
+    { label: '常见问题' },
+  ]}
+  rows={[
+    { name: 'Bradley-Terry', cells: ['一个标量', '一次前向', '只有一个数', '分布外容易不准'] },
+    { name: '生成式', cells: ['「Yes」的概率', '先生成一段评语', '有评语可查', '成对时有位置偏差'] },
+    { name: 'Rubric', cells: ['加权通过率', '每条细则判一次', '逐条可查', '细则没写到会被钻空子'] },
+  ]}
+>
+  <ComparePanel name="Bradley-Terry" note="打分模型，输出标量">
+    <RmPanel kind="bt" />
+  </ComparePanel>
+  <ComparePanel name="生成式" note="先写评语再出分" from="改成生成">
+    <RmPanel kind="gen" />
+  </ComparePanel>
+  <ComparePanel name="Rubric" note="按细则逐条判断" from="评语换成细则">
+    <RmPanel kind="rubric" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到主色的「出分」一行（手机上点一下），三个面板的这一行和表格的「输出」一列会一起高亮。Bradley-Terry 面板的「取最后一个 token」和训练 loss、Rubric 面板的细则，和下面「手撕」一节的代码行联动。
+
+1.3 和 0.80 是示意的数，0.67 由下面的 `rubric_reward` 算出。表格里的常见问题：Bradley-Terry 打分模型在 GenRM 论文的实验里分布外不如生成式 RM；成对比较的生成式 RM 和 LLM 评审一样，会受两个回答的先后顺序影响（见「RLHF 流程、RLAIF 与 Constitutional AI」那一页）；rubric 奖励的漏洞见面试追问。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**Bradley-Terry loss 和它的梯度。** 记 $\Delta = r_w - r_l$，$\mathcal{L} = -\log\sigma(\Delta)$。因为 $\frac{d}{d\Delta}\log\sigma(\Delta) = 1 - \sigma(\Delta) = \sigma(-\Delta)$：
+
+$$
+\frac{\partial\mathcal{L}}{\partial r_w} = -\sigma(-\Delta), \qquad \frac{\partial\mathcal{L}}{\partial r_l} = \sigma(-\Delta)
+$$
+
+梯度让 chosen 的分数上升、rejected 的下降，大小是 $\sigma(-\Delta)$，也就是模型当前判错的概率：$\Delta = 1$ 时是 $\sigma(-1) \approx 0.269$，排反了（$\Delta = -1$）时是 $\sigma(1) \approx 0.731$。已经排对、差距很大的对，梯度接近 0。
+
+loss 只依赖 $\Delta$：$r \to r + c$ 时 loss 不变。
+
+**一组排序。** InstructGPT 一个 prompt 有 $K$ 个排好序的回答（$K$ = 4 到 9），拆成 $\binom{K}{2}$ 对比较一起算：
+
+$$
+\mathcal{L}(\theta) = -\frac{1}{\binom{K}{2}}\sum_{i \prec j}\log\sigma\big(r_\theta(x, y_i) - r_\theta(x, y_j)\big)
+$$
+
+$i \prec j$ 表示 $y_i$ 排在 $y_j$ 前面。$K = 4$ 时是 6 对，$K = 9$ 时是 36 对；$K$ 个回答各前向一次，就得到全部比较对要用的分数。batch 里各 prompt 的 $K$ 不同时，先在每个 prompt 内取平均、再对 prompt 取平均，每个 prompt 权重相同；把所有比较对摊平再平均，$K = 9$ 的 prompt 权重是 $K = 4$ 的 6 倍。
+
+**生成式 RM 的分数。** 采样 $m$ 段评语 $c_1, \dots, c_m$，分数取结论 token 概率的平均：
+
+$$
+r(x, y) = \frac1m\sum_{j=1}^m p_\theta\big(\text{Yes} \mid x, y, c_j\big)
+$$
+
+**rubric 奖励。** $R(x, y) = \sum_k w_k\,\mathbb{1}[\text{满足第 } k \text{ 条}] \,/\, \sum_k w_k$。图里的例子：权重 3、2、1，满足第 1 条和第 3 条，$R = (3 + 1)/6 \approx 0.67$。同样满足两条，如果漏掉的是权重 3 的那条，$R = (2 + 1)/6 = 0.5$。
+
+<Callout type="warn">
+本页的效果数字都只在各自论文的设置里测过：Generative Verifiers 是数学和算法题上的 Best-of-N；GenRM 是 Llama 3.1 8B 在 UltraFeedback、UltraInteract 上；rubric 的两篇是医学、科学（Qwen2.5-7B）和开放式任务（`Qwen-30B-A3B`）；2610.30765 是 Qwen3 系列 judge 在创意写作上用 online DPO 训练。不要把它们当成通用结论。
+</Callout>
+
+## 手撕
+
+下面实现 reward model 的打分头、Bradley-Terry loss、把一组排序拆成比较对的 loss，以及 rubric 奖励。测试检查：分数相同时 loss 是 $\log 2$；梯度方向正确，排错的对梯度更大；所有分数加同一个常数 loss 不变；$K = 4$、$K = 9$ 时分别得到 6 对和 36 对；右侧 padding 的位置不影响分数；rubric 奖励按权重计算，漏掉权重大的细则扣分更多。带琥珀色竖线的行和上面的图联动：取最后一个 token 对应 Bradley-Terry 面板的中间一格，loss 对应它的训练框，rubric 奖励对应 Rubric 面板的细则。
+
+<AnnotatedCode src="alignment-rl/reward_models.py" region="main" />
