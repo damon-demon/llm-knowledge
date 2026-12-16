@@ -1,0 +1,225 @@
+---
+title: DPO 变体：IPO / KTO / SimPO
+module: alignment-rl
+order: 6
+summary: DPO 依赖几个前提：偏好服从 Bradley-Terry、数据是成对的、隐式 reward 用 reference 和整条回答的 log-prob 算。IPO 换掉 loss 防止偏好确定时过拟合，KTO 只要单条回答的好坏，SimPO 去掉 reference、按长度平均 log-prob 并要求一个 margin
+keyPoints:
+  - IPO（2310.12036）指出偏好确定时，DPO 的最优解把 rejected 回答的概率推到 0，KL 正则拦不住；IPO 把 log-ratio 之差平方回归到 $1/(2\tau)$
+  - KTO（2402.01306）不要成对数据，只要每条回答是好是坏；参考点 $z_0$ 用 batch 里错开配对的回答估计 KL，截到不小于 0，不反传梯度
+  - SimPO（2405.14734）用按长度平均的 log-prob 当隐式 reward，不要 reference，再要求 chosen 至少高出 $\gamma$；摘要报告它在 AlpacaEval 2 上最多比 DPO 高 6.4 分
+  - DPO 会利用长度：2403.19159 发现 DPO 明显偏向更长的回答，加上长度正则后，在摘要和对话数据上，控制长度的胜率最多提高 20%
+  - DPO 训练时 chosen 的概率也常常下降：2607.16240 发现似然的变化很大一部分来自少数离群 token，并用一个保持长度归一化概率的正则来缓解
+stats:
+  - { value: "0.69 / 4 / 0.5", label: "policy 等于 reference 时 DPO、IPO（τ = 0.25）、KTO 的 loss" }
+  - { value: "1.31", label: "margin 为 0 时 SimPO 的 loss（γ = 1），比 DPO 的 log 2 高" }
+  - { value: "[1, 3/2]", label: "KTO 建议的 λ_D·n_D / (λ_U·n_U)：好、坏两类的权重乘上各自的样本数之比" }
+questions:
+  - id: dpo-ipo
+    type: 概念
+    q: IPO 解决了 DPO 的什么问题？它的 loss 和 DPO 有什么不同？
+    a: |
+      IPO 的论文（2310.12036）把 RLHF 和 DPO 放进同一个目标：最大化 $\mathbb E[\Psi(p^*(y \succ y'))] - \tau\,\mathbb{D}_\text{KL}[\pi\|\pi_\text{ref}]$。$\Psi$ 取 logit（$\log\frac{p}{1-p}$）、偏好服从 Bradley-Terry 时就是 RLHF 和 DPO 的目标；$\Psi$ 取恒等函数就是 IPO。
+
+      **问题出在偏好确定的时候。** 同一对总是 $y$ 赢（$p^* = 1$）时，logit 是无穷大。论文指出，这时 DPO 的最优解让 $\pi^*(y') = 0$，不管 $\tau$ 取多少；偏好越确定，KL 正则的作用越弱。实际数据里每一对通常只标注一次，经验偏好就是 0 或 1，正好落在这个情形，所以有限数据上 DPO 容易过拟合。论文还解释了实践中 RLHF 为什么可能没那么容易出这个问题：经验偏好是 0 或 1 时，最优 reward 是无穷大，实际训练会避开这些值，reward model 欠拟合；这份欠拟合正好起正则的作用，把 policy 拴在 $\pi_\text{ref}$ 附近。DPO 不训练 reward model，也就丢掉了这层正则。
+
+      **IPO 的 loss** 是平方回归：
+
+      $$\mathcal L_\text{IPO} = \mathbb E\Big[\Big(h_\theta - \frac{1}{2\tau}\Big)^2\Big], \qquad h_\theta = \log\frac{\pi_\theta(y_w|x)\,\pi_\text{ref}(y_l|x)}{\pi_\theta(y_l|x)\,\pi_\text{ref}(y_w|x)}$$
+
+      $h_\theta$ 就是 DPO 里两个 log-ratio 之差（不乘 $\beta$）。区别在 margin 变大以后：DPO 的 $-\log\sigma(\beta h)$ 一直下降，梯度一直把 $h$ 往上推；IPO 在 $h = 1/(2\tau)$ 时 loss 和梯度都是 0，超过以后反而往回拉。这个目标来自对称化：$y_w$ 在前时 $h$ 的回归目标是 $1/\tau$，顺序反过来时 $-h$ 的目标是 0，两项平方误差各取一半相加，最小点在 $1/(2\tau)$。$\tau$ 越小，目标越远，约束越松。
+
+      追问：IPO 仍然要成对数据和 reference，解决的是过拟合，不是离线数据和当前 policy 的分布差异。
+  - id: dpo-kto
+    type: 概念
+    q: KTO 和 DPO 有什么不同？参考点 $z_0$ 是什么，怎么算？
+    a: |
+      **数据。** 每条样本是（prompt，回答，好或坏），不需要同一个 prompt 下的一对回答。点赞点踩、只知道哪些回答可用的数据都能直接用。
+
+      **loss。** 隐式 reward 和 DPO 一样是 $r_\theta = \log\frac{\pi_\theta(y|x)}{\pi_\text{ref}(y|x)}$。KTO 借用 Kahneman 和 Tversky 的前景理论，把它和参考点 $z_0$ 比较，过一个 sigmoid 当「价值」：
+
+      $$v = \begin{cases}\lambda_D\,\sigma\big(\beta(r_\theta - z_0)\big) & \text{好的回答}\\ \lambda_U\,\sigma\big(\beta(z_0 - r_\theta)\big) & \text{坏的回答}\end{cases}, \qquad \mathcal L_\text{KTO} = \mathbb E[\lambda_y - v]$$
+
+      好的回答要让 $r_\theta$ 高过 $z_0$，坏的要低于 $z_0$。sigmoid 有上界：已经远远越过参考点的样本，梯度很小。
+
+      **参考点 $z_0$** 是 $\mathbb{D}_\text{KL}[\pi_\theta(y'|x)\,\|\,\pi_\text{ref}(y'|x)]$，可以理解成「policy 在这个 prompt 上的平均水平」。直接算不出来，论文在同一个 microbatch 里把 prompt 和别的样本的回答错开配对（第 $i$ 个 prompt 配第 $i+1$ 个回答），求这些配对的 log-ratio 的平均，截到不小于 0，并且不对它反传梯度。用错开配对的回答，是因为配对本身的回答往往是特意挑出来的好回答或坏回答，reward 的绝对值偏大，不具代表性；代价是多一次前向，而且 microbatch 至少要 2 条。截到 0 会再加一点向上的偏差，换来更小的方差。
+
+      **权重。** $\lambda_D$、$\lambda_U$ 平衡两类样本。论文建议让 $\lambda_D n_D / (\lambda_U n_U)$ 落在 1 到 3/2 之间（论文的早期版本和 `trl` 库的文档写的是 4/3），$n_D$、$n_U$ 是好、坏样本的个数。
+
+      结果：摘要说在 1B 到 30B 的规模上，KTO 只用「好或坏」这样的二值信号，就追平或超过了基于偏好对的方法。论文把 DPO 这类 loss 统称为 human-aware losses，并认为没有哪一种在所有设置下都最好。
+  - id: dpo-length-calc
+    type: 计算
+    q: SimPO 取 $\beta = 2$、$\gamma = 1$。chosen 有 100 个 token、平均 log-prob 是 −0.6，rejected 有 20 个 token、平均 −1.0。算 SimPO 的 margin 和 loss；如果不按长度平均、也不用 reference，直接拿 $\beta = 0.1$ 乘上 log-prob 之和当隐式 reward（不减 $\gamma$），结果怎样？再算 IPO（$\tau = 0.25$）在 $h = 3$ 时的 loss 和梯度方向。
+    a: |
+      **SimPO。** 隐式 reward 是 $\beta$ 乘上平均 log-prob：chosen $2 \times (-0.6) = -1.2$，rejected $2 \times (-1.0) = -2.0$，margin 是 0.8。
+
+      $$\mathcal L = -\log\sigma(0.8 - \gamma) = \log(1 + e^{0.2}) \approx 0.798$$
+
+      margin 还没到 $\gamma = 1$，loss 比 $\log 2 \approx 0.693$ 还高，梯度继续把 chosen 的平均 log-prob 往上推。
+
+      **用 log-prob 之和、没有 reference。** chosen 的和是 $-60$，rejected 是 $-20$，$0.1 \times (-60 + 20) = -4$，loss 是 $\log(1 + e^{4}) \approx 4.018$。chosen 看起来差得多，只是因为它长：每多一个 token，log-prob 之和就少一截。隐式 reward 和长度绑在了一起，梯度会大幅推高这条长回答的总概率。DPO 减去了 reference 在同一批 token 上的 log-prob，抵消了一部分长度的影响，但抵消不干净：2403.19159 发现 DPO 仍然明显偏向更长的回答。
+
+      **IPO，$h = 3$。** 目标是 $1/(2\tau) = 2$，loss $(3 - 2)^2 = 1$，对 $h$ 的导数 $2(h - 2) = 2 > 0$：梯度下降会把 $h$ 往回拉。同样的 $h$ 放进 DPO（$\beta = 0.1$）：$-\log\sigma(0.3) \approx 0.554$，梯度仍然要把 $h$ 往上推。
+
+      本页「手撕」一节的测试锁定了 0.798、4.018 和 IPO 在 $h = 3$ 时的梯度。
+  - id: dpo-compare
+    type: 对比
+    q: 对照本页「图示」一节，DPO、IPO、KTO、SimPO 的 loss 随 margin 怎么变？各要什么数据、要不要 reference？
+    a: |
+      四个面板的纵轴都是 loss。DPO、IPO、SimPO 的横轴是 chosen 比 rejected 好多少，KTO 是单条回答的隐式 reward 比参考点高多少。圆点是 margin 为 0 的位置：对 DPO、IPO、KTO 就是 policy 等于 reference；SimPO 没有 reference，圆点只表示两个平均 log-prob 相等：
+
+      - **DPO**：$-\log\sigma(m)$，起点 $\log 2 \approx 0.69$，margin 越大 loss 越小，一直降到 0 也不停，梯度始终把 margin 往上推。
+      - **IPO**：$(h - 2)^2$（$\tau = 0.25$），起点 4，在目标 2 处为 0，过了目标反而变大。
+      - **KTO**：横轴是 $\beta(r_\theta - z_0)$。实线是好的回答，越过参考点后饱和；点线是坏的回答，方向相反。两条都从 0.5 出发，loss 不超过 1。
+      - **SimPO**：$-\log\sigma(m - \gamma)$，就是 DPO 的曲线往右平移 $\gamma = 1$，起点 1.31：margin 至少要拉开 $\gamma$，loss 才降到 $\log 2$ 以下；过了 $\gamma$ 以后和 DPO 一样继续往上推，没有 IPO 那样的停点。
+
+      数据和 reference（表格的前三列）：DPO、IPO、SimPO 用成对偏好，KTO 只要单条回答和好坏标签；只有 SimPO 不要 reference，也只有它按长度平均 log-prob。不要 reference 省掉一次前向和一份显存，代价是没有 KL 那样的项把 policy 拴在初始模型附近。
+  - id: dpo-chosen-down
+    type: 开放
+    q: DPO 训练时 chosen 回答的 log-prob 往往也在下降，这正常吗？离线 DPO 和在线 RL 的差距从哪来，怎么补？
+    a: |
+      **chosen 的概率为什么会降。** DPO 的 loss 只看两个 log-ratio 之差：rejected 降得比 chosen 快，loss 就在下降，两者一起降也可以。2607.16240 把这类直接对齐方法的问题描述为过度优化隐式 reward、降低 chosen 回答的似然，数据集里回答的总似然随之下降。它发现似然的变化很大一部分来自少数离群 token，这解释了为什么 chosen 的似然下降了，生成质量还能提高。它加一个正则，保持 chosen 和 rejected 回答的长度归一化总概率，DPO 和 SimPO 都能用；在 `Llama-3.1-8B-Instruct` 上，AlpacaEval2 相对提高超过 20%，通用 benchmark 相对提高超过 9%。
+
+      常见的应对：
+
+      - 监控 chosen 和 rejected 的 log-prob、回答长度，不只看 loss 和隐式 reward 的准确率。
+      - 在 chosen 上加一项 SFT 的负对数似然。ORPO（2403.07691）把这一步做成主体：在 SFT 的 loss 上加一项 odds ratio 的惩罚，不要 reference，也不需要单独的偏好对齐阶段。
+      - 控制长度：2403.19159 发现 DPO 会利用长度，并把它和分布外的自举联系起来；加一个长度正则后，在摘要和对话上、控制长度的胜率最多提高 20%。
+
+      **离线和在线的差距。** DPO 只在固定的数据上训练，数据往往由别的模型生成，和当前 policy 的分布不一致，模型也无法在自己的回答上得到反馈。
+
+      - 2312.11456 把 RLHF 写成带 reverse KL 正则的上下文赌博机，分析离线、在线和混合三种设置，提出在线的迭代 DPO：每一轮用当前 policy 生成回答、重新标注偏好、再训练，实验里超过了 DPO 等强基线。
+      - 2505.19770 把 RLHF 和 DPO 的差距拆成两部分：精确优化下的显式表示差距和有限样本下的隐式表示差距。哪种方法更好取决于模型类怎样设定错误；reward 和 policy 的模型类同构、又都设定错误时，在线 DPO 能同时胜过 RLHF 和标准 DPO；在论文构造的一个真实 reward 稀疏的例子里，两阶段的 RLHF 恢复出有效 reward model 所需的样本比 DPO 少得多。
+
+      回答时讲清：chosen 的概率下降本身不一定是坏事，要看下降集中在哪些 token、生成质量和长度怎么变；离线方法的上限受数据分布限制，迭代式、在线的做法能补一部分。
+  - id: dpo-variants-impl
+    type: 手撕
+    q: 实现 IPO、KTO 和 SimPO 的 loss。policy 等于 reference 时各是多少？哪些地方容易写错？
+    a: |
+      完整代码和测试见本页「手撕」一节。三个 loss 的核心：
+
+      ```python
+      h = (pi_chosen - ref_chosen) - (pi_rejected - ref_rejected)
+      ipo = ((h - 1 / (2 * tau)) ** 2).mean()
+
+      r = pi_logp - ref_logp
+      value = torch.where(desirable, lam_d * torch.sigmoid(beta * (r - z0)), lam_u * torch.sigmoid(beta * (z0 - r)))
+
+      margin = beta * (avg_chosen - avg_rejected)
+      simpo = -F.logsigmoid(margin - gamma).mean()
+      ```
+
+      policy 等于 reference 时：IPO 是 $(1/(2\tau))^2$，$\tau = 0.25$ 时是 4；KTO（$z_0 = 0$、$\lambda = 1$）是 0.5；SimPO 不看 reference，两个平均 log-prob 相等时是 $\log(1 + e^{\gamma})$，$\gamma = 1$ 时是 1.313。
+
+      容易写错的地方：
+
+      1. **IPO 的目标是 $1/(2\tau)$**，不是 $1/\tau$；$h$ 不乘 $\beta$，也不过 sigmoid。IPO 论文把 DPO 的 $\beta$ 也记作 $\tau$：两者都是目标里 KL 项的系数，但 $\Psi$ 不同，同一个数值的效果不同。论文的 $h$ 用整条回答的 log-prob，Hugging Face 的 `trl` 库对 IPO 先按回答长度平均，换实现时 $\tau$ 不能照搬。
+      2. **KTO 的 $z_0$**：用错开配对的回答估计，截到不小于 0，detach；坏的回答是 $\sigma(\beta(z_0 - r))$，符号和好的相反。
+      3. **SimPO 的平均只算回答部分**：用回答的 mask 求和再除以回答长度，prompt 和 padding 不能算进去；序列 log-prob 复用「PPO、DPO 与 GRPO」那一页的 `sequence_logprob`。
+      4. **$\gamma$ 减在 sigmoid 里面**；SimPO 的 $\beta$ 比 DPO 大得多（论文建议 $\beta$ 取 2.0 到 2.5、$\gamma$ 取 0.5 到 1.5），因为平均 log-prob 之差本身很小。
+      5. 和 DPO 一样用 `logsigmoid`，不要写 `log(sigmoid(·))`。
+related: [ppo-dpo-grpo, reward-models]
+papers:
+  - { title: "Direct Preference Optimization: Your Language Model is Secretly a Reward Model", arxiv: "2305.18290", year: 2023 }
+  - { title: "A General Theoretical Paradigm to Understand Learning from Human Preferences", arxiv: "2310.12036", year: 2023 }
+  - { title: "Iterative Preference Learning from Human Feedback: Bridging Theory and Practice for RLHF under KL-Constraint", arxiv: "2312.11456", year: 2023 }
+  - { title: "KTO: Model Alignment as Prospect Theoretic Optimization", arxiv: "2402.01306", year: 2024 }
+  - { title: "ORPO: Monolithic Preference Optimization without Reference Model", arxiv: "2403.07691", year: 2024 }
+  - { title: "Disentangling Length from Quality in Direct Preference Optimization", arxiv: "2403.19159", year: 2024 }
+  - { title: "SimPO: Simple Preference Optimization with a Reference-Free Reward", arxiv: "2405.14734", year: 2024 }
+  - { title: "Understanding the Performance Gap in Preference Learning: A Dichotomy of RLHF and DPO", arxiv: "2505.19770", year: 2025 }
+  - { title: "Normalized Rewards for Preference Optimization", arxiv: "2607.16240", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import DpoLossPanel from '@/components/viz/DpoLossPanel';
+
+## 直觉
+
+DPO 把 RLHF 的目标改写成偏好对上的分类 loss（推导见「PPO、DPO 与 GRPO」那一页）。这一步依赖几个前提，每个变体换掉其中一个：
+
+- **偏好服从 Bradley-Terry，而且不是绝对的**：每一对只标注一次时，经验偏好就是 0 或 1，DPO 会把 margin 一直往上推。IPO 把 loss 换成平方回归，margin 到了目标就停。
+- **数据是成对的**：KTO 只要单条回答和「好或坏」的标签，参考点用 KL 的估计。
+- **隐式 reward 用 reference 和整条回答的 log-prob 算**：SimPO 去掉 reference，改用按长度平均的 log-prob，和生成时的打分方式一致，再要求 chosen 至少高出一个 margin $\gamma$。
+
+ORPO 走得更远：不要 reference，也不要单独的偏好对齐阶段，在 SFT 的 loss 上加一项 odds ratio 的惩罚。
+
+<mark>这些变体都还是离线的：它们改的是 loss 的形状和隐式 reward 的写法，不改「在固定数据上训练」这件事。</mark>
+
+## 图示
+
+<Compare
+  label="DPO、IPO、KTO、SimPO：loss 随 margin 的变化"
+  legend={[
+    { tone: 'accent', label: '这种方法的 loss' },
+    { tone: 'muted', label: 'DPO 作对照（虚线）' },
+  ]}
+  legendNote="横轴是 margin（KTO 是单条回答比参考点高多少），纵轴是 loss；圆点是 margin 为 0，前三种方法里就是 policy 等于 reference"
+  corner="方法"
+  mobile="grid"
+  columns={[
+    { label: 'reference', hl: 'ref' },
+    { label: '数据' },
+    { label: '长度归一化', hl: 'len' },
+    { label: 'margin 越大时', key: true, hl: 'margin' },
+  ]}
+  rows={[
+    { name: 'DPO', cells: ['要', '成对偏好', '否（求和）', '越大越好，没有上限'] },
+    { name: 'IPO', cells: ['要', '成对偏好', '否', '过了目标反而受罚'] },
+    { name: 'KTO', cells: ['要', '单条 + 好坏标签', '否', '越过参考点后饱和'] },
+    { name: 'SimPO', cells: ['不要', '成对偏好', '是', '平移 γ，之后同 DPO'] },
+  ]}
+>
+  <ComparePanel name="DPO" note="−log σ(m)">
+    <DpoLossPanel kind="dpo" />
+  </ComparePanel>
+  <ComparePanel name="IPO" note="(h − 1/(2τ))²，τ = 0.25" from="改成平方">
+    <DpoLossPanel kind="ipo" />
+  </ComparePanel>
+  <ComparePanel name="KTO" note="实线好的，点线坏的" from="不要成对">
+    <DpoLossPanel kind="kto" />
+  </ComparePanel>
+  <ComparePanel name="SimPO" note="−log σ(m − γ)，γ = 1" from="去掉 π_ref">
+    <DpoLossPanel kind="simpo" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到某条曲线上（手机上点一下），四个面板的曲线、表格的「margin 越大时」一列和下面代码里两个 loss 的 return 一行会一起高亮；面板下面的两个标签对应表格的「reference」和「长度归一化」两列，以及代码里用到 reference、按长度平均的那几行。
+
+四个面板的横轴含义略有不同：DPO 是 $\beta$ 乘上两个 log-ratio 之差，IPO 是不乘 $\beta$ 的 log-ratio 之差 $h$，KTO 是单条回答的 $\beta(r_\theta - z_0)$，SimPO 是 $\beta$ 乘上两个平均 log-prob 之差。margin 为 0 时的 loss：DPO 0.69，IPO 4.00，KTO 0.50，SimPO 1.31。IPO、KTO、SimPO 面板里的 DPO 虚线是在各自的横轴上画的 $-\log\sigma(m)$，只比形状。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**IPO。** 把 DPO 目标里的 logit 换成恒等函数，loss 变成 $\big(h_\theta - \frac{1}{2\tau}\big)^2$：把 $h$ 回归到一个有限的目标，而偏好确定（$p^* = 1$）时 DPO 的最优解要求 $h \to \infty$。对 $h$ 的梯度 $2\big(h_\theta - \frac{1}{2\tau}\big)$ 在目标两侧符号相反。
+
+**KTO。** 好、坏两类样本分别优化：
+
+$$
+\mathcal L_\text{KTO} = \mathbb E_{(x, y)}\big[\lambda_y - v(x, y)\big], \qquad v = \lambda_D\,\sigma\big(\beta(r_\theta - z_0)\big)\ \text{或}\ \lambda_U\,\sigma\big(\beta(z_0 - r_\theta)\big)
+$$
+
+$z_0$ 不反传梯度，只当一个随训练移动的基线：policy 整体离 reference 越远，$z_0$ 越大，好的回答要求的 $r_\theta$ 也越高。
+
+**SimPO。**
+
+$$
+\mathcal L_\text{SimPO} = -\log\sigma\Big(\frac{\beta}{|y_w|}\log\pi_\theta(y_w|x) - \frac{\beta}{|y_l|}\log\pi_\theta(y_l|x) - \gamma\Big)
+$$
+
+没有 $\pi_\text{ref}$：隐式 reward 就是按长度平均的 log-prob，和生成、打分时看的似然是同一个量。论文在 Mistral 的两个设置上做消融，去掉长度归一化的影响最大，模型会生成又长又重复的回答，质量明显下降。
+
+<Callout type="warn">
+这几个 loss 的超参数不能互相照搬：DPO 的 $\beta$ 常取 0.1 左右，SimPO 的 $\beta$ 在 2 左右（平均 log-prob 之差小得多），IPO 用 $\tau$、没有 $\beta$。KTO 的 $\beta$ 默认 0.1，另外还有 $\lambda_D$、$\lambda_U$ 两个权重。
+</Callout>
+
+## 手撕
+
+下面实现 IPO、KTO（含参考点 $z_0$）和 SimPO 的 loss，序列 log-prob 复用「PPO、DPO 与 GRPO」那一页的 `sequence_logprob`。测试检查：policy 等于 reference 时 IPO 是 $1/(2\tau)^2$、KTO 是 0.5；IPO 过了目标往回拉，DPO 继续往上推；$z_0$ 截到不小于 0 且不带梯度；KTO 的好、坏回答朝相反方向走，$\lambda_D$ 加倍时好的回答的梯度也加倍；一条回答重复两遍，log-prob 之和翻倍、平均不变；SimPO 要拉开 $\gamma$ 才回到 $\log 2$；另外锁定本页「面试追问」里那道计算题的数字。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="alignment-rl/dpo_variants.py" region="main" />

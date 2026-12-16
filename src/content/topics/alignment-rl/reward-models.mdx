@@ -104,7 +104,7 @@ questions:
       2. loss 用 `-F.logsigmoid(r_w - r_l).mean()`，不要写成 `log(sigmoid(·))`，差值很负时后者会下溢。
       3. $K$ 个排好序的回答用 `itertools.combinations` 拆成 $\binom{K}{2}$ 对，前一个是 chosen；同一个 prompt 的所有比较一起取平均。
       4. 测试检查：分数相同时 loss 是 $\log 2$；梯度让 chosen 的分数上升、rejected 下降，排错的那对梯度更大；所有分数加同一个常数 loss 不变；差值是 −200 时 loss 仍是有限的 200；$K = 4$、$K = 9$ 时分别是 6 对、36 对。
-related: [rlhf-rlaif, ppo-dpo-grpo, prm-orm, rlvr]
+related: [rlhf-rlaif, ppo-dpo-grpo, prm-orm, rlvr, dpo-variants]
 papers:
   - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
   - { title: "RewardBench: Evaluating Reward Models for Language Modeling", arxiv: "2403.13787", year: 2024 }

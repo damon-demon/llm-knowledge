@@ -316,7 +316,21 @@ export const GLOSSARY: GlossaryData = {
       full: 'Identity Preference Optimization',
       zh: 'IPO 偏好优化',
       desc: '把 DPO 的 logistic loss 换成平方 loss，让隐式 reward 的差值回归到一个固定目标，偏好确定时也不会过拟合。',
-      topic: 'ppo-dpo-grpo',
+      topic: 'dpo-variants',
+    },
+    {
+      term: 'KTO',
+      full: 'Kahneman-Tversky Optimization',
+      zh: 'KTO 偏好优化',
+      desc: '不要成对数据，只要每条回答是好是坏：借用前景理论，让好的回答的隐式 reward 高过参考点、坏的低于参考点，参考点用 KL 的估计。',
+      topic: 'dpo-variants',
+    },
+    {
+      term: 'ORPO',
+      full: 'Odds Ratio Preference Optimization',
+      zh: 'ORPO 偏好优化',
+      desc: '在 SFT 的 loss 上加一项 odds ratio 的惩罚，把 SFT 和偏好对齐合成一步，不要 reference model。',
+      topic: 'dpo-variants',
     },
     {
       term: 'RLOO',
