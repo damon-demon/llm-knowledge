@@ -78,6 +78,7 @@ describe('R1Figure', () => {
     expect(count(html, /r1__stage--done/g)).toBe(5);
     expect(count(html, /r1__edge--todo/g)).toBe(0);
     expect(count(html, /r1__chip--on/g)).toBe(0);
+    expect(count(renderToStaticMarkup(<R1Figure step={4} />), /r1__chip r1__chip--on/g)).toBe(4);
     expect(() => renderToStaticMarkup(<R1Figure step={6} />)).toThrow();
   });
 });
