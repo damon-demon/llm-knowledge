@@ -98,6 +98,16 @@ test('pointing just above the capacity line lights the line, its readout and the
   await expect(fig.locator('.mrx__cap[data-hl-on]')).toHaveCount(1);
   await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toContainText('math.ceil(capacity_factor * k * n_tokens / n_experts)');
   await expect(page.locator('[data-hl-on]')).toHaveCount(3);
+  // 被丢掉的格子的中心（离容量线正好半格）不能落在命中线上：对每一格取中心点，最上层的带 data-hl 的元素必须是 drop
+  const tops = await fig.locator('.mrx__drop rect').evaluateAll((rects) =>
+    rects.map((el) => {
+      const b = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      return hit?.closest('[data-hl]')?.getAttribute('data-hl') ?? null;
+    }),
+  );
+  expect(tops.length).toBeGreaterThan(0);
+  expect(tops.filter((t) => t !== 'drop')).toEqual([]);
 });
 
 test('the code is the hand-written solution of the page, and the comparison question links back to the figure', async ({ page }) => {
