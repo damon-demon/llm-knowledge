@@ -34,6 +34,7 @@ describe('parallel-panels data', () => {
     expect([criticalPath('rounds'), totalSteps('rounds')]).toEqual([8, 20]);
     expect(voteWinner()).toEqual({ answer: 'A', votes: 2 });
     expect(voteWinner(['C', 'D', 'D'])).toEqual({ answer: 'D', votes: 2 });
+    expect(voteWinner(['A', 'B'])).toEqual({ answer: 'A', votes: 1 });
     // fork–join 的关键路径就是最后一个位置编号 + 1
     expect(Math.max(...fjPositions()) + 1).toBe(criticalPath('forkjoin'));
   });
@@ -68,6 +69,7 @@ describe('ParallelPanel', () => {
     expect(count(out, /class="viz-heat__cell" data-i/g)).toBe(39);
     expect(count(out, /class="viz-heat__cell" data-i="\d" data-j="\d" data-w="0.75" [^>]*data-hl="join"/g)).toBe(17);
     expect(count(out, /<rect class="par__cut" data-hl="cut"/g)).toBe(1);
+    expect(out).toContain('<rect class="par__cut" data-hl="cut" x="46.5" y="65.5" width="35" height="24"');
     expect(out).toMatch(/<g class="par__pos" data-hl="path"><text class="par__poslabel"[^>]*>位置<\/text>(<text class="par__posnum"[^>]*>\d<\/text>){9}<\/g>/);
     const nums = [...out.matchAll(/class="par__posnum"[^>]*>(\d)</g)].map((m) => Number(m[1]));
     expect(nums).toEqual([0, 1, 2, 3, 4, 2, 3, 5, 6]);

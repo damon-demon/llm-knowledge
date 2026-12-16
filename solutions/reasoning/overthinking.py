@@ -6,7 +6,7 @@ from grpo_variants import overlong_penalty
 
 # @region:main
 def kimi_length_reward(lengths, correct):
-    # @step:1 一组回答按组内最短、最长归一化：λ = 0.5 − (len − min) / (max − min)，最短的 0.5，最长的 −0.5
+    # @step:1 一组回答按组内最短、最长归一化：λ = 0.5 − (ℓ − min) / (max − min)，最短的 0.5，最长的 −0.5
     lo, hi = lengths.min(), lengths.max()
     if hi == lo:
         # ⚠️ 一组回答一样长时分母是 0，论文规定这时长度奖励全为 0

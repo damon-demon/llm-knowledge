@@ -85,6 +85,7 @@ describe('LengthRewardPlots', () => {
   it('a group of equal lengths gets a single point and a readout saying every length reward is 0', () => {
     const out = renderToStaticMarkup(<LengthRewardPlots {...INIT} lo={12288} hi={12288} />);
     expect(count(out, /<circle class="lrx__dot"/g)).toBe(1);
+    expect(count(out, /class="lrx__hit"/g)).toBe(3);
     expect(count(out, /class="lrx__curve lrx__curve--ok"/g)).toBe(2);
     expect(out).toContain('<p class="lrx__row" data-hl="kimi">Kimi：组内长度都是 <b data-v="lo">12288</b>，长度奖励全为 0</p>');
     expect(out).not.toContain('<!-- -->');

@@ -29,7 +29,7 @@ def fork_join_positions(n_prefix, branch_lens, n_join):
     for n in branch_lens:
         pos += range(n_prefix, n_prefix + n)
     start = n_prefix + max(branch_lens)
-    # 💡 这是 Multiverse 的做法；ParaThinker 让各条路径共用位置编号，另给每条路径加一个可学习的嵌入来区分
+    # 💡 这是 Multiverse 的做法；ParaThinker 的各条路径也从同一个位置开始，另给每条路径加一个可学习的嵌入来区分
     pos += range(start, start + n_join)
     return torch.tensor(pos)
 

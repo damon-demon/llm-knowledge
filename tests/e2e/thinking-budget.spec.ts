@@ -113,7 +113,7 @@ test('the figures fit, and the test-time scaling, hybrid, R1 and GRPO-variant pa
     });
     if (!m) continue;
     labelled++;
-    expect(m.len, `token "${m.label}" fits its cell`).toBeLessThanOrEqual(m.w - 1);
+    expect(m.len, `token "${m.label}" fits its cell`).toBeLessThanOrEqual(m.w - 3);
   }
   expect(labelled).toBeGreaterThan(0);
   await page.goto('reasoning/test-time-scaling/');
