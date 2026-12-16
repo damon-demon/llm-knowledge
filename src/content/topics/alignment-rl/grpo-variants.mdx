@@ -6,11 +6,11 @@ summary: GRPO 的目标可以拆成五项：组内均值当基线、除以组内
 keyPoints:
   - RLOO（2402.14740）的基线是同一组其余 $G-1$ 个回答的平均分；Dr. GRPO（2503.20783）指出，只减均值的 GRPO 优势和 RLOO 只差一个常数倍，GRPO 多出来的是除以 std
   - Dr. GRPO（2503.20783）指出 GRPO 的两种偏差：按回答长度平均让错误的长回答每个 token 受罚更少，除以 std 让太简单或太难的题权重更高；它把两处都去掉
-  - DAPO（2503.14476）从 `Qwen2.5-32B` 出发，逐项加上四项改动，AIME 2024（avg@32）从朴素 GRPO 的 30 提到 50，最后加上的 Dynamic Sampling 涨得最多（42 → 50）；它还去掉了 KL 项
+  - DAPO（2503.14476）从 `Qwen2.5-32B` 出发，逐项累加四项改动（超长回答一项分两步加），AIME 2024（avg@32）从朴素 GRPO 的 30 提到 50，最后加上的 Dynamic Sampling 涨得最多（42 → 50）；它还去掉了 KL 项
   - GSPO（2507.18071）先按长度取几何平均得到序列级的比值再 clip，clip 范围是 3e-4 和 4e-4；论文说用它训练 MoE 模型不需要 Routing Replay
   - CISPO（MiniMax-M1，2506.13585）截断重要性权重并 stop-gradient，被 clip 的 token 也保留梯度；ScaleRL（2510.13786）在 8B dense 模型的数学 RL 上比较 loss 类型时，CISPO 和 GSPO 的渐近性能都明显高于 DAPO；在完整的 recipe 上换回 DAPO 时，渐近性能相近、效率较低
 stats:
-  - { value: "30 → 50", label: "DAPO 的消融：朴素 GRPO 逐项加上四项改动后的 AIME 2024（avg@32）" }
+  - { value: "30 → 50", label: "DAPO 的消融：朴素 GRPO 逐项累加四项改动（共五步）后的 AIME 2024（avg@32）" }
   - { value: "0.2 / 0.28", label: "DAPO 的 ε_low 和 ε_high（clip 到 [0.8, 1.28]）" }
   - { value: "3e-4 / 4e-4", label: "GSPO 对序列级比值的 clip 范围（左、右）" }
 questions:
@@ -76,12 +76,14 @@ questions:
       目标是 $\frac1G\sum_i \min\big(s_i\hat A_i,\ \text{clip}(s_i, 1-\varepsilon, 1+\varepsilon)\hat A_i\big)$，整条回答一起 clip。
 
       - 动机：论文认为 GRPO 的 token 级权重用法是 ill-posed 的。重要性采样要靠多个样本平均才能修正分布，每个位置只有一个样本，起不到修正作用，反而带来高方差的噪声；噪声随长度累积，又被 clip 放大，最后可能导致常常不可逆的崩溃。奖励给的是整条回答，比值也应该是整条回答的。
-      - 几何平均以后 $s_i$ 离 1 很近，clip 范围是 3e-4 和 4e-4（对照的 GRPO 是 0.2 和 0.27）。GSPO 被 clip 掉的 token 比例比 GRPO 高两个数量级，训练效率反而更高。
+      - 几何平均以后 $s_i$ 离 1 很近，clip 范围是 3e-4 和 4e-4（对照的 GRPO 是 0.2 和 0.27）。在论文的实验里（从 `Qwen3-30B-A3B-Base` 冷启动微调的模型），GSPO 被 clip 掉的 token 比例比 GRPO 高两个数量级，训练效率反而更高。
       - MoE：在 `Qwen3-30B-A3B-Base` 上，每次梯度更新之后，同一条回答激活的专家大约有 10% 变了，token 级比值剧烈波动。GRPO 要靠 Routing Replay（缓存 $\pi_\text{old}$ 激活的专家，计算 $\pi_\theta$ 的比值时照这个路由走）才能正常收敛，GSPO 不需要。
 
       **CISPO（MiniMax-M1，2506.13585）：截断权重，不丢梯度。**
 
       $$\mathcal J_\text{CISPO} = \mathbb E\Big[\frac{1}{\sum_i|o_i|}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\text{sg}(\hat r_{i,t})\,\hat A_{i,t}\log\pi_\theta(o_{i,t}|\cdot)\Big],\qquad \hat r_{i,t} = \text{clip}\big(r_{i,t},\ 1-\varepsilon^{IS}_\text{low},\ 1+\varepsilon^{IS}_\text{high}\big)$$
+
+      这里的 $r_{i,t}$ 就是上面的 $\rho_{i,t}$。
 
       - 动机：PPO 和 GRPO 的 clip 让越过边界、而且朝有利方向走的 token（$\hat A > 0$ 时 $\rho > 1+\varepsilon$，$\hat A < 0$ 时 $\rho < 1-\varepsilon$）梯度为 0。论文在它的混合架构上做 zero-RL 时发现，However、Recheck、Wait、Aha 这类在推理里起转折作用的 token 概率低、比值大，第一次 on-policy 更新以后就被 clip 掉，不再参与之后的 off-policy 更新。每批数据做 16 轮 off-policy 更新时，DAPO 的 clip-higher 效果有限。
       - 做法：截断重要性权重本身并 stop-gradient，再乘上 $\log\pi$ 的梯度：所有 token 都有梯度，只是权重被截断。论文不设下界（$\varepsilon^{IS}_\text{low}$ 取得很大），只调 $\varepsilon^{IS}_\text{high}$；不加 KL，用组内优势和 token 级 loss，也用了 DAPO 的 dynamic sampling 和长度惩罚。
@@ -101,7 +103,7 @@ questions:
 
       表里另外两行：**GRPO** 本身是组内均值、除以 std、按回答平均、token 级比值、对称的 $\varepsilon = 0.2$。**RLOO** 的估计量出自 2019 年，基线是其余 $G-1$ 个回答的平均分，不除以 std；它把整条回答当作一个动作，直接用策略梯度，不算比值也不 clip。
 
-      没有一种变体改基线：组内比较是这一族方法共同的出发点，分歧在于怎么给组里的回答和 token 分配权重。
+      四个面板里的变体都没有改基线（RLOO 的留一基线给出的优势，也只是只减均值时的 $G/(G-1)$ 倍）：组内比较是这一族方法共同的出发点，分歧在于怎么给组里的回答和 token 分配权重。
   - id: grpo-variants-impl
     type: 手撕
     q: 实现 DAPO 的 loss（非对称 clip、token 级平均）、过滤全对全错的组和超长惩罚，再写 GSPO 的序列级比值和 CISPO 的 loss。哪些地方容易写错？
@@ -203,7 +205,7 @@ $$
   </ComparePanel>
   <Fragment slot="caption">
 
-四个变体都是直接从 GRPO 改出来的，彼此不是演变关系，所以面板之间没有箭头。电脑上把鼠标移到面板的某一行上（手机上点一下），四个面板的同一行、表格的同名一列和下面代码里对应的行会一起高亮。
+四个变体都是直接从 GRPO 改出来的，彼此不是演变关系，所以面板之间没有箭头。电脑上把鼠标移到面板的某一行上（手机上点一下），四个面板的同一行、表格里对应的一列和下面代码里对应的行会一起高亮。
 
 GSPO 的聚合一行没有标出：$1/|y_i|$ 挪进了 $s_i$ 的指数，求梯度时每个 token 的权重仍然是 $\frac{s_i\hat A_i}{G|y_i|}$。DAPO 的另外两项改动（过滤全对全错的组、超长回答的软惩罚）改的是采样和奖励，不在目标的五项里。RLOO 把整条回答当作一个动作，直接用策略梯度，表里的后三列对它不适用。五项都不含 KL（本页的 GRPO 目标省略了 KL 项）：Dr. GRPO、DAPO 和 CISPO 都去掉了 KL，GSPO 的论文为简洁省略了 KL，这些都不在面板里。
 
@@ -251,12 +253,12 @@ $$
 
 同一条回答的 token 权重相同。GRPO 的梯度里，每个 token 还要乘上它自己的 $\rho_{i,t}$，权重在回答内部参差不齐。论文的摘要说 GSPO 用在了最新的 Qwen3 模型上。`SAPO`（2511.20347）用一个由温度控制的平滑门代替硬 clip：GSPO 会压掉整条回答，它只压低有问题的 token。
 
-**CISPO**（MiniMax-M1，2506.13585）的梯度是 $\text{sg}(\hat r_{i,t})\,\hat A_{i,t}\nabla_\theta\log\pi_\theta(o_{i,t})$：比值没越界时和 PPO 一样（$\nabla r = r\,\nabla\log\pi$），越界时权重停在边界上，梯度不归零。它也不是 PPO 的超集：$\hat A < 0$、比值大于 $1+\varepsilon^{IS}_\text{high}$ 时，PPO 的梯度照常是 $r\hat A\nabla\log\pi$，CISPO 却把权重截到 $1+\varepsilon^{IS}_\text{high}$。这和 dual-clip 一样限制了比值很大的负优势 token，不过 dual-clip 在比值超过 $c$ 以后梯度为 0，CISPO 仍保留截断后的梯度。论文还给了一个统一的写法：加一个 token 级的 mask，把 PPO 会 clip 掉的 token 置 0；这个 mask 和 PPO 信赖域里隐含的 mask 相同。
+**CISPO**（MiniMax-M1，2506.13585）把 token 级的比值记作 $r_{i,t}$（就是上面的 $\rho_{i,t}$），梯度是 $\text{sg}(\hat r_{i,t})\,\hat A_{i,t}\nabla_\theta\log\pi_\theta(o_{i,t})$：比值没越界时和 PPO 一样（$\nabla r = r\,\nabla\log\pi$），越界时权重停在边界上，梯度不归零。它也不是 PPO 的超集：$\hat A < 0$、比值大于 $1+\varepsilon^{IS}_\text{high}$ 时，PPO 的梯度照常是 $r\hat A\nabla\log\pi$，CISPO 却把权重截到 $1+\varepsilon^{IS}_\text{high}$。这和 dual-clip 一样限制了比值很大的负优势 token，不过 dual-clip 在比值超过 $c$ 以后梯度为 0，CISPO 仍保留截断后的梯度。论文还给了一个统一的写法：加一个 token 级的 mask，把 PPO 会 clip 掉的 token 置 0；这个 mask 和 PPO 信赖域里隐含的 mask 相同。
 
 **大规模的比较。** ScaleRL（2510.13786）用超过 40 万 GPU 小时做消融，用 sigmoid 曲线拟合算力和成绩。在 8B dense 模型的数学 RL 上比较 loss 类型时，CISPO 和 GSPO 的渐近性能都明显高于 DAPO，训练后期 CISPO 略好于 GSPO；最终的 recipe 用了 CISPO。不过在完整的 recipe 上把 CISPO 换回 DAPO 时，渐近性能相近，差别在效率上（拟合曲线的指数 $B$：用 CISPO 是 2.01，换成 DAPO 是 1.77）。它的摘要也说，loss 聚合、归一化这类细节主要影响计算效率，基本不改变渐近性能。
 
 ## 手撕
 
-下面实现 RLOO 和 Dr. GRPO 的优势、DAPO 的 dynamic sampling、超长惩罚和 loss、GSPO 的序列级比值和 loss，以及 CISPO 的 loss；GRPO 的优势和 loss 复用「PPO、DPO 与 GRPO」那一页的 `grpo_advantages` 和 `grpo_loss`。测试检查：RLOO 正好是只减均值的 $G/(G-1)$ 倍；除以 std 以后每组优势的平方和都是 $G-1$；全对全错的组被过滤；超长惩罚在最后 4096 个 token 上从 0 降到 −1；比值 1.25 的 token 在 $\varepsilon_\text{high} = 0.28$ 下还有梯度；token 级平均给每个 token 相同的权重，长度相同、clip 对称时 DAPO 就是不带 KL 的 GRPO；GSPO 的比值是几何平均、忽略 padding、整条回答一起 clip；CISPO 在 DAPO 梯度为 0 的地方保留梯度，不越界时和 DAPO 一样；另外锁定本页「面试追问」里那道计算题的数字。带琥珀色竖线的行和上面的图联动。
+下面实现 RLOO 和 Dr. GRPO 的优势、DAPO 的 dynamic sampling、超长惩罚和 loss、GSPO 的序列级比值和 loss，以及 CISPO 的 loss；测试拿「PPO、DPO 与 GRPO」那一页的 `grpo_advantages` 和 `grpo_loss` 做对照。测试检查：RLOO 正好是只减均值的 $G/(G-1)$ 倍；除以 std 以后每组优势的平方和都是 $G-1$；全对全错的组被过滤；超长惩罚在最后 4096 个 token 上从 0 降到 −1；比值 1.25 的 token 在 $\varepsilon_\text{high} = 0.28$ 下还有梯度；token 级平均给每个 token 相同的权重，长度相同、clip 对称时 DAPO 就是不带 KL 的 GRPO；GSPO 的比值是几何平均、忽略 padding、整条回答一起 clip；CISPO 在 DAPO 梯度为 0 的地方保留梯度，不越界时和 DAPO 一样；另外锁定本页「面试追问」里那道计算题的数字。带琥珀色竖线的行和上面的图联动。
 
 <AnnotatedCode src="alignment-rl/grpo_variants.py" region="main" />

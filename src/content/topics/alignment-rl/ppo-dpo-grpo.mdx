@@ -74,6 +74,8 @@ questions:
 
       $$\frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\min\Big(\rho_{i,t}\hat A_i,\ \text{clip}(\rho_{i,t}, 1-\varepsilon, 1+\varepsilon)\,\hat A_i\Big),\qquad \hat A_i = \frac{r_i - \text{mean}(\mathbf r)}{\text{std}(\mathbf r)}$$
 
+      $\rho_{i,t}$ 是新旧策略在第 $t$ 个 token 上的概率比。
+
       **Dr. GRPO** 指出两个归一化各带来一种偏差，并把两处都去掉：除以回答长度 $|o_i|$，答错时回答越长、每个 token 受罚越少，错误的回答越写越长；除以组内 std，太简单或太难的题权重更高。
 
       **DAPO** 去掉 KL 项，再做四个改动：clip 的上界放宽到 $1 + 0.28$、过滤全对或全错的组、所有 token 一起平均的 loss、超长回答的软惩罚。
@@ -249,7 +251,7 @@ $$
 - **GSPO**：序列似然比按长度做几何平均（$s_i = (\pi_\theta/\pi_\text{old})^{1/|y_i|}$）再 clip，动机是 token 级重要性权重的噪声随长度累积，MoE 模型里专家激活的波动让它更严重。
 - **CISPO**（MiniMax-M1）：不把 PPO 会 clip 掉的 token 的梯度丢掉，而是截断重要性权重本身并 stop-gradient，每个 token 都保留梯度。
 
-几种改法各改了 GRPO 目标的哪一项，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
+几种改法各改了 GRPO 目标的哪几项，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
 
 ## 手撕
 

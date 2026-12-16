@@ -46,7 +46,7 @@ def gspo_ratio(logp, old_logp, mask):
 
 
 def gspo_loss(logp, old_logp, adv, mask, eps_low=3e-4, eps_high=4e-4):
-    # ⚠️ 几何平均以后 s_i 离 1 很近，clip 范围也要跟着缩小：论文用 3e-4 和 4e-4，GRPO 是 0.2
+    # ⚠️ 几何平均以后 s_i 离 1 很近，clip 范围也要跟着缩小：论文用 3e-4 和 4e-4，GRPO 默认 0.2（论文对照的 GRPO 用 0.2 和 0.27）
     s = gspo_ratio(logp, old_logp, mask)
     obj = torch.min(s * adv, s.clamp(1 - eps_low, 1 + eps_high) * adv)  # @hl:clip
     return -obj.mean()
@@ -55,6 +55,6 @@ def gspo_loss(logp, old_logp, adv, mask, eps_low=3e-4, eps_high=4e-4):
 def cispo_loss(logp, old_logp, adv, mask, eps_high):
     # @step:8 CISPO：clip 的是重要性权重本身，再 detach；每个 token 都保留 log π 的梯度
     w = torch.exp(logp - old_logp).clamp(max=1 + eps_high).detach()  # @hl:clip
-    # 💡 PPO 和 DAPO 里被 clip 掉的 token 梯度是 0；这里只是权重被截到 1 + ε_high，而且没有下界
+    # 💡 PPO 和 DAPO 里被 clip 掉的 token 梯度是 0，这里只是权重被截到 1 + ε_high；A < 0、比值大于 1 + ε_high 时 PPO 不 clip，这里照样截；没有下界
     return -(w * adv.unsqueeze(-1) * logp * mask).sum() / mask.sum()  # @hl:agg
 # @endregion
