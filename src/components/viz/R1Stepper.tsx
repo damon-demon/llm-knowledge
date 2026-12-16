@@ -8,7 +8,7 @@ import { Stepper, type StepDef } from './Stepper';
 export const R1_STEPS: StepDef[] = [
   {
     title: '① R1-Zero：底座直接做 RL',
-    caption: '不做 SFT，直接在 DeepSeek-V3-Base 上跑 GRPO。奖励只有规则：答案对错（数学题看答案框，代码题跑测试用例）和格式（推理写在 <think> 和 </think> 之间）。AIME 2024 的 pass@1 从 15.6% 涨到 71.0%，回答越写越长，还出现了反思和验证。',
+    caption: '不做 SFT，直接在 DeepSeek-V3-Base 上跑 GRPO。奖励只有规则：答案对错（数学题看答案框，代码题跑测试用例）和格式（推理写在 <think> 和 </think> 之间）。AIME 2024 的 pass@1 从 15.6% 涨到 71.0%（v1），回答越写越长，还出现了反思和验证。',
   },
   {
     title: '② 冷启动：几千条长 CoT 做 SFT',

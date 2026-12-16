@@ -34,7 +34,7 @@ describe('toy RL', () => {
   it('sharpening raises the solved problems, lowers the rarely solved ones, and leaves p = 0 at 0', () => {
     const rl = sharpen(PK_BASE, 1.5);
     expect(rl.slice(0, 6).every((p, i) => p > PK_BASE[i])).toBe(true);
-    expect(rl.slice(7, 10).every((p, i) => p < PK_BASE[i + 7])).toBe(true);
+    expect(rl.slice(6, 10).every((p, i) => p < PK_BASE[i + 6])).toBe(true); // 0.08 也在阈值 0.083 以下
     expect(rl.slice(10)).toEqual([0, 0]);
     const lifted = sharpen(PK_BASE, 1.5, true);
     expect(lifted.slice(0, 10).every((p, i) => p > PK_BASE[i])).toBe(true);
@@ -57,6 +57,7 @@ describe('toy RL', () => {
     expect(crossing(PK_BASE, sharpen(PK_BASE, 0))).toBeNull();
     expect(crossing(PK_BASE, sharpen(PK_BASE, 1.5, true))).toBeNull();
     expect(crossing(PK_BASE, sharpen(PK_BASE, 3))!.toFixed(1)).toBe('7.6');
+    expect(Math.round(crossing(PK_BASE, sharpen(PK_BASE, 1.5, false, 16))!)).toBe(17); // 阈值由组大小决定
     expect(coverageLimit(PK_BASE)).toBeCloseTo(10 / 12, 12);
     expect(passCurve(sharpen(PK_BASE, 1.5, true), 1024)).toBeCloseTo(10 / 12, 3);
   });

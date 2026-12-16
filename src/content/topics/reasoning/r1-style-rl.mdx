@@ -99,6 +99,7 @@ questions:
       - **组合**：R1 的推理 RL，v1 写的是答案对错和语言一致性直接相加；R1-Zero 的两项 v1 没写怎么组合，v2 写明是等权相加，这里也直接相加。`r1_reasoning_reward` 不加格式分，但拆不开时也给 0：格式在这里是判答案、算语言一致性的前提，不是单独的一项奖励。
 related: [grpo-variants, rl-reasoning-boundary]
 papers:
+  - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
   - { title: "Kimi k1.5: Scaling Reinforcement Learning with LLMs", arxiv: "2501.12599", year: 2025 }
   - { title: "Demystifying Long Chain-of-Thought Reasoning in LLMs", arxiv: "2502.03373", year: 2025 }
@@ -165,7 +166,7 @@ $$
 
 v1 写的是和答案对错直接相加，$r = r_\text{acc} + r_\text{lang}$。
 
-**回答为什么越来越长。** 一部分是任务需要：难题要更多的串行计算（见「Chain-of-Thought：为什么一步一步想有用」那一页）。另一部分可能来自目标本身。2503.20783 分析的 GRPO 写法（DeepSeekMath，2402.03300 的形式）先在每条回答内按 token 平均，再对 $G$ 条回答平均（R1 论文自己的 GRPO 式子，2501.12948 式 (1)，写的是整条回答的概率比，没有 $1/|o_i|$ 这一步；$\ell_{i,t}$ 是第 $i$ 条回答第 $t$ 个 token 带 clip 的那一项，里面乘着 $A_i$）：
+**回答为什么越来越长。** 一部分是任务需要：难题要更多的串行计算（见「Chain-of-Thought：为什么一步一步想有用」那一页）。另一部分可能来自目标本身。2503.20783 分析的 GRPO 写法（DeepSeekMath，2402.03300 的形式）先在每条回答内按 token 平均，再对 $G$ 条回答平均（R1 论文自己的 GRPO 式子，2501.12948 式 (1)，写的是整条回答的概率比，没有 $1/|y_i|$ 这一步；$\ell_{i,t}$ 是第 $i$ 条回答第 $t$ 个 token 带 clip 的那一项，里面乘着 $A_i$）：
 
 $$
 \frac{1}{G}\sum_{i=1}^{G}\frac{1}{|y_i|}\sum_{t=1}^{|y_i|}\ell_{i,t}
@@ -183,7 +184,7 @@ $A_i<0$ 时，回答越长，每个 token 分到的惩罚 $|A_i|/|y_i|$ 越小�
 - Open-Reasoner-Zero（2503.24290）：用原始的 PPO（GAE 的 $\lambda = 1$、$\gamma = 1$）和简单的规则奖励，不加 KL 正则，也不要格式奖励；在同一个 `Qwen2.5-32B` 底座上，AIME 2024、MATH-500 和 GPQA Diamond 都超过 `DeepSeek-R1-Zero-Qwen-32B`，训练步数只要 R1-Zero 流程的 1/10。
 - Qwen3（2505.09388）的旗舰模型也是四个阶段：长 CoT 冷启动、推理 RL、思考模式融合、通用 RL；小模型用蒸馏。
 
-**底座决定 RL 能放大什么。** 2503.20783 发现它测的几个底座（包括 `DeepSeek-V3-Base`）里已经有「aha moment」；2503.01307 用 Countdown 游戏和两个 3B 的底座做实验，认为验证、回溯、设子目标、反向推理这四种行为在底座里有没有，决定了 RL 能不能起效，给缺这些行为的底座先看带这些行为的示例（解答错了也行），RL 就能追上来。这些结果说明，R1-Zero 的现象更像是 RL 把底座里已有的行为挑出来、放大，而不是从零教会。RL 前的指标能不能预测哪个底座在 RL 里收益大，2026 年的实证见本页「面试追问」一节。
+**底座决定 RL 能放大什么。** 2503.20783 发现它测的几个底座（包括 `DeepSeek-V3-Base`）几乎都已经有「aha moment」；2503.01307 用 Countdown 游戏和两个 3B 的底座做实验，认为验证、回溯、设子目标、反向推理这四种行为在底座里有没有，决定了 RL 能不能起效，给缺这些行为的底座先看带这些行为的示例（解答错了也行），RL 就能追上来。这些结果说明，R1-Zero 的现象更像是 RL 把底座里已有的行为挑出来、放大，而不是从零教会。RL 前的指标能不能预测哪个底座在 RL 里收益大，2026 年的实证见本页「面试追问」一节。
 
 ## 手撕
 
