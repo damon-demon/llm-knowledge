@@ -413,3 +413,23 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .pcx__read p { margin: 0; }
 .pcx__read b { color: var(--accent); }
 .pcx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- KlEstimatorExplorer（kl-estimators 的「图示」：k1、k2、k3 三个估计量） ---------- */
+.klx .viz-svg { max-width: 460px; margin-inline: auto; }
+.klx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.klx__kl { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 2; }
+.klx__curve { fill: none; stroke-width: 1.8; }
+.klx__est--k1 .klx__curve { stroke: var(--viz-muted); stroke-dasharray: 4 3; }
+.klx__est--k2 .klx__curve { stroke: var(--viz-latent); }
+.klx__est--k3 .klx__curve { stroke: var(--accent); }
+.klx__dot { stroke: var(--surface); stroke-width: 1.2; }
+.klx__est--k1 .klx__dot { fill: var(--viz-muted); }
+.klx__est--k2 .klx__dot { fill: var(--viz-latent); }
+.klx__est--k3 .klx__dot { fill: var(--accent); }
+.viz-svg .klx__name { font-size: 9.5px; fill: var(--text); }
+.viz-svg .klx__tick { font-size: 9px; fill: var(--text-2); }
+.klx__read { margin: 10px 0 0; font-size: 0.82rem; line-height: 1.7; }
+.klx__read p { margin: 0; border-radius: 4px; }
+.klx__read b { color: var(--accent); }
+.klx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.klx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
