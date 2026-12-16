@@ -2,7 +2,7 @@
 title: Reward hacking 与 RM 过优化
 module: alignment-rl
 order: 14
-summary: reward model 只是人类偏好的近似。对它优化得太多，policy 会找到它打高分、人并不喜欢的回答：proxy 分数一直涨，真实质量先升后降。Gao 等用一个「金标准」RM 代替人，测出了 BoN 和 RL 下这条曲线的形式；KL 惩罚、RM 集成、reward 的形状和审计都能减轻它，有的设置里几乎能防住过度优化，但不能保证消除 reward hacking
+summary: reward model 只是人类偏好的近似。对它优化得太多，policy 会找到它打高分、人并不喜欢的回答：proxy 分数一直涨，真实质量先升后降。Gao 等用一个「金标准」RM 代替人，测出了 BoN 和 RL 下这条曲线的形式；KL 惩罚、RM 集成、reward 的形状和审计都能减轻过度优化，有的设置里几乎能防住过度优化，但不能保证消除 reward hacking
 keyPoints:
   - Gao 等（2210.10760）用一个 6B 的「金标准」RM 代替人来标注，在这些标签上训练 3M 到 3B 的 proxy RM，再用 BoN 或 RL 对 proxy 优化：proxy 分数一直涨，金标准分数先升后降
   - Gao 等（2210.10760）以 $d = \sqrt{\mathrm{KL}(\pi\,\|\,\pi_\text{init})}$ 为横轴，金标准分数在 BoN 下是 $d(\alpha - \beta d)$，在 RL 下是 $d(\alpha - \beta\log d)$；$\beta$ 随 proxy RM 变大而平滑地变小。RL 消耗的 KL 比 BoN 多得多，KL 不适合比较两种方法优化了多少
@@ -181,6 +181,6 @@ $$
 
 ## 手撕
 
-下面用 NumPy 实现 best-of-n 的 KL 的闭式解、蒙特卡洛估计和离散分布上的精确值，以及 Gao 等的两种金标准形式和峰值。测试检查：本页计算题和「图示」的读数；蒙特卡洛和闭式解一致；精细的离散分布上精确值逼近闭式解且不超过它，只有 4 种回答时严格小于它；概率为 0 的回答被跳过；金标准分数先升后降，峰值和求导的结果一致；RL 形式在原点处是 0、不是 nan；$\beta$ 越小，峰值越靠右、越高。带琥珀色竖线的行和上面的图联动。
+下面用 NumPy 实现 best-of-n 的 KL 的闭式解、蒙特卡洛估计和离散分布上的精确值，以及 Gao 等的两种金标准形式和峰值。测试检查：本页计算题和「图示」的读数；蒙特卡洛和闭式解一致；精细的离散分布上精确值逼近闭式解且不超过它，只有 4 种回答时严格小于它，分布不对称时选中的是高分回答；概率为 0 的回答被跳过；金标准分数先升后降，峰值和求导的结果一致；RL 形式在原点处是 0、不是 nan；$\beta$ 越小，峰值越靠右、越高（测试里的 $\beta$ 都小于 $\alpha$）。带琥珀色竖线的行和上面的图联动。
 
 <AnnotatedCode src="alignment-rl/reward_hacking.py" region="main" />
