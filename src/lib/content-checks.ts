@@ -60,6 +60,17 @@ export function checkContent({ modules, topics, today }: CheckInput): string[] {
         errors.push(`topic "${t.id}": paper "${p.title}" url must start with http:// or https://`);
       }
     }
+    // 这些字段按纯文本渲染（标题、卡片、导语、meta description、统计卡），$ 和反引号会原样显示
+    const plain: [string, string][] = [
+      ['title', t.title],
+      ['summary', t.summary],
+      ...t.stats.map((s, i): [string, string] => [`stats[${i}].label`, s.label]),
+    ];
+    for (const [field, text] of plain) {
+      if (/[$`]/.test(text)) {
+        errors.push(`topic "${t.id}": ${field} is plain text — no $ math or backticks (they show literally on the page, cards and meta description)`);
+      }
+    }
     if (yamlDay(t.updated) > localDay(today)) {
       errors.push(`topic "${t.id}": updated date ${isoDay(t.updated)} is in the future`);
     }
@@ -86,6 +97,9 @@ export function checkGlossary(glossary: GlossaryData, topics: TopicData[]): stri
     ids.set(id, e.term);
     for (const field of ['term', 'full', 'zh', 'desc'] as const) {
       if (!e[field].trim()) errors.push(`${name}: ${field} is empty`);
+      if (field !== 'term' && /[$`]/.test(e[field])) {
+        errors.push(`${name}: ${field} is plain text — no $ math or backticks (they show literally in the popover and the glossary list)`);
+      }
     }
     if (e.topic !== undefined && !topicIds.has(e.topic)) errors.push(`${name}: topic "${e.topic}" does not exist`);
     if (ignore.has(e.term)) errors.push(`${name}: also listed in ignore`);

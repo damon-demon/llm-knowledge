@@ -2,7 +2,7 @@
 title: MoE 基础：稀疏 FFN、top-k 路由与容量
 module: architectures
 order: 1
-summary: MoE 把 Transformer 的 FFN 换成 $E$ 个 expert 和一个 router，每个 token 只经过得分最高的 $k$ 个 expert：总参数随 $E$ 增长，每个 token 的计算主要取决于 $k$ 和单个 expert 的大小。门权重来自 router 的打分；每个 expert 的容量决定超出的 token 是丢掉还是照算；expert 选 token 反过来让每个 expert 正好满载，代价是要看到整个 batch
+summary: MoE 把 Transformer 的 FFN 换成多个 expert 和一个 router，每个 token 只经过得分最高的几个 expert：总参数随 expert 数增长，每个 token 的计算主要取决于选几个 expert 和单个 expert 的大小。门权重来自 router 的打分；每个 expert 的容量决定超出容量的分配是丢掉还是照算；expert 选 token 反过来让每个 expert 正好满载，代价是要看到整个 batch
 keyPoints:
   - MoE 层把 FFN 换成 $E$ 个 expert（现在一般也是 SwiGLU）和一个线性 router，每个 token 只送进得分最高的 $k$ 个 expert，按门权重加起来。`Mixtral 8x7B`（2401.04088）每层 8 个 expert、每个 token 选 2 个，论文说每个 token 能访问 47B 参数、推理时激活 13B；DeepSeek-V3（2412.19437）是 671B 总参、37B 激活
   - 门权重：Switch Transformer（2101.03961）对 router 的 logits 做 softmax、只取最大的一个，门就是这个概率；GShard（2006.16668）取 top-2，再在两个上归一化；DeepSeek-V3 用 sigmoid 亲和度，在选中的 expert 上归一化
@@ -72,7 +72,7 @@ questions:
       **代价**：
 
       1. **显存**：全部 expert 都要放下，`Mixtral 8x7B` 激活 13B，却要放 47B 的参数。
-      2. **通信**：expert 分在不同的卡上（专家并行），每层前后各一次 all-to-all，把 token 送到它的 expert、再收回来。
+      2. **通信**：expert 分在不同的卡上（专家并行），每个 MoE 层前后各一次 all-to-all，把 token 送到它的 expert、再收回来。
       3. **负载**：router 会偏向少数 expert，要加约束；容量和丢 token 是另一层折中（本页「推导」一节）。
       4. **不稳定**：路由是离散的，一点数值差就换掉 expert。RL 里同一条回答在训练端和推理端可能走不同的 expert，见「训推不一致与修正」那一页；GSPO 的论文说，在 48 层的 `Qwen3-30B-A3B-Base` 上，每次梯度更新以后同一条回答激活的 expert 约有 10% 变了，GRPO 要靠 Routing Replay 才能正常收敛，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
       5. **小 batch 推理**：每个 expert 分到的 token 少，矩阵乘的算术强度低。
@@ -99,8 +99,8 @@ questions:
 
       - **门**：softmax 后取 top-k，在选中的上归一化；$k = 1$ 时这样做门恒为 1，router 拿不到梯度（Switch Transformer 用没归一化的概率）。
       - **排队**：`idx` 是 $(T, k)$，转置后展平，就是先排所有 token 的第一选择、再排第二选择；`cumsum` 给出每次分配在它的 expert 里排第几，`pos < capacity` 的留下。
-      - **前向**：每个 expert 只算分给它、没被丢掉的 token，用 `index_add` 按门权重加回去；被丢掉的 token 输出是 0，只剩残差。
-      - **测试**：1 个 expert、top-1 时等于稠密 FFN；不丢时输出等于门加权的 expert 之和；容量向上取整；第一选择排在第二选择前面；每个 expert 留下的不超过容量；被丢掉的 token 输出为 0；本页图里的玩具打分丢 5 次分配。
+      - **前向**：每个 expert 只算分给它、没被丢掉的 token，用 `index_add` 按门权重加回去；分配全被丢掉的 token 输出是 0，只剩残差。
+      - **测试**：1 个 expert、top-1 时等于稠密 FFN；不丢时输出等于门加权的 expert 之和；容量向上取整；第一选择排在第二选择前面；每个 expert 留下的不超过容量；被所有 expert 丢掉的 token 输出为 0；本页图里的玩具打分丢 5 次分配。
 related: [glu-ffn, train-inference-mismatch]
 papers:
   - { title: "Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer", arxiv: "1701.06538", year: 2017 }
@@ -133,7 +133,7 @@ Transformer 每层的 FFN 占了大部分参数（见「FFN 与 GLU 变体（Swi
 
 <MoeRoutingExplorer client:visible />
 
-电脑上把鼠标移到容量线、被丢掉的格子或下面一行上（手机上点一下），同一样东西、读数里对应的一行和「手撕」里算它的一行一起高亮。把容量因子拖到 2.0，就不丢了；拖到 0.5，一半以上的分配被丢掉。把 expert 数拖到 16：每个 expert 分到的少了，容量也小了，丢的反而更多。把「谁来选」切到 expert，每一列都正好是容量那么高。
+电脑上把鼠标移到容量线、被丢掉的格子或下面一行上（手机上点一下），同一样东西、读数里对应的一行和「手撕」里算它的一行一起高亮。把容量因子拖到 2.0，就不丢了；拖到 0.5，一半以上的分配被丢掉。把 expert 数拖到 16：每个 expert 分到的少了，容量也小了，丢的反而更多。把「谁来选」切到 expert，每一列都正好取容量那么多个 token（容量超过 16 时取全部 16 个）。
 
 ## 推导
 

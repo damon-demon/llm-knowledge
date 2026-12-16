@@ -76,6 +76,25 @@ describe('checkContent', () => {
     const bad = checkContent({ modules: [makeModule()], topics: [makeTopic({ updated: new Date('2026-12-15T00:00:00Z') })], today });
     expect(bad).toContain('topic "attention-variants": updated date 2026-12-15 is in the future');
   });
+
+  it('rejects $ math and backticks in plain-text fields (title, summary, stats labels, glossary fields)', () => {
+    const run = (o: Parameters<typeof makeTopic>[0]) => checkContent({ modules: [makeModule()], topics: [makeTopic(o)], today });
+    expect(run({ summary: '选 $k$ 个 expert' })).toEqual([
+      'topic "attention-variants": summary is plain text — no $ math or backticks (they show literally on the page, cards and meta description)',
+    ]);
+    expect(run({ stats: [{ value: '8', label: '用 `top_k` 选' }] })).toEqual([
+      'topic "attention-variants": stats[0].label is plain text — no $ math or backticks (they show literally on the page, cards and meta description)',
+    ]);
+    expect(run({ title: 'MoE $E$' })).toEqual([
+      'topic "attention-variants": title is plain text — no $ math or backticks (they show literally on the page, cards and meta description)',
+    ]);
+    expect(run({ summary: '选几个 expert，没有数学', stats: [{ value: '8', label: '普通标签' }] })).toEqual([]);
+    const g = (desc: string): GlossaryData => ({ entries: [{ term: 'MHA', full: 'full', zh: '中文', desc }], ignore: [] });
+    expect(checkGlossary(g('选 $k$ 个'), [makeTopic({ title: 'MHA' })])).toEqual([
+      'glossary "MHA": desc is plain text — no $ math or backticks (they show literally in the popover and the glossary list)',
+    ]);
+    expect(checkGlossary(g('选几个'), [makeTopic({ title: 'MHA' })])).toEqual([]);
+  });
 });
 
 describe('checkGlossary', () => {
