@@ -463,3 +463,17 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .grv__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .grv__count { margin-top: 6px; font-size: 0.7rem; text-align: center; color: var(--text-2); }
 .grv__count b { color: var(--warn-text); }
+
+/* ---------- AggWeightsExplorer（loss-aggregation 的「图示」：三种聚合方式下每个 token 的权重） ---------- */
+.agx .viz-svg { max-width: 420px; margin-inline: auto; }
+.agx__base { stroke: var(--viz-muted); stroke-width: 1; }
+.agx__bar--pos { fill: var(--accent); }
+.agx__bar--neg { fill: var(--warn); }
+.viz-svg .agx__name { font-size: 10px; fill: var(--text); }
+.viz-svg .agx__head { font-size: 9.5px; fill: var(--text-2); }
+.agx__read { margin: 10px auto 0; max-width: 420px; font-size: 0.8rem; line-height: 1.7; }
+.agx__read p { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) minmax(0, 1fr); gap: 6px; margin: 0; padding: 0 4px; border-radius: 4px; }
+.agx__th { font-size: 0.72rem; color: var(--text-2); }
+.agx__read b { color: var(--accent); font-weight: 600; }
+.agx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.agx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
