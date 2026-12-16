@@ -73,7 +73,7 @@ questions:
 
       - 一部分可能来自 GRPO 的长度偏差：每条回答的 loss 先除以自己的长度，错误的回答越长，每个 token 受的惩罚越小（答对时反过来，越短的回答每个 token 分到的越多）。2503.20783 认为这会人为地拉长回答，尤其是错误的回答（Dr. GRPO 的修正见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页）。2502.03373 也说，用长 CoT 做过 SFT 的模型在 RL 里回答会变长，但有时不稳定，要靠奖励塑形来稳住。
       - 训练时的长度上限会被模型学成约束：2026 年的 2611.26172 在三个小模型（`Qwen3.5-4B`、`Gemma4-E2B`、`Nemotron-3-Nano-4B`）上发现，用固定的 rollout 上限做 RLVR 以后，模型几乎不再用超出训练预算的 token：预算附近胜过底座，预算放大后准确率不再上升，甚至低于底座。在人为截断的轨迹上做 SFT 也能复现这个现象，所以它不是 RL 特有的。给定预算时怎么控制思考长度，见「Thinking budget：预算控制与 budget forcing」那一页。
-      - 想得太多、答对以后还在想的问题，Reasoning 模块之后讲过度思考时再展开。
+      - 想得太多、答对以后还在想的问题，见「过度思考、提前退出与长度压缩」那一页。
   - id: r1-impl
     type: 手撕
     q: 写出 R1 式的格式奖励和语言一致性奖励：回答要以 `<think>` 开头、两个标签各恰好一个、后面跟非空的答案；语言一致性是 CoT 里目标语言的词所占的比例。
@@ -97,7 +97,7 @@ questions:
       - **语言一致性**：论文只说是目标语言的词所占的比例，没有写怎么切词；这里一个汉字、一串连续的拉丁字母各算一个词，公式里的变量名也会被算成英文词。一个词都没有时给 0。
       - **格式检查比论文写的严**：论文只要求推理写在 `<think>` 和 `</think>` 之间；以 `<think>` 开头、标签各恰好一个、答案非空都是本页加的，为的是堵住上面这几种漏洞。
       - **组合**：R1 的推理 RL，v1 写的是答案对错和语言一致性直接相加；R1-Zero 的两项 v1 没写怎么组合，v2 写明是等权相加，这里也直接相加。`r1_reasoning_reward` 不加格式分，但拆不开时也给 0：格式在这里是判答案、算语言一致性的前提，不是单独的一项奖励。
-related: [grpo-variants, rl-reasoning-boundary, hybrid-thinking]
+related: [grpo-variants, rl-reasoning-boundary, hybrid-thinking, overthinking]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }

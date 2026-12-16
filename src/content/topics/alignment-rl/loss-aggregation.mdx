@@ -86,7 +86,7 @@ questions:
       3. **Dr. GRPO 的常数要固定**（比如最大生成长度），不能用这个 batch 里实际的最大长度。
       4. **Balanced Aggregation 里一组可能只有一种符号**：那一侧没有 token，分母要防 0。
       5. **梯度累积**：每个 micro-batch 各自平均再相加，和整个 batch 一起平均不一样；要让整个 batch 按 token 平均，得先数出整个 batch 的有效 token 数再除。
-related: [grpo-variants, rl-scaling]
+related: [grpo-variants, rl-scaling, overthinking]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }

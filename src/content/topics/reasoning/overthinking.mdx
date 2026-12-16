@@ -1,0 +1,165 @@
+---
+title: 过度思考、提前退出与长度压缩
+module: reasoning
+order: 10
+summary: 推理模型常常想得太多：简单题也比普通模型多写好几倍的 token，答对以后还在反复验证；有时又想得太少：频繁换思路，每条都没走到底。缩短推理有两条路：推理时在合适的地方提前退出；训练时在奖励里加长度项，或者在压缩过的推理上 SFT。长度奖励的形状决定了模型学到什么，压得太狠，难题也会被压短
+keyPoints:
+  - 过度思考：2412.21187 发现，问「2 加 3 等于几」时 `o1` 一类的模型平均比普通模型多用 1,953% 的 token；在三个数学测试集上，两个这类模型的回答里出现过正确答案时，超过 92% 的情况第一轮解答就已经给出正确答案。思考不足：2501.18585 用两个开源的这类模型在三个难的测试集上发现，答错的回答换思路更频繁，论文举 AIME 2024 上的对比说答错时平均多用 225% 的 token、换思路的频率高 418%；超过 70% 的错误回答里至少有一个正确的思路
+  - 提前退出：`DEER`（2504.15895）在「Wait」一类的转折处让模型先写一个试探答案，答案各个 token 最大概率的几何平均（v3；v1 是算术平均）超过阈值（论文取 0.95）就停止思考；论文的 v3 说在 10 个基准、11 个模型上把 CoT 平均缩短 19.1% 到 80.1%，准确率高 0.3% 到 5.0%
+  - 长度奖励：Kimi k1.5（2501.12599）用组内最短、最长把长度归一化，答对的最短 +0.5、最长 −0.5，答错的只罚不奖；`L1`（2503.04697）按和目标长度的差扣分；`DAPO`（2503.14476）只在接近长度上限时线性扣分，不看对错。`ALP`（2506.05256）按组内的解出率调惩罚，容易的题罚得重
+  - SFT 压缩：`TokenSkip`（2502.12067）删掉 CoT 里不重要的 token 再微调，在 `Qwen2.5-14B-Instruct` 上 GSM8K 的推理 token 从 313 减到 181，准确率降不到 0.4%；`CoT-Valve`（2502.09601）用 LoRA 的一个方向调推理链的长短。风险是难题也被压短、模型学会过早作答
+stats:
+  - { value: "1,953%", label: "2412.21187：问「2 加 3 等于几」时，长推理模型平均比普通模型多用的 token" }
+  - { value: "92%", label: "2412.21187：两个长推理模型在三个数学测试集上、回答里出现过正确答案时，第一轮解答就已经给出正确答案的情况超过这个比例" }
+  - { value: "7747 → 2405", label: "2510.15110：一个 7B 推理模型用截断式长度惩罚做 RL 前后，在五个数学基准上的平均回答长度（token），每个基准的准确率都比原模型高" }
+questions:
+  - id: overthink-what
+    type: 概念
+    q: 什么是过度思考和思考不足？各有什么证据？「有害的过度思考」又是什么？
+    a: |
+      **过度思考**：题目早就解出来了，模型还在写。2412.21187 问「2 加 3 等于几」，`o1` 一类的模型平均比普通模型多用 1,953% 的 token；`QwQ-32B-Preview` 的一个回答写了 13 个解答、901 个 token，第一个解答用 39 个 token 就答对了。论文把回答切成一轮一轮的解答（每轮都显式给出一个答案），在三个数学测试集（`ASDIV`、GSM8K、MATH-500）上，只看 `QwQ-32B-Preview` 和 DeepSeek-R1 的回答里出现过正确答案的情况，统计正确答案第一次出现在第几轮：超过 92% 的情况下，第一轮解答就已经给出正确答案。后面几轮大多是在验证已有的答案，而且越往后越常重复前面用过的思路，对准确率的贡献很小。
+
+      **思考不足**：方向相反，模型频繁换思路，每条都没走到底。2501.18585 在 MATH-500（最难的第 5 级）、GPQA Diamond、AIME 2024 上看 `QwQ-32B-Preview` 和 DeepSeek-R1-671B 两个模型，发现答错的回答换思路明显更频繁；论文举 AIME 2024 上的对比（图 1）说，答错时比答对时平均多用 225% 的 token，并把它归因于换思路的频率高 418%。超过 70% 的错误回答里至少有一个正确的思路（由两个 R1 蒸馏模型判断这个思路能不能走到正确答案），只是被半路放弃了。论文的解码办法 `TIP` 不用训练：在一个思路开头的若干个位置上（`QwQ-32B-Preview` 上取 600 个），把「alternatively」一类换思路的词的 logit 减去一个固定的数（取 3），让模型在当前思路上多走一会儿。
+
+      **有害的过度思考**：已经答对，接着想反而改错。2604.10739 的摘要说，预算较高时，多加的思考 token 带来的边际收益大幅下降；更长的推理和放弃之前正确的答案相关联；最合适的思考长度随题目难度变化。2026 年的 2606.02835 把它和「多余但无害」的过度思考分开：摘要说在多模态基准上，停在第一次答对的前缀（论文的评测协议，要知道正确答案才能停在那里），准确率比正常推理最多高 21%；常见的提前停止能把多余的推理减少最多 50%，却治不了有害的那种。
+
+      两种现象说明长度本身不是目标：简单题要少想，难题要在一条思路上想透。
+  - id: overthink-compare
+    type: 对比
+    q: 对照本页「图示」一节，在初始设置下，三种长度奖励从哪里开始扣分？答对和答错的两条线是什么关系？哪一种不看对错？
+    a: |
+      - **Kimi k1.5**：只在组内最短（4096）到最长（16384）之间有定义。答对的一条从 0.5 直线降到 −0.5，过了中点 10240 才变成负的；答错的一条在中点以前是 0（短的错答不加分），中点以后和答对的那条重合（长的错答照样扣）。一条 8192 个 token 的正确回答拿 $0.5 - 4096 / 12288 \approx 0.17$。
+      - **L1**：两条线平行，差 1 分（答对的那 1 分）。峰在目标长度 4096，往两边每偏 1000 个 token 扣 0.3，偏 3333 个时答对的也只剩 0。同样 8192 个 token 的正确回答拿 $1 - 0.0003 \times 4096 \approx -0.23$：L1 罚的是没照目标长度写，写短了也扣。
+      - **DAPO**：只有一条线，不看对错。16384 以前不扣，之后线性扣到 20480 时的 −1。8192 个 token 的回答不扣分。
+
+      三者的区别：Kimi 看组内的相对长度，整组一起变长时奖励不变；L1 看和目标的绝对距离；DAPO 只防回答逼近、超出长度上限，在 16384（$L_\text{max} - L_\text{cache}$）以下不管长短。
+  - id: overthink-early-exit
+    type: 开放
+    q: 推理时怎么提前退出？用什么信号决定停？这些信号可靠吗？
+    a: |
+      **`DEER`**（2504.15895，下面按 v3 写）由三部分组成：
+
+      1. 盯着推理的转折处：模型写到「Wait」一类换思路的词（v3 另给了一种按每一步开头 token 的熵判断的做法）时，把这里当作可以退出的位置；
+      2. 把这个词换成引导作答的「final answer」，让模型马上写一个试探答案；
+      3. 取试探答案每个 token 的最大概率，再求几何平均作为置信度，超过阈值（论文取 0.95）就停止思考、正式作答；否则撤掉试探答案，沿原来的推理接着写。v1 用的是算术平均；v3 的附录比较过，换成算术平均时长度只多压一点，准确率却明显下降，作者认为算术平均冲淡了低概率的 token、把置信度抬高，导致过早地错误退出。
+
+      论文的 v3 说在 10 个基准、11 个模型上把 CoT 平均缩短 19.1% 到 80.1%，准确率高 0.3% 到 5.0%；v1 的摘要报告的是 DeepSeek 系列的蒸馏模型在 4 个基准上缩短 31% 到 43%、准确率高 1.7% 到 5.7%。写试探答案要多花一些计算，论文另给了一个并行的版本来压这部分开销。
+
+      **别的信号**：几次试探的答案是否一致、学一个停止规则、固定一个 token 预算。
+
+      - 2026 年的 2609.09989 专门检验「几次试探的答案一致就停」：摘要说，在两个模型、三个基准的固定推理轨迹上回放，预先登记的 3,520 种一致性规则没有一种通过事先定好的三条标准，`DEER` 式的边界置信度却都通过了；在仍能省 32% token 的规则下，每 9 次停止就有 1 次停在之后会被模型自己放弃的答案上。作者认为原因在信号本身：答案一致只说明当前答案在固定的探测方式下不变，不说明推理已经结束。
+      - 2026 年的 2606.30852 比较学出来的停止规则和一个固定的 token 预算：v3 的摘要说（v1、v2 的摘要是另一套实验和数字）在 4 个模型、5 个基准上没有一种总是更好；在 5% 的风险目标下，`Qwen3` 在自由作答的数学题上，学出来的规则比固定预算多省 10.4 到 17.0 个百分点的 token，准确率比完整推理低 2.4 到 2.9 个点；用到没校准过的任务上，44 组里有 18 组超出风险目标。
+      - 2026 年的 2606.02835 的摘要说，常见的提前停止能减少多余的推理，却治不了答对以后又改错的那种过度思考。
+
+      **面试时的回答。** 提前退出不用训练，风险是停早了。选信号要看它衡量的是不是「推理已经够了」，而不是「答案暂时没变」；上线前要在自己的数据上校准阈值，按「完整推理答对、提前退出答错」的比例控制风险。
+  - id: overthink-train
+    type: 开放
+    q: 训练时怎么让模型想得更短？几种长度奖励有什么不同？压长度有什么风险？
+    a: |
+      **为什么 RL 会让回答变长。** 2504.05185 的 v3 认为，这种冗长不是来自更深的推理：答错时，RL 的损失最小化会推着策略写得更长（v3 对 PPO 和 GRPO 都做了分析），训练集里解不出的题越多，这个倾向越强。GRPO 有一个例外：一组全错或全对时优势为 0，论文观察到它在这类题上会塌缩，所以建议用 PPO 来压长度。它的做法是在一小批解得出的题上再做一小段 RL：`DeepSeek-R1-Distill-Qwen-1.5B` 只在 8 道 MATH 题上用 PPO 再训，四个基准的平均长度从 6848 降到 3119 个 token；MATH-500 的准确率从 84.2 降到 81.0（AIME 2024、`AMC 2023` 也略降），MMLU 的理工科子集从 40.6 升到 53.1，四个基准的平均准确率从 57.0 到 58.4；检查点是按「长度尽量短、准确率还过得去」挑的（v3 的表 2；v1 的摘要只说 RL 的优化本身会让回答变长，没有归到答错的回答上）。按回答平均的 loss 也会偏向长的错误回答，见「token 级与序列级 loss 聚合」那一页。
+
+      **在奖励里加长度项。**
+
+      1. Kimi k1.5（2501.12599 §2.3.3）：按组内的相对长度给分，答对的越短越好，答错的只罚不奖（式子见本页「推导」一节）；这一项乘一个权重加到原来的奖励上。论文说初步实验里一开始就加可能拖慢训练前期，所以先不加，之后再用固定的权重。Kimi k1.5 还用了几种 long2short 的做法，把长 CoT 模型的思考方式转给短 CoT 模型：把长、短两个模型的权重直接平均；同一题采 8 次、取最短的正确回答做 SFT；以最短的正确回答为正例、更长的回答为负例做 DPO；以及第二阶段加上这一项长度奖励、并调低最大 rollout 长度的 long2short RL。
+      2. `L1`（2503.04697）：按和提示里目标长度的差扣分，见「Thinking budget：预算控制与 budget forcing」那一页。
+      3. `DAPO`（2503.14476）：只在接近长度上限时扣分，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页；它主要解决的是被截断的回答带来的奖励噪声，只让模型避开过长的回答，不是把回答整体压短。
+      4. 按难度区分：`ALP`（2506.05256）对每道题按组内的解出率调惩罚，容易的题多写一个 token 扣得多，难题几乎不罚；摘要说 `DeepScaleR-1.5B` 的平均 token 用量减少 50%，表现没有明显下降。
+      5. 截断：`DLER`（2510.15110）只用最简单的截断（超过长度的回答不给分），再配上 batch 级的奖励归一化、更高的 clip 上界和动态采样；一个 7B 推理模型在五个数学基准上的平均长度从 7747 降到 2405，每个基准的准确率都比原模型高。作者认为以前截断会掉点，是 RL 优化没做好，不是惩罚不够精巧。
+
+      **不改奖励的做法。**
+
+      - 偏好优化：2412.21187 自己的做法是让 `QwQ-32B-Preview` 每题采 10 条回答，正例截到第一次答对的解答、再多留一轮答对的反思，负例取最长的一条，用 `SimPO` 训练；MATH-500 上 token 从 2407.9 降到 1330.7，准确率从 93.0 到 92.8，AIME 2024 上从 46.7 降到 43.3。
+      - SFT：`TokenSkip`（2502.12067）按重要性删掉 CoT 里的 token 再微调，`Qwen2.5-14B-Instruct` 在 GSM8K 上的推理 token 从 313 减到 181，准确率降不到 0.4%；`CoT-Valve`（2502.09601）在参数空间里找一个控制长度的方向（用 LoRA），`QwQ-32B-Preview` 在 GSM8K 上从 741 个 token 降到 225 个，准确率从 95.07% 到 94.92%。
+      - 2026 年的 2607.21793（`QLPO`）先多采一些回答，再重采样训练组：保持对错的比例，偏向留下短的正确回答和长的错误回答；摘要说在 1.5B 到 32B 的模型上回答缩短 30% 到 70%，推理表现保持。
+      - 2026 年的 2609.31619 只用 600 道题训练模型在自己推理途中的各个位置预测答案的置信度，损失里没有任何长度目标；摘要说在准确率相当时生成的 token 最多少 25%。
+
+      **风险。** 难题也被压短；模型学会过早作答；奖励只看长度时会被钻空子，例如省掉必要的验证。所以要按难度区分（`ALP`，或者 Kimi 的组内归一化），并在难题上单独看准确率。为了省推理成本加的长度惩罚，还可能让模型把推理挪进激活、跳过重要的步骤，见「CoT 忠实性与可监控性」那一页。
+  - id: overthink-impl
+    type: 手撕
+    q: 用 PyTorch 写三种长度奖励：Kimi k1.5 的组内长度奖励、`L1-Exact` 的目标长度惩罚、DAPO 的软超长惩罚。
+    a: |
+      完整代码和测试见本页「手撕」一节。Kimi 的核心是两行：
+
+      ```python
+      lam = 0.5 - (lengths - lo) / (hi - lo)
+      reward = torch.where(correct, lam, lam.clamp(max=0))
+      ```
+
+      要点：
+
+      - **Kimi**：最短、最长从这一组里取；一组一样长时分母是 0，论文规定全为 0；答错的用 `clamp(max=0)`，短的错答不加分。奖励只看组内的相对长度，整组平移、放大都不变。
+      - **`L1-Exact`**：`correct.float() - alpha * (target - lengths).abs()`；绝对值不能省，写短了也要扣。
+      - **DAPO**：直接复用「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页的 `overlong_penalty`，不看对错。
+      - **测试**：Kimi 在组内最短、中点、最长处是 0.5、0、−0.5；答错的从不为正；一样长时全为 0；同样长度在不同的组里奖励不同；L1 在目标处是 1、偏 1000 个 token 是 0.7，答对和答错差 1；DAPO 在 16384、18432、20480 处是 0、−0.5、−1。
+related: [thinking-budget, hybrid-thinking, r1-style-rl, loss-aggregation]
+papers:
+  - { title: "Do NOT Think That Much for 2+3=? On the Overthinking of o1-Like LLMs", arxiv: "2412.21187", year: 2024 }
+  - { title: "Kimi k1.5: Scaling Reinforcement Learning with LLMs", arxiv: "2501.12599", year: 2025 }
+  - { title: "Thoughts Are All Over the Place: On the Underthinking of o1-Like LLMs", arxiv: "2501.18585", year: 2025 }
+  - { title: "CoT-Valve: Length-Compressible Chain-of-Thought Tuning", arxiv: "2502.09601", year: 2025 }
+  - { title: "TokenSkip: Controllable Chain-of-Thought Compression in LLMs", arxiv: "2502.12067", year: 2025 }
+  - { title: "L1: Controlling How Long A Reasoning Model Thinks With Reinforcement Learning", arxiv: "2503.04697", year: 2025 }
+  - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
+  - { title: "Stop Overthinking: A Survey on Efficient Reasoning for Large Language Models", arxiv: "2503.16419", year: 2025 }
+  - { title: "Concise Reasoning via Reinforcement Learning", arxiv: "2504.05185", year: 2025 }
+  - { title: "Dynamic Early Exit in Reasoning Models", arxiv: "2504.15895", year: 2025 }
+  - { title: "Just Enough Thinking: Efficient Reasoning with Adaptive Length Penalties Reinforcement Learning", arxiv: "2506.05256", year: 2025 }
+  - { title: "DLER: Doing Length pEnalty Right - Incentivizing More Intelligence per Token via Reinforcement Learning", arxiv: "2510.15110", year: 2025 }
+  - { title: "When More Thinking Hurts: Overthinking in LLM Test-Time Compute Scaling", arxiv: "2604.10739", year: 2026 }
+  - { title: "Thinking Past the Answer: Evaluating Harmful Overthinking in Large Reasoning Models", arxiv: "2606.02835", year: 2026 }
+  - { title: "When Does Learning to Stop Help? Configuring Risk-Controlled Early Exit for Reasoning-Model Services", arxiv: "2606.30852", year: 2026 }
+  - { title: "QLPO: Quadrant-weighted Sampling for Length-aware Policy Optimization", arxiv: "2607.21793", year: 2026 }
+  - { title: "Stable Answers, Unfinished Reasoning: Why Self-Consensus Is Not a Safe Early-Exit Signal", arxiv: "2609.09989", year: 2026 }
+  - { title: "Learning to Stop without Learning to Stop: Self-Supervised Confidence Training Improves Reasoning Efficiency", arxiv: "2609.31619", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import LengthRewardExplorer from '@/components/viz/LengthRewardExplorer';
+
+## 直觉
+
+推理模型的长篇思考是 RL 训出来的（见「R1 式 RL：推理模型是怎么训出来的」那一页），训练时回答越来越长，常被当成模型在学着多想。可是长不等于想得好：简单题上第一轮就答对了，后面那些 token 大多只是在反复验证；难题上又可能频繁换思路，哪条都没走到底。
+
+缩短推理有两条路。推理时在合适的地方停下：每到一个转折处，让模型先试着作答，有把握就停。训练时把长度写进奖励：同一道题的几条回答里，答对而且短的多给分。前者不改权重，后者改的是模型自己「想多久」的习惯。给定预算时怎么控制长度，见「Thinking budget：预算控制与 budget forcing」那一页；想不想由谁决定，见「思考 / 不思考混合模式与推理强度」那一页。
+
+<mark>长度奖励的形状决定模型学到什么：罚组内的相对长度、罚偏离目标，还是只罚超出上限，压出来的长度和丢掉的准确率都不一样。</mark>
+
+## 图示
+
+<LengthRewardExplorer client:visible />
+
+电脑上把鼠标移到某条曲线上（手机上点一下），同一种奖励的线、读数里对应的一行和「手撕」里算这种奖励的一行一起高亮。把「组内最短」和「组内最长」都拖到 12288，Kimi 的奖励只剩一个点、全为 0；把 α 拖大，L1 的两条线变陡；把「缓冲区」拖小，DAPO 的斜坡变短、变陡。
+
+## 推导
+
+**Kimi k1.5 的组内长度奖励。** 一道题采 $k$ 条回答，长度是 $\ell_i$，组内最短、最长是 $\ell_\text{min}$、$\ell_\text{max}$：
+
+$$
+\lambda_i = 0.5 - \frac{\ell_i - \ell_\text{min}}{\ell_\text{max} - \ell_\text{min}}
+$$
+
+答对的拿 $\lambda_i$，答错的拿 $\min(0, \lambda_i)$；$\ell_\text{max} = \ell_\text{min}$ 时全为 0。最短的回答 $\lambda = 0.5$，最长的 $\lambda = -0.5$，所以一组里 $\lambda$ 的跨度总是 1，和这组本身多长无关（答错的回答只拿其中不大于 0 的部分）；整组平移或放大，奖励都不变。
+
+**L1 和 DAPO。** `L1-Exact` 是 $r = \mathbf{1}[\text{答对}] - \alpha \, |N - \ell|$，$N$ 是提示里写的目标长度（见「Thinking budget：预算控制与 budget forcing」那一页，那里把实际长度记作 $n_y$）。DAPO 的软超长惩罚记 $L_0 = L_\text{max} - L_\text{cache}$：
+
+$$
+r^\text{len} = \begin{cases}
+0 & \ell \le L_0 \\[2pt]
+-\dfrac{\ell - L_0}{L_\text{cache}} & L_0 < \ell \le L_\text{max} \\[2pt]
+-1 & \ell > L_\text{max}
+\end{cases}
+$$
+
+**三者在罚什么。** Kimi 在一组回答里比长短：答对的越短越好，答错的长了也扣，所以会直接把回答往短里推；它只看用组内最短、最长归一化以后的相对长度，一组都很长时，最短的那条答对了仍然拿 0.5。L1 罚的是和目标长度 $N$ 的偏差，对错都扣，写短了也扣。DAPO 在 $L_0$ 以下对长度没有任何压力，只防回答超出上限。加长度项时还要看它和对错奖励的相对大小：Kimi 的长度奖励乘一个权重再加；L1 在 $\alpha = 0.0003$ 时，偏 3333 个 token 就抵掉了答对的 1 分。
+
+<Callout type="warn">
+本页长度压缩的结果大多来自数学题（`DEER` 的 v3 也测了理工类和代码题），模型多在 1.5B 到 32B 之间，每篇只和自己选的基线比；「缩短 X%、准确率不降」依赖各自的预算和基准。比较长度压缩时，要在同样的基准上同时看长度和准确率，并单独看难题。
+</Callout>
+
+## 手撕
+
+下面用 PyTorch 写三种长度奖励，DAPO 的那一种直接复用「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页的 `overlong_penalty`。测试检查：Kimi 在组内最短、中点、最长处的取值；答错的从不为正；一组一样长时全为 0；同样长度在不同的组里奖励不同；L1 在目标处最高、两边对称；DAPO 三段的分界。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="reasoning/overthinking.py" region="main" />

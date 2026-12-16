@@ -99,7 +99,7 @@ questions:
       - **下限**：只在模型想结束时检查，不够就换成「Wait」；「Wait」本身也算进思考的长度。
       - **两者都设**：下限不能超过上限，否则抛 `ValueError`；同时设时上限优先。
       - **测试**：不加预算时自己结束；上限 5 截断在 5 个、接上作答前缀；下限 13 追加 2 次、下标是 8 和 12（第 9 和第 13 个 token）；正好在下限结束时不追加；任意上限和下限的组合下，长度不超过上限、不低于下限，截断时长度正好等于上限。
-related: [test-time-scaling, hybrid-thinking]
+related: [test-time-scaling, hybrid-thinking, overthinking]
 papers:
   - { title: "s1: Simple test-time scaling", arxiv: "2501.19393", year: 2025 }
   - { title: "L1: Controlling How Long A Reasoning Model Thinks With Reinforcement Learning", arxiv: "2503.04697", year: 2025 }

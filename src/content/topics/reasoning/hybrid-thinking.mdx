@@ -85,7 +85,7 @@ questions:
       - 2026 年的 2610.11765 认为「关掉思考模式」和「没有长轨迹」都不是可靠的代理，用空思考率、问题与答前文字的相关度、LLM 评审判定的显式推理率三个指标，在 6 个模型、6 种提示干预和是非题、选择题、开放题上发现，显式的不思考控制不能可靠地去掉可见的推理，答案越开放推理越普遍。
 
       **实践上的含义。** 评估「不思考」的增益时，不要只看模式标记，要看回答里有没有推理、长度变没变；做 RL 时给不思考的回答设长度上限，或对检测到的隐式推理不给奖励；比较不思考模式的 RL 增益时，要排除「其实是把思考模式搬了过来」。
-related: [r1-style-rl, thinking-budget]
+related: [r1-style-rl, thinking-budget, overthinking]
 papers:
   - { title: "Reasoning Models Can Be Effective Without Thinking", arxiv: "2504.09858", year: 2025 }
   - { title: "Qwen3 Technical Report", arxiv: "2505.09388", year: 2025 }
