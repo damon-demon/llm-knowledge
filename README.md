@@ -52,6 +52,7 @@ E2E 里的站点级数字（题目总数、各题型的题数、可点开的模�
   - `FeedbackFlow`（rlhf-rlaif 的 Compare 面板，静态）：`<FeedbackFlow kind="rlhf|rlaif|cai" />`，一条偏好反馈流程的五步（RL 的起点、采两个回答、谁来比较、训练偏好模型、带 KL 惩罚的 RL），CAI 多一个指向第 1 步和第 3 步的原则清单，数据和几何在 `src/lib/feedback-flow.ts`。
   - `RmPanel`（reward-models 的 Compare 面板，静态）：`<RmPanel kind="bt|gen|rubric" />`，同一个回答交给一种 reward model：输入、中间过程、出分方式、读数，最下面的虚线框是它怎么训练。数据、rubric 的细则和分数在 `src/lib/rm-panel.ts`。
   - `StepScores`（prm-orm 的 Compare 面板，静态）：`<StepScores kind="orm|prm" />`，同一条 5 步、第 3 步算错的解答：ORM 给整条一个分；PRM 给每一步一个分并取 min 聚合，右边两列是 8 次续写的成功次数和由此得到的硬标签。数据和聚合函数在 `src/lib/step-scores.ts`。
+  - `PpoClipExplorer`（ppo-clip-gae）：Explorable，切换优势的符号，拖动 clip 范围 ε、概率比 ρ 和 GAE 的 λ；画图的是 `PpoClipPlots`（`sign`、`eps`、`rho`、`lam`），上面是 clip 目标随 ρ 的折线和梯度为 0 的区间（A < 0 时加上 dual-clip 的下界），下面是 GAE 前 16 步的权重 λ^l。数据和几何在 `src/lib/ppo-clip.ts`。
   - `MlpBackpropStepper`（`src/components/viz/MlpGraph.tsx` 的默认导出，mlp-backprop）：两层 MLP 的计算图，forward 4 步、backward 5 步，数据在 `src/lib/mlp-graph.ts`。
   - `SdpaScaleExplorer`（attention-basics）：Explorable，拖动 head 维度 d_k；画图的是 `SdpaHeatmaps`（`dk`），不缩放和除以 √d_k 的两张 causal 热力图，数据在 `src/lib/sdpa-demo.ts`。
   - `QkNormExplorer`（qk-norm）：Explorable，拖动 ‖q‖·‖k‖；画图的是 `QkNormBars`（`normProduct`），标准 attention 和 QK-norm 对 8 个 key 的权重柱，数据在 `src/lib/qk-norm-demo.ts`。

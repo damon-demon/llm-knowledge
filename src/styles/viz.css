@@ -394,3 +394,22 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .tl__box--rule .viz-block__rect { fill: var(--warn-bg); stroke: var(--warn-text); }
 .viz-svg .tl__box--rule .viz-block__label { fill: var(--warn-text); font-weight: 600; }
 .viz-svg .tl__tag--rule { fill: var(--warn-text); }
+
+/* ---------- PpoClipExplorer（ppo-clip-gae 的「图示」：clip 目标和 GAE 的权重） ---------- */
+.pcx .viz-svg { max-width: 460px; margin-inline: auto; }
+.pcx__zone--clip { fill: var(--accent-soft); }
+.pcx__zone--dual { fill: var(--warn-bg); }
+.pcx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.pcx__eps { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 2; }
+.pcx__dual line { stroke: var(--warn-text); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.viz-svg .pcx__dual text { font-size: 9.5px; fill: var(--warn-text); }
+.pcx__raw { fill: none; stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.pcx__obj { fill: none; stroke: var(--accent); stroke-width: 2; }
+.pcx__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.5; }
+.pcx__w { fill: var(--accent); }
+.viz-svg .pcx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .pcx__title { font-size: 10px; font-weight: 600; }
+.pcx__read { margin: 10px 0 0; font-size: 0.82rem; line-height: 1.7; }
+.pcx__read p { margin: 0; }
+.pcx__read b { color: var(--accent); }
+.pcx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
