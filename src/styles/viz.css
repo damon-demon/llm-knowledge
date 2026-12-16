@@ -695,3 +695,19 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .fg__read b { color: var(--accent); }
 .fg__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .fg__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- LatentPanel（latent-reasoning 的「图示」：CoT、连续思维、循环深度三种写回方式） ---------- */
+.viz-svg .lat__layers .viz-block__label { font-size: 9px; fill: var(--text-2); }
+.viz-svg .lat__tok { font-weight: 700; }
+.viz-svg .lat__in.lat__tok { fill: var(--text-2); font-weight: 400; }
+.viz-svg .lat__tok--mid { fill: var(--accent); }
+.viz-svg .lat__in.lat__tok--mid { fill: var(--text-2); }
+.lat__line { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.lat__head { fill: var(--accent); }
+.viz-svg .lat__hit, .viz-svg [data-hl-on] .lat__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.viz-svg .lat__blk .viz-block__label { font-size: 8.5px; }
+.viz-svg .lat__times { font-size: 9.5px; font-weight: 700; fill: var(--accent); }
+.lat__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.lat__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.lat__read b { color: var(--accent); }
+.lat__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
