@@ -8,7 +8,7 @@ keyPoints:
   - loss 对 $r_w$ 的梯度是 $-\sigma(r_l - r_w)$：排错得越厉害，这一对的梯度越大；两个分数相同时 loss 是 $\log 2 \approx 0.693$
   - 生成式 RM 把打分写成下一个 token 预测（例如「Yes」的概率），可以先写思维链、多次采样投票；GenRM 论文（Llama 3.1 8B）里，在自己生成的推理上做 DPO 训练后，在分布内和 Bradley-Terry 打分模型大致持平、在分布外更好
   - rubric 奖励为每道题写一组带权重的细则，由 LLM 逐条判断，按权重算通过率；多用于没有标准答案的任务，细则没写到的地方会被 policy 钻空子
-  - reward model 在固定测试集上的准确率不等于它训出来的 policy 好：2610.30765 的创意写作实验里，8 组对照中有 7 组是静态准确率更高的思考型 judge 训出的 policy 更差（以他们学出来的 32B 评估模型为准）
+  - reward model 在固定测试集上的准确率不等于它训出来的 policy 好：2610.30765 的创意写作实验里，8 组对照中有 7 组是静态准确率更高的思考型 judge 训出的 policy 峰值 Elo 更低（以他们学出来的 32B 评估模型为准）
 stats:
   - { value: "0.693", label: "两个回答分数相同时的 Bradley-Terry loss（log 2）" }
   - { value: "0.313", label: "chosen 比 rejected 高 1 分时的 loss，log(1 + e⁻¹)" }
@@ -31,7 +31,7 @@ questions:
       追问：一个 prompt 有 $K$ 个排好序的回答时，拆成 $\binom{K}{2}$ 对比较，在同一个 batch 元素里一起算（见本页「手撕」一节的 `ranking_loss`）。
   - id: rm-compare
     type: 对比
-    q: 对照本页「图示」，Bradley-Terry 打分模型、生成式 RM、rubric 奖励给同一个回答打分时，出分方式、成本和可解释性有什么不同？
+    q: 对照本页「图示」一节，Bradley-Terry 打分模型、生成式 RM、rubric 奖励给同一个回答打分时，出分方式、成本和可解释性有什么不同？
     a: |
       三个面板打分的是同一个回答：结论对了，但没给依据。
 
@@ -172,7 +172,7 @@ RL 需要一个数来优化，而「回答好不好」往往没有现成的数�
 
 电脑上把鼠标移到主色的「出分」一行（手机上点一下），三个面板的这一行和表格的「输出」一列会一起高亮。Bradley-Terry 面板的「取最后一个 token」和训练 loss、Rubric 面板的细则，和下面「手撕」一节的代码行联动。
 
-1.3 和 0.80 是示意的数，0.67 由下面的 `rubric_reward` 算出。表格里的常见问题：Bradley-Terry 打分模型在 GenRM 论文的实验里分布外不如生成式 RM；成对比较的生成式 RM 和 LLM 评审一样，会受两个回答的先后顺序影响（见「RLHF 流程、RLAIF 与 Constitutional AI」那一页）；rubric 奖励的漏洞见面试追问。
+1.3 和 0.80 是示意的数，0.67 由下面的 `rubric_reward` 算出。表格里的常见问题：Bradley-Terry 打分模型在 GenRM 论文的实验里分布外不如生成式 RM；成对比较的生成式 RM 和 LLM 评审一样，会受两个回答的先后顺序影响（见「RLHF 流程、RLAIF 与 Constitutional AI」那一页）；rubric 奖励的漏洞见本页「面试追问」一节。
 
   </Fragment>
 </Compare>

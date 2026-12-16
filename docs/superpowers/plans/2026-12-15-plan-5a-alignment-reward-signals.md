@@ -157,8 +157,8 @@ Bradley-Terry（Task 5 的 pytest 锁定，`math` 和 `torch` 各算一次）：
 - 2501.07301（摘要）：蒙特卡洛估计合成的数据不如 LLM 评审和人工；Best-of-N 评测的三种偏差（答案对过程错、PRM 容忍它们、最低分集中在最后一步）；共识过滤。「只保留两种方法一致的样本」是对 consensus filtering 的转述，事实核对时对一下正文。
 - PRIME（2502.01456，摘要）：只用 rollouts 和结果标签在线更新隐式 PRM；`Qwen2.5-Math-7B-Base` 起步，相对 SFT 模型平均 +15.1%。
 - 2609.36641（摘要和前沿 B19）：生成式 PRM 先写推理再给步级和结果标签，只按结果判对给奖励；3200 条结果标注的轨迹，ProcessBench 85.2 F1，仍低于 o1-mini。
-- ProcessBench（2412.06559，摘要）：3400 个用例，竞赛和奥赛级，找最早出错的步骤或判断全对。
-- DeepSeek-R1（2501.12948，全文）：R1-Zero 用规则奖励（答案框里的结果、LeetCode 题的编译器和测试用例）加格式奖励（`<think>` 标签），不用神经网络的结果或过程 RM，因为大规模 RL 里会被 hack、重训费资源；「不成功的尝试」一节：步骤难定义、步级对错难判断（模型自动标注不好、人工无法扩展）、模型打分的 PRM 难免被 hack；PRM 适合重排前 N 个回答或引导搜索，但在他们的大规模 RL 里收益不抵计算开销。
+- ProcessBench（2412.06559，摘要）：3400 个用例（一题一条解答），以竞赛和奥赛级为主，也有 400 条来自 GSM8K；找最早出错的步骤或判断全对。
+- DeepSeek-R1（2501.12948，全文）：R1-Zero 用规则奖励（答案框里的结果、LeetCode 题的编译器和测试用例）加格式奖励（`<think>` 标签），不用神经网络的结果或过程 RM，因为大规模 RL 里可能被 hack（原文 "may suffer from reward hacking"）、重训费资源；「不成功的尝试」一节：步骤难定义、步级对错难判断（模型自动标注不好、人工无法扩展）、模型打分的 PRM 难免被 hack；PRM 适合重排前 N 个回答或引导搜索，但在他们的大规模 RL 里收益不抵计算开销。
 - Tülu 3（2411.15124，全文）：RLVR 这个名字出自这篇；奖励 $v(x, y) = \alpha$（答对）或 0，$\alpha = 10$；目标是 $\mathbb{E}[v] - \beta\,\mathbb{D}_\text{KL}$，用 PPO 训练；value model 从一个通用的 RM（在 UltraFeedback 上训练）初始化，效果最好；「Do Not Use the Scores from RM」：只用可验证奖励比再加 RM 的分数好，后者更嘈杂；数据（Table 22）GSM8K 7,473、MATH 7,500、可验证的指令 14,973，共 29,946，数学两项都是「Exact match against extracted answer」；KL 惩罚调低、KL 变大时平均成绩往往下降；附录 B.4：几次「higher KL」的 IFEval 训练出现过度优化，回答只有「timberlike, unconnectedly」两个关键词，或者把「craspedodromous」重复 25 遍。
 - Spurious Rewards（2506.10947，摘要）：Qwen2.5-Math-7B 用 GRPO，随机奖励让 MATH-500 提高 21.4 个百分点，真实奖励 29.1；原因是 GRPO 的 clip 项带来的偏差，放大预训练里已有的行为；「code reasoning」（用代码推理、不执行）的频率从 65% 升到 90% 以上；对 Qwen 有效的假奖励在 Llama3、OLMo2 等模型族上往往没有提升。
 - 2504.13837（摘要）：$k$ 小时 RLVR 模型更好，$k$ 大时基础模型的 pass@k 更高；六种 RLVR 算法表现相近；蒸馏能带来新的推理模式。2506.14245（摘要）：CoT-Pass@K 同时检查最终答案和推理过程，结论是 RLVR 能扩展推理边界。2610.39295（摘要，单作者）：在它的模型假设下证明，提高 pass@1 的更新会降低某些题的成功率，代价落到最难的题上时 pass@k 出现交叉。2606.15455（摘要）：把多样性坍缩看成过度训练。页面上只用作一段指向，不展开。

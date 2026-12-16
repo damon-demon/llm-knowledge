@@ -43,7 +43,7 @@ questions:
       追问：KL 也是「policy 走了多远」的度量。Anthropic 训练有用、无害助手的论文（2204.05862）在它的设置里发现，RL 阶段的 reward 在训练的大部分时间里和 $\sqrt{D_\text{KL}(\pi\,\|\,\pi_0)}$ 大致成线性关系，$\pi_0$ 是 RL 的初始模型。所以比较两次 RL 训练时，要看相同 KL 下的 reward，只看 reward 会偏向走得更远的那次。KL 怎么估计见「PPO、DPO 与 GRPO」那一页。
   - id: rlhf-compare
     type: 对比
-    q: 对照本页「图示」，RLHF、RLAIF、Constitutional AI 三条流程哪几步一样、哪几步不一样？人工分别花在哪里？
+    q: 对照本页「图示」一节，RLHF、RLAIF、Constitutional AI 三条流程哪几步一样、哪几步不一样？人工分别花在哪里？
     a: |
       采两个回答、训练偏好模型、带 KL 惩罚的 RL 这三步，三者一样（InstructGPT 和 CAI 用 PPO，RLAIF 论文用的是带基线的策略梯度）。不同的只有两处：
 
@@ -108,7 +108,7 @@ import FeedbackFlow from '@/components/viz/FeedbackFlow';
 
 「好的回答」很难写成一个 loss，但让人比较两个回答哪个更好很容易。RLHF 就利用这一点：把人的比较训练成一个 reward model，再用强化学习让模型往 reward 高的方向走。深度强化学习里的代表性工作在 Atari 和 MuJoCo 上用不到 1% 的交互拿人工反馈（1706.03741），之后用到了语言模型的续写和摘要（1909.08593、2009.01325），InstructGPT 把它变成了指令跟随模型的标准流程。
 
-InstructGPT 的流程分三步：人写示范做 SFT；人给同一个 prompt 的几个回答排序，训练 reward model；用 PPO 最大化 reward model 的分数，同时用 KL 惩罚拉住模型。其中最贵的是第二步：每一对比较都要人来做。
+InstructGPT 的流程分三步：人写示范做 SFT；人给同一个 prompt 的几个回答排序，训练 reward model；用 PPO 最大化 reward model 的分数，同时用 KL 惩罚拉住模型。其中需要大量人工比较的是第二步：每个 prompt 的几个回答都要人来排序。
 
 RLAIF 和 Constitutional AI（CAI）都在省这一步的人工：
 

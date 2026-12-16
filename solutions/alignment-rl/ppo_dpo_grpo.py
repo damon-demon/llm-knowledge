@@ -30,7 +30,7 @@ def grpo_advantages(rewards, eps=1e-6):
     # @step:3 组内标准化：同一题的 G 个回答互为 baseline，不需要 value model
     mean = rewards.mean(dim=1, keepdim=True)  # @hl:value
     std = rewards.std(dim=1, keepdim=True)
-    # ⚠️ 一组全对或全错时 std = 0、优势全是 0：这组没有学习信号，DAPO 的 dynamic sampling 会把它过滤掉
+    # ⚠️ 一组全对或全错时 std = 0、优势全是 0：这组没有来自奖励的梯度，DAPO 的 dynamic sampling 会把它过滤掉
     return (rewards - mean) / (std + eps)  # (Q, G)
 
 

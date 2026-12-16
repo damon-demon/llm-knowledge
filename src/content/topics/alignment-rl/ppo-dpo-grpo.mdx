@@ -27,7 +27,7 @@ questions:
       追问要点：
 
       - 这只是模型状态。PPO 和 GRPO 还要在线生成回答：生成时的 KV cache 要显存；很多框架用单独的推理引擎生成，又要再放一份 policy 权重。一轮训练里，生成往往是最花时间的部分。
-      - 四个模型不必一样大。InstructGPT 给 175B 的 policy 配的是 6B 的 reward model（论文说 175B 的 reward model 训练不稳定），value model 也从这个 reward model 初始化。
+      - 四个模型不必一样大。InstructGPT 给 175B 的 policy 配的是 6B 的 reward model（论文说 175B 的 reward model 训练可能不稳定），value model 也从这个 reward model 初始化。
       - 放不下时，用 ZeRO-3 / FSDP 切分：四个模型都切（冻结的也按 ZeRO-3 切参数）时，8 张卡每卡约 $252/8 \approx 31.5$ GB；只切两个要训练的模型、冻结的每卡留完整一份时，每卡约 $224/8 + 28 = 56$ GB。另外还要算激活值。
   - id: align-dpo-derivation
     type: 概念
@@ -138,7 +138,7 @@ questions:
       先看 reward 从哪来：
 
       - **只有一批人工标注的偏好对，没有可靠的 reward model**：DPO 或它的变体最省事。离线训练，只要 policy 和 reference，超参少。风险一是偏好数据由别的模型生成，和当前 policy 的分布不一致；二是偏好几乎确定时会过拟合，可以换 IPO 这类加了正则的 loss，或者早停。
-      - **答案能自动判对错**（数学题对答案、代码跑单测）：适合 GRPO 这类在线 RL。reward 由规则算，比学出来的 reward model 难钻空子，但验证器的误判和格式漏洞照样会被利用（见「RLVR：可验证奖励的 RL」那一页）；GRPO 不需要 value model，省显存。DeepSeek-R1 走的就是这条路。要注意题目难度：全对或全错的组没有梯度，需要筛题，或者像 DAPO 那样动态采样。
+      - **答案能自动判对错**（数学题对答案、代码跑单测）：适合 GRPO 这类在线 RL。reward 由规则算，比学出来的 reward model 难钻空子，但验证器的误判和格式漏洞照样会被利用（见「RLVR：可验证奖励的 RL」那一页）；GRPO 不需要 value model，省显存。DeepSeek-R1-Zero（以及 R1 的推理阶段）走的就是这条路。要注意题目难度：全对或全错的组没有来自奖励的梯度，需要筛题，或者像 DAPO 那样动态采样。
       - **有训练好的 reward model，任务是开放的**（对话、写作）：用 PPO，或者 GRPO、RLOO 这类不需要 value model 的方法在线优化。在线的好处是 policy 在自己生成的回答上得到反馈，不受离线数据分布的限制。代价是工程量大，还要防 reward hacking：保留 KL 惩罚、监控回答长度、用新数据定期重训 reward model。RLOO 的论文认为，PPO 的很多组件在 LLM 的 RLHF 里并不必要。
 
       也可以组合起来：先用 DPO 对齐到一个不错的起点，再做在线 RL；或者做迭代式的 DPO，每轮用当前 policy 生成新回答、重新标注偏好，缩小分布差异。
