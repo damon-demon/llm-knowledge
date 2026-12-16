@@ -86,7 +86,7 @@ questions:
       5. 测试里要有一个漏判（`\sqrt{4}` 和 2）和一个误判（两个答案框、只看最后一个时得分），说明规则在两个方向上都会错。
 
       真实的验证器还要处理单位、`\text{}`、千位分隔符、`\%`、`^\circ` 和 `\,`，并用符号计算判断等价（要设超时）；「只能有一个框」也会误伤把中间结果框起来的回答，也可以只在几个框的内容不一致时给 0。
-related: [rlhf-rlaif, reward-models, prm-orm, ppo-dpo-grpo, ppo-clip-gae, grpo-variants]
+related: [rlhf-rlaif, reward-models, prm-orm, ppo-dpo-grpo, ppo-clip-gae, grpo-variants, rl-scaling]
 papers:
   - { title: "Tulu 3: Pushing Frontiers in Open Language Model Post-Training", arxiv: "2411.15124", year: 2024 }
   - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
@@ -195,7 +195,7 @@ $$
 这里 $\epsilon_\text{FP}$ 不是常数：policy 可以把错答集中到验证器会接受的那几种写法上。如果它固定不变，$\partial\,\mathbb{E}[v]/\partial s = \alpha(1 - \epsilon_\text{FN} - \epsilon_\text{FP})$，只要两种错误率之和小于 1，真的多解对题总是划算的。$s$ 很小、$\epsilon_\text{FP}$ 不可忽略时，提高奖励最容易的办法是多产生会被误判为对的错答，而不是真的解题。这就是 2612.20932 说的「看误判率相对于解题率」。
 
 <Callout type="warn">
-RLVR 让模型学会新的推理方式，还是只把基础模型已经会的答法采样得更集中，有争议：2504.13837 发现采样次数 $k$ 很大时基础模型的 pass@k 反而更高，2506.14245 用同时检查推理过程的 CoT-Pass@K 得出相反的结论，2610.39295（理论）和 2606.15455（过度训练）对这种交叉给出相反的解读。这个争论不在本页展开。
+RLVR 让模型学会新的推理方式，还是只把基础模型已经会的答法采样得更集中，有争议：2504.13837 发现采样次数 $k$ 很大时基础模型的 pass@k 反而更高，2506.14245 用同时检查推理过程的 CoT-Pass@K 得出相反的结论，2610.39295（理论）和 2606.15455（过度训练）对这种交叉给出相反的解读。这个争论不在本页展开；ProRL 用长时间训练给出的证据见「RL scaling：ProRL 与 ScaleRL」那一页。
 </Callout>
 
 ## 手撕

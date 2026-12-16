@@ -86,7 +86,7 @@ questions:
       3. **Dr. GRPO 的常数要固定**（比如最大生成长度），不能用这个 batch 里实际的最大长度。
       4. **Balanced Aggregation 里一组可能只有一种符号**：那一侧没有 token，分母要防 0。
       5. **梯度累积**：每个 micro-batch 各自平均再相加，和整个 batch 一起平均不一样；要让整个 batch 按 token 平均，得先数出整个 batch 的有效 token 数再除。
-related: [grpo-variants]
+related: [grpo-variants, rl-scaling]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
@@ -146,7 +146,7 @@ $\ell_{i,t}$ 前面的系数就是它的权重。一条回答的总权重：GRPO
 
 **和 GSPO 的区别。** GSPO 的梯度（论文式 10，省略了 clip）是 $\frac1G\sum_i s_i\hat A_i\cdot\frac{1}{|y_i|}\sum_t\nabla_\theta\log\pi_\theta(y_{i,t})$：每个 token 的权重 $\frac{s_i\hat A_i}{G|y_i|}$ 仍然和回答长度成反比，聚合方式和 GRPO 一样是按回答平均，改的只是概率比。
 
-**有多重要。** ScaleRL 在 8B 模型上的消融（每个 3.5k–4k GPU 小时）里，按题平均的渐近性能最高，最终的 recipe 用了它。但在 16k GPU 小时的 leave-one-out 实验里，把完整的 recipe 换回按回答平均，渐近性能只差在 ±0.02 的误差范围内，差别在效率上；这和它的摘要一致：摘要把 loss 聚合和归一化、课程、off-policy 算法一起归为主要影响计算效率、不明显改变渐近性能的设计。DAPO 自己的消融里（从 `Qwen2.5-32B` 的预训练模型出发，Table 1 逐项累加），token 级 loss 也只把 AIME 2024 从 41 提到 42，论文说它带来的提升较小，但让训练更稳定、长度增长更健康。
+**有多重要。** ScaleRL 在 8B 模型上的消融（每个 3.5k–4k GPU 小时）里，按题平均的渐近性能最高，最终的 recipe 用了它。但在 16k GPU 小时的 leave-one-out 实验里，把完整的 recipe 换回按回答平均，渐近性能只差在 ±0.02 的误差范围内，差别在效率上；这和它的摘要一致：摘要把 loss 聚合和归一化、课程、off-policy 算法一起归为主要影响计算效率、不明显改变渐近性能的设计。渐近性能和计算效率怎么从训练曲线里拟合出来，见「RL scaling：ProRL 与 ScaleRL」那一页。DAPO 自己的消融里（从 `Qwen2.5-32B` 的预训练模型出发，Table 1 逐项累加），token 级 loss 也只把 AIME 2024 从 41 提到 42，论文说它带来的提升较小，但让训练更稳定、长度增长更健康。
 
 <Callout type="warn">
 梯度累积会悄悄改掉聚合方式：每个 micro-batch 各自按 token 平均再相加，等于给每个 micro-batch 相同的分量，不管它有多少 token。要让整个 batch 按 token 平均，得先数出整个 batch 的有效 token 数，每个 micro-batch 除以这个总数。
