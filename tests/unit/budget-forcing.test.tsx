@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BudgetFigure, BUDGET_STEPS } from '../../src/components/viz/BudgetStepper';
-import { ANSWER_PREFIX, BF, budgetForcing, CAP, END, FLOOR, lanes, scriptedThinker, showReadout, THINK, tokenBoxes, visibleTokens, WAIT } from '../../src/lib/budget-forcing';
+import { ANSWER_PREFIX, BF, budgetForcing, CELL_W, CAP, END, FLOOR, lanes, scriptedThinker, showReadout, THINK, tokenBoxes, visibleTokens, WAIT } from '../../src/lib/budget-forcing';
 
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
 
@@ -54,6 +54,10 @@ describe('budget-forcing data', () => {
       const last = boxes[boxes.length - 1];
       expect(last.x + last.w).toBeLessThanOrEqual(BF.W);
     }
+    // 标签在 8px/600 下实测宽度（getBBox）：每侧至少留 1.5
+    expect((CELL_W[END] - 38.5) / 2).toBeGreaterThanOrEqual(1.5);
+    expect((CELL_W[ANSWER_PREFIX] - 62.6) / 2).toBeGreaterThanOrEqual(1.5);
+    expect((CELL_W[WAIT] - 19.3) / 2).toBeGreaterThanOrEqual(1.5);
   });
 });
 

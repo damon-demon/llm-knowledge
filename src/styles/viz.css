@@ -744,7 +744,7 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .bfs__tok rect { fill: var(--surface-2); stroke: var(--viz-muted); stroke-width: 1; }
 .bfs__tok--end rect { fill: var(--surface); stroke: var(--text-2); }
 .bfs__tok--wait rect, .bfs__tok--forced rect { fill: var(--accent); stroke: var(--accent); }
-.viz-svg .bfs__tok text { font-size: 8.5px; font-weight: 600; fill: var(--text); }
+.viz-svg .bfs__tok text { font-size: 8px; font-weight: 600; fill: var(--text); }
 .viz-svg .bfs__tok--wait text, .viz-svg .bfs__tok--forced text { fill: var(--on-accent); }
 .bfs__mark line { stroke: var(--warn-text); stroke-width: 1.2; stroke-dasharray: 3 2; }
 .viz-svg .bfs__mark text { font-size: 8.5px; font-weight: 700; fill: var(--warn-text); }

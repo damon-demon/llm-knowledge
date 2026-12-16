@@ -92,7 +92,7 @@ export const BF = {
   CELL_H: 14,
   GAP: 2,
 } as const;
-export const CELL_W: Record<string, number> = { [THINK]: 14, [WAIT]: 26, [END]: 38, [ANSWER_PREFIX]: 68 };
+export const CELL_W: Record<string, number> = { [THINK]: 14, [WAIT]: 26, [END]: 42, [ANSWER_PREFIX]: 68 };
 export const BF_H = BF.TOP + 3 * BF.LANE_GAP - 6;
 export const laneY = (lane: number): number => BF.TOP + lane * BF.LANE_GAP;
 
