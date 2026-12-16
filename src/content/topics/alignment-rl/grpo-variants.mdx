@@ -103,7 +103,7 @@ questions:
 
       表里另外两行：**GRPO** 本身是组内均值、除以 std、按回答平均、token 级比值、对称的 $\varepsilon = 0.2$。**RLOO** 的估计量出自 2019 年，基线是其余 $G-1$ 个回答的平均分，不除以 std；它把整条回答当作一个动作，直接用策略梯度，不算比值也不 clip。
 
-      四个面板里的变体都没有改基线（RLOO 的留一基线给出的优势，也只是只减均值时的 $G/(G-1)$ 倍）：组内比较是这一族方法共同的出发点，分歧在于怎么给组里的回答和 token 分配权重。
+      四个面板里的变体都没有改基线（RLOO 的留一基线给出的优势，也只是只减均值时的 $G/(G-1)$ 倍）：组内比较是这一族方法共同的出发点，分歧在于怎么给组里的回答和 token 分配权重。三种长度聚合下每个 token 分到多少权重，见「token 级与序列级 loss 聚合」那一页。
   - id: grpo-variants-impl
     type: 手撕
     q: 实现 DAPO 的 loss（非对称 clip、token 级平均）、过滤全对全错的组和超长惩罚，再写 GSPO 的序列级比值和 CISPO 的 loss。哪些地方容易写错？
@@ -128,7 +128,7 @@ questions:
       4. **CISPO 的权重要 detach**，乘的是 `logp` 不是比值，也没有 `min`；论文不设下界。不 detach 的话，梯度里会多出权重本身的导数。
       5. **超长惩罚加在奖励上**，在算优势之前；Overlong Filtering 是另一回事：把被截断样本的 loss mask 掉。
       6. **过滤全对全错的组以后**，DAPO 补采到固定的 prompt 数；只筛不补也行（ScaleRL 就是这样），但有效 batch 会变，归一化要按实际留下的 token 算。
-related: [ppo-dpo-grpo, rlvr]
+related: [ppo-dpo-grpo, rlvr, loss-aggregation]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs", arxiv: "2402.14740", year: 2024 }
