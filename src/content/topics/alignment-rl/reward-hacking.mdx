@@ -2,9 +2,9 @@
 title: Reward hacking 与 RM 过优化
 module: alignment-rl
 order: 14
-summary: reward model 只是人类偏好的近似。对它优化得太多，policy 会找到它打高分、人并不喜欢的回答：proxy 分数一直涨，真实质量先升后降。Gao 等用一个「金标准」RM 代替人，测出了 BoN 和 RL 下这条曲线的形式；KL 惩罚、RM 集成、reward 的形状和审计都能减轻过度优化，有的设置里几乎能防住过度优化，但不能保证消除 reward hacking
+summary: reward model 只是人类偏好的近似。对它优化得太多，policy 会找到它打高分、人并不喜欢的回答：proxy 分数一直涨，真实质量先升后降。Gao 等用一个「金标准」RM 代替人，测出了 BoN 和 RL 下这条曲线的形式；KL 惩罚、RM 集成、reward 的形状和审计都能减轻过度优化，有的设置里几乎能完全防住，但不能保证消除 reward hacking
 keyPoints:
-  - Gao 等（2210.10760）用一个 6B 的「金标准」RM 代替人来标注，在这些标签上训练 3M 到 3B 的 proxy RM，再用 BoN 或 RL 对 proxy 优化：proxy 分数一直涨，金标准分数先升后降
+  - Gao 等（2210.10760）用一个 6B 的「金标准」RM 代替人来标注，在这些标签上训练 3M 到 3B 的 proxy RM，再用 BoN（best-of-n：采 $n$ 个回答，留 proxy 分数最高的一个）或 RL 对 proxy 优化：proxy 分数一直涨，金标准分数先升后降
   - Gao 等（2210.10760）以 $d = \sqrt{\mathrm{KL}(\pi\,\|\,\pi_\text{init})}$ 为横轴，金标准分数在 BoN 下是 $d(\alpha - \beta d)$，在 RL 下是 $d(\alpha - \beta\log d)$；$\beta$ 随 proxy RM 变大而平滑地变小。RL 消耗的 KL 比 BoN 多得多，KL 不适合比较两种方法优化了多少
   - best-of-n 的 KL 常用的闭式解是 $\log n - (n-1)/n$，2401.01879 证明它只是上界，并证明 best-of-n 对原 policy 的胜率不超过 $n/(n+1)$
   - 在 Gao 的设置里（2210.10760）KL 惩罚的作用像提前停止，不改变金标准分数和 KL 的关系，作者提醒这个结论可能对超参很敏感；2407.14503 证明 reward 的误差是重尾分布时，有的 policy 能拿到任意高的 reward，效用却不比基础模型高，KL 正则挡不住，但它测得现有 RM 的误差和轻尾一致

@@ -35,7 +35,7 @@ def corrected_pg_loss(logp, logp_old, adv, weight, mask, eps=0.2):
     # logp: (N, T) 当前策略的 log-prob（要梯度）；logp_old: trainer 在采样时的权重上的 log-prob；adv: (N,)
     # weight: (N, T) 的 token 级权重，或 (N, 1) 的序列级权重
     # @step:5 policy lag 交给 PPO 的比值 r_t 和 clip，训推的权重乘在外面
-    r = torch.exp(logp - logp_old)  # @hl:lag
+    r = torch.where(mask.bool(), logp - logp_old, 0.0).exp()  # @hl:lag
     a = adv.unsqueeze(-1)
     obj = torch.min(r * a, r.clamp(1 - eps, 1 + eps) * a)
     # 💡 weight 全是 1 时就是不修正、整个 batch 按 token 平均的 PPO 目标：除以的是整个 batch 的 token 数，不是每条回答各自的长度

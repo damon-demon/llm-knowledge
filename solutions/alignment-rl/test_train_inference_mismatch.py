@@ -72,6 +72,11 @@ def test_padding_gets_no_weight_and_does_not_enter_the_sequence_ratio():
     log_rho_inf = mismatch_log_ratio(lt_inf, li_inf, mask)
     assert (log_rho_inf[0, 6:] == 0).all()
     assert seq_weights(log_rho_inf, c=100.0)[0].item() == pytest.approx(rho_seq.item(), rel=1e-5)
+    # loss 里的 PPO 比值也按 mask 选：padding 上的 logprob 是 −inf 时，loss 和梯度都不是 NaN
+    lp = lt_inf.clone().requires_grad_()
+    loss = corrected_pg_loss(lp, lt_inf, torch.tensor([1.0]), torch.ones(1, 1), mask)
+    loss.backward()
+    assert torch.isfinite(loss) and torch.isfinite(lp.grad).all()
 
 
 def test_the_weights_carry_no_gradient_and_scale_each_token_s_gradient():
