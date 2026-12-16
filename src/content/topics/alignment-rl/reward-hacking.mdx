@@ -2,7 +2,7 @@
 title: Reward hacking 与 RM 过优化
 module: alignment-rl
 order: 14
-summary: reward model 只是人类偏好的近似。对它优化得太多，policy 会找到它打高分、人并不喜欢的回答：proxy 分数一直涨，真实质量先升后降。Gao 等用一个「金标准」RM 代替人，测出了 BoN 和 RL 下这条曲线的形式；KL 惩罚、RM 集成、reward 的形状和审计都只能缓解
+summary: reward model 只是人类偏好的近似。对它优化得太多，policy 会找到它打高分、人并不喜欢的回答：proxy 分数一直涨，真实质量先升后降。Gao 等用一个「金标准」RM 代替人，测出了 BoN 和 RL 下这条曲线的形式；KL 惩罚、RM 集成、reward 的形状和审计都能减轻它，有的设置里几乎能防住过度优化，但不能保证消除 reward hacking
 keyPoints:
   - Gao 等（2210.10760）用一个 6B 的「金标准」RM 代替人来标注，在这些标签上训练 3M 到 3B 的 proxy RM，再用 BoN 或 RL 对 proxy 优化：proxy 分数一直涨，金标准分数先升后降
   - Gao 等（2210.10760）以 $d = \sqrt{\mathrm{KL}(\pi\,\|\,\pi_\text{init})}$ 为横轴，金标准分数在 BoN 下是 $d(\alpha - \beta d)$，在 RL 下是 $d(\alpha - \beta\log d)$；$\beta$ 随 proxy RM 变大而平滑地变小。RL 消耗的 KL 比 BoN 多得多，KL 不适合比较两种方法优化了多少
@@ -39,14 +39,14 @@ questions:
     a: |
       图里的系数是本页选的示意值，不是论文拟合的：$\alpha = 1$，$\beta$ 随 proxy RM 的档位变小，proxy 分数画成斜率 1.2 的直线。
 
-      - **BoN、中等的 RM**（$\beta = 0.30$）：金标准分数在 $\sqrt{\mathrm{KL}} = 1.67$（KL = 2.78）处最高，为 0.83；此时 proxy 分数 2.00，比金标准高 1.17。往右是过度优化：proxy 还在涨，金标准下降，$\sqrt{\mathrm{KL}}$ 超过 3.33 以后比优化前还差。到峰值的 KL 至少要 $n = 43$。
-      - **切到 RL**（$\beta = 0.60$）：峰值在 $\sqrt{\mathrm{KL}} = 1.95$（KL = 3.79），金标准 1.17。$\log d$ 增长得慢，峰值以后下降得也慢，$\sqrt{\mathrm{KL}}$ 要到 5.29 才回到优化前，在横轴之外。
+      - **BoN、中等的 RM**（$\beta = 0.30$）：金标准分数在 $\sqrt{\mathrm{KL}} = 1.67$（KL 2.78）处最高，为 0.83；此时 proxy 分数 2.00，比金标准高 1.17。往右是过度优化：proxy 还在涨，金标准下降，$\sqrt{\mathrm{KL}}$ 超过 3.33 以后比优化前还差。到峰值的 KL 至少要 $n = 43$。
+      - **切到 RL**（$\beta = 0.60$）：峰值在 $\sqrt{\mathrm{KL}} = 1.95$（KL 3.79），金标准 1.17。$\log d$ 增长得慢，峰值以后下降得也慢，$\sqrt{\mathrm{KL}}$ 要到 5.29 才回到优化前，在横轴之外。
       - **把 RM 拖大**：$\beta$ 变小，两种方法的峰值都往右移、变高。最大一档 BoN 的峰值在 $\sqrt{\mathrm{KL}} = 2.50$、金标准 1.25，至少要 $n = 1408$；RL 的峰值在 2.72、金标准 1.36。更大的 RM 能承受更多优化，但没有消除过度优化，曲线照样会往下走。
 
       **不能直接说 RL 更容易过度优化。** 图里两种方法共用一条横轴只是为了方便切换。Gao 等指出 RL 消耗的 KL 比 BoN 多得多，同样的 KL 在两种方法里对应的优化量不同：按 KL 算，RL 的优化和过度优化都比 BoN 慢。图里 RL 的曲线处处高于 BoN，是示意系数造成的，不说明 RL 更省 KL。改用 proxy 分数作横轴时两种方法更像：RL 一开始的 proxy 和金标准的差距更大，但峰值比 BoN 高（原文图 8）。
   - id: hacking-bon-kl
     type: 计算
-    q: best-of-n 采样相对原 policy 的 KL 是多少？n = 16 和 n = 1000 时各是多少？要多大的 n 才能到 KL = 4？这个公式什么时候不准？
+    q: best-of-n 采样相对原 policy 的 KL 是多少？$n = 16$ 和 $n = 1000$ 时各是多少？要多大的 $n$ 才能到 $\mathrm{KL} = 4$？这个公式什么时候不准？
     a: |
       **公式。** Gao 等引用 Stiennon 等（2020）附录 G.3 的闭式解：
 
@@ -61,7 +61,7 @@ questions:
       - $n = 16$：$\log 16 - 15/16 = 2.7726 - 0.9375 = 1.8351$。
       - $n = 1000$：$6.9078 - 0.9990 = 5.9088$，约 6 nats，正是 Gao 等提出 BoN 形式时用到的范围。
       - $n = 60000$：约 10.00 nats，是他们验证时的最大 $n$。
-      - KL = 4：$\log n \approx 4 + 1 = 5$，$n \approx e^5 \approx 148$。$n = 147$ 时 KL = 3.997，$n = 148$ 时 4.004。
+      - $\mathrm{KL} = 4$：$\log n \approx 4 + 1 = 5$，$n \approx e^5 \approx 148$。$n = 147$ 时 KL 是 3.997，$n = 148$ 时是 4.004。
 
       按闭式解，KL 只随 $\log n$ 增长：$n$ 翻倍，KL 只多 $\log 2 - 1/(2n) \approx 0.69$。真实的 KL 还会饱和，见本题的「什么时候不准」。
 
@@ -155,23 +155,26 @@ RLHF 没法让人给每个回答打分，于是训练一个 reward model 代替�
 **BoN 的 KL。** 设 RM 分数在原 policy 下连续、没有并列，累积分布是 $F$。best-of-n 选中的回答的分位数 $u = F(r)$ 是 $n$ 个均匀数的最大值，密度 $n u^{n-1}$，所以
 
 $$
-\frac{\pi_\text{bon}(y)}{\pi(y)} = n\,F(r(y))^{n-1},\qquad
+\frac{\pi_\text{bon}(y)}{\pi(y)} = n\,F(r(y))^{n-1}
+$$
+
+$$
 \mathrm{KL}(\pi_\text{bon}\,\|\,\pi) = \log n + (n-1)\,\mathbb{E}[\log u] = \log n - \frac{n-1}{n}
 $$
 
 回答是离散的时候，选中第 $i$ 个（按分数从低到高排）的概率是 $F_i^n - F_{i-1}^n$，真实的 KL 比这个式子小（2401.01879）。
 
-**峰值在哪。** 对 $R_\text{bon}(d) = d(\alpha - \beta d)$ 求导，$\alpha - 2\beta d = 0$，峰值在 $d^* = \alpha/(2\beta)$，值是 $\alpha^2/(4\beta)$，在 $d = \alpha/\beta$ 回到 0。对 $R_\text{RL}(d) = d(\alpha - \beta\log d)$ 求导（这里的 $\log$ 是自然对数，KL 以 nats 计；峰值 $e^{\alpha/\beta - 1}$ 只在自然对数下成立），$\alpha - \beta\log d - \beta = 0$，峰值在 $d^* = e^{\alpha/\beta - 1}$，值是 $\beta d^*$，在 $d = e^{\alpha/\beta}$ 回到 0。两种形式里 $\beta$ 越小，峰值越靠右、越高。
+**峰值在哪。** 对 $R_\text{bon}(d) = d(\alpha - \beta d)$ 求导，$\alpha - 2\beta d = 0$，峰值在 $d^* = \alpha/(2\beta)$，值是 $\alpha^2/(4\beta)$，在 $d = \alpha/\beta$ 回到 0。对 $R_\text{RL}(d) = d(\alpha - \beta\log d)$ 求导（这里的 $\log$ 是自然对数，KL 以 nats 计；峰值 $e^{\alpha/\beta - 1}$ 只在自然对数下成立），$\alpha - \beta\log d - \beta = 0$，峰值在 $d^* = e^{\alpha/\beta - 1}$，值是 $\beta d^*$，在 $d = e^{\alpha/\beta}$ 回到 0。$\beta$ 越小，两种形式的峰值都越靠右；BoN 的峰值也越高，RL 的峰值 $\beta e^{\alpha/\beta - 1}$ 只在 $\beta < \alpha$ 时随 $\beta$ 变小而变高（本页的系数都满足）。
 
 **四种 Goodhart。** Gao 等用四类 Goodhart 效应解读这些曲线：
 
-- **regressional**：proxy 等于真实分数加噪声，选出来的高分里有一部分是噪声。proxy 分数大致是 $\sqrt{\mathrm{KL}}$ 的线性函数（原文 §3.1 也说，直接用线性去拟合 BoN 的 proxy 分数效果不好），它的斜率和金标准形式里的 $\alpha$ 之差，可以看作 regressional Goodhart 的量。Gao 等证明，只有这一类时（真实分数是正态分布，噪声是正态或很小），真实分数会随 proxy 单调上升、只是涨得少；曲线先升后降，说明还有别的 Goodhart。
+- **regressional**：proxy 等于真实分数加噪声，选出来的高分里有一部分是噪声。proxy 分数大致是 $\sqrt{\mathrm{KL}}$ 的线性函数（不过原文 §3.1 也说，直接用线性去拟合 BoN 的 proxy 分数效果不好），它的斜率和金标准形式里的 $\alpha$ 之差，可以看作 regressional Goodhart 的量。Gao 等证明，只有这一类时（真实分数是正态分布，噪声是正态或很小），真实分数会随 proxy 单调上升、只是涨得少；曲线先升后降，说明要么噪声不满足这些假设，要么还有别的 Goodhart 在起作用。
 - **extremal**：policy 的回答移出了 RM 的训练分布，RM 在那里的分数和真实质量的关系变了。作者认为它是金标准分数先升后降的主要原因，主要对应 $\beta$ 项，所以 $\beta$ 随 RM 变大而变小可以读成 RM 更稳健。
 - **causal**：RM 学到了和质量相关、但不导致质量的特征，比如长度。
 - **adversarial**：policy 主动操纵 proxy。作者认为他们实验里的模型还不够强，测不到这一类。
 
 <Callout type="warn">
-这些曲线是在 Gao 等的合成设置里测出来的：金标准本身也是一个 RM，policy 和 RM 都来自 InstructGPT 的环境，PPO 的超参大多用默认值，作者提醒换一组超参趋势可能不同。系数的数值不能直接搬到别的设置里；原文把在别的环境里验证这些规律列为未来的工作，也提醒合成设置未必能迁移到真实设置。本页「图示」一节的系数（$\alpha = 1$、五档 $\beta$、proxy 的斜率 1.2）是本页选的示意值，只保证方向和原文一致。
+这些曲线是在 Gao 等的合成设置里测出来的：金标准本身也是一个 RM，policy 和 RM 都来自 InstructGPT 的环境，PPO 的超参大多用默认值，作者提醒换一组超参趋势可能不同。系数的数值不能直接搬到别的设置里；原文把在别的环境里验证这些规律列为未来的工作，也提醒合成设置未必能迁移到真实设置。本页「图示」一节的系数（$\alpha = 1$、五档 $\beta$、proxy 的斜率 1.2）是本页选的示意值，只保证这几个方向和原文一致：proxy 分数一直涨，金标准先升后降；proxy RM 越大，金标准的峰值越高；RL 的峰值比 BoN 高。RL 的曲线处处高于 BoN 不是原文的结论。
 </Callout>
 
 **和 KL 惩罚的关系。** RLHF 的目标里本来就有 KL 惩罚（见「RLHF 流程、RLAIF 与 Constitutional AI」那一页），它把 policy 拉在初始 policy 附近，相当于限制了横轴能走多远。Gao 等发现它只让金标准分数更早收敛，作用像提前停止（在他们的设置里；作者提醒这个结论可能对超参很敏感）；2407.14503 进一步证明，reward 误差是重尾分布时，KL 正则不足以防止 catastrophic Goodhart，但它测得现有 RM 的误差和轻尾一致。

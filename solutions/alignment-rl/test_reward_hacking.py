@@ -30,6 +30,9 @@ def test_on_a_fine_grid_the_exact_kl_approaches_the_closed_form_and_never_exceed
         coarse = bon_kl_exact(np.full(4, 0.25), n)
         assert coarse < bon_kl(n)
         assert coarse <= np.log(4) + 1e-12
+    # 不对称的分布：低分回答占 0.9。best-of-2 选中高分回答的概率是 1 − 0.9² = 0.19，KL ≈ 0.0366；worst-of-2 会得到 0.0713
+    assert bon_kl_exact(np.array([0.9, 0.1]), 2) == pytest.approx(0.81 * np.log(0.81 / 0.9) + 0.19 * np.log(0.19 / 0.1))
+    assert bon_kl_exact(np.array([0.9, 0.1]), 2) == pytest.approx(0.0366, abs=1e-4)
 
 
 def test_answers_with_zero_probability_are_skipped():

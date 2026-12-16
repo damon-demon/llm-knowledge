@@ -18,6 +18,7 @@ def bon_kl_mc(n, samples, rng):
 
 def bon_kl_exact(p, n):
     # @step:3 离散分布上精确算：p 按 RM 分数从低到高排好，F 是累积概率，选中第 i 个回答的概率是 F_i^n − F_(i−1)^n
+    p = np.asarray(p, dtype=float)
     f = np.cumsum(p)
     q = f**n - np.concatenate([[0.0], f[:-1]]) ** n
     # ⚠️ 跳过 q = 0 的回答：0·log 0 按 0 算，直接代进去是 nan
@@ -28,6 +29,7 @@ def bon_kl_exact(p, n):
 
 def gold_bon(d, alpha, beta):
     # @step:4 Gao 等的金标准分数形式，d = √KL：BoN 是 d(α − βd)，RL 是 d(α − β log d)
+    d = np.asarray(d, dtype=float)
     return d * (alpha - beta * d)  # @hl:gold
 
 
