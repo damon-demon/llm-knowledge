@@ -48,7 +48,7 @@ E2E 里的站点级数字（题目总数、各题型的题数、可点开的模�
   - `RopeExplorer`（rope）：Explorable，拖动 query 位置 m 和 key 位置 n；画图的是 `RopeClocks`（`m`、`n`），4 对维度各一个钟面，数据在 `src/lib/rope.ts`。
   - `ZeroShards`（zero-fsdp 的 Compare 面板，静态）：`<ZeroShards name stage gpus />`，`stage` 是 0（DDP）到 3。
   - `FsdpStepper`（zero-fsdp 的「图示」，`client:visible`）：Stepper，FSDP（`FULL_SHARD`）一层的 7 步通信过程。两者的数据都在 `src/lib/zero.ts`。
-  - `TrainLoop`（ppo-dpo-grpo 的 Compare 面板）：`<TrainLoop method="ppo|grpo|dpo" />`，四个模型各要训练、冻结还是不需要，数据在 `src/lib/alignment.ts`。
+  - `TrainLoop`（ppo-dpo-grpo 和 rlvr 的 Compare 面板）：`<TrainLoop method="ppo|grpo|dpo|rlvr-ppo|rlvr-grpo" />`，四个模型各要训练、冻结还是不需要；两种 RLVR 把 reward model 换成警示色的「验证器」（`ModelUse` 的 `'rule'`，是一段程序，不算模型）。数据在 `src/lib/alignment.ts`。
   - `FeedbackFlow`（rlhf-rlaif 的 Compare 面板，静态）：`<FeedbackFlow kind="rlhf|rlaif|cai" />`，一条偏好反馈流程的五步（RL 的起点、采两个回答、谁来比较、训练偏好模型、带 KL 惩罚的 RL），CAI 多一个指向第 1 步和第 3 步的原则清单，数据和几何在 `src/lib/feedback-flow.ts`。
   - `RmPanel`（reward-models 的 Compare 面板，静态）：`<RmPanel kind="bt|gen|rubric" />`，同一个回答交给一种 reward model：输入、中间过程、出分方式、读数，最下面的虚线框是它怎么训练。数据、rubric 的细则和分数在 `src/lib/rm-panel.ts`。
   - `StepScores`（prm-orm 的 Compare 面板，静态）：`<StepScores kind="orm|prm" />`，同一条 5 步、第 3 步算错的解答：ORM 给整条一个分；PRM 给每一步一个分并取 min 聚合，右边两列是 8 次续写的成功次数和由此得到的硬标签。数据和聚合函数在 `src/lib/step-scores.ts`。

@@ -389,3 +389,8 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .viz-svg .sts__hard--bad { fill: var(--warn-text); font-weight: 700; }
 .sts__brace { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 .viz-svg .sts__note { font-size: 10px; fill: var(--text-2); }
+
+/* ---------- TrainLoop 的规则程序（rlvr 的 Compare 面板：reward model 换成验证器） ---------- */
+.tl__box--rule .viz-block__rect { fill: var(--warn-bg); stroke: var(--warn-text); }
+.viz-svg .tl__box--rule .viz-block__label { fill: var(--warn-text); font-weight: 600; }
+.viz-svg .tl__tag--rule { fill: var(--warn-text); }

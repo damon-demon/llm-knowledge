@@ -8,7 +8,7 @@ interface Props {
 
 /**
  * 一种对齐算法的训练循环要几个模型：四行依次是 policy、reference、reward、value。
- * 要训练的用主色，冻结（只推理）的用灰色，不需要的画成虚线框。下面是一轮循环的步骤和模型个数。
+ * 要训练的用主色，冻结（只推理）的用灰色，不需要的画成虚线框，换成规则程序的（RLVR 的验证器）用警示色。下面是一轮循环的步骤和模型个数。
  * 联动 key：policy、reference、reward、value。
  */
 export default function TrainLoop({ method }: Props) {
@@ -30,7 +30,7 @@ export default function TrainLoop({ method }: Props) {
                 tone={use === 'train' ? 'accent' : 'muted'}
                 dashed={use === 'none'}
                 hl={role}
-                label={ROLE_LABEL[role]}
+                label={m.labels?.[role] ?? ROLE_LABEL[role]}
                 className={`tl__box tl__box--${use}`}
               />
               <text className={`tl__tag tl__tag--${use}`} x={TL.TAG} y={y + TL.ROW / 2} dominantBaseline="central">
