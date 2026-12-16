@@ -246,6 +246,28 @@ export const GLOSSARY: GlossaryData = {
       topic: 'reward-models',
     },
     {
+      term: 'PRM',
+      full: 'Process Reward Model',
+      zh: '过程奖励模型',
+      desc: '给解答的每一步打分（这一步正确的概率），再聚合成整条的分；能定位第一个出错的步骤，但要步级标签。',
+      topic: 'prm-orm',
+    },
+    {
+      term: 'ORM',
+      full: 'Outcome Reward Model',
+      zh: '结果奖励模型',
+      desc: '只预测整条解答的最终答案对不对，训练标签来自和标准答案的比对。',
+      topic: 'prm-orm',
+    },
+    {
+      term: 'PRIME',
+      full: 'Process Reinforcement through IMplicit rEwards',
+      zh: '隐式过程奖励强化学习',
+      desc: '不收集步级标签，用 policy 的采样和最终答案的对错在线更新一个隐式 PRM，给 RL 提供 token 级的稠密奖励。',
+      topic: 'prm-orm',
+    },
+    { term: 'MATH', full: 'Mathematics Aptitude Test of Heuristics', zh: 'MATH 数学竞赛题', desc: '12500 道高中数学竞赛题，答案写在 \\boxed{} 里；常用其中 500 道（MATH-500）做评测。' },
+    {
       term: 'KL',
       full: 'Kullback-Leibler divergence',
       zh: 'KL 散度',

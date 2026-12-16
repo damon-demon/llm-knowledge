@@ -1,0 +1,172 @@
+---
+title: PRM vs ORM
+module: alignment-rl
+order: 7
+summary: ORM 给整条解答一个分，PRM 给每一步一个分；PRM 能定位第一个出错的步骤，但步级标签难拿，用在 RL 里也容易被钻空子
+keyPoints:
+  - ORM 只看最终答案对不对，标签便宜；PRM 判断每一步对不对，能指出第一个出错的步骤
+  - 在 GSM8K 上（2211.14275），只监督最终答案的最终答案错误率和过程监督差不多，但答案对、推理有错的情况要靠过程监督或模仿它的 reward model 才能减少
+  - PRM 的步级标签有三个来源：人工标注（`PRM800K`，80 万个标签）、蒙特卡洛续写（Math-Shepherd：从这一步往后续写 8 次看能否答对）、LLM 评审；续写的标签噪声大，错的一步之后也可能碰巧答对
+  - 整条解答的分由步级分聚合：取 min、取乘积或只看最后一步；乘积对步数多的解答不利
+  - DeepSeek-R1 没有用 PRM：步骤难划分、步级对错难判断，用模型打分的 PRM 做大规模 RL 难免被钻空子；PRIME 只用结果标签在线更新隐式 PRM
+stats:
+  - { value: "80 万", label: "Let's Verify Step by Step 公开的步级人工标签数" }
+  - { value: "0.20 / 0.013", label: "本页例子里 PRM 的步级分取 min 和取乘积得到的整条分" }
+  - { value: "1/8", label: "本页例子里从算错的第 3 步往后续写 8 次、碰巧答对的次数" }
+questions:
+  - id: prm-vs-orm
+    type: 概念
+    q: ORM 和 PRM 分别在监督什么？过程监督一定比结果监督好吗？
+    a: |
+      - **ORM（结果奖励模型）**：输入题目和整条解答，预测最终答案是否正确。训练标签来自最终答案和标准答案的比对，几乎不花人工。
+      - **PRM（过程奖励模型）**：对解答的每一步预测「这一步是否正确」。训练标签是步级的，要人标或者用别的办法估计。
+
+      过程监督好不好，要看衡量什么：
+
+      - **只看最终答案的错误率**：2211.14275 在 GSM8K 上比较两者，发现纯结果监督的最终答案错误率和过程监督差不多，用的标签还更少。
+      - **看推理过程对不对**：同一篇论文发现，答案对、但推理里有错的情况，要靠过程监督，或者用一个模仿过程监督的 reward model，才能明显减少。它最好的结果把此前最好的成绩从 16.8% 的最终答案错误率降到 12.7%，答案正确的解答里的推理错误率从 14.0% 降到 3.4%。
+      - **规模更大、题更难时**：Let's Verify Step by Step（2305.20050）在 MATH 上用更强的模型比较，过程监督训练的 reward model 明显好于结果监督的；用它在每题 1860 条采样里挑一条（best-of-1860），在 MATH 测试集的 500 道代表性子集上解出 78.2% 的题；同样设置下结果监督的 reward model 是 72.4%，多数投票是 69.6%。这组比较两边的训练数据并不相同，论文又用这个大 PRM 当标注者做了小规模的对照实验，过程监督仍然更好。
+
+      结论要带上条件：这些比较都是在数学题上、用 reward model 挑答案或训练 policy 时得出的。
+  - id: prm-compare
+    type: 对比
+    q: 对照本页「图示」，ORM 和 PRM 给同一条第 3 步算错的解答打分，各能告诉你什么？PRM 右边的两列标签有什么问题？
+    a: |
+      - **ORM**：整条解答一个分 0.10，判为错，但不知道错在哪一步。用在 RL 里，5 个步骤（包括前两步对的）得到同样的惩罚。
+      - **PRM**：每一步一个分，前两步 0.95、0.90，第 3 步跌到 0.20，后两步沿着错的结果往下算，也都很低。整条的分可以取 min（0.20）、取乘积（约 0.013）或只看最后一步（0.25）；第一个低于 0.5 的步骤就是第 3 步，错误被定位了。
+
+      右边两列是这个 PRM 的训练标签可能的来源：Math-Shepherd 式的蒙特卡洛续写，从每一步往后续写 8 次，数有几次得到正确答案。第 3 步虽然算错了，8 次里仍有 1 次碰巧得到正确答案，于是硬标签（只要有一次答对就算对）把它判成了对的；软标签（答对的比例 1/8 = 0.125）才反映出这一步大概率有问题。这就是续写估计的噪声：标签取决于续写模型能不能把错误纠正回来，而不只取决于这一步本身。
+  - id: prm-labels
+    type: 概念
+    q: PRM 的步级标签从哪里来？各有什么问题？
+    a: |
+      1. **人工标注**：Let's Verify Step by Step 让标注员给每一步打正面、负面或中性，只标到第一个错误步骤为止，最后公开了 80 万个步级标签（`PRM800K`）。为了让每个标签更有信息量，它优先挑当前 PRM 打高分、但最终答案错误的解答给人标（主动学习）。问题是贵，而且难以扩展到别的领域。
+      2. **蒙特卡洛续写**：Math-Shepherd（2312.08935）从每一步之后用一个续写模型续写 $N$ 次（论文用 `LLemma-7B`，$N = 8$），硬估计是只要有一次得到正确答案就算对，软估计是答对的比例。不需要人工，但续写模型的能力决定了标签：错的一步可能被后面纠正回来，对的一步也可能因为续写模型太弱而被判错。
+      3. **LLM 评审**：直接让一个强模型逐步检查。2501.07301 的实验发现，常用的续写估计合成的数据，效果和泛化都不如 LLM 评审和人工标注；它提出共识过滤：只保留 LLM 评审和续写估计对「哪一步出错」判断一致的样本；在它的对照实验里，过滤后只剩约 40% 的数据，在 ProcessBench 上明显好于只用续写估计，和只用 LLM 评审相当。过滤之后，用硬标签训练的 PRM 明显好于用软标签训练的。ThinkPRM（2504.16828）则让长思维链模型逐步写出验证过程再下判断，只用 `PRM800K` 1% 的步级标签微调，在 ProcessBench 等评测上超过 LLM 评审和判别式 PRM。
+      4. **只用结果标签**：PRIME（2502.01456）不收集步级标签，用 policy 的采样和最终答案的对错在线更新一个隐式 PRM，在 `Qwen2.5-Math-7B-Base` 上相对 SFT 模型在几个推理评测上平均提高 15.1%。2609.36641 让生成式 PRM 先写推理、再给出步级标签和整体判断，只按整体判断是否正确给奖励；以 `Qwen3-4B-Thinking-2507` 为底座、用 3200 条只有结果标签的轨迹训练，在 ProcessBench 上达到 85.2 F1，仍低于 o1-mini。
+
+      评测 PRM 的定位能力可以用 ProcessBench（2412.06559）：3400 条测试样例（一道题加一条逐步解答），以竞赛和奥赛级的题为主，也有 400 条来自 GSM8K；错误解答标注了最早出错的步骤，要求模型找出它，或判断所有步骤都对。
+  - id: prm-in-rl
+    type: 开放
+    q: DeepSeek-R1 为什么没有用 PRM？PRM 在 RL 里还有用吗？
+    a: |
+      DeepSeek-R1 的论文在「不成功的尝试」一节里给了三个原因：
+
+      1. **步骤难划分**：一般的推理过程里，什么算「一步」很难明确定义。
+      2. **步级对错难判断**：用模型自动标注效果不好，人工标注又无法扩展。
+      3. **会被钻空子**：一旦用模型打分的 PRM 当奖励，大规模 RL 难免出现 reward hacking，重训 PRM 又要额外的资源，让训练流程更复杂。
+
+      论文的结论是：PRM 在给 policy 生成的前 N 个回答重新排序、或辅助引导搜索时有用，但在他们的大规模 RL 实验里，相比带来的额外计算，收益有限。R1-Zero 的奖励只有规则：答案对不对（数学题比对答案框里的结果，代码题跑测试用例），加上格式奖励。它连神经网络的 ORM 也没用，所以这里真正的对比是规则奖励和学出来的奖励模型，而不是 ORM 和 PRM。
+
+      PRM 在 RL 里还能怎么用：
+
+      - **在线更新，不让 policy 钻固定 PRM 的空子**：PRIME 用最终答案的对错在线更新隐式 PRM，PRM 跟着 policy 一起变。
+      - **用在测试时**：Best-of-N 选答案、在推理过程中剪枝。这部分不在本页展开。
+      - **评测本身有偏差**：2501.07301 指出，用 Best-of-N 评测 PRM 会高估它，因为 policy 会生成答案对、过程错的解答，而很多 PRM 的最低分集中在最后一步，实际在按结果打分。
+
+      回答时可以总结：结果奖励在答案可以验证时便宜、难钻空子；PRM 提供更细的信号，但标签和抗钻空子的成本都高，适合推理时挑选解答、定位错误。
+related: [reward-models]
+papers:
+  - { title: "Solving math word problems with process- and outcome-based feedback", arxiv: "2211.14275", year: 2022 }
+  - { title: "Let's Verify Step by Step", arxiv: "2305.20050", year: 2023 }
+  - { title: "Math-Shepherd: Verify and Reinforce LLMs Step-by-step without Human Annotations", arxiv: "2312.08935", year: 2023 }
+  - { title: "ProcessBench: Identifying Process Errors in Mathematical Reasoning", arxiv: "2412.06559", year: 2024 }
+  - { title: "The Lessons of Developing Process Reward Models in Mathematical Reasoning", arxiv: "2501.07301", year: 2025 }
+  - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
+  - { title: "Process Reinforcement through Implicit Rewards", arxiv: "2502.01456", year: 2025 }
+  - { title: "Process Reward Models That Think", arxiv: "2504.16828", year: 2025 }
+  - { title: "Inducing Process Supervision from Outcome-Only Reinforcement Learning", arxiv: "2609.36641", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import StepScores from '@/components/viz/StepScores';
+
+## 直觉
+
+一道数学题的解答有很多步。打分有两种粒度：
+
+- **ORM（结果奖励模型）**：只问「最终答案对不对」，整条解答一个分。
+- **PRM（过程奖励模型）**：每一步都问「这一步对不对」，再把步级的分聚合成整条的分。
+
+ORM 的标签几乎免费：最终答案和标准答案一比就有。但它说不出错在哪：一条解答前两步都对、第 3 步算错，所有步骤一起被判错；反过来，推理有错但答案碰巧对的解答，会被当成好解答。PRM 给的信号更细，代价是要有步级标签。
+
+<mark>PRM 买到的是「错在哪一步」，付出的是步级标签的成本，以及更大的被钻空子的面。</mark>
+
+## 图示
+
+<Compare
+  label="ORM 和 PRM 给同一条解答打分"
+  legend={[
+    { tone: 'accent', label: '分数' },
+    { tone: 'warn', label: '算错的步骤' },
+  ]}
+  legendNote="同一条 5 步的解答，第 3 步算错，后两步沿着错的结果往下算。PRM 右边两列：从这一步往后续写 8 次答对几次，以及由此得到的硬标签"
+  corner="打分方式"
+  mobile="stack"
+  columns={[
+    { label: '打分粒度' },
+    { label: '标签从哪来', key: true, hl: 'mc' },
+    { label: '能定位错误', key: true },
+    { label: '常见用法' },
+  ]}
+  rows={[
+    { name: 'ORM', cells: ['整条解答一个分', '最终答案对不对', '不能', 'Best-of-N、RL 的奖励'] },
+    { name: 'PRM', cells: ['每一步一个分', '人工、续写或 LLM 评审', '能：第一个低分步', 'Best-of-N、搜索'] },
+  ]}
+>
+  <ComparePanel name="ORM" note="只看最终答案">
+    <StepScores kind="orm" />
+  </ComparePanel>
+  <ComparePanel name="PRM" note="每一步都打分" from="按步打分">
+    <StepScores kind="prm" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到 PRM 的「8 次续写」一列（手机上点一下），这一列、表格的「标签从哪来」和下面代码里算软标签的一行会一起高亮；移到「取 min」一行，代码里取 min 的一行高亮。
+
+分数是示意的数，聚合和标签由下面「手撕」一节的函数算出：取 min 是 0.20，取乘积是 $0.95 \times 0.90 \times 0.20 \times 0.30 \times 0.25 \approx 0.013$，只看最后一步是 0.25。第 3 步的硬标签是 ✓（标成警示色）：8 次续写里有 1 次碰巧答对，硬估计就把这一步判成了对的。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**ORM 的训练。** 对整条解答 $y$ 预测 $p_\phi(\text{正确} \mid x, y)$，标签 $z = \mathbb{1}[\text{最终答案正确}]$，用交叉熵：
+
+$$
+\mathcal{L}_\text{ORM} = -\big[z\log p_\phi + (1 - z)\log(1 - p_\phi)\big]
+$$
+
+**PRM 的训练。** 解答切成步骤 $s_1, \dots, s_T$，在每一步的末尾预测 $p_\phi(s_t \text{ 正确} \mid x, s_{\le t})$，对每一步的标签 $z_t$ 做交叉熵求和。Let's Verify Step by Step 只标到第一个错误步骤为止。
+
+**蒙特卡洛标签。** 从第 $t$ 步之后续写 $N$ 次，得到最终答案 $a_1, \dots, a_N$，标准答案是 $a^*$：
+
+$$
+z_t^\text{hard} = \mathbb{1}\Big[\exists j:\ a_j = a^*\Big], \qquad z_t^\text{soft} = \frac1N\sum_{j=1}^N \mathbb{1}[a_j = a^*]
+$$
+
+图里的例子 $N = 8$，五步的成功次数是 7、6、1、0、0，硬标签是 1、1、1、0、0，软标签是 0.875、0.75、0.125、0、0。
+
+**聚合。** 记步级分为 $p_1, \dots, p_T$：
+
+$$
+\text{min}:\ \min_t p_t, \qquad \text{乘积}:\ \prod_t p_t, \qquad \text{最后一步}:\ p_T
+$$
+
+乘积可以理解成「每一步都对」的概率（假设各步独立），但步数越多越小：每一步都是 0.9 时，3 步的乘积是 0.729，12 步只有约 0.282，取 min 则都是 0.9。Let's Verify Step by Step 用乘积，并报告乘积和 min 的效果只差一点。
+
+聚合方式还要和标签的来源对上。2501.07301 指出：用续写估计的标签训练的 PRM，步级分更像「从这一步往后能答对」的概率，最后一步的分已经包含整条解答的信息，这时只看最后一步更合适；取 min 或乘积适合人工或 LLM 评审标的「这一步本身对不对」。
+
+<Callout type="warn">
+本页的比较都来自数学题：GSM8K、MATH 和竞赛题。在代码、开放式问答这些「步骤」不好划分的任务上，PRM 和 ORM 谁更好没有同样的证据。
+</Callout>
+
+## 手撕
+
+下面实现蒙特卡洛续写的硬标签和软标签、三种聚合方式，以及找第一个出错的步骤，都是纯 Python。测试用本页图里的例子：第 3 步的硬标签是 1、软标签是 0.125；min、乘积、最后一步分别是 0.20、0.012825、0.25；乘积对长解答不利而 min 不会；第一个低于 0.5 的是第 3 步（下标 2）。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="alignment-rl/prm_orm.py" region="main" />
