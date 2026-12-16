@@ -88,6 +88,9 @@ describe('checkContent', () => {
     expect(run({ title: 'MoE $E$' })).toEqual([
       'topic "attention-variants": title is plain text — no $ math or backticks (they show literally on the page, cards and meta description)',
     ]);
+    expect(run({ stats: [{ value: '$k$', label: '普通标签' }] })).toEqual([
+      'topic "attention-variants": stats[0].value is plain text — no $ math or backticks (they show literally on the page, cards and meta description)',
+    ]);
     expect(run({ summary: '选几个 expert，没有数学', stats: [{ value: '8', label: '普通标签' }] })).toEqual([]);
     const g = (desc: string): GlossaryData => ({ entries: [{ term: 'MHA', full: 'full', zh: '中文', desc }], ignore: [] });
     expect(checkGlossary(g('选 $k$ 个'), [makeTopic({ title: 'MHA' })])).toEqual([

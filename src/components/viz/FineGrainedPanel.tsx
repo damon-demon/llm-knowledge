@@ -15,7 +15,7 @@ const LABEL: Record<FineKind, string> = {
 /**
  * moe-fine-grained-shared 页 Compare 面板（静态）：同样 8 份 FFN 参数，按三种切法画出来，主色的是这个 token 选中的路由 expert。
  * 联动 key：active（选中的路由 expert、读数的第一行和维度表的「激活参数」一列）；combo（读数的第二行和「路由组合」一列）；
- * shared（共享 expert、读数的第三行和「共享 expert」一列）。
+ * shared（共享 expert、读数的第三行和「公共知识」一列）。
  */
 export default function FineGrainedPanel({ kind }: Props) {
   const s = FINE[kind];

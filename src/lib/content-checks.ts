@@ -65,6 +65,7 @@ export function checkContent({ modules, topics, today }: CheckInput): string[] {
       ['title', t.title],
       ['summary', t.summary],
       ...t.stats.map((s, i): [string, string] => [`stats[${i}].label`, s.label]),
+      ...t.stats.map((s, i): [string, string] => [`stats[${i}].value`, s.value]),
     ];
     for (const [field, text] of plain) {
       if (/[$`]/.test(text)) {

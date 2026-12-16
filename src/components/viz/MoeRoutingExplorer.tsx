@@ -20,7 +20,7 @@ interface Props {
  * 上面每个 expert 一列，一格是送到这个 expert 的一个 token（格子里是 token 编号，从下往上按到达顺序），虚线是容量 C，超出容量被丢掉的格子是灰色虚线框；
  * 下面一行是每个 token 实际经过几个 expert，一个都没有的是警示色虚线框。
  * 联动 key：topk（下面一行、读数第一行 ↔ moe_basics.py 里取 top-k 的一行）；cap（容量线、读数第二行 ↔ expert_capacity 的 return）；
- * drop（被丢掉的格子、读数第三行 ↔ dispatch 里按容量留下的一行）。容量线是细线，在同一个 g 里先画一条透明的宽命中线。
+ * drop（被丢掉的格子、读数第三行 ↔ dispatch 里按容量留下的一行）。容量线是细线：透明的宽命中线单独放在 mrx__caphit 里、画在被丢掉的格子下面，可见的虚线和 C=… 在 mrx__cap 里、画在格子上面。
  */
 export function MoeRoutingPlot({ mode, experts, k, cf }: Props) {
   const r = mode === 0 ? tokenChoice(experts, k, cf) : expertChoice(experts, k, cf);
