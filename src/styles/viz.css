@@ -375,3 +375,17 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .viz-svg .rmp__value { font-size: 11px; font-weight: 600; }
 .viz-svg .rmp__box--train .viz-block__label { fill: var(--text-2); }
 .rmp__box--train .viz-block__rect { fill: none; }
+
+/* ---------- StepScores（prm-orm 的 Compare 面板：给整条解答打分还是给每一步打分） ---------- */
+.sts .viz-svg { max-width: 360px; margin: 6px auto 8px; }
+.viz-svg .sts__step .viz-block__label, .viz-svg .sts__agg .viz-block__label, .viz-svg .sts__whole .viz-block__label { font-size: 10.5px; }
+.sts__row--wrong .sts__step .viz-block__rect { fill: var(--warn-bg); stroke: var(--warn-text); stroke-width: 1.5; }
+.viz-svg .sts__row--wrong .sts__step .viz-block__label { fill: var(--warn-text); font-weight: 600; }
+.sts__track { fill: var(--surface-2); stroke: var(--viz-muted); stroke-width: 0.5; }
+.sts__bar { fill: var(--accent); }
+.sts__row--wrong .sts__bar { fill: var(--warn); }
+.viz-svg .sts__head text { font-size: 10px; fill: var(--text-2); }
+.viz-svg .sts__mc[data-hl-on] { fill: var(--accent); font-weight: 700; }
+.viz-svg .sts__hard--bad { fill: var(--warn-text); font-weight: 700; }
+.sts__brace { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.viz-svg .sts__note { font-size: 10px; fill: var(--text-2); }
