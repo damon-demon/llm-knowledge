@@ -1,0 +1,187 @@
+---
+title: Latent reasoning：连续思维与循环深度
+module: reasoning
+order: 12
+summary: 文本 CoT 每一步都要采样成一个离散 token 再写回输入。latent reasoning 把一部分中间计算留在连续向量里：把隐状态直接写回、按概率混合嵌入，或在同一个位置反复用同一组层。换来的是更短的序列，代价是难训、难采样，人也读不了
+keyPoints:
+  - 三种写回：连续思维把最后一层的隐状态直接当下一个输入嵌入（`Coconut`，2412.06769）；软 token 不训练，用概率加权的嵌入混合代替采样出的 token（`Soft Thinking`，2505.15778）；循环深度在同一个位置把同一个循环块走 $r$ 遍，序列不变长（2502.05171）
+  - 难训：连续思维没有文本可模仿，每个思维还要等上一个算完。`Coconut`（2412.06769）用课程逐步把 CoT 的步骤换成连续思维，不用课程时 `GPT-2` 在 GSM8K 上从 34.1 掉到 14.4；`CODI`（2502.21074）用自蒸馏对齐显式 CoT 的隐状态，摘要说在 `GPT-2` 规模上、在 GSM8K 上追平了显式 CoT
+  - 难做 RL：直接写回隐状态没有采样这一步，也就没有对数概率，奖励只能落在最后的文本 token 上；要在隐空间做 RL，得先给连续思维一个能采样、能算似然的分布
+  - 代价：中间结果读不了，CoT 监控的窗口跟着变小；2604.06374 发现只有在合成题上从头训练的小模型显出用了「叠加多个候选」的迹象，微调和不训练的设置里叠加塌缩或没用上；循环深度不加位置，但遍数要一遍一遍串行地走（2502.05171）
+stats:
+  - { value: "34.1 vs 42.9", label: "2412.06769：GSM8K 上连续思维和 CoT 的准确率，生成的 token 分别是 8.2 个和 25 个" }
+  - { value: "+2.48", label: "2505.15778：不训练的软 token 在数学题上，平均 pass@1 比标准 CoT 最多高的点数（32B、70B 的三个推理模型）" }
+  - { value: "132 层", label: "2502.05171：前段 2 层、循环块 4 层、后段 2 层，平均走 32 遍时的等效深度" }
+questions:
+  - id: latent-what
+    type: 概念
+    q: 什么是 latent reasoning？它想绕开文本 CoT 的什么限制？主要有哪几类做法？
+    a: |
+      文本 CoT 的每一步都要从最后一层采样出一个 token，再查嵌入写回输入：中间状态被压成词表里的一个离散选择，每一步只能沿一条路径往下走，而且一个 token 一个 token 地串行生成。latent reasoning 把一部分中间计算留在连续向量里，不解码成文字。
+
+      1. **连续思维**：`Coconut`（2412.06769）用 `<bot>`、`<eot>` 两个特殊 token 标出隐模式的起止，在隐模式里「直接把最后一层的隐状态当成下一个输入嵌入」，称为连续思维。在 `GPT-2` 上，它在要大量搜索的 ProsQA 上超过 CoT（97.0 vs 77.5），在 GSM8K 上不如 CoT（34.1 vs 42.9），生成的 token 都少得多。`CODI`（2502.21074）同时训练显式 CoT 的老师任务和隐式 CoT 的学生任务，对齐一个指定 token 上的隐状态，把推理蒸馏进连续空间。
+      2. **软 token**：`Soft Thinking`（2505.15778）不训练：思考阶段把下一 token 的概率向量当作「概念 token」，输入用概率加权的嵌入混合 $\sum_k p_k e_k$，不再采样出一个 token；作答阶段照常采样离散 token。论文在 32B、70B 的三个推理模型上报告，数学和代码题的平均 pass@1 比标准 CoT 最多高 2.48 个点，答对的题上生成长度最多少 22.4%。
+      3. **循环深度**：在同一个位置上把同一组层反复用 $r$ 遍，序列不变长，多出来的是深度。2502.05171 把模型分成前段、循环块和后段；2502.17416 的摘要说，$k$ 层循环 $L$ 遍在很多合成推理题上接近 $kL$ 层的不循环模型，并证明循环模型能用 $T$ 遍模拟 $T$ 步 CoT。
+
+      更早的 pause token（2310.02226）在输入后面接一串可学习的暂停 token，等最后一个暂停 token 之后才取输出，相当于作答前多给一些位置做计算。暂停 token 的输入是固定的嵌入，和前面的输入一起并行处理，论文附录说它不增加串行计算；连续思维的每个输入都要等上一个位置算完，多出的是串行计算。`Coconut` 的表 1 也比了这一点：同样的课程，把连续思维换成暂停 token，GSM8K 从 34.1 掉到 24.1。论文发现预训练和微调都加暂停才有收益（1B 模型 9 个任务里 8 个提升）；只在微调时加，效果好坏不一，GSM8K 上甚至变差。
+  - id: latent-compare
+    type: 对比
+    q: 对照本页「图示」一节，三个面板写回的东西有什么不同？为什么 CoT 和连续思维的序列每步多一个位置，循环深度的不变？
+    a: |
+      - **CoT**：每一列最后一层采样出 $t_1$、$t_2$，查嵌入后写回下一列的输入。写回的是词表里的一个离散选择，人能读，但其他候选在采样时就丢了。
+      - **连续思维**：箭头和 CoT 一样从上一列连到下一列，写回的却是最后一层的隐状态 $h_1$、$h_2$（图里 4 格的小向量），不经过采样，也不查嵌入。
+      - **循环深度**：只有题目这一个位置，前段之后同一个循环块走 3 遍，再经过后段写出答案。
+
+      前两种都要新开一个位置放写回的东西，所以序列多出 2 个位置，后面的位置做注意力时要读的前文也跟着变长。循环深度把中间结果留在这个位置的隐状态里，在深度方向反复更新，序列多出 0 个位置；多花的计算是 3 遍循环块，而不是更多的 token。
+  - id: latent-train
+    type: 开放
+    q: 连续思维为什么难训、难做 RL？`Coconut`、`CODI`、`LOTUS`、`NF-CoT` 各怎么处理？
+    a: |
+      **为什么难训。** 连续思维没有现成的文本可以模仿，而且每个思维都要用上一个思维的隐状态，没法像有 CoT 文本时那样用 teacher forcing 一次并行算完：`Coconut` 安排 $n$ 个连续思维时要做 $n+1$ 次前向。
+
+      1. **课程**（`Coconut`）：先在普通 CoT 上训练；第 $k$ 个阶段把 CoT 的前 $k$ 步换成 $k \times c$ 个连续思维（GSM8K 上 $c = 2$，ProntoQA、ProsQA 上 $c = 1$），换阶段时重置优化器状态。问题和连续思维上的损失被屏蔽，只在剩下的语言部分算，所以目标不是让连续思维压缩被删掉的那一步，而是帮助预测后面的推理。不用课程、直接在最后一个阶段训练时，`GPT-2` 在 GSM8K 上的准确率从 34.1 掉到 14.4，比不用 CoT 的 16.5 还低。
+      2. **自蒸馏**（`CODI`，2502.21074）：显式 CoT 当老师、隐式 CoT 当学生，在一个指定 token 上对齐两者的隐状态。摘要说它是第一个在 `GPT-2` 规模上、在 GSM8K 上追平显式 CoT 的隐式 CoT 方法，压缩率为 3.1x。
+      3. **逐位置监督**（`LOTUS`，2606.31779）：摘要说已有的 latent CoT 方法在 1B 参数以上不如显式 CoT，规模越大差距越大。它用带填充的循环 Transformer 并行处理 $K$ 个隐块、迭代 $R$ 遍，每个隐位置都用对应 CoT 步骤的 token 做交叉熵监督。作者称这是第一个在 3B 规模上追平显式 CoT 的 latent CoT 方法，思考阶段的延迟乘上 $1/6.9$ 到 $1/2.5$。
+
+      **为什么难做 RL。** 策略梯度要从策略里采样，还要算采到的东西的对数概率。`Coconut` 式的连续思维是隐状态直接写回，没有采样这一步，也就没有对数概率，奖励只能落在最后的文本 token 上。
+
+      4. **给连续思维一个分布**：`NF-CoT`（2606.06447）在骨干里放一个 `TARFlow` 式的 normalizing flow，给从显式 CoT 蒸馏出的紧凑连续思维建立可算的概率模型：连续思维的位置由 flow 头生成，文本位置由普通的输出头生成，在同一条因果流里。于是连续思维有了精确似然，能用原来的 KV cache 按概率解码，也能直接在隐空间做策略梯度。`ATF`（2609.33271）用一个轻量的扩散头把下一个连续思维建模成多峰分布，采样后写回；摘要说在数学推理任务上，它能从 RL 和更多的测试时思考里获益，多次采样时解的覆盖面也更广。
+  - id: latent-cost
+    type: 开放
+    q: latent reasoning 有什么代价？连续思维真的在「同时保留多个候选」吗？
+    a: |
+      - **读不了**：中间结果是向量，要知道模型在想什么，得另外解码，例如把隐状态送进词表的输出层看最可能的 token。`LOTUS` 的摘要说，把循环后的隐状态送进底座的输出层，能读出正确的推理步骤，甚至能读出别的合理的中间步骤，作者认为这说明它的隐空间可解释、和 CoT 对齐。读 CoT 是监控推理模型的一个重要手段，见「CoT 忠实性与可监控性」那一页；推理挪进隐状态，这个窗口就变小了。
+      - **采样**：`Coconut` 式的写回里没有随机性，同一个输入每次走出同样的连续思维，不能像 CoT 那样采样多条路径再投票。2509.25239 的形式化比较说，隐式思维比本质上串行的 CoT 更能高效地并行计算；CoT 则靠随机解码做近似计数和采样。
+      - **叠加不一定发生**：`Coconut` 的摘要认为连续思维能同时编码几个可能的下一步，像广度优先搜索一样不过早选定一条路。2604.06374 在三种设置下检验：不训练（`Soft Thinking`，在 `QwQ-32B` 等现成模型上跑数学题）、微调（`Coconut`，`GPT-2` 和最大 1.7B 的小模型，在 ProsQA 这类合成的逻辑推理题上）、从头训练（小的 `GPT-2` 式模型，在简化的 ProsQA 上）。只有从头训练的模型显出用了叠加的迹象；另外两种里，叠加要么塌缩，要么根本没用上，模型找了捷径，比如在 ProsQA 上直接从问题的表示里读出答案，不用隐 token 也差不多准。作者认为原因是自然语言预训练让模型在最后几层倾向于选定一个 token，以及模型容量的影响。
+      - **规模**：`Coconut` 在 GSM8K 上换成 `Llama 3.2-3B`、`Llama 3-8B`（$c = 1$），比不用 CoT 的基线高（26.0 → 31.7、42.2 → 43.6），但论文说提升不如在 `GPT-2` 上明显，推测是大模型做过大量语言预训练，转到隐式推理更难；这两个模型上没有报告 CoT 的准确率。
+      - **循环深度要串行地走**：2502.05171 的模型前段 2 层、循环块 4 层、后段 2 层，训练时每次的遍数从对数正态泊松分布里抽、平均 32 遍，等效深度 $2 + 4 \times 32 + 2 = 132$ 层；反传只经过最后 8 遍。遍数太多也会「想过头」：2611.37814 的摘要说性能随循环遍数先升后降，标准 SFT 的循环语言模型在推理深度超过训练深度时，GSM8K 上掉 77.2%。按需停止是一个办法：2607.14427 在一个 135M 级的模型上发现，每个 token 的循环状态会收敛到不动点，「输出稳定就停」这条不训练的规则用平均 4.94 遍达到固定走 8 遍的质量（平均深度少 38%）；作者说这只在一个规模、一个随机种子上验证过。
+  - id: latent-impl
+    type: 手撕
+    q: 用 PyTorch 写三个函数：`Soft Thinking` 的概率加权嵌入（可选只保留概率最高的 `top_n` 个）、`Coconut` 式的隐状态写回、循环深度的前向（只对最后 $k$ 遍反传）。
+    a: |
+      完整代码和测试见本页「手撕」一节。核心是三处写回：
+
+      ```python
+      e_soft = probs @ emb                                  # 软 token：(batch, V) @ (V, d)
+      x = torch.cat([x, model(x)[:, -1:]], dim=1)           # 隐状态写回：序列多一个位置
+      s = block(torch.cat([e, s], dim=-1))                  # 循环深度：同一个块，每一遍都拿到 e
+      ```
+
+      要点：
+
+      - **软 token**：`probs` 是 one-hot 时就是普通的嵌入查表。只保留前 `top_n` 个时，用 `torch.where` 把其余概率置 0，再归一化成和为 1。
+      - **隐状态写回**：每一步取最后一个位置的最后一层隐状态，接到输入后面；$n$ 个思维要 $n$ 次串行前向。
+      - **循环深度**：状态 $s_0$ 从随机噪声开始，每一遍 $s_i = R(e, s_{i-1})$ 都重新拿到前段的输出 $e$；前 $r - k$ 遍关掉梯度，只有最后 $k$ 遍记梯度。
+      - **测试**：one-hot 时等于查表；只保留前 `top_n` 个时归一化正确；写回 $n$ 步以后序列多 $n$ 个位置，写回的正是上一步最后一个位置的输出；循环的输出形状和输入一样，和手动展开的结果相同；只有最后 $k$ 遍记梯度。
+related: [chain-of-thought, cot-faithfulness]
+papers:
+  - { title: "Think before you speak: Training Language Models With Pause Tokens", arxiv: "2310.02226", year: 2023 }
+  - { title: "Training Large Language Models to Reason in a Continuous Latent Space", arxiv: "2412.06769", year: 2024 }
+  - { title: "Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach", arxiv: "2502.05171", year: 2025 }
+  - { title: "Reasoning with Latent Thoughts: On the Power of Looped Transformers", arxiv: "2502.17416", year: 2025 }
+  - { title: "CODI: Compressing Chain-of-Thought into Continuous Space via Self-Distillation", arxiv: "2502.21074", year: 2025 }
+  - { title: "Soft Thinking: Unlocking the Reasoning Potential of LLMs in Continuous Concept Space", arxiv: "2505.15778", year: 2025 }
+  - { title: "A Formal Comparison Between Chain of Thought and Latent Thought", arxiv: "2509.25239", year: 2025 }
+  - { title: "The Illusion of Superposition? A Principled Analysis of Latent Thinking in Language Models", arxiv: "2604.06374", year: 2026 }
+  - { title: "Latent Reasoning with Normalizing Flows", arxiv: "2606.06447", year: 2026 }
+  - { title: "Bridging the Gap Between Latent and Explicit Reasoning with Looped Transformers", arxiv: "2606.31779", year: 2026 }
+  - { title: "Per-Token Fixed-Point Convergence in Depth-Recurrent Transformers", arxiv: "2607.14427", year: 2026 }
+  - { title: "Next Thoughts Are Distributions: Generative Autoregressive Reasoning in the Latent Space", arxiv: "2609.33271", year: 2026 }
+  - { title: "Rectifying Latent Dynamics inside Looped Transformers", arxiv: "2611.37814", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import LatentPanel from '@/components/viz/LatentPanel';
+
+## 直觉
+
+CoT 有用，是因为中间结果写回了输入，后面的位置能接着算（见「Chain-of-Thought：为什么一步一步想有用」那一页）。但写回之前，最后一层的隐状态要先压成词表里的一个 token：几千维的向量变成一个离散选择，没选中的候选就丢了，而且每一步都要多生成一个 token。
+
+latent reasoning 换一种写回的方式：直接写回隐状态，写回按概率混合的嵌入，或者干脆不写回序列，在同一个位置上把同一组层多走几遍。
+
+<mark>省掉的是解码成文字这一步；丢掉的是现成的文本监督、采样、似然和可读性。latent reasoning 的很多工作，都是在想办法把这几样找回来。</mark>
+
+## 图示
+
+<Compare
+  label="中间结果写回去的三种方式"
+  legend={[
+    { tone: 'accent', label: '写回的中间结果、重复使用的循环块' },
+    { tone: 'muted', label: 'L 层的 Transformer' },
+  ]}
+  legendNote="每一列是一个位置：下面是输入，上面是这一列写出的东西，折线箭头把它写回下一列的输入"
+  corner="写回方式"
+  mobile="stack"
+  columns={[
+    { label: '中间结果', key: true, hl: 'feed' },
+    { label: '人能读吗' },
+    { label: '序列变长吗', hl: 'len' },
+    { label: '怎么训练' },
+    { label: '能否采样多条路径' },
+  ]}
+  rows={[
+    { name: 'CoT', cells: ['采样出的 token', '能，但不一定忠实', '每步多一个位置', 'SFT、RL', '能，每步都在采样'] },
+    { name: '连续思维', cells: ['最后一层隐状态', '不能直接读', '每步多一个位置', '课程：逐步换掉 CoT', '不能，没有随机性'] },
+    { name: '循环深度', cells: ['循环块的隐状态', '不能直接读', '不变', '训练时随机抽遍数', '中间不采样'] },
+  ]}
+>
+  <ComparePanel name="CoT" note="采样出 token，查嵌入再写回">
+    <LatentPanel kind="cot" />
+  </ComparePanel>
+  <ComparePanel name="连续思维" note="最后一层的隐状态直接写回" from="不采样">
+    <LatentPanel kind="continuous" />
+  </ComparePanel>
+  <ComparePanel name="循环深度" note="同一个位置走 3 遍循环块" from="不加位置">
+    <LatentPanel kind="loop" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到写回的折线箭头上（手机上点一下），两个面板的写回箭头、第一行读数和表格的「中间结果」一列一起高亮；移到循环面板的循环块上，3 遍循环块、右边的括号和这一面板的第一行读数一起高亮；移到第二行读数上，三个面板的这一行和「序列变长吗」一列一起高亮。
+
+示意：两种按位置展开的面板都写回 2 次，循环面板走 3 遍；只画写回的路径，不模拟模型真的怎么算。表里「怎么训练」一列各举一种做法：CoT 是在 CoT 数据上 SFT 或者直接用 RL，连续思维是 `Coconut` 的课程，循环深度是 2502.05171 的预训练；连续思维一行的「不能，没有随机性」说的是 `Coconut` 式直接写回隐状态的做法。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**三种写回。** 记词表的嵌入矩阵为 $E \in \mathbb{R}^{V \times d}$，第 $t$ 个位置最后一层的隐状态为 $h_t$，下一 token 的概率为 $p_t = \mathrm{softmax}(W h_t)$。CoT 采样 $y_t \sim p_t$ 再查表；软 token 用概率加权的嵌入；连续思维直接用 $h_t$：
+
+$$
+\begin{aligned}
+x_{t+1}^{\text{CoT}} &= E_{y_t} \\
+x_{t+1}^{\text{soft}} &= p_t^\top E \\
+x_{t+1}^{\text{连续}} &= h_t
+\end{aligned}
+$$
+
+$p_t$ 是 one-hot 时软 token 就退化成 CoT。软 token 是词表嵌入的凸组合，离模型见过的输入近，所以 `Soft Thinking` 可以不训练；论文也说连续的概念 token 会把模型带到训练分布之外，思考太久会塌缩成不停重复，因此加了按熵提前结束思考的 `Cold Stop`：`QwQ-32B` 上去掉它，AIME 2024 从 83.33 掉到 73.33。连续思维的 $h_t$ 是最后一层的表示，模型没在输入端见过它，要专门训练：同一组 `QwQ-32B` 的消融里，不训练、直接写回隐状态的做法在 AIME 2024 和 LiveCodeBench 上都是 0 分，每道题都生成到 32768 个 token 的上限；把概率最高的 5 个嵌入直接平均，也只有 6.66 和 7.49 分。
+
+**循环深度。** 2502.05171 的写法：前段 $P$ 把输入嵌入到隐空间，状态从随机噪声开始，循环块 $R$ 每一遍都重新拿到 $e$，最后由后段 $C$ 输出：
+
+$$
+\begin{aligned}
+e &= P(x) \\
+s_0 &\sim \mathcal{N}(0, \sigma^2 I) \\
+s_i &= R(e, s_{i-1}), \quad i = 1, \dots, r \\
+p &= C(s_r)
+\end{aligned}
+$$
+
+前段、循环块、后段分别是 $\ell_P$、$\ell_R$、$\ell_C$ 层时，走 $r$ 遍的串行深度是 $\ell_P + r\,\ell_R + \ell_C$，参数量却只算一份循环块。训练时 $r$ 每次随机抽，测试时可以按需要多走几遍。
+
+<Callout type="warn">
+本页训练连续思维、循环深度的结果大多来自 `GPT-2` 到 3.5B 的模型，以及数学、逻辑类的题目（`Soft Thinking` 不训练，用的是 32B、70B 的推理模型）。`Coconut` 在 GSM8K 上换到 `Llama 3.2-3B`、`Llama 3-8B`，比不用 CoT 的提升也不如在 `GPT-2` 上明显；把这些方法用到大模型上还没有定论。
+</Callout>
+
+**为什么叫「推理算力」。** 连续思维和 CoT 一样，每多一个思维就多一个位置、多一次前向；循环深度不加位置，每多一遍就多 $\ell_R$ 层的串行计算。两者都是在不增加参数的前提下，让答案之前的串行计算变多，和「Chain-of-Thought：为什么一步一步想有用」那一页说的串行深度是同一件事。
+
+## 手撕
+
+下面用 PyTorch 写三种写回：软 token 的概率加权嵌入（可选只保留概率最高的 `top_n` 个）、`Coconut` 式的隐状态写回、循环深度的前向（只对最后 $k$ 遍反传）。模型都由参数传进来，测试里用 `torch.nn.Linear` 拼出玩具模型。测试检查：one-hot 时等于查表；只保留前 `top_n` 个时归一化正确；写回 $n$ 步以后序列多 $n$ 个位置，写回的正是上一步最后一个位置的输出；循环的输出和手动展开一致；只有最后 $k$ 遍记梯度。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="reasoning/latent_reasoning.py" region="main" />
