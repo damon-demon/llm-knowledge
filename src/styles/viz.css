@@ -433,3 +433,19 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .klx__read b { color: var(--accent); }
 .klx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .klx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- DpoLossPanel（dpo-variants 的 Compare 面板：loss 随 margin 的变化） ---------- */
+.dlp .viz-svg { max-width: 220px; margin-inline: auto; }
+.dlp__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.dlp__base { fill: none; stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.dlp__curve { fill: none; stroke: var(--accent); stroke-width: 2; }
+.dlp__curve--bad { stroke-dasharray: 2 2; }
+.dlp__target { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 2; }
+.dlp__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.2; }
+.viz-svg .dlp__tick { font-size: 9px; fill: var(--text-2); }
+.dlp__read { margin-top: 4px; font-size: 0.72rem; text-align: center; color: var(--text-2); }
+.dlp__read b { color: var(--accent); }
+.dlp__tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 4px; }
+.dlp__tag { padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 0.7rem; line-height: 1.5; color: var(--text-2); }
+.dlp__tag--diff { border-color: var(--warn); color: var(--warn-text); }
+.dlp__tag[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
