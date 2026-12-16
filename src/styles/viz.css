@@ -367,3 +367,11 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .fbf__val { margin: 0; font-size: 0.75rem; line-height: 1.5; color: var(--text-2); }
 .fbf__val span { display: block; }
 .fbf__val b { color: var(--text); }
+
+/* ---------- RmPanel（reward-models 的 Compare 面板：三种 reward model 怎么打分） ---------- */
+.rmp .viz-svg { max-width: 260px; margin: 6px auto 8px; }
+.viz-svg .rmp__box .viz-block__label, .viz-svg .rmp__line { font-size: 10.5px; }
+.viz-svg .rmp__line--fail { fill: var(--warn-text); }
+.viz-svg .rmp__value { font-size: 11px; font-weight: 600; }
+.viz-svg .rmp__box--train .viz-block__label { fill: var(--text-2); }
+.rmp__box--train .viz-block__rect { fill: none; }

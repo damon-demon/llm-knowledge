@@ -27,6 +27,7 @@ const PAIRS: [string, string, string?][] = [
   ['--on-accent', '--accent'],
   ['--warn-text', '--warn-bg'],
   ['--warn-text', '--surface'],
+  ['--warn-text', '--surface-2'],
   ['--ok', '--ok-bg'],
   ['--ask', '--ask-bg'],
   ['--text', '--surface'],
