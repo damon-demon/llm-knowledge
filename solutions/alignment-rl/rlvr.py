@@ -35,6 +35,9 @@ def normalize(ans):
 def as_number(ans):
     # @step:3 能当成数的转成精确的分数：整数、小数、a/b、\frac{a}{b}
     m = re.fullmatch(r"(-?)\\frac\{(-?\d+)\}\{(\d+)\}", ans)
+    # ⚠️ 只把整数、小数和 a/b 交给 Fraction：它也认指数写法，「1e10000000」会真的去算 10 的一千万次方，卡住打分
+    if not m and not re.fullmatch(r"-?(\d+(\.\d+)?|\.\d+)(/\d+)?", ans):
+        return None
     try:
         if m:
             return (-1 if m.group(1) else 1) * Fraction(int(m.group(2)), int(m.group(3)))

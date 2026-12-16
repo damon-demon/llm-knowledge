@@ -19,6 +19,7 @@ def test_normalize_strips_formatting():
     assert normalize(r" $\dfrac{1}{2}$. ") == r"\frac{1}{2}"
     assert normalize(r"\left( 1, 2 \right)") == "(1,2)"
     assert normalize(r"\leftarrow") != normalize(r"\rightarrow")
+    assert normalize(r"\leftarrow") == r"\leftarrow"
 
 
 def test_equivalent_forms_of_the_same_number():
@@ -28,6 +29,9 @@ def test_equivalent_forms_of_the_same_number():
     assert is_equiv("x + 1", "x+1")  # 不是数，规范化后逐字相等
     assert not is_equiv("2", "3")
     assert as_number("x+1") is None
+    assert as_number("1e5") is None  # 不接受指数写法（见 as_number 里的 ⚠️）
+    assert as_number("1/0") is None
+    assert as_number(".5") == as_number("0.5")
 
 
 def test_verify_scores_one_for_a_correct_boxed_answer_and_zero_otherwise():

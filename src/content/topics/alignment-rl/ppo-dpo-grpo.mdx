@@ -138,7 +138,7 @@ questions:
       先看 reward 从哪来：
 
       - **只有一批人工标注的偏好对，没有可靠的 reward model**：DPO 或它的变体最省事。离线训练，只要 policy 和 reference，超参少。风险一是偏好数据由别的模型生成，和当前 policy 的分布不一致；二是偏好几乎确定时会过拟合，可以换 IPO 这类加了正则的 loss，或者早停。
-      - **答案能自动判对错**（数学题对答案、代码跑单测）：适合 GRPO 这类在线 RL。reward 由规则算，比学出来的 reward model 难钻空子，但验证器的误判和格式漏洞照样会被利用（见「RLVR：可验证奖励的 RL」那一页）；不需要 value model，省显存。DeepSeek-R1 走的就是这条路。要注意题目难度：全对或全错的组没有梯度，需要筛题，或者像 DAPO 那样动态采样。
+      - **答案能自动判对错**（数学题对答案、代码跑单测）：适合 GRPO 这类在线 RL。reward 由规则算，比学出来的 reward model 难钻空子，但验证器的误判和格式漏洞照样会被利用（见「RLVR：可验证奖励的 RL」那一页）；GRPO 不需要 value model，省显存。DeepSeek-R1 走的就是这条路。要注意题目难度：全对或全错的组没有梯度，需要筛题，或者像 DAPO 那样动态采样。
       - **有训练好的 reward model，任务是开放的**（对话、写作）：用 PPO，或者 GRPO、RLOO 这类不需要 value model 的方法在线优化。在线的好处是 policy 在自己生成的回答上得到反馈，不受离线数据分布的限制。代价是工程量大，还要防 reward hacking：保留 KL 惩罚、监控回答长度、用新数据定期重训 reward model。RLOO 的论文认为，PPO 的很多组件在 LLM 的 RLHF 里并不必要。
 
       也可以组合起来：先用 DPO 对齐到一个不错的起点，再做在线 RL；或者做迭代式的 DPO，每轮用当前 policy 生成新回答、重新标注偏好，缩小分布差异。
