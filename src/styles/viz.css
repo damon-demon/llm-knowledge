@@ -725,3 +725,14 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .par__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .par__read b { color: var(--accent); }
 .par__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- HybridPanel（hybrid-thinking 的「图示」：用户开关、模型自己选、外部路由） ---------- */
+.hyb__edge { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .hyb__q .viz-block__label, .viz-svg .hyb__dec .viz-block__label { font-size: 9px; }
+.viz-svg .hyb__start .viz-block__label, .viz-svg .hyb__skip .viz-block__label, .viz-svg .hyb__ans .viz-block__label { font-size: 8px; }
+.viz-svg .hyb__branch { font-size: 8.5px; font-weight: 700; fill: var(--text-2); }
+.viz-svg .hyb__note { font-size: 8.5px; fill: var(--accent); font-weight: 600; }
+.hyb__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.hyb__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.hyb__read b { color: var(--accent); }
+.hyb__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
