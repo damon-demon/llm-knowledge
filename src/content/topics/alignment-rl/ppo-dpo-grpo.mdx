@@ -88,7 +88,7 @@ questions:
       3. **token 级的 loss**：一组里所有 token 的 loss 加起来，再除以总 token 数 $\sum_i|o_i|$。长回答里的每个 token 不再因为回答长而被稀释。
       4. **Overlong Reward Shaping**：对超长的回答按长度逐步加罚，减少截断带来的 reward 噪声。论文的 Overlong Reward Shaping 包括两部分：Overlong Filtering 直接屏蔽被截断样本的 loss，Soft Overlong Punishment 对超长样本加按长度递增的惩罚。
 
-      DAPO 还去掉了 KL 项，理由是训练长链推理时，模型本来就要离初始模型很远。
+      DAPO 还去掉了 KL 项，理由是训练长链推理的模型时，模型的分布可能离初始模型很远，所以不需要这个约束。
   - id: align-k3-kl
     type: 计算
     q: GRPO 用 $\frac{\pi_\text{ref}}{\pi_\theta} - \log\frac{\pi_\text{ref}}{\pi_\theta} - 1$ 估计 KL 散度。证明它非负，并且是 $\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$ 的无偏估计。
@@ -96,7 +96,7 @@ questions:
       记 $x = \log\frac{\pi_\text{ref}(o_t)}{\pi_\theta(o_t)}$，这个估计量是 $k_3 = e^x - x - 1$。
 
       - **非负**：$e^x \ge 1 + x$，只有 $x = 0$（两个分布在这个 token 上概率相同）时取等号。
-      - **无偏**：token 从 $\pi_\theta$ 采样，$\mathbb{E}_{\pi_\theta}[e^x] = \sum_o \pi_\text{ref}(o) = 1$，所以 $\mathbb{E}_{\pi_\theta}[k_3] = -\mathbb{E}_{\pi_\theta}[x] = \mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$。
+      - **无偏**：token 从 $\pi_\theta$ 采样（GRPO 里 token 来自 $\pi_\text{old}$，只有 $\pi_\theta = \pi_\text{old}$ 时成立），$\mathbb{E}_{\pi_\theta}[e^x] = \sum_o \pi_\text{ref}(o) = 1$，所以 $\mathbb{E}_{\pi_\theta}[k_3] = -\mathbb{E}_{\pi_\theta}[x] = \mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$。
 
       两点追问：值无偏不等于梯度对，采样策略就是 $\pi_\theta$ 时，把 $k_3$ 直接当 loss 求导，期望梯度是 forward KL $\mathbb{D}_\text{KL}[\pi_\text{ref}\|\pi_\theta]$ 的梯度；PPO 把 KL 加进每个 token 的 reward、经过 GAE 进入优势，GRPO 把 $\beta k_3$ 直接加进 loss。和 $k_1$、$k_2$ 的比较、几种放法的梯度，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。
   - id: align-dpo-loss-impl

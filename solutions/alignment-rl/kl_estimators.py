@@ -36,7 +36,7 @@ def exact_stats(p, q):
 
 def kl_as_loss(logits, ref_logits, tokens, which="k3"):
     # @step:3 KL 当 loss（GRPO 的做法）：在采样到的 token 上算估计量，平均后直接反传
-    # ⚠️ 值的期望对，梯度不一定对（采样策略就是 π_θ 时）：k1 的期望梯度是 0，k2 给出 ∇KL[π_θ‖π_ref]，k3 给出的是 forward KL 的梯度
+    # ⚠️ 值无偏不等于梯度对（采样策略就是 π_θ、把 y 当成一个动作时）：k1 的期望梯度是 0，k2 给出 ∇KL[π_θ‖π_ref]，k3 给出的是 forward KL 的梯度；序列上按 token 求和会漏掉后面 token 的 KL
     k = dict(zip(("k1", "k2", "k3"), kl_estimators(*token_logps(logits, ref_logits, tokens))))[which]
     return k.mean()
 
