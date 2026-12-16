@@ -73,9 +73,10 @@ test('each linked line of the code lights up its part of the figure and its read
     await expect(line, key).toContainText(text);
     await line.scrollIntoViewIfNeeded();
     await point(line.locator('span').first(), info.project.name === 'mobile');
-    await expect(fig.locator(`svg [data-hl="${key}"][data-hl-on]`), key).toHaveCount(1);
+    const svgCount = key === 'cap' ? 2 : 1; // 容量线分两个 g：透明命中线（在丢掉的格子下面）和可见的虚线加 C=…
+    await expect(fig.locator(`svg [data-hl="${key}"][data-hl-on]`), key).toHaveCount(svgCount);
     await expect(fig.locator(`.mrx__row[data-hl="${key}"][data-hl-on]`), key).toHaveCount(1);
-    await expect(page.locator('[data-hl-on]'), key).toHaveCount(3);
+    await expect(page.locator('[data-hl-on]'), key).toHaveCount(2 + svgCount);
   }
 });
 
@@ -96,14 +97,21 @@ test('pointing just above the capacity line lights the line, its readout and the
   if (info.project.name === 'mobile') await page.touchscreen.tap(xy.x, xy.y);
   else await page.mouse.move(xy.x, xy.y);
   await expect(fig.locator('.mrx__cap[data-hl-on]')).toHaveCount(1);
+  await expect(fig.locator('.mrx__caphit[data-hl-on]')).toHaveCount(1);
   await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toContainText('math.ceil(capacity_factor * k * n_tokens / n_experts)');
-  await expect(page.locator('[data-hl-on]')).toHaveCount(3);
-  // 被丢掉的格子的中心（离容量线正好半格）不能落在命中线上：对每一格取中心点，最上层的带 data-hl 的元素必须是 drop
+  await expect(page.locator('[data-hl-on]')).toHaveCount(4);
+  // 被丢掉的格子的中心、离下边 1 个单位、离上边 1 个单位三个点，最上层的带 data-hl 的元素都必须是 drop
   const tops = await fig.locator('.mrx__drop rect').evaluateAll((rects) =>
-    rects.map((el) => {
-      const b = el.getBoundingClientRect();
-      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-      return hit?.closest('[data-hl]')?.getAttribute('data-hl') ?? null;
+    rects.flatMap((el) => {
+      const r = el as SVGRectElement;
+      const m = r.getScreenCTM()!;
+      const x = r.x.baseVal.value + r.width.baseVal.value / 2;
+      const y0 = r.y.baseVal.value;
+      const h = r.height.baseVal.value;
+      return [y0 + h / 2, y0 + h - 1, y0 + 1].map((y) => {
+        const hit = document.elementFromPoint(m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f);
+        return hit?.closest('[data-hl]')?.getAttribute('data-hl') ?? null;
+      });
     }),
   );
   expect(tops.length).toBeGreaterThan(0);

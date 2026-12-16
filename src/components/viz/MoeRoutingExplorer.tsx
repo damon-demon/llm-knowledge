@@ -54,6 +54,9 @@ export function MoeRoutingPlot({ mode, experts, k, cf }: Props) {
             </text>
           </g>
         ))}
+        <g className="mrx__caphit" data-hl="cap">
+          <line className="mrx__hit" x1={MR.X0} y1={y} x2={MR.X1} y2={y} />
+        </g>
         <g className="mrx__drops" data-hl="drop">
           {drops.map((s) => (
             <g key={`${s.e}-${s.i}`} className="mrx__drop">
@@ -65,7 +68,6 @@ export function MoeRoutingPlot({ mode, experts, k, cf }: Props) {
           ))}
         </g>
         <g className="mrx__cap" data-hl="cap">
-          <line className="mrx__hit" x1={MR.X0} y1={y} x2={MR.X1} y2={y} />
           <line className="mrx__capline" x1={MR.X0} y1={y} x2={MR.X1} y2={y} />
           <text x={MR.X0 - 3} y={y + 3} textAnchor="end">
             {`C=${r.cap}`}
