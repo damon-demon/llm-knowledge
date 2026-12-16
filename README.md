@@ -49,6 +49,7 @@ E2E 里的站点级数字（题目总数、各题型的题数、可点开的模�
   - `ZeroShards`（zero-fsdp 的 Compare 面板，静态）：`<ZeroShards name stage gpus />`，`stage` 是 0（DDP）到 3。
   - `FsdpStepper`（zero-fsdp 的「图示」，`client:visible`）：Stepper，FSDP（`FULL_SHARD`）一层的 7 步通信过程。两者的数据都在 `src/lib/zero.ts`。
   - `TrainLoop`（ppo-dpo-grpo 的 Compare 面板）：`<TrainLoop method="ppo|grpo|dpo" />`，四个模型各要训练、冻结还是不需要，数据在 `src/lib/alignment.ts`。
+  - `FeedbackFlow`（rlhf-rlaif 的 Compare 面板，静态）：`<FeedbackFlow kind="rlhf|rlaif|cai" />`，一条偏好反馈流程的五步（RL 的起点、采两个回答、谁来比较、训练偏好模型、带 KL 惩罚的 RL），CAI 多一个指向第 1 步和第 3 步的原则清单，数据和几何在 `src/lib/feedback-flow.ts`。
   - `MlpBackpropStepper`（`src/components/viz/MlpGraph.tsx` 的默认导出，mlp-backprop）：两层 MLP 的计算图，forward 4 步、backward 5 步，数据在 `src/lib/mlp-graph.ts`。
   - `SdpaScaleExplorer`（attention-basics）：Explorable，拖动 head 维度 d_k；画图的是 `SdpaHeatmaps`（`dk`），不缩放和除以 √d_k 的两张 causal 热力图，数据在 `src/lib/sdpa-demo.ts`。
   - `QkNormExplorer`（qk-norm）：Explorable，拖动 ‖q‖·‖k‖；画图的是 `QkNormBars`（`normProduct`），标准 attention 和 QK-norm 对 8 个 key 的权重柱，数据在 `src/lib/qk-norm-demo.ts`。

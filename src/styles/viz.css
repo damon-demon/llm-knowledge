@@ -357,3 +357,13 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (prefers-reduced-motion: reduce) {
   .pfx__fill { transition: none; }
 }
+
+/* ---------- FeedbackFlow（rlhf-rlaif 的 Compare 面板：偏好标签从哪来） ---------- */
+.fbf .viz-svg { max-width: 260px; margin: 6px auto 8px; }
+.viz-svg .fbf__box .viz-block__label { font-size: 10.5px; }
+.fbf__row--latent .viz-block__rect { stroke: var(--viz-latent); stroke-width: 1.5; }
+.fbf__side rect { fill: none; stroke: var(--accent); stroke-dasharray: 4 3; }
+.viz-svg .fbf__side text { font-size: 10.5px; fill: var(--accent); font-weight: 600; }
+.fbf__val { margin: 0; font-size: 0.75rem; line-height: 1.5; color: var(--text-2); }
+.fbf__val span { display: block; }
+.fbf__val b { color: var(--text); }
