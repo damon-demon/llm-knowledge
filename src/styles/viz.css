@@ -819,3 +819,10 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .lbx__read b { color: var(--accent); }
 .lbx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .lbx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- FineGrainedPanel（moe-fine-grained-shared 的 Compare 面板：常规、细粒度、细粒度加共享） ---------- */
+.fgx .viz-svg { margin: 6px 0 8px; }
+.fgx__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.fgx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.fgx__read b { color: var(--accent); }
+.fgx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
