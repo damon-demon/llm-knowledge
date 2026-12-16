@@ -54,14 +54,19 @@ test('the page has no hand-written code, the comparison question links back to t
   await expect(page.locator('.article')).toContainText('「R1 式 RL：推理模型是怎么训出来的」那一页');
 });
 
-test('the decisions and the skipping blocks keep the accent colour in dark mode, and only the router is dashed', async ({ page }) => {
+test('the decisions and the skipping blocks keep the accent colour in dark mode, and the router box is a dashed accent outline on the surface fill', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(URL);
   const accent = await tokenColor(page, '--accent');
+  const surface = await tokenColor(page, '--surface');
   for (const name of ['用户开关', '模型自己选', '外部路由']) {
-    expect(await panel(page, name).locator('.hyb__dec .viz-block__rect').evaluate((el) => getComputedStyle(el).fill)).toBe(accent);
+    if (name !== '外部路由') expect(await panel(page, name).locator('.hyb__dec .viz-block__rect').evaluate((el) => getComputedStyle(el).fill)).toBe(accent);
     expect(await panel(page, name).locator('.hyb__skip .viz-block__rect').evaluate((el) => getComputedStyle(el).fill)).toBe(accent);
   }
+  const ext = panel(page, '外部路由').locator('.hyb__dec');
+  expect(await ext.locator('.viz-block__rect').evaluate((el) => getComputedStyle(el).fill)).toBe(surface);
+  expect(await ext.locator('.viz-block__rect').evaluate((el) => getComputedStyle(el).stroke)).toBe(accent);
+  expect(await ext.locator('.viz-block__label').evaluate((el) => getComputedStyle(el).fill)).toBe(accent);
   await expect(panel(page, '外部路由').locator('.hyb__dec .viz-block__rect')).toHaveAttribute('stroke-dasharray', '4 3');
   await expect(panel(page, '用户开关').locator('.hyb__dec .viz-block__rect')).not.toHaveAttribute('stroke-dasharray', /.+/);
   expect(await panel(page, '外部路由').locator('[data-v="cost"]').evaluate((el) => getComputedStyle(el).color)).toBe(accent);
