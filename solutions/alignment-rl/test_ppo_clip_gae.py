@@ -13,7 +13,7 @@ def t(*rows):
     return torch.tensor(rows, dtype=torch.float32)
 
 
-# 本页「推导」一节的例子：3 个 token，只有最后一个拿到 reward 1
+# 本页「面试追问」里那道计算题：3 个 token，只有最后一个拿到 reward 1
 R, V, M = t([0.0, 0.0, 1.0]), t([0.5, 0.6, 0.8]), t([1.0, 1.0, 1.0])
 
 

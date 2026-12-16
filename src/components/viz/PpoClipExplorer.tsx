@@ -127,7 +127,7 @@ export default function PpoClipExplorer() {
         <>
           <PpoClipPlots sign={a} eps={e / 10} rho={r / 10} lam={l / 20} />
           <p className="pcx__note">
-            上图：横轴是新旧策略在这个 token 上的概率比 ρ，实线是 clip 目标 min(ρA, clip(ρ, 1 − ε, 1 + ε)·A)，A 取 +1 或 −1；虚线是不 clip 的 ρA，两条竖虚线是 1 − ε 和 1 + ε，阴影是梯度为 0 的区间。A &lt; 0 时多一条 dual-clip 的下界 c·A（c = 3）。下图：GAE 把往后第 l 步的 δ 乘上 (γλ)^l 再相加，这里 γ = 1，只画前 16 步。
+            上图：横轴是新旧策略在这个 token 上的概率比 ρ，实线是 clip 目标 min(ρA, clip(ρ, 1 − ε, 1 + ε)·A)，A 取 +1 或 −1；虚线是不 clip 的 ρA，两条竖虚线是 1 − ε 和 1 + ε，阴影是梯度为 0 的区间。A &lt; 0 时多一条 dual-clip 的下界 c·A（c = 3），实线再和它取 max，ρ &gt; 3 后变平。下图：GAE 把往后第 l 步的 δ 乘上 (γλ)^l 再相加，这里 γ = 1，只画前 16 步。
           </p>
         </>
       )}
