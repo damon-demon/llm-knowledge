@@ -1,0 +1,198 @@
+---
+title: MoE 细粒度专家与共享专家（DeepSeekMoE）
+module: architectures
+order: 3
+summary: 常规 MoE 的 expert 和一个 FFN 一样大，每个 token 选一两个。DeepSeekMoE 做了两个改动：把每个 expert 切成几份、每个 token 选的个数也乘上同样的倍数，总参数和激活参数都不变，路由组合多得多；再拿出几个共享 expert 给每个 token 都用，让它们存放公共知识，路由 expert 相应少选几个。切多细、稀疏到什么程度，scaling law 给了方向；expert 是不是真的按领域分工，不同的分析方法结论不一样
+keyPoints:
+  - 细粒度切分（2401.06066）：每个 expert 的中间维度缩成 $1/m$，expert 的个数和每个 token 选的个数都乘上 $m$，总参数和激活参数不变，组合从 $\binom{N}{K}$ 变成 $\binom{mN}{mK}$；论文的例子是 16 个 expert 选 2 个有 120 种，切成 64 个选 8 个有 4,426,165,368 种
+  - 共享专家（2401.06066）：隔离 $K_s$ 个 expert，不经过 router、每个 token 都经过，目的是让它们存放公共知识、减少路由 expert 之间的冗余；为了计算量不变，路由 expert 少选 $K_s$ 个。在 2.0B 总参、0.3B 激活、训练 100B token 的模型训练好以后，关掉共享 expert、多选一个路由 expert，Pile 上的 loss 从 1.808 升到 2.414
+  - 两种选择都有：DeepSeek-V3（2412.19437）每个 MoE 层 1 个共享 + 256 个路由 expert、每个 token 选 8 个，671B 总参、37B 激活；Qwen3（2505.09388）的 MoE（最大的 235B 总参、22B 激活）是 128 个 expert 选 8 个，也用细粒度切分，但不用共享 expert
+  - 切多细、多稀疏：2402.07871 把 expert 的大小做成超参数 granularity，摘要说 expert 和 FFN 一样大几乎在任何算力预算下都不是最优；2501.12370 发现在给定的约束下（例如参数量和总训练算力）存在最优的稀疏度；2507.17702 的 Efficiency Leverage 主要由激活比例和总算力决定，granularity 有一个最优范围
+  - 专家真的专业化了吗：`ST-MoE`（2202.08906）的 encoder 里有按 token 类型分工的 expert，decoder 里看不出来；`Mixtral 8x7B`（2401.04088）在 The Pile 的不同领域上没有看到按主题的明显分配；2604.09780 认为线性 router 的选择由隐状态的相似度决定，专业化是表示空间的性质
+stats:
+  - { value: "120 → 4,426,165,368", label: "2401.06066 的例子：16 个 expert 选 2 个，和每个切成 4 份、64 个选 8 个的路由组合数" }
+  - { value: "1.808 → 2.414", label: "2.0B 总参、0.3B 激活、训练 100B token 的模型，训练好以后关掉共享 expert、多选一个路由 expert，Pile 上的 loss（2401.06066）" }
+  - { value: "约 40%", label: "2401.06066 摘要：16B 总参的模型和 LLaMA2 7B 效果相当，计算约为后者的 40%（正文：约 2.8B 激活，训练 2T token）" }
+questions:
+  - id: moe-fg-combos
+    type: 计算
+    q: 一个 MoE 层有 8 个 expert，每个 token 选 2 个。把每个 expert 切成 4 份，变成 32 个 expert、每个 token 选 8 个：总参数和每个 token 激活的参数变了没有？路由组合数变成多少？再从中隔离 1 个共享 expert（31 个路由 expert 选 7 个）呢？
+    a: |
+      - **参数**：一个 expert 是 SwiGLU 的三个 $d \times d_\text{ff}$ 矩阵。切成 4 份是把中间维度缩成 $d_\text{ff}/4$，每个小 expert 的参数是原来的 1/4、个数是 4 倍，总参数不变；每个 token 选 8 个 1/4 大小的，激活参数还是 2 份，计算量也一样。router 从 8 列变成 32 列，相对 expert 很小。
+      - **组合数**：$\binom{8}{2} = 28$，$\binom{32}{8} = 10{,}518{,}300$，是原来的 37 万多倍。
+      - **隔离 1 个共享**：激活 $1 + 7 = 8$ 个小 expert，还是 2 份；组合数 $\binom{31}{7} = 2{,}629{,}575$，正好是不隔离时的 1/4，因为共享的那一个不由 router 选。
+
+      DeepSeekMoE（2401.06066 §3.1）自己的例子是 16 个 expert 选 2 个，$\binom{16}{2} = 120$；切成 4 份、64 个选 8 个，$\binom{64}{8} = 4{,}426{,}165{,}368$。论文的理由是组合更灵活，不同类型的知识可以拆开、分给不同的 expert 去学，提高了更准确、更有针对性地学到知识的潜力。效果上（§4.2–4.3、表 1、表 2），2.0B 总参、0.3B 激活、训练 100B token 时，GShard（16 个 expert 选 2 个）在 Pile 上的 loss 是 1.867；DeepSeekMoE（每个切成 4 份，1 个共享 + 63 个路由 expert 里选 7 个，路由组合 $\binom{63}{7} \approx 5.5 \times 10^{8}$）是 1.808，和 expert 参数、计算都是 1.5 倍的 GShard 效果相当（Pile 上也是 1.808）。
+
+      **追问：DeepSeek-V3 一层有多少参数？** 2412.19437 的配置：隐藏维度 7168；除了前三层，FFN 都换成 MoE 层（61 层里 58 层）；每层 1 个共享 + 256 个路由 expert，expert 的中间维度 2048，每个 token 选 8 个。论文讲 FP8 训练时提到 MoE 里的 SwiGLU 算子，按三个矩阵算，一个 expert 有 $3 \times 7168 \times 2048 \approx 44.0\text{M}$ 个参数：
+
+      - 每层的路由 expert 约 11.3B，58 层约 654B，占 671B 总参的绝大部分；
+      - 每个 token 每层经过 $1 + 8 = 9$ 个 expert，约 0.40B，58 层约 23B，是 37B 激活参数的六成多；其余是 attention、embedding、前三层的稠密 FFN 和 router；
+      - 路由组合 $\binom{256}{8} \approx 4.1 \times 10^{14}$ 种。这没算「每个 token 最多发到 4 个节点」的限制：路由 expert 均匀放在 8 个节点上（每个节点 32 个），选中的 8 个最多落在 4 个节点上的组合约 $7.2 \times 10^{13}$ 种，约占 17%（本页按配置算的）。
+  - id: moe-fg-shared
+    type: 概念
+    q: 共享专家（shared expert）解决什么问题？代价是什么？是不是所有 MoE 都用？
+    a: |
+      DeepSeekMoE（2401.06066）认为常规 MoE 有两个问题：
+
+      1. **知识混杂**：expert 少（例如 8 个或 16 个）时，分到同一个 expert 的 token 涵盖的知识很杂，一个 expert 要在参数里装下差别很大的知识，很难同时用好。细粒度切分对付这一条。
+      2. **知识冗余**：分到不同 expert 的 token 可能都需要一些公共知识，几个 expert 于是可能在各自的参数里重复学同一份。共享专家对付这一条：拿出 $K_s$ 个 expert，不经过 router，每个 token 都经过；为了计算量不变，路由 expert 少选 $K_s$ 个。论文说共享专家的原型可以归功于 Rajbhandari 等人 2022 年的 DeepSpeed-MoE，区别在于他们是从工程角度提出的，DeepSeekMoE 从算法角度。
+
+      论文的证据来自 2.0B 总参、0.3B 激活、训练 100B token 的模型（1 个共享 + 63 个路由 expert，每个 token 选 7 个路由 expert）：
+
+      - 在 GShard 的结构上只隔离一个共享 expert，多数 benchmark 上更好（§4.4）；
+      - 在训练好的模型上关掉共享 expert、多选一个路由 expert，计算量不变，Pile 上的 loss 从 1.808 升到 2.414；论文据此认为共享 expert 学到了路由 expert 里没有的基础知识，不能用路由 expert 代替（§4.5）。这是对训练好的模型做的分析，不是重新训练一个没有共享 expert 的模型；
+      - 64 个 expert 里隔离 1、2、4 个共享（总数和激活数不变），Pile 上的 loss 是 1.808、1.806、1.811，差别不大；论文取 loss 略低的 1 : 3（隔离 2 个时激活的是 2 个共享 + 6 个路由），之后放大模型时保持共享 expert 和激活的路由 expert 1 : 3（§4.4）；16B 模型是 2 个共享 + 64 个路由里选 6 个（§5）。
+
+      代价：共享 expert 对每个 token 都算，这部分计算没有稀疏性；共享 expert 占掉激活的名额，路由组合变少。
+
+      不是所有 MoE 都用。DeepSeek-V3（2412.19437）每层 1 个共享 + 256 个路由 expert；Qwen3（2505.09388）的 MoE 是 128 个 expert 选 8 个，技术报告写明和 Qwen2.5-MoE 不同，不用共享 expert。
+
+      **追问：细粒度切分和共享专家放在一起有没有冲突？** 2026 年的 2610.22353 摘要说，共享 expert 可能降低 token 表示的变化，让路由更少探索；细粒度切分把路由空间按组合数放大，反而需要更多探索。两者相冲突，细粒度带来的表达力在实践中可能没有完全发挥出来。论文提出的 `MirrorMoE` 按 token 自适应地压掉不必要的 expert，让要探索的空间变小，摘要说在各个规模上都一致地提高了效果。
+  - id: moe-fg-compare
+    type: 对比
+    q: 对照本页「图示」一节，比较三个面板：每个 token 激活的参数、路由组合数和公共知识放在哪里各有什么不同？为什么第三个面板的组合数比第二个少？
+    a: |
+      三个面板的 FFN 参数一样多，都是 8 份（一个大方块是 1 份）：
+
+      - **常规**：8 个 expert 选 2 个，激活 2 份，组合 $\binom{8}{2} = 28$ 种。
+      - **细粒度**：每个切成 4 份，32 个选 8 个，激活 $8 \times 1/4 = 2$ 份，和常规一样；组合 $\binom{32}{8} = 10{,}518{,}300$ 种。同样的计算，一个 token 由更多、更小的 expert 拼出来。
+      - **细粒度 + 共享**：32 份里的 1 份（左上角另一种颜色的一格）是共享 expert，每个 token 都经过；其余 31 个路由 expert 选 7 个。激活 $(1 + 7) \times 1/4 = 2$ 份，还是一样；组合 $\binom{31}{7} = 2{,}629{,}575$ 种。
+
+      第三个面板只有 2,629,575 种，是因为 8 个激活名额里有 1 个固定给了共享 expert，router 只在 31 个里选 7 个：正好是第二个面板的 1/4，仍然是常规的 9 万多倍。
+
+      公共知识：前两个面板没有共享 expert，几个路由 expert 都需要的知识可能各学一份（2401.06066 说的知识冗余）；第三个面板的目的是把这部分知识交给共享 expert，让路由 expert 更专一。图里每个面板只画了一个 token 的选择，选中的是哪几格是随手挑的，只有个数有意义。
+  - id: moe-fg-sparsity
+    type: 开放
+    q: expert 切多细合适？总参数和激活参数的比例（稀疏度）怎么选？
+    a: |
+      先分清两个旋钮。2402.07871 的 granularity $G = d_\text{ff} / d_\text{expert}$ 是一个 FFN 的大小除以一个 expert 的大小，每个 token 选的个数跟着乘上 $G$，激活参数不变；稀疏度看总参数和激活参数的关系（2402.07871 用总参数和激活参数之比，2501.12370 用不激活的参数占的比例）。
+
+      - **granularity**：2402.07871 把 $G$ 放进 scaling law（主实验固定每个 MoE 层的参数是一个 FFN 的 64 倍，模型 129M 到 3.7B 参数、训练 16B 到 130B token），摘要说 MoE 一致优于稠密模型、效率差距随模型规模和训练预算变大，expert 和 FFN 一样大的常见做法几乎在任何算力预算下都不是最优。正文也提醒：按训练步数看 $G$ 越大 loss 越低，按墙钟时间不一定，$G$ 相对 $d$ 太大时训练可能卡在路由的开销上；$G = 64$、$d = 256$ 这样极端的设置（一共 $64 \times 64 = 4096$ 个 expert）效果下降，路由的参数比激活的 expert 参数还多时尤其明显。DeepSeekMoE 16B（2401.06066 §5）的 expert 也只切到 FFN 的 0.25 倍，论文说再细可能降低计算效率，比 16B 更大的模型还可以切得更细。
+      - **稀疏度**：2501.12370 发现在不同的约束下（例如参数量和总训练算力）存在一个最优的稀疏度。论文正文（v3）给的趋势是：只固定训练算力、不限总参数时，越稀疏预训练 loss 越低；总参数也固定时，loss 随稀疏度呈抛物线，最优稀疏度随总参数变大而变大、趋近 1，随训练算力变大而变小。正文还说，预训练时加参数比加每个样本的计算更划算；但在被认为更需要推理的下游任务上，预训练困惑度相同时，更稀疏（激活参数更少）的模型更差。
+      - **一个指标**：2507.17702 训了 300 多个、最大 28B 的模型，用 Efficiency Leverage 衡量 MoE 相对稠密模型的算力优势：主要由激活比例和总算力决定，两者都服从幂律，granularity 是非线性的调节因素，有一个明确的最优范围。按这个规律设计的 `Ling-mini-beta`（摘要只给了激活参数 0.85B）和一个 6.1B 的稠密模型在同样的 1T token 上训练，效果相当，用的算力不到后者的 1/7。
+      - **更细的切法**：`PEER`（2407.04153）用 product key 从一百多万个很小的 expert 里检索。`LatentMoE`（2601.18089）先把 token 从 $d$ 维投影到 $\ell$ 维的隐空间，expert 在隐空间里算，读取 expert 参数和 all-to-all 的通信都少到 $\ell/d$；省下的用来把 expert 数和每个 token 选的个数都乘上 $r = d/\ell$，组合数随之变大，论文给的不等式是 $\binom{rN}{rK} \ge \binom{N}{K}^{r}$。论文的实验最多 95B 参数、1T 以上的 token，`Nemotron-3 Super`、`Nemotron-3 Ultra` 用了这种结构。
+
+      **追问：最优稀疏度到底由什么决定？** 2026 年的 2608.10605（`MOSAIC`）把 scaling law 和校准过的系统性能模型（算力利用率、通信、显存、最佳并行布局）放进同一个优化问题，扫描的激活参数从 104M 到 2.7B、总参最多 79B。摘要说，在校准过的稀疏度范围内，只看模型 FLOPs 预算时没有内部的最优稀疏度：拟合的 loss 随稀疏度单调下降，最优点落在数据覆盖范围的上边界；最优稀疏度来自集群的系统约束。`MOSAIC` 和 2501.12370 的设定不同，后者的最优点出现在同时限制参数量和训练算力的时候。
+
+      **追问：最细切到过多少？** 2026 年的 2607.24653（`Kimi K3`，2.8T 总参、104B 激活）摘要说，`Stable LatentMoE` 相当于每个 token 激活 896 个路由 expert 里的 16 个（原文是 effectively activates 16 of 896 routed experts）。
+  - id: moe-fg-specialize
+    type: 开放
+    q: MoE 的 expert 真的按领域或主题分工了吗？怎么检验？
+    a: |
+      证据不一致，和看的模型、层、统计方法都有关：
+
+      - **按 token 类型分工**：`ST-MoE`（2202.08906）的 encoder 每层至少有一个 expert 专门处理 sentinel token（代表待填空位的掩码），一些 expert 主要处理标点、动词、专有名词、计数等；论文也说这些例子是从大量没有明显语义或句法分工的例子里挑出来的。decoder 的 expert 看不出有意义的分工，论文推测原因是 span corruption 目标带来的 token 分布：decoder 里一起路由的 token 更少、sentinel 占比更高。多语言模型的 expert 也有分工，但不按语言分；论文认为这和负载均衡按 group 算有关：一个 group 通常只有 2–4 条序列、一到几种语言，每个 expert 都被推着处理所有语言；论文试过全局的负载均衡损失，通常负载更不均衡、效果也更差。
+      - **看不出按主题分**：`Mixtral 8x7B`（2401.04088，每个 token 能访问 47B 参数、推理时激活 13B）在 The Pile 验证集的不同子集上统计第 0、15、31 层选中的 expert，没有看到按主题的明显规律，ArXiv、PubMed 摘要、PhilPapers 的分布很像，只有 `DM Mathematics` 略有不同，论文认为可能是因为这个数据集是合成的、覆盖的语言范围窄。router 倒是有一些句法上的规律：Python 的 `self`、英文的 Question 常走同一个 expert，代码的缩进总分给同几个 expert（第一层和最后一层尤其明显），相邻的 token 常选同一个 expert。
+      - **关掉 expert 看损失**：DeepSeekMoE（2401.06066 §4.5）对每个 token 屏蔽路由概率最高的一部分 expert、从剩下的里选，和不屏蔽时 loss 相同、expert 参数和计算多一半的 GShard 相比，loss 涨得更快，论文认为路由 expert 之间冗余更少、每个都更难替代。
+      - **统计范围**：2501.11873 按整个 batch 统计负载均衡损失以后，expert 才出现明显的按领域分工（见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页）。
+      - **几何的解释**：2604.09780 指出 router 是线性映射，隐状态相似是 expert 使用相似的充要条件，因此认为专业化是表示空间的性质、不是路由结构本身的性质，并在五个预训练模型上按 token 和序列两级验证。2604.09780 也发现这些模式很难解读：同一道题由不同模型写出的解答，激活的 expert 重合度不比完全不同的题目高（约 60%）；提示阶段的路由预测不了生成阶段的；深层对语义无关的输入激活几乎相同的 expert，推理模型尤其明显。
+
+      **追问：换一种分析方法呢？** 2026 年的 2611.08089 认为以往按选择频率统计的分析忽略了 expert 实际贡献了多少。论文在 MoE 层的输出上训练稀疏自编码器：输出是门权重加权的 expert 输出之和，编码器是仿射的，每个特征的预激活可以精确地分解到每个 expert。在一个模型（`Qwen3-30B-A3B`）的三层（第 4、30、46 层）上，v2 的摘要说 expert 的贡献比门权重集中得多，多数特征只由一两个 expert 主导，不同 expert 主导的特征基本不重叠；分工有层级：粗看按领域聚成大小悬殊的几类（代码、数学、文本格式最大），领域内的 expert 再分子领域，例如 Java 和前端代码、几何和算术与多项式。v1 的摘要没有「基本不重叠」和最大的三个领域，说的是各 expert 主导的特征之间的重叠集中在少数几对 expert 上。
+related: [moe-basics, moe-load-balancing]
+papers:
+  - { title: "ST-MoE: Designing Stable and Transferable Sparse Expert Models", arxiv: "2202.08906", year: 2022 }
+  - { title: "Mixtral of Experts", arxiv: "2401.04088", year: 2024 }
+  - { title: "DeepSeekMoE: Towards Ultimate Expert Specialization in Mixture-of-Experts Language Models", arxiv: "2401.06066", year: 2024 }
+  - { title: "Scaling Laws for Fine-Grained Mixture of Experts", arxiv: "2402.07871", year: 2024 }
+  - { title: "Mixture of A Million Experts", arxiv: "2407.04153", year: 2024 }
+  - { title: "DeepSeek-V3 Technical Report", arxiv: "2412.19437", year: 2024 }
+  - { title: "Demons in the Detail: On Implementing Load Balancing Loss for Training Specialized Mixture-of-Expert Models", arxiv: "2501.11873", year: 2025 }
+  - { title: "Parameters vs FLOPs: Scaling Laws for Optimal Sparsity for Mixture-of-Experts Language Models", arxiv: "2501.12370", year: 2025 }
+  - { title: "Qwen3 Technical Report", arxiv: "2505.09388", year: 2025 }
+  - { title: "Towards Greater Leverage: Scaling Laws for Efficient Mixture-of-Experts Language Models", arxiv: "2507.17702", year: 2025 }
+  - { title: "LatentMoE: Toward Optimal Accuracy per FLOP and Parameter in Mixture of Experts", arxiv: "2601.18089", year: 2026 }
+  - { title: "The Myth of Expert Specialization in MoEs: Why Routing Reflects Geometry, Not Necessarily Domain Expertise", arxiv: "2604.09780", year: 2026 }
+  - { title: "Kimi K3: Open Frontier Intelligence", arxiv: "2607.24653", year: 2026 }
+  - { title: "Compute-Optimal Is Not Cluster-Optimal: Systems-Aware Scaling for Sparse Mixture-of-Experts", arxiv: "2608.10605", year: 2026 }
+  - { title: "Rethinking Routing Exploration in Modern Mixture-of-Experts", arxiv: "2610.22353", year: 2026 }
+  - { title: "SAE Interprets MoE: Sparse AutoEncoders Reveal That MoE Experts Exhibit Human-Interpretable Fine-Grained Specialization", arxiv: "2611.08089", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import FineGrainedPanel from '@/components/viz/FineGrainedPanel';
+
+## 直觉
+
+「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页的 expert 和一个 FFN 一样大，每个 token 选一两个。DeepSeekMoE（2401.06066）认为这样的 expert 太粗：只有 8 个或 16 个 expert 时，分到同一个 expert 的 token 五花八门，一个 expert 要装下差别很大的知识；不同的 expert 又可能都需要同样的公共知识，各自重复学一份。
+
+两个改动各对付一条。细粒度切分把每个 expert 切成 $m$ 份、每个 token 选的个数乘上 $m$，参数和计算都不变，组合多得多，知识可以拆得更细。共享专家拿出几个 expert 给每个 token 都用，公共知识放在那里，路由 expert 相应少选几个。
+
+<mark>细粒度切分和共享专家都不改变总参数和激活参数，改的是同样多的参数怎么分：切细让组合变多，共享把公共的部分从路由 expert 里拿出来。</mark>
+
+## 图示
+
+<Compare
+  label="同样 8 份 FFN 参数、每个 token 激活 2 份的三种切法"
+  legend={[
+    { tone: 'accent', label: '这个 token 选中的路由 expert' },
+    { tone: 'latent', label: '共享 expert：每个 token 都经过' },
+    { tone: 'muted', label: '没选中的路由 expert' },
+  ]}
+  legendNote="三个面板的 FFN 参数一样多：一个大方块是原来的 1 个 expert，记作 1 份"
+  corner="切法"
+  mobile="stack"
+  columns={[
+    { label: 'expert 大小' },
+    { label: '路由组合', key: true, hl: 'combo' },
+    { label: '激活参数', hl: 'active' },
+    { label: '公共知识', hl: 'shared' },
+  ]}
+  rows={[
+    { name: '常规', cells: ['1 份', '$\\binom{8}{2} = 28$', '2 个 × 1 份', '可能在几个 expert 里各存一份'] },
+    { name: '细粒度', cells: ['1/4 份', '$\\binom{32}{8} = 10{,}518{,}300$', '8 个 × 1/4 份', '可能在几个 expert 里各存一份'] },
+    { name: '细粒度 + 共享', cells: ['1/4 份', '$\\binom{31}{7} = 2{,}629{,}575$', '(1 + 7) 个 × 1/4 份', '放在共享 expert 里'] },
+  ]}
+>
+  <ComparePanel name="常规" note="8 个 expert，选 2 个">
+    <FineGrainedPanel kind="coarse" />
+  </ComparePanel>
+  <ComparePanel name="细粒度" note="每个切成 4 份，32 个选 8 个" from="切细">
+    <FineGrainedPanel kind="fine" />
+  </ComparePanel>
+  <ComparePanel name="细粒度 + 共享" note="1 个共享，31 个选 7 个" from="隔离 1 个">
+    <FineGrainedPanel kind="shared" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到选中的 expert、另一种颜色的共享 expert 或下面的读数上（手机上点一下），三个面板里同一样东西、表格里对应的一列和「手撕」里算它的一行一起高亮。
+
+示意：选中的是哪几个 expert 是随手挑的，只说明个数；组合数和参数的份数按规则算出。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**细粒度切分。** 这里沿用 2401.06066 的记号：一个 MoE 层有 $N$ 个 expert，每个 token 选 $K$ 个（「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页记作 $E$、$k$）。每个 expert 是中间维度 $d_\text{ff}$ 的 SwiGLU，有 $3 d \, d_\text{ff}$ 个参数。把中间维度缩成 $d_\text{ff}/m$，expert 数变成 $mN$，每个 token 选 $mK$ 个：
+
+$$
+\begin{aligned}
+\text{总参数} &= mN \cdot 3d \cdot \tfrac{d_\text{ff}}{m} = 3N d \, d_\text{ff} \\
+\text{激活参数} &= mK \cdot 3d \cdot \tfrac{d_\text{ff}}{m} = 3K d \, d_\text{ff}
+\end{aligned}
+$$
+
+两者都不变，组合数从 $\binom{N}{K}$ 变成 $\binom{mN}{mK}$。router 从 $d \times N$ 变成 $d \times mN$，相对 expert 很小。
+
+**共享专家。** 拿出 $K_s$ 个 expert 给每个 token 都用，路由 expert 剩 $mN - K_s$ 个，每个 token 选 $mK - K_s$ 个，$\mathcal{T}$ 是选中的那些（2401.06066 式 9–10）：
+
+$$
+h = u + \sum_{i=1}^{K_s} \operatorname{FFN}_i(u) + \sum_{i \in \mathcal{T}} g_i \operatorname{FFN}_i(u)
+$$
+
+$u$ 是这一层的输入，加上它是残差。每个 token 激活的还是 $mK$ 个小 expert，组合数变成 $\binom{mN - K_s}{mK - K_s}$。$K_s = 1$ 时正好是不隔离时的 $K/N$：$\binom{mN}{mK} = \frac{mN}{mK} \binom{mN - 1}{mK - 1}$。本页的图里 $N = 8$、$K = 2$、$m = 4$、$K_s = 1$，三个面板依次是 28、10,518,300、2,629,575。
+
+<Callout type="warn">
+本页 DeepSeekMoE 的 Pile loss 都来自 2.0B 总参、0.3B 激活、训练 100B token 的验证模型（2401.06066 §4）；计算约为 40% 的那个结论来自 16B 总参、约 2.8B 激活、训练 2T token 的模型（§5 和摘要）。组合数只说明选法有多少种；论文说组合更灵活提高了学到知识的潜力，效果要看实验。图里选中的 expert 是随手挑的。
+</Callout>
+
+## 手撕
+
+下面用纯 Python 把细粒度切分和隔离共享 expert 写成对配置的改写，再算路由组合数、总参数和激活参数。测试检查：组合数是无序的选法，和 `itertools.combinations` 数出来的一样；本页图里的 28、10,518,300、2,629,575；2401.06066 的 120 对 4,426,165,368；切分以后总参数和激活参数不变，中间维度不能整除时报错；共享 expert 算进每个 token 的激活参数、不算进组合；DeepSeek-V3 一层的参数和 $\binom{256}{8}$。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="architectures/moe_fine_grained_shared.py" region="main" />
