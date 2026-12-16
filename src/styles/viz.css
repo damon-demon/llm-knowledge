@@ -736,3 +736,5 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .hyb__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .hyb__read b { color: var(--accent); }
 .hyb__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.hyb__dec--ext .viz-block__rect { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.viz-svg .viz-block.viz-tone-accent.hyb__dec--ext .viz-block__label { fill: var(--accent); }

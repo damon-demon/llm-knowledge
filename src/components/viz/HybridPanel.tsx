@@ -9,7 +9,7 @@ interface Props {
 const LABEL: Record<HybridKind, string> = {
   switch: `用户开关：用户在提示里加标记，按标记思考或不思考；不思考时写一个空的思考块，接着作答；额外开销${HYBRID.switch.cost}`,
   self: `模型自己选：模型写的第一个 token 决定，第一个 token 是 </think> 就不思考、直接作答；额外开销${HYBRID.self.cost}`,
-  route: `外部路由：模型外面的路由器先读题目，再选思考或不思考的模式；额外开销是${HYBRID.route.cost}`,
+  route: `外部路由：模型外面的路由器先读模型对题目的表示，再选思考或不思考的模式；额外开销是${HYBRID.route.cost}`,
 };
 
 /**

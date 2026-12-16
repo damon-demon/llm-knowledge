@@ -30,6 +30,7 @@ describe('HybridPanel', () => {
     const out = renderToStaticMarkup(<HybridPanel kind="switch" />);
     expect(out).toContain('<div class="hyb" data-hyb="switch">');
     expect(out).toContain('>题目 + 用户的标记</text>');
+    expect(out).not.toContain('hyb__dec--ext');
     expect(out).toMatch(/<g class="viz-block viz-tone-accent hyb__dec" data-hl="who"><rect class="viz-block__rect" [^>]*><\/rect><text [^>]*>按用户的标记<\/text>/);
     expect(out).toContain('<g class="viz-block viz-tone-accent hyb__skip" data-hl="skip">');
     expect(out).toContain('>空思考块</text>');
@@ -44,6 +45,7 @@ describe('HybridPanel', () => {
   it('self: the first token decides, and skipping means writing </think> first', () => {
     const out = renderToStaticMarkup(<HybridPanel kind="self" />);
     expect(out).toContain('>第一个 token</text>');
+    expect(out).not.toContain('hyb__dec--ext');
     expect(out).toContain('>&lt;/think&gt;</text>');
     expect(out).toContain('>开始推理</text>');
     expect(out).toContain('<b data-v="who">模型自己</b>');
