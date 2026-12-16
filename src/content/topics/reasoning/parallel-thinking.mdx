@@ -1,0 +1,181 @@
+---
+title: 并行思考：从独立采样到原生并行推理
+module: reasoning
+order: 5
+summary: 一条长 CoT 只能沿一条路往下走，延迟由它的长度决定，开头走偏了也常常回不来。并行思考让几条推理同时走：独立采样各写各的、最后投票；原生 fork–join 在一条序列里分叉、汇合，分支共享前缀、互相看不见，汇总读得到全部分支；多轮汇总把并行生成和综合交替做几轮。延迟取决于最长的分支，总 token 却更多
+keyPoints:
+  - 动机：一条长 CoT 的关键路径长；`ParaThinker`（2509.04475）认为开头的几步走偏以后模型很难回头，称为 Tunnel Vision（1.5B 蒸馏模型在 AIME 2024 上接着答错的前缀往下写，前缀越长准确率越低）；几条推理同时走，延迟取决于最长的一条，总 token 是各条之和
+  - 原生 fork–join：一条序列里先写共享的前缀，再分成几个分支，分支之间互相看不见，最后的汇总读得到全部分支；`Multiverse`（2506.09991）让每个分支从同一个位置编号开始，汇总从最长分支走到的位置接着往下
+  - 怎么学会分叉：`APR`（2504.15466）让模型用 spawn、join 一类的调用开子线程，先 SFT 再用 RL 训；`Multiverse`（2506.09991）只用 1K 道题的数据做 SFT（训练中从原来的串行版本逐步换成改写成并行结构的版本）；`Parallel-R1`（2509.07980）和 `NPR`（2512.07461）用 RL 训练并行思考
+  - 聚合：投票只看最后的答案；汇总读得到每条推理的过程，可以比较、拼接、纠错，代价是要读更长的上下文。`RSA`（2509.26626）、`PaCoRe`（2601.05593）把「并行生成、再汇总」做成好几轮
+stats:
+  - { value: "83.4% vs 60.0%", label: "2504.15466：228M 模型在 Countdown 上、上下文 4k 时，自适应并行推理和同样做过 RL 的串行搜索基线的准确率" }
+  - { value: "53.8 vs 54.6", label: "2506.09991：32B 模型用同样 1K 条数据 SFT，并行版本和自回归版本在 AIME 2024 上的准确率" }
+  - { value: "760 万", label: "2604.01302：36B 模型在竞赛编程上 16 个线程 × 16 轮，pass@1 追平 RL 模型的 pass@16 时平均每道题用的 token" }
+questions:
+  - id: para-what
+    type: 概念
+    q: 什么是并行思考？它和「采样多条、再投票」有什么不同？原生并行推理有哪些做法？
+    a: |
+      并行思考让几条推理同时走，再把结果合起来。最简单的是独立采样：同一个提示采 $N$ 条，各写各的，最后对答案投票（见「Self-consistency 与投票聚合」那一页）。它不用训练，但每条都要从头写到尾，彼此之间不交流，最后也只用到答案。
+
+      原生并行推理把分叉、汇合放进模型自己的生成里（`APR`、`Multiverse` 由模型决定在哪里分叉，`ParaThinker` 固定从开头分成 $P$ 条）：
+
+      1. **`APR`**（2504.15466）：模型用 `spawn()` 开出子线程，子线程的上下文只有父线程传给它的那些 token；子线程写完以后用 `join()` 把结果交回，父线程只在自己原来的上下文和交回的结果上接着写。实验在 Countdown 上，从头训练一个 228M 的模型：先用符号求解器生成的 50 万条轨迹做 SFT，再用 GRPO 训。上下文限制在 4k 时准确率 83.4%；串行搜索的基线同样先 SFT、再用 GRPO 训，是 60.0%。论文的消融说，在它的实验里 RL（75.5% → 83.4%）的收益主要来自让模型开更多子线程、多用测试时的算力：强制用满 10 个子线程时，RL 前后几乎一样（83.2% 对 83.3%）。
+      2. **`Multiverse`**（2506.09991）：把生成组织成 Map、Process、Reduce 三段，用 `<Parallel>`、`<Path>`、`<Conclusion>` 一类的标签标出分支和汇总。各条路径从同一个位置编号开始、互相看不见；汇总时位置编号取各条路径走到的最大值，汇总读得到全部路径。在 `Qwen2.5-32B-Instruct` 上只用 1K 道题的数据做 SFT：改写成这种结构的 1K 条和原来的串行版本混着训，8 个 epoch 里从全是串行的数据逐步换成全是并行的。AIME 2024 上 53.8，同样数据训、不带这些标签的自回归模型是 54.6。
+      3. **`ParaThinker`**（2509.04475）：用 `<think i>` 开出 $P$ 条路径，各条路径共用位置编号，另给每条路径加一个可学习的嵌入来区分；汇总直接读各条路径的 KV cache，不用重新 prefill。摘要说，8 条路径时 1.5B、7B 模型的平均准确率比串行的高 12.3%、7.5%。
+      4. **用 RL 训**：`Parallel-R1`（2509.07980）先在简单题上用提示生成的并行轨迹做 SFT，再在难题上做 RL；摘要说在 MATH、`AMC 2023`、AIME 等数学基准上比直接在难题上做 RL 的串行模型准确率高 8.4%，而且训练前期模型把并行当作探索、后期当作多角度验证。`NPR`（2512.07461）不用老师模型，先用 RL 让模型自己发现并行的格式，再自蒸馏、再做并行感知的 RL；摘要说在八个推理基准上，用 `Qwen3-4B` 训出来的模型最多提高 24.5%，推理最多快 4.6x。
+
+      还有不训练的做法：`Hogwild!`（2504.06261）让几个推理进程共用同一份注意力缓存，彼此看得见对方正在写的内容。
+  - id: para-compare
+    type: 对比
+    q: 对照本页「图示」一节，三种做法的关键路径、总步数和聚合方式有什么不同？fork–join 的 mask 比普通的因果 mask 多挡掉了哪几格？
+    a: |
+      - **独立采样**：3 条推理各走 4、6、5 步，共 15 步；关键路径是最长的那条，6 步。最后只看三个答案 A、B、A，投票选出 A（2 票）。
+      - **原生 fork–join**：前缀 2 个 token、两个分支 3 个和 2 个、汇总 2 个，共 9 步。两个分支可以同时生成，关键路径是 $2 + 3 + 2 = 7$ 步，正好是最后一个位置编号 6 再加 1。汇总的两行 mask 看得见前面所有的 token（分别 8 格、9 格），所以聚合是模型自己写汇总。
+      - **多轮汇总**：2 轮，每轮 3 个候选各 3 步，每轮最后汇总一次，共 $2 \times (9 + 1) = 20$ 步；关键路径是每轮 3 步加一次汇总，$2 \times 4 = 8$ 步。汇总读的是全部 3 个候选。
+
+      fork–join 的 mask 在因果 mask 之外多挡掉 6 格：分支 B 的 2 行看不见分支 A 的 3 列（图里警示色的虚线框）。分支 A 看分支 B 本来就是看未来，因果 mask 已经挡掉了。汇总的两行不挡，这就是「汇合」。
+  - id: para-aggregate
+    type: 开放
+    q: 投票和综合式汇总有什么区别？什么时候汇总能赢过投票？代价是什么？
+    a: |
+      **投票只看结论。** 多数投票数每个答案出现的次数（见「Self-consistency 与投票聚合」那一页）。它便宜、稳，但两个问题绕不开：正确答案在候选里是少数时投票选不出它；每条推理里有用的中间结果（算对的一步、发现的一个反例）全被丢掉。
+
+      **汇总读过程。** 再调用一次模型（或者在 fork–join 里由模型自己写汇总段），读全部候选的推理，比较它们在哪里分歧、哪一步出错，写出新的答案或新的起点。
+
+      - `ParaThinker`（2509.04475）在四个数学基准上和同样路径数、每条同样长度上限的多数投票比过：论文说 1.5B、7B 模型平均只高 4.3、2.0 个百分点，7B 模型 8 条路径时平均准确率是 77.0 对 76.4；论文认为汇总学到了比数票更丰富的聚合方式。
+      - `RSA`（2509.26626）维护一组候选，每一步从中取几条让模型汇总成新的候选，作为下一轮的候选池，像进化算法一样迭代；只靠提示就能用，再用「知道要汇总」的 RL 训一下还有提升。
+      - `PaCoRe`（2601.05593）每一轮开很多条并行轨迹，把发现压缩成长度有限的消息，再综合这些消息指导下一轮。用基于结果的 RL 端到端训练，摘要说一个 8B 模型在约两百万 token 的有效算力下，`HMMT` 2025 上到 94.5%。
+      - 2604.01302 从一个 36B 模型出发，在竞赛编程上用多轮的「生成、验证、修改」流水线，16 个线程、每个线程 16 轮，平均每道题 760 万 token 时，pass@1 追平底下那个 RL 模型的 pass@16；它的线程彼此独立，修改发生在线程内部，最后按验证结果挑。论文说，同样的 token 数下，线程内一轮轮修改一直比多开线程准，多开线程的好处在墙钟时间；两者叠加最好。
+      - 2026 年的 2608.15303（`DCR`）的摘要说，正确的候选是少数、多数投票失败时，一次「调和」也常能把正确答案找回来；递归地分析分歧、追加算力，在 AIME 2024 上到 93.3%、AIME 2025 上到 92.0%，平均算力比固定算力的基线少约 27%。摘要没有说用的是哪个模型。
+      - 2026 年的 2611.02104 不把候选放进上下文，而是在测试时把多条推理轨迹训进一个 LoRA，再让模型生成答案；摘要说在数学和理工类的基准上比最好的聚合基线最多高 20 个百分点。
+
+      **代价。** 汇总要读全部候选，上下文随候选数变长（`PaCoRe` 压缩成消息就是为了这个）；汇总本身是一次生成，也会出错，可能把对的改错；多轮汇总的关键路径随轮数变长。候选很一致时，投票已经够了，汇总多花的算力换不来什么。
+  - id: para-impl
+    type: 手撕
+    q: 用 PyTorch 写 fork–join 的注意力 mask：前缀共享、分支之间互相看不见、汇总看得见全部、保持因果；再写出位置编号，并用 mask 做一次注意力。
+    a: |
+      完整代码和测试见本页「手撕」一节。核心是给每个 token 标段，再用两个布尔条件拼出 mask：
+
+      ```python
+      q, k = seg[:, None], seg[None, :]
+      same_or_prefix = (k == -1) | (q == k)    # 分支只看前缀和自己这一段
+      join = q == len(branch_lens)             # 汇总看得见前面所有分支
+      mask = causal & (same_or_prefix | join)
+      ```
+
+      要点：
+
+      - **标段**：前缀 −1，第 $b$ 个分支 $b$，汇总等于分支的个数。
+      - **因果**：所有条件都要和下三角的 `causal` 取与，汇总也不能看未来。
+      - **位置编号**：每个分支都从前缀之后的同一个位置开始；汇总从最长分支走到的位置接着往下，这样汇总到每个分支的相对距离都不是负的。
+      - **注意力**：看不见的格子用 `torch.where` 换成 −inf 再 softmax；每一行至少看得见自己，不会整行都是 −inf。
+      - **测试**：只有一个分支时等于普通的因果 mask；分支互相看不见；汇总看得见前面全部；没有一格看得见未来；改分支 B 的 key 和 value，前缀和分支 A 的输出不变、汇总的输出变了；因果 mask 下和 PyTorch 的 `scaled_dot_product_attention` 一致。
+related: [self-consistency, test-time-scaling]
+papers:
+  - { title: "Hogwild! Inference: Parallel LLM Generation via Concurrent Attention", arxiv: "2504.06261", year: 2025 }
+  - { title: "Learning Adaptive Parallel Reasoning with Language Models", arxiv: "2504.15466", year: 2025 }
+  - { title: "Multiverse: Your Language Models Secretly Decide How to Parallelize and Merge Generation", arxiv: "2506.09991", year: 2025 }
+  - { title: "ParaThinker: Native Parallel Thinking as a New Paradigm to Scale LLM Test-time Compute", arxiv: "2509.04475", year: 2025 }
+  - { title: "Parallel-R1: Towards Parallel Thinking via Reinforcement Learning", arxiv: "2509.07980", year: 2025 }
+  - { title: "Recursive Self-Aggregation Unlocks Deep Thinking in Large Language Models", arxiv: "2509.26626", year: 2025 }
+  - { title: "Native Parallel Reasoner: Reasoning in Parallelism via Self-Distilled Reinforcement Learning", arxiv: "2512.07461", year: 2025 }
+  - { title: "PaCoRe: Learning to Scale Test-Time Compute with Parallel Coordinated Reasoning", arxiv: "2601.05593", year: 2026 }
+  - { title: "Scaling Reasoning Tokens via RL and Parallel Thinking: Evidence From Competitive Programming", arxiv: "2604.01302", year: 2026 }
+  - { title: "Divergent-Convergent Reasoning: Scaling Test-Time Compute through Structured Solution Synthesis", arxiv: "2608.15303", year: 2026 }
+  - { title: "Consolidating Reasoning with Test-Time Training", arxiv: "2611.02104", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import ParallelPanel from '@/components/viz/ParallelPanel';
+
+## 直觉
+
+一条长 CoT 是串行的：第 100 个 token 要等前 99 个都写完，延迟由长度决定；开头几步走偏了，后面往往一路偏下去。「Test-time compute scaling：顺序、并行与搜索」那一页把多花的算力分成顺序、并行、搜索三种，本页讲并行这一种怎么做得更好。
+
+最简单的并行是独立采样再投票。它的两个毛病都出在「独立」上：每条都要从头写，共同的前半段算了好几遍；几条推理之间不交流，最后只比答案。原生 fork–join（`Multiverse`、`ParaThinker` 一类）把几条分支放进同一条序列：共享前缀只写一次，分支之间互相看不见，最后由模型自己写一段汇总，读全部分支。
+
+<mark>并行省的是延迟，不是算力：关键路径取决于最长的分支，总 token 是各条之和。聚合的方式决定了多花的算力能换回多少。</mark>
+
+## 图示
+
+<Compare
+  label="几条推理同时走的三种做法"
+  legend={[
+    { tone: 'accent', label: '聚合：投票框、汇总框、汇总那几行的 mask' },
+    { tone: 'muted', label: '一步推理、看得见的格子' },
+  ]}
+  legendNote="投票和多轮汇总纵向是时间、一行一步；fork–join 画的是注意力 mask，行是 query、列是 key，虚线格是看不见的"
+  corner="做法"
+  mobile="stack"
+  columns={[
+    { label: 'KV 是否共享' },
+    { label: '关键路径', key: true, hl: 'path' },
+    { label: '要不要训练' },
+    { label: '聚合方式', hl: 'join' },
+  ]}
+  rows={[
+    { name: '独立采样', cells: ['只共享提示', '最长的一条', '不要', '对最终答案投票'] },
+    { name: '原生 fork–join', cells: ['共享前缀的 KV', '前缀 + 最长分支 + 汇总', '要（SFT 或 RL）', '模型自己写汇总'] },
+    { name: '多轮汇总', cells: ['不共享，重新输入', '每轮最长候选 + 汇总', '可选', '每轮调用一次汇总'] },
+  ]}
+>
+  <ComparePanel name="独立采样" note="3 条各写各的，最后投票">
+    <ParallelPanel kind="vote" />
+  </ComparePanel>
+  <ComparePanel name="原生 fork–join" note="一条序列里分叉、汇合" from="共享前缀">
+    <ParallelPanel kind="forkjoin" />
+  </ComparePanel>
+  <ComparePanel name="多轮汇总" note="每轮并行生成，再汇总一次" from="读过程">
+    <ParallelPanel kind="rounds" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到 fork–join 面板的警示色虚线框上（手机上点一下），它和「手撕」里只看前缀和同一段的一行一起高亮；移到投票框或汇总框上，三个面板的聚合框、fork–join 汇总那两行的 mask、第二行读数、表格的「聚合方式」一列和代码里汇总看得见全部的一行一起高亮；移到第一行读数上，关键路径上的步骤、fork–join 的位置编号和「关键路径」一列一起高亮。
+
+示意：长度和答案都是假设的。多轮汇总的 3 个候选一样长，图里标出其中一条作为关键路径；fork–join 的位置编号按 `Multiverse` 的规则排。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**fork–join 的 mask。** 给每个 token 标段：前缀 $s = -1$，第 $b$ 个分支 $s = b$，汇总 $s = J$（$J$ 是分支的个数）。第 $i$ 个 token 看得见第 $j$ 个，当且仅当 $j \le i$，并且下面三条至少有一条成立：
+
+$$
+\begin{aligned}
+&s_j = -1 &&\text{（前缀）} \\
+&s_i = s_j &&\text{（同一段）} \\
+&s_i = J &&\text{（汇总）}
+\end{aligned}
+$$
+
+只有一个分支时，三条里总有一条成立，退化成普通的因果 mask。分支之间互相看不见，所以分支可以同时生成；训练时整条序列仍然一次前向，和普通的因果注意力一样。推理时每个分支是同一个 batch 里的一条，共用前缀的 KV cache；汇总时把各分支的 KV 和前面的上下文拼成一条序列接着写，不用把分支重新 prefill 一遍（`Multiverse`、`ParaThinker` 的推理引擎都这样做）。
+
+**位置编号。** 每个分支都从前缀之后的同一个位置开始：分支是同时生成的，按顺序往下编号的话，后一个分支的起点要等前一个分支写完才知道（`Multiverse` 指出，因果注意力下后面的路径要依赖前面路径的 KV 和位置编号）。汇总的第一个 token 排在最长分支最后一个 token 的下一个位置，$p = n_\text{pre} + \max_b n_b$（`Multiverse` 的说法是取各条路径走到的最大位置），这样汇总到每个分支的相对距离都不是负的。本页的例子是 $0, 1 \mid 2, 3, 4 \mid 2, 3 \mid 5, 6$。
+
+**延迟和算力。** 分支同时生成时，关键路径和总步数分别是：
+
+$$
+\begin{aligned}
+T_\text{路径} &= n_\text{pre} + \max_b n_b + n_\text{join} \\
+T_\text{总} &= n_\text{pre} + \textstyle\sum_b n_b + n_\text{join}
+\end{aligned}
+$$
+
+分支越均匀、越多，两者差得越多；只有一个分支很长时，并行几乎省不了延迟。`Multiverse` 把 $T_\text{总} / T_\text{路径}$ 叫作并行度（本页的例子是 $9 / 7 \approx 1.29$），它在四个基准上只有 1.15 到 1.18，离完全串行的 1 不远：按这个比值算，不在关键路径上的 token 约占总数的 13% 到 15%。论文报告 batch size 为 1 时，并行度在 1.0 到 1.3 之间的样本占多数，这些样本按每个 token 的延迟算平均提速 18.5%；并行度更高的样本最多快 2.1x。
+
+<Callout type="warn">
+本页原生并行推理的结果大多来自数学题和 Countdown，模型在 228M 到 32B 之间，多数主要和串行的版本比；`ParaThinker` 也和同样路径数的多数投票比过，论文说平均只高 4.3、2.0 个百分点（1.5B、7B）。`Multiverse` 的并行模型和同样数据训的自回归模型准确率相当（AIME 2024 上 53.8 对 54.6），收益在延迟上；准确率的提升（`ParaThinker`、`Parallel-R1`、`NPR`）是各自论文在自己的设置下报告的。
+</Callout>
+
+## 手撕
+
+下面用 PyTorch 写 fork–join：给 token 标段、拼出注意力 mask、排位置编号，再用 mask 做一次注意力。测试检查：只有一个分支时等于普通的因果 mask；分支互相看不见；汇总看得见前面全部；没有一格看得见未来；改分支 B 的 key 和 value，前缀和分支 A 的输出不变、汇总的输出变了；因果 mask 下和 `scaled_dot_product_attention` 一致。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="reasoning/parallel_thinking.py" region="main" />

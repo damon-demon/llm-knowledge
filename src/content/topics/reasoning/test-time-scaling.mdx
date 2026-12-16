@@ -112,7 +112,7 @@ questions:
       关键的条件是每道题的曲线是凹的，也就是增益不增。有完美验证器时，$1-(1-p)^n$ 一定是凹的；换成多数投票就不一定了。在「Self-consistency 与投票聚合」那一页的模型里，$p = 0.3$、$q = 0.2$ 时 $N = 1, 2, 3$ 的准确率是 0.3、0.3、0.351：第 2 次采样的增益是 0，第 3 次是 0.051。只看下一次增益的贪心会低估这道题，这时要用动态规划，逐题枚举给几次。
 
       容易写错的地方：增益是「再多一次」的增益 $(1-p)^n p$，不是 $p$ 本身，否则预算全给最简单的题；单次答对概率是 0 的题增益永远是 0，只要别的题还有正的增益，它就分不到采样（别的题的增益也都是 0 时，剩下的样本给谁都一样，`max` 会给下标最小的那道）。真实场景里 $p_i$ 要估计。2408.03314 也要先估计难度，但它每道题的预算是固定的，按难度选的是花法，不是采样数。
-related: [chain-of-thought, self-consistency, bon-beam-mcts]
+related: [chain-of-thought, self-consistency, bon-beam-mcts, parallel-thinking]
 papers:
   - { title: "Large Language Models Cannot Self-Correct Reasoning Yet", arxiv: "2310.01798", year: 2023 }
   - { title: "On the Self-Verification Limitations of Large Language Models on Reasoning and Planning Tasks", arxiv: "2402.08115", year: 2024 }
@@ -140,7 +140,7 @@ import TtsPanel from '@/components/viz/TtsPanel';
 模型的权重训好以后，还可以在推理时多花算力来换准确率。花法有三种：
 
 - **顺序**：让一条推理写得更长，写完再回头检查、修改。
-- **并行**：独立采很多条完整的回答，投票，或者用验证器挑一条。
+- **并行**：独立采很多条完整的回答，投票，或者用验证器挑一条。让模型在一条序列里自己分叉、汇合的做法见「并行思考：从独立采样到原生并行推理」那一页。
 - **搜索**：一步一步往下写，每一步生成几个候选，用验证器打分，只保留好的往下走。
 
 同样多的算力，三种花法的代价不一样：顺序最慢，因为每一步都要等上一步；并行最快，但只能在完整的回答之间挑；搜索能在半路剪掉错的前缀，但离不开一个可靠的验证器，每一层还要等打分。
