@@ -198,9 +198,9 @@ import TrainLoop from '@/components/viz/TrainLoop';
     { label: '优势 / 学习信号' },
   ]}
   rows={[
-    { name: 'PPO', cells: ['4（2）', 'reward model，冻结', '要训练，常用 reward model 初始化', '在线采样', 'GAE 算出的逐 token $\\hat A_t$'] },
-    { name: 'GRPO', cells: ['3（1），规则打分时 2', 'reward model 或规则', '不需要', '在线，每题采样 $G$ 个', '组内标准化 $(r_i - \\bar r)/\\sigma$'] },
-    { name: 'DPO', cells: ['2（1）', '不需要，隐式', '不需要', '离线偏好对', '两个隐式 reward $\\beta\\log\\frac{\\pi_\\theta}{\\pi_\\text{ref}}$ 之差'] },
+    { name: 'PPO', cells: ['4（2）', 'reward model', '要训练', '在线采样', '逐 token 的 $\\hat A_t$'] },
+    { name: 'GRPO', cells: ['3（1），规则时 2', 'reward model 或规则', '不需要', '在线，每题 $G$ 个', '组内标准化'] },
+    { name: 'DPO', cells: ['2（1）', '隐式', '不需要', '离线偏好对', '隐式 reward 之差'] },
   ]}
 >
   <ComparePanel name="PPO" note="在线 RL，value model 算优势">
@@ -215,6 +215,8 @@ import TrainLoop from '@/components/viz/TrainLoop';
   <Fragment slot="caption">
 
 按模型个数从多到少排列（4 → 3 → 2），不是提出的先后：PPO 最早用于语言模型的 RLHF（2019 年的偏好微调、2022 年的 InstructGPT），DPO 发表于 2023 年，GRPO 发表于 2024 年。电脑上把鼠标移到某个模型方块上（手机上点一下），三个面板里的同一个模型和表格里对应的列会一起高亮。
+
+表格的细节：PPO 的 value model 常用 reward model 初始化，优势 $\hat A_t$ 由 GAE 算出；GRPO 的优势是组内标准化的 $(r_i - \bar r)/\sigma$，用规则打分时不需要 reward model；DPO 的学习信号是 chosen 和 rejected 两个隐式 reward $\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$ 之差。
 
   </Fragment>
 </Compare>
