@@ -1,0 +1,197 @@
+---
+title: 训推不一致与修正
+module: alignment-rl
+order: 12
+summary: RL 的回答由推理引擎生成，梯度由训练引擎计算，两边给同一个 token 的概率并不相同。一部分是引擎的数值差（kernel、精度、MoE 的路由），一部分是 policy lag（trainer 已经更新过）。重要性权重（TIS 截断、MIS mask，分 token 级和序列级）修正数值差，PPO 的 clip 和刷新 sampler 管 lag；也可以从源头减小不一致，例如回放路由（R3）、改用 FP16
+keyPoints:
+  - 推理引擎采样、训练引擎算梯度，同一份权重下两边给同一个 token 的概率也不同：kernel 和归约顺序、batch 不变性、精度、MoE 的路由都会造成数值差；2605.14220 在一个零不一致的诊断设置里发现，小的 token 级数值差本身就能让训练崩溃
+  - 2512.01374 把 token 级的重要性权重拆成两项之积：训推的数值差和 policy lag；只有两项都接近 1 时，token 级目标才是序列级目标的一阶近似
+  - TIS 把训推比值截到 $C$，MIS 把比值出界的 token 或整条回答 mask 掉；2510.26788 在 BF16 下用 `DeepSeek-R1-Distill-Qwen-1.5B` 的测试里，token 级 TIS 仍然崩溃，序列级 MIS 稳定但收敛慢
+  - R3（2510.11370）训练时回放推理时的 MoE 路由，在 `Qwen3-30B-A3B` 上把训推 KL 从 $1.5\times10^{-3}$ 降到 $7.5\times10^{-4}$；2512.01374 指出回放路由会改变要优化的目标策略，引入偏差
+  - 2610.40945 和 2612.02058 都把不一致分成两种：policy lag 刷新 sampler 就能消掉，引擎的数值差刷新多少次都还在；2612.02058 证明，权重有上界的估计量都有一个由 leak 决定的偏差下限
+stats:
+  - { value: "1.5 → 0.75", label: "R3 前后 MoE 模型的训推 KL（×10⁻³，dense 模型是 0.64，2510.11370）" }
+  - { value: "6 / 6.05", label: "本页「图示」里 y4 的训推比值和整条回答的比值，C = 5 时都要截断或丢掉" }
+  - { value: "95% / 99%", label: "BF16 加序列级 MIS 和 FP16 在同一个测试里的最高训练准确率（2510.26788）" }
+questions:
+  - id: mismatch-sources
+    type: 概念
+    q: 什么是训推不一致？它从哪来，为什么 MoE 模型更严重？会造成什么后果？
+    a: |
+      RL 训练时，回答由推理引擎（vLLM、SGLang 这类）采样，梯度由训练引擎（FSDP、Megatron 这类）计算。即使两边加载的是同一份权重，给同一个 token 的概率也不相同。采样分布是推理引擎的 $\mu$，梯度却按训练引擎的 $\pi$ 来算，所以「on-policy」训练其实也是 off-policy 的。
+
+      **来源。**
+
+      - **kernel 和归约顺序**：两边为了速度用不同的计算 kernel；浮点加法不满足结合律，求和顺序一变，结果就变（2510.11370）。
+      - **batch 不变性**：推理端为了吞吐通常不用 batch 不变的 kernel，同一个输入放在不同的 batch 里，结果也不同（2512.01374 引 Thinking Machines Lab 2025 的博客）。
+      - **精度**：BF16 只有 7 位尾数，误差比 FP16（10 位）大（2510.26788）；推理端用 FP8、训练端用 BF16 时差得更多，2512.01374 把这个组合当作压力测试。
+      - **MoE 的路由**：router 取 Top-K，很小的数值差就能换掉选中的专家，整条计算路径都变了。2510.11370 用 SGLang 生成 2048 道数学题的回答、用 Megatron 重算概率，按 token 估计训推 KL（$k_3$ 估计量）：`Qwen3-30B-A3B` 约为 $1.5\times10^{-3}$，dense 的 `Qwen3-8B` 是 $6.4\times10^{-4}$；训推比值大于 2 或小于 0.5 的 token，MoE 模型比 dense 模型多一个数量级。
+
+      另一种不一致是 **policy lag**：一批回答分成几个 mini-batch 更新，或者异步生成时，trainer 已经更新过，采样时的权重落后了。2512.01374 把 token 级的权重拆成两项之积：
+
+      $$\frac{\pi_\theta(y_t)}{\mu_{\theta_\text{old}}(y_t)} = \underbrace{\frac{\pi_{\theta_\text{old}}(y_t)}{\mu_{\theta_\text{old}}(y_t)}}_{\text{训推的数值差}} \times \underbrace{\frac{\pi_\theta(y_t)}{\pi_{\theta_\text{old}}(y_t)}}_{\text{policy lag}}$$
+
+      **后果。** 2512.01374 的推导是：token 级的目标只在这两项都接近 1 时，才是序列级目标的一阶近似。它在一个 30B 的 MoE 模型上（FP8 推理、BF16 训练）做 on-policy 实验，去掉训推的重要性权重修正，训练很快崩溃，熵骤降。2605.14220 在一个零不一致的诊断设置（VeXact）里把训推不一致单独分离出来，发现很小的 token 级数值差本身就能让训练崩溃。2510.26788 观察到，最后崩溃的训练在崩溃之前训推不一致都在变大，论文认为这可能是一个提前预警的信号。
+  - id: mismatch-weights-calc
+    type: 计算
+    q: 一条 6 个 token 的回答，推理引擎给的概率是 $\mu = (0.62, 0.15, 0.88, 0.01, 0.47, 0.71)$，训练引擎在同一份权重上重算出 $\pi = (0.63, 0.15, 0.88, 0.06, 0.46, 0.72)$。取 $C = 5$，mask 的区间取 $[0.5, 5]$，算 token 级和序列级的 TIS、mask 权重。
+    a: |
+      **token 级比值** $\rho_t = \pi_t/\mu_t$：$(1.02, 1.00, 1.00, 6.00, 0.98, 1.01)$。第 4 个 token 推理端给的概率只有 0.01，训练端给了 0.06。
+
+      - **TIS**：$\min(\rho_t, 5)$，只有第 4 个变了，$6 \to 5$。其余 5 个 token 不受影响。
+      - **mask**：$\rho_4 = 6$ 不在 $[0.5, 5]$ 里，第 4 个 token 的权重置 0，这一步不产生梯度；其余照用 $\rho_t$。
+
+      **序列级比值** 是 6 个比值之积：$\rho = 1.0161 \times 1 \times 1 \times 6 \times 0.9787 \times 1.0141 \approx 6.05$。
+
+      - **序列级 TIS**：$\min(6.05, 5) = 5$，整条回答的 6 个 token 都乘上同一个权重 5。
+      - **序列级 MIS**：$6.05 > 5$，整条回答都丢掉；取 $C = 7$ 时整条回答留下，权重是 6.05。
+
+      对比：token 级的修正只动出界的那一个 token；序列级的修正让一个出界的 token 决定整条回答的命运。截断或 mask 都会带来偏差：TIS 把 6 截成 5，这个 token 的权重比真实比值小，梯度估计有偏；mask 直接少了这个 token 的贡献。本页「手撕」一节的测试锁定了这些数。
+  - id: mismatch-compare
+    type: 对比
+    q: 对照本页「图示」一节，引擎的数值差和 policy lag 有什么不同？token 级和序列级的修正有什么不同？
+    a: |
+      **数值差和 lag。**
+
+      - 第 2 步：权重没有变，trainer 重算出的 $\pi$ 和 sampler 的 $\mu$ 已经对不上，比值 $\rho = \pi/\mu$ 多数接近 1，$y_4$ 是 6。这是引擎的数值差。
+      - 第 3 步：trainer 更新到 $w_{k+2}$，又多了一个比值 $r = \pi'/\pi$，这是 policy lag，也就是 PPO 的比值，由 clip 管。
+      - 第 5 步：把新权重同步给 sampler，$r$ 全部回到 1，lag 消失了；但 $\rho$ 还在，$y_4$ 是 7。刷新只能消掉 lag，消不掉引擎的数值差；数值差要靠重要性权重修正，或者从源头减小。
+
+      **token 级和序列级。**
+
+      - 第 4 步的 token 列：TIS 把 $y_4$ 的权重从 6 截到 5，这个 token 照样更新；mask 把它置 0，其余 5 个 token 不受影响。
+      - 最右边的 ∏ 一列：整条回答的比值是 6 个比值之积 6.05。序列级 TIS 给整条回答同一个权重 5；序列级 mask 因为超过 5，把整条回答丢掉，包括另外 5 个没出问题的 token。
+
+      序列级的比值才是对整条回答的正确修正，但它是几千个 token 的连乘，回答越长越容易离 1 很远、方差越大；token 级的方差小，但只是近似。这就是本页「推导」一节说的偏差和方差的权衡。回答长度的影响有多大，本页「手撕」一节的测试量过：每个 token 的 $\log\rho$ 是标准差 0.05 的独立噪声时，1000 个 token 的回答约有 2/3 的序列比值落在 $[0.5, 2]$ 之外。这样的噪声对应每个 token 约 $0.05^2/2 \approx 1.25\times10^{-3}$ 的训推 KL，和 2510.11370 在 `Qwen3-30B-A3B` 上估计的 $1.5\times10^{-3}$ 是同一个量级（真实的偏差并不独立，这只是粗略的估计）。
+  - id: mismatch-fixes
+    type: 开放
+    q: 训推不一致有哪些修法？各有什么代价？什么时候该刷新 sampler，什么时候该重新加权？
+    a: |
+      **一、重要性权重。**
+
+      - **TIS**（Yao et al. 2025 的博客；2510.26788 把截断的做法也追溯到 2018 年的 `IMPALA`）：token 级权重截到 $C$，乘在 PPO 目标外面。方差小，有偏。2510.26788 在 BF16 下用 `DeepSeek-R1-Distill-Qwen-1.5B` 做测试，token 级 TIS 只是推迟了崩溃，在 VeRL 和 Oat 里分别到 82% 和 88% 的训练准确率以后崩溃。2512.01374 也给 token 级权重加了 TIS（阈值 5）。
+      - **MIS**：比值出界就 mask 掉，不再截断后继续更新。IcePop（2510.18855）在 token 级做，区间 $[0.5, 5]$，两边都 mask；Ring-1T 的报告说，在 `Ring-mini-2.0`（总参数 16.8B、激活 0.75B）上它的 AIME 2025 成绩一直高于 TIS。序列级的版本来自 Liu et al. 2025 的博客：2510.26788 的测试里它是 BF16 下唯一不崩溃的修正，但序列比值方差大、收敛慢，最高训练准确率 95%（FP16 是 99%），AIME 2024 34%（FP16 是 39%）。
+      - **随置信度变化的上限**：2609.32444（`CIS`）发现不一致可以写成 log-odds 上的一个加性位移，它的分布基本不随 token 的置信度变化；对大的正位移用一个常数阈值截断，换算回概率比，就是一个随置信度升高而收紧的上限。按这个模型，同样的位移 $\varepsilon$ 换算成概率比是 $\sigma(z+\varepsilon)/\sigma(z)$（$z$ 是 log-odds，$\sigma$ 是 sigmoid）：概率越小，比值越接近 $e^\varepsilon$，概率接近 1 时比值接近 1，所以极端的比值出在低概率的 token 上，本页「图示」一节里的 $y_4$（$\mu = 0.01$）就是这样。在 3 个 MoE 模型、5 个数学 benchmark 上，它在每个模型上的五项平均分都是参与比较的方法里最高的；它在低置信 token 上的截断偏差比 TIS 小，把小权重往上抬反而会降低留出集上的准确率。
+
+      **二、从源头减小不一致。**
+
+      - **R3**（2510.11370）：记录推理时每层选中的专家，训练时照着这个 mask 选专家，softmax 仍然用训练端的 logits，保留梯度。`Qwen3-30B-A3B` 的训推 KL 从 $1.5\times10^{-3}$ 降到 $7.5\times10^{-4}$，接近 dense 模型；训推比值大的 token 只有原来的约 1/10；端到端的训练吞吐只降低了 3.45%（`Qwen3-30B-A3B`，最长生成 32K）。
+      - **R3 的代价**：2512.01374 指出，回放路由让 trainer 优化的已经不是原来的策略，引入了偏差；on-policy 时 R3 没有带来提升。off-policy（一批回答分几个 mini-batch 更新）时，Routing Replay 和 clip 都是稳定训练必需的：off-policy 程度小时只回放训练端路由的 R2 更好，程度大时 R3 更好、也变得必需；论文的解释是，程度小时 R3 改变目标策略的坏处超过了它带来的好处（见本页「推导」一节）。2610.21682（`RDC`）认为 R3 丢掉了「训练端选了、推理端没选」的专家的梯度贡献，改为按两边路由的分歧在序列级丢掉分歧大的回答；异步训练中和 TIS 一起用，AIME 2024/2025 的平均峰值比只用 TIS 高 5.5 分，比 R3 高 4.5 分。
+      - **改用 FP16**（2510.26788）：训练和推理都用 FP16，不一致小得多，序列比值也集中得多。在它的测试里，FP16 下所有测过的算法都更稳定、收敛更快，彼此几乎没有差别；最基本的、不截断的重要性加权策略梯度（无偏的估计）在 FP16 下就好过 BF16 下的所有基线。代价是 FP16 只有 5 位指数，数值范围小，容易上溢和下溢，主要的问题是梯度下溢：通常要配合（动态的）loss scaling，分布式训练里还要多一次全局同步。只提高推理精度（FP32 推理、BF16 训练）也能稳定，但 FP32 推理的耗时是 FP16 或 BF16 推理的近 3 倍。
+      - **batch 不变的 kernel**：让推理结果不随 batch 变化，代价是吞吐。只在推理端打开时，消掉的只是推理自己随 batch 的变化；要让两边一致，训练端也要用同样的 kernel 和归约顺序。
+
+      **三、刷新还是重新加权。** 2610.40945（`DLC`）和 2612.02058（`GRACE`）各自得出同样的拆分：
+
+      - 引擎的数值差在训练中大致恒定，带来近似固定的偏差；`DLC` 在每个前缀处中心化 score 去掉它的主要部分。
+      - policy lag 由 trainer 自己的更新产生，留下的偏差进入下一次更新，使下一次的 lag 更大，形成反馈环；重要性加权只在 lag 比值集中时有效。`DLC` 在 `Qwen3-1.7B` 上发现，比值的有效样本量降到一半以下的那一步，重要性加权就失效了，于是在这时重新同步 sampler。
+      - `GRACE` 证明任何权重有上界的估计量都有一个偏差下限，由 leak（trainer 在权重上限之上的概率质量）决定；它用推理引擎已经返回的 top-K logprob 在线区分两种不一致，lag 超出预算才刷新。在 9 种设置下（过时的 sampler、量化 rollout、异步的 FP8 和 `NVFP4` rollout，Qwen3 最大 8B）准确率都最高，过时的 sampler 下达到 on-policy 训练的效果，刷新次数只有 on-policy 训练的约 1/9 到 1/7。
+
+      低精度 rollout 是最极端的情形：2607.26515 发现 4 位浮点 RL 的退化主要来自 rollout 的激活量化，只把训练端恢复成高精度，结果比全用 4 位还差；论文据此认为 rollout 和训练两边的不一致是主要的失败模式。
+
+      回答时讲清：先分清是哪一种不一致；lag 用 clip 和刷新管，数值差用权重修正或从源头减小；每种修正都在偏差、方差和成本之间取舍。异步 RL 的系统设计不在本页展开。
+  - id: mismatch-impl
+    type: 手撕
+    q: 实现训推比值、token 级和序列级的 TIS 与 mask 权重，并把权重乘进 PPO 式的 loss。哪些地方容易写错？
+    a: |
+      完整代码和测试见本页「手撕」一节。核心几行：
+
+      ```python
+      log_rho = ((logp_train - logp_infer) * mask).detach()
+      w_tis = log_rho.exp().clamp(max=c) * mask
+      rho = log_rho.exp()
+      w_mask = rho * ((rho >= low) & (rho <= high)) * mask
+      rho_seq = log_rho.sum(-1).exp()
+      loss = -(w * torch.min(r * a, r.clamp(1 - eps, 1 + eps) * a) * mask).sum() / mask.sum()
+      ```
+
+      容易写错的地方：
+
+      1. **在 log 空间相减**：序列级尤其要先对 log 比值求和再取指数，直接连乘概率会下溢。
+      2. **权重要 detach**：它是对采样分布的修正，不是要优化的量；不 detach 的话，梯度会流进 trainer 重算的 logprob。
+      3. **padding 的 log 比值记成 0**：否则 padding 上的随便什么数会进到序列比值里。
+      4. **区间的两端算在里面**：比值正好等于 $C$ 时，TIS 和 mask 都保留它。TIS 只有上限；token 级 mask 两边都有，序列级 mask（2510.26788 的式 10）只设上限。
+      5. **序列级是求和，不是平均**：按长度平均得到的是 GSPO 的几何平均，那是另一种比值。
+      6. **训推比值用 trainer 在采样时的权重上的 logprob**：policy lag 交给 PPO 的比值 $r_t$ 和 clip，两者分开乘。
+      7. **怎么测**：在一个完整的离散分布上精确求期望，不截断时加权平均等于 $\pi$ 下的期望（无偏）；截到 $C$ 以后，权重的期望正好少了 leak。
+related: [grpo-variants, kl-estimators]
+papers:
+  - { title: "Your Efficient RL Framework Secretly Brings You Off-Policy RL Training", url: "https://fengyao.notion.site/off-policy-rl", year: 2025 }
+  - { title: "When Speed Kills Stability: Demystifying RL Collapse from the Training-Inference Mismatch", url: "https://richardli.xyz/rl-collapse", year: 2025 }
+  - { title: "Stabilizing MoE Reinforcement Learning by Aligning Training and Inference Routers", arxiv: "2510.11370", year: 2025 }
+  - { title: "Every Step Evolves: Scaling Reinforcement Learning for Trillion-Scale Thinking Model", arxiv: "2510.18855", year: 2025 }
+  - { title: "Defeating the Training-Inference Mismatch via FP16", arxiv: "2510.26788", year: 2025 }
+  - { title: "Stabilizing Reinforcement Learning with LLMs: Formulation and Practices", arxiv: "2512.01374", year: 2025 }
+  - { title: "Diagnosing Training Inference Mismatch in LLM Reinforcement Learning via a Zero-Mismatch Reference", arxiv: "2605.14220", year: 2026 }
+  - { title: "HiFloat4 Format for End-To-End Reinforcement Learning Post-Training of Large Language Models", arxiv: "2607.26515", year: 2026 }
+  - { title: "Rethinking Training-Inference Mismatch in LLM Reinforcement Learning: Where It Arises and How to Correct It", arxiv: "2609.32444", year: 2026 }
+  - { title: "Router Drift Control: Mitigating Off-Policy Degradation in Mixture-of-Experts Reinforcement Learning", arxiv: "2610.21682", year: 2026 }
+  - { title: "On the Origin and Evolution of Training-Inference Mismatch in LLM Reinforcement Learning", arxiv: "2610.40945", year: 2026 }
+  - { title: "Refresh or Reweight? Two Kinds of Training-Inference Mismatch in LLM Reinforcement Learning", arxiv: "2612.02058", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import MismatchStepper from '@/components/viz/MismatchStepper';
+
+## 直觉
+
+RL 训练一个大模型时，生成回答和计算梯度通常由两套系统完成：推理引擎负责快速采样，训练引擎负责反向传播。两套系统用的 kernel、并行方式和精度都不同，于是同一份权重、同一条回答，两边算出的 token 概率并不完全一样。
+
+这本来只是很小的数值误差，但 RL 的梯度要用到「这条回答是从哪个分布采出来的」。采样分布是推理引擎的 $\mu$，梯度假设样本来自训练引擎的 $\pi$，两者不一致，训练其实一直是 off-policy 的。再加上 trainer 往往已经比 sampler 多更新了几步，两种偏差叠在一起。
+
+<mark>训推不一致有两种：引擎的数值差刷新权重也去不掉，要靠重要性权重修正或从源头减小；policy lag 是自己更新出来的，靠 clip 和刷新 sampler 管。</mark>
+
+## 图示
+
+<MismatchStepper client:visible />
+
+一条 6 个 token 的回答，从采样到刷新分 5 步。行依次是 sampler 给的概率 $\mu$、trainer 在同一份权重上重算的 $\pi$、训推比值 $\rho = \pi/\mu$、trainer 现在的 $\pi'$、lag 比值 $r = \pi'/\pi$，以及两种修正后的权重；最右一列 ∏ 是整条回答的比值和权重。出界的格子用警示色标出。
+
+- 第 2 步：权重相同，$y_4$ 的 $\rho$ 已经是 6；
+- 第 4 步：TIS 把它截到 5，mask 把它丢掉；整条回答的比值 6.05 超过 5，序列级 mask 丢掉整条回答；
+- 第 5 步：刷新以后 $r$ 全是 1，$\rho$ 还在。
+
+## 推导
+
+**从序列级目标到 token 级目标**（2512.01374）。要最大化的是序列级的期望奖励。回答从推理引擎的 $\mu_{\theta_\text{old}}$ 采样，用重要性采样改写：
+
+$$
+\mathcal J(\theta) = \mathbb E_{y\sim\mu_{\theta_\text{old}}}\Big[\frac{\pi_\theta(y)}{\mu_{\theta_\text{old}}(y)}\,R(y)\Big]
+$$
+
+序列概率的比值数值范围大、方差高，不能直接用。记 token 级比值 $\frac{\pi_\theta(y_t)}{\mu_{\theta_\text{old}}(y_t)} = 1 + \delta_t$，$\delta_t$ 很小时 $\prod_t(1+\delta_t) \approx 1 + \sum_t\delta_t$，于是序列级目标的梯度约等于
+
+$$
+\nabla_\theta\,\mathbb E_{y\sim\mu_{\theta_\text{old}}}\Big[\sum_t \frac{\pi_\theta(y_t)}{\mu_{\theta_\text{old}}(y_t)}\,R(y)\Big]
+$$
+
+这就是带 token 级权重的策略梯度。一阶近似成立的条件是每个 $\delta_t$ 都小，也就是训推的数值差和 policy lag 都小。按回答长度做归一化会破坏这个近似；2512.01374 的实验里，加了长度归一化训练仍然稳定，但成绩变差。
+
+**把权重乘进 PPO 的目标**（2510.26788 的式 9）。TIS 的写法是把训推比值截断以后，乘在 PPO 的 clip 目标外面：
+
+$$
+\nabla_\theta \mathcal J = \mathbb E_{y\sim\mu}\Big[\sum_t \min(\rho_t, C)\,\nabla_\theta\min\big(r_t A_t,\ \text{clip}(r_t, 1-\varepsilon, 1+\varepsilon)A_t\big)\Big]
+$$
+
+其中 $\rho_t = \pi_\text{train}(y_t\mid\theta_\text{old})/\pi_\text{infer}(y_t\mid\theta_\text{old})$ 只管数值差，$r_t = \pi_\theta/\pi_\text{train}(\cdot\mid\theta_\text{old})$ 管 lag。序列级 MIS（2510.26788 的式 10）换成整条回答的比值 $\rho = \prod_t\rho_t$，用 $\rho\cdot\mathbb 1\{\rho \le C\}$ 乘整条回答的梯度。
+
+**偏差和方差。** 不截断的重要性权重是无偏的，但方差没有上界；截到 $C$ 以后，权重的期望变成
+
+$$
+\mathbb E_{\mu}[\min(\rho, C)] = \sum_y \min\big(\pi(y),\, C\mu(y)\big) = 1 - \sum_y \big(\pi(y) - C\mu(y)\big)_+
+$$
+
+少掉的那部分就是 trainer 在 $C\mu$ 之上的概率质量，`GRACE`（2612.02058）把它叫作 leak，并证明任何权重有上界的估计量都有一个由它决定的偏差下限。token 级权重即使不截断也有偏：它只是序列级目标的一阶近似（2512.01374），截断又在这之上加了 leak 这一项。2510.26788 的实验也是这个权衡：方差小、偏差大的修正（token 级 TIS）最终崩溃，偏差小、方差大的修正（序列级 MIS）稳定但慢。
+
+<Callout type="warn">
+「同一份权重」不等于「同一个分布」。训练框架里常说的 on-policy，只是采样时和训练时加载的权重相同；只要推理和训练是两套实现，重要性权重里的数值差这一项就一直在。
+</Callout>
+
+**MoE 的路由。** 对 MoE 模型，token 级比值里还带着两边各自选中的专家（2512.01374 的式 6）。回放路由让两边用同一组专家：只回放训练端在采样权重上的路由叫 R2（Vanilla Routing Replay），回放推理端的路由叫 R3（Rollout Routing Replay）。R2 在第一个 mini-batch 上不改目标策略，之后的 mini-batch 会改；R3 在每个 mini-batch 上都改。2512.01374 用这一点解释它的结果：off-policy 程度小时，R3 改变目标策略的坏处超过了它带来的好处，R2 更好；程度大时 R3 更好，也变得必需。
+
+## 手撕
+
+下面实现训推比值、token 级的 TIS 和 mask 权重、序列级的两种权重，以及把权重乘进 PPO 式的 loss。测试检查：本页计算题里的数；区间两端算在里面、TIS 和序列级 mask 只有上限；padding 不进权重，也不进序列比值；权重没有梯度，只是按 token 缩放梯度；在离散分布上精确求期望时，不截断的权重无偏、截断后正好少了 leak；每个 token 的 $\log\rho$ 是标准差 0.05 的独立噪声时，1000 个 token 的序列比值约有 2/3 落在 $[0.5, 2]$ 之外；权重全是 1 时 loss 等于整个 batch 按 token 平均的 PPO 目标（和「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页的 `dapo_loss` 对照）。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="alignment-rl/train_inference_mismatch.py" region="main" />

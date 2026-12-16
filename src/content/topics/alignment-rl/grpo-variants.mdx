@@ -79,7 +79,7 @@ questions:
 
       - 动机：论文认为 GRPO 的 token 级权重用法是 ill-posed 的。重要性采样要靠多个样本平均才能修正分布，每个位置只有一个样本，起不到修正作用，反而带来高方差的噪声；噪声随长度累积，又被 clip 放大，最后可能导致常常不可逆的崩溃。奖励给的是整条回答，比值也应该是整条回答的。
       - 几何平均以后 $s_i$ 离 1 很近，clip 范围是 3e-4 和 4e-4（对照的 GRPO 是 0.2 和 0.27）。在论文的实验里（从 `Qwen3-30B-A3B-Base` 冷启动微调的模型），GSPO 被 clip 掉的 token 比例比 GRPO 高两个数量级，训练效率反而更高。
-      - MoE：在 `Qwen3-30B-A3B-Base` 上，每次梯度更新之后，同一条回答激活的专家大约有 10% 变了，token 级比值剧烈波动。GRPO 要靠 Routing Replay（缓存 $\pi_\text{old}$ 激活的专家，计算 $\pi_\theta$ 的比值时照这个路由走）才能正常收敛，GSPO 不需要。
+      - MoE：在 `Qwen3-30B-A3B-Base` 上，每次梯度更新之后，同一条回答激活的专家大约有 10% 变了，token 级比值剧烈波动。GRPO 要靠 Routing Replay（缓存 $\pi_\text{old}$ 激活的专家，计算 $\pi_\theta$ 的比值时照这个路由走）才能正常收敛，GSPO 不需要。Routing Replay 的两种做法和它的代价见「训推不一致与修正」那一页。
 
       **CISPO（MiniMax-M1，2506.13585）：截断权重，不丢梯度。**
 
@@ -130,7 +130,7 @@ questions:
       4. **CISPO 的权重要 detach**，乘的是 `logp` 不是比值，也没有 `min`；论文不设下界。不 detach 的话，梯度里会多出权重本身的导数。
       5. **超长惩罚加在奖励上**，在算优势之前；Overlong Filtering 是另一回事：把被截断样本的 loss mask 掉。
       6. **过滤全对全错的组以后**，DAPO 补采到固定的 prompt 数；只筛不补也行（ScaleRL 就是这样），但有效 batch 会变，归一化要按实际留下的 token 算。
-related: [ppo-dpo-grpo, rlvr, loss-aggregation, entropy-collapse]
+related: [ppo-dpo-grpo, rlvr, loss-aggregation, entropy-collapse, train-inference-mismatch]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs", arxiv: "2402.14740", year: 2024 }

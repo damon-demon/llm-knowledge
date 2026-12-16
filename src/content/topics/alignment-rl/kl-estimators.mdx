@@ -82,6 +82,8 @@ questions:
       - 2610.18738 把 proximal 参考策略和采样策略分开，用有界的「未来 KL」功劳代替 PPO 的 clip。在 7 组匹配的 off-policy 对比里（`Qwen3-1.7B` 和 `Qwen3-4B`），它都超过 GRPO，在八个数学 benchmark 的微平均上最多高 2.58%；周期性刷新的实验里，普通的策略梯度和 `CISPO` 出现了崩溃，它避免了。
       - 2610.08963（`KLPO`）把 KL 正则锚在采样策略上，改进步有闭式的 Gibbs 解，可以用采样策略自己的轨迹做最小二乘去拟合，不需要重要性权重；每个 prompt 只要一条回答，不需要 critic，也不需要一组回答。
 
+      训推不一致本身（引擎的数值差和 policy lag）从哪来、怎么修，见「训推不一致与修正」那一页。
+
       回答时讲清：估计值和梯度是两回事；放进 reward 管的是整条序列，放进 loss 要自己保证梯度对；去不去 KL 取决于奖励有多可靠、要走多远。
   - id: kl-impl
     type: 手撕
@@ -109,7 +111,7 @@ questions:
       - $k_3$ 当 loss：等于 forward KL 的梯度；离 reference 近时和 reverse KL 的梯度的相对误差只是一阶小量，测试里距离缩小到十分之一，相对误差也缩小到十分之一左右。
 
       另外两个测试锁定本页「图示」在 $s = 1$ 时的数字，并用 20 万个样本的蒙特卡洛均值验证 $k_3$ 无偏；还有一个测试检查 reference 收不到梯度。
-related: [ppo-dpo-grpo, ppo-clip-gae]
+related: [ppo-dpo-grpo, ppo-clip-gae, train-inference-mismatch]
 papers:
   - { title: "Approximating KL Divergence (John Schulman's blog)", url: "http://joschu.net/blog/kl-approx.html", year: 2020 }
   - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }

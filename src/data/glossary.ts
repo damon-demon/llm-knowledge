@@ -361,6 +361,20 @@ export const GLOSSARY: GlossaryData = {
       topic: 'grpo-variants',
     },
     {
+      term: 'TIS',
+      full: 'Truncated Importance Sampling',
+      zh: '截断重要性采样',
+      desc: '重要性权重超过上限 C 时截到 C：方差有界，代价是偏差。RL 里用来修正推理引擎和训练引擎给同一个 token 的概率不一致。',
+      topic: 'train-inference-mismatch',
+    },
+    {
+      term: 'MIS',
+      full: 'Masked Importance Sampling',
+      zh: '屏蔽重要性采样',
+      desc: '重要性权重出界时直接置 0（这个 token 或整条回答这一步不产生梯度），而不是截断后继续用。',
+      topic: 'train-inference-mismatch',
+    },
+    {
       term: 'MLP',
       full: 'Multi-Layer Perceptron',
       zh: '多层感知机',
