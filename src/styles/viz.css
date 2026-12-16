@@ -552,3 +552,14 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .rhk__read b { color: var(--accent); }
 .rhk__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .rhk__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- CotPanel（chain-of-thought 的「图示」：直接回答和 CoT 答案之前的串行深度） ---------- */
+.cot .viz-svg { max-width: 300px; margin: 6px auto 8px; }
+.viz-svg .cot__out { font-weight: 700; fill: var(--accent); }
+.viz-svg .cot__in { fill: var(--text-2); }
+.cot__line { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.cot__head { fill: var(--accent); }
+.cot__read { margin: 0; font-size: 0.8rem; line-height: 1.7; }
+.cot__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.cot__read b { color: var(--accent); }
+.cot__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
