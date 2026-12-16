@@ -177,9 +177,9 @@ import DepthMix from '@/components/viz/DepthMix';
     { label: '额外开销' },
   ]}
   rows={[
-    { name: '标准残差', cells: ['之前各层的输出（深度）', '都是 1，行和随层数增长', '$d$', '无'] },
-    { name: 'mHC', cells: ['$n$ 条流之间（宽度）', '双随机矩阵，行和、列和都是 1', '$n \\cdot d$', '$n = 4$ 时训练多 6.7%'] },
-    { name: 'AttnRes', cells: ['之前各层的输出（深度）', '伪 query 做 softmax，行和为 1', '$d$，另存之前的输出', 'Block 版训练多不到 4%'] },
+    { name: '标准残差', cells: ['之前各层输出（深度）', '都是 1，行和随层数增长', '$d$', '无'] },
+    { name: 'mHC', cells: ['$n$ 条流之间（宽度）', '双随机矩阵，行列和都是 1', '$n \\cdot d$', '$n = 4$ 时训练多 6.7%'] },
+    { name: 'AttnRes', cells: ['之前各层输出（深度）', '伪 query 做 softmax，行和为 1', '$d$，另存各层输出', 'Block 版训练多不到 4%'] },
   ]}
 >
   <ComparePanel name="标准残差" note="每层的输入：之前所有输出之和">
