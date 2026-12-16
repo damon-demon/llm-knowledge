@@ -1,0 +1,189 @@
+---
+title: R1 式 RL：推理模型是怎么训出来的
+module: reasoning
+order: 6
+summary: R1-Zero 只用规则奖励，在底座上直接做 RL，长推理和反思在 RL 里多了起来；R1 在前后加上冷启动、拒绝采样 SFT 和全场景 RL，解决可读性和通用性；小模型直接蒸馏
+keyPoints:
+  - DeepSeek-R1-Zero（2501.12948）不做 SFT，直接在底座上跑 GRPO，奖励只有规则：答案对错和格式；论文说神经网络 reward model 在大规模 RL 里「可能」被钻空子。训练中 AIME 2024 的 pass@1 从 15.6% 涨到 71.0%（v1），回答越写越长
+  - R1 多了四步：几千条长 CoT 冷启动、推理 RL（另加语言一致性奖励）、拒绝采样出约 60 万条推理数据、加上约 20 万条非推理数据后从底座重新 SFT、全场景 RL（推理题用规则，通用数据用 reward model）
+  - 小模型只做蒸馏：用这约 80 万条做 SFT，蒸馏出的 32B 模型 AIME 2024 是 72.6%，同规模底座直接做 1 万多步 RL 只有 47.0%（2501.12948）；论文说小模型靠这种大规模 RL 要花大量算力，还不一定赶得上蒸馏
+  - 反思不全是 RL 教的：2503.20783 发现 `DeepSeek-V3-Base` 已经会出现「aha moment」；2503.01307 用 Countdown 游戏和两个 3B 的底座做实验，认为底座有没有验证、回溯这类行为，决定了 RL 能不能起效
+stats:
+  - { value: "15.6% → 71.0%", label: "2501.12948 v1：R1-Zero 在 RL 过程中 AIME 2024 的 pass@1" }
+  - { value: "约 80 万条", label: "R1 第 ④ 步 SFT 的数据：约 60 万条推理、约 20 万条非推理" }
+  - { value: "72.6 vs 47.0", label: "AIME 2024 的 pass@1：蒸馏出的 32B 模型和同规模底座直接做 RL" }
+questions:
+  - id: r1-zero
+    type: 概念
+    q: DeepSeek-R1-Zero 是怎么训的？训练中观察到了什么？
+    a: |
+      R1-Zero（2501.12948）不做任何 SFT，直接在 `DeepSeek-V3-Base` 上做 GRPO（为什么不要 value model，见「PPO、DPO 与 GRPO」那一页）。
+
+      - **奖励只有规则**：答案对错（数学题要求把最终答案写在指定的格式里，例如答案框；LeetCode 的题用编译器跑预先写好的测试用例）和格式（推理过程要写在 `<think>` 和 `</think>` 之间）。提示模板要求先在 `<think>…</think>` 里写推理，再在 `<answer>…</answer>` 里写答案。
+      - **为什么不用神经网络 reward model**：论文说它在大规模 RL 里「可能」被钻空子（reward hacking），重新训练 reward model 要额外的资源，也让流程更复杂。ORM、PRM 都没用。
+      - **现象**：AIME 2024 的 pass@1（每道题采 16 条取平均）从 15.6% 涨到 71.0%，64 条多数投票到 86.7%（v1 表 2）。v2 报告的 pass@1 是 77.9%：v2 写明一共训了 10,400 步，第 8.2k 步把最大长度从 32,768 放到 65,536，成绩和回答长度在那里都明显跳了一截。训练集上的平均回答长度一路变长，从几百个 token 到几千个，论文说模型自己学会了反思（回头重新评估前面的步骤）、尝试别的解法。论文举了一个中间版本的例子，推理里写着「Wait, wait. Wait. That's an aha moment I can flag here.」，称为「aha moment」。
+      - **问题**：可读性差，会混用多种语言。这是 R1 要加冷启动的原因。
+  - id: r1-pipeline
+    type: 概念
+    q: DeepSeek-R1 在 R1-Zero 之外加了哪几个阶段？每个阶段解决什么问题？
+    a: |
+      四个阶段（2501.12948 v1 §2.3）：
+
+      1. **冷启动**：收集几千条可读的长 CoT（试过的做法有：用一条长 CoT 当示例的 few-shot 提示、直接让模型写带反思和验证的详细答案、收集可读格式的 R1-Zero 输出，再由人工后处理），在 `DeepSeek-V3-Base` 上做 SFT，每条回答末尾有一段总结。目的是避开从底座直接做 RL 时早期不稳定的阶段，并让输出好读。
+      2. **推理 RL**：在推理题上做和 R1-Zero 一样的大规模 RL，另加语言一致性奖励（CoT 里目标语言的词所占的比例），和答案对错直接相加。消融实验里它让成绩略降，但更符合人的偏好。
+      3. **拒绝采样 + SFT**：用第 2 步收敛的模型给每道题采多条回答，只留对的；一部分题用生成式 reward model 判，即把标准答案和模型的回答交给 `DeepSeek-V3` 判断。再去掉混用语言、长段落和代码块的推理链，约 60 万条；另加约 20 万条写作、事实问答、自我认知、翻译这类非推理数据（沿用 `DeepSeek-V3` 的流程，复用它的一部分 SFT 数据；有些任务先让 `DeepSeek-V3` 写一段 CoT 再回答，「hello」这类简单问题不带 CoT）。用这约 80 万条在 `DeepSeek-V3-Base` 上训 2 个 epoch：从底座重新训，不是接着第 2 步的模型训。
+      4. **全场景 RL**：推理题照 R1-Zero 用规则奖励；通用数据用 reward model 学人的偏好。有用性只看最后的总结，无害性看整个回答（推理过程和总结）。v2 写出了这一轮的奖励：推理题的规则奖励（答案对错加格式）、通用数据的 reward model 加格式，再加语言一致性。这一轮共 1,700 步，通用数据和偏好奖励只在最后 400 步加入；论文发现用偏好 reward model 训更多步可能导致 reward hacking。
+
+      所以「只用规则奖励」说的是 R1-Zero 和 R1 的推理阶段；R1 的最后一个阶段对通用数据用了 reward model。
+  - id: r1-compare
+    type: 对比
+    q: 对照本页「图示」一节，第 ① 步和第 ③ 步都在推理题上做 RL，它们的起点和奖励有什么不同？第 ④ 步的实线箭头从哪里来，虚线箭头传的是什么？
+    a: |
+      - **第 ① 步（R1-Zero）**：起点是 `DeepSeek-V3-Base`，前面没有 SFT；最下面一排亮的是「答案对错」和「格式」，都是规则。
+      - **第 ③ 步（R1 的推理 RL）**：起点是第 ② 步冷启动 SFT 之后的模型；亮的是「答案对错」和「语言一致性」，两项直接相加。「格式」不亮：论文写这一步时只说用和 R1-Zero 一样的 RL 流程，另加语言一致性，没有单独提格式奖励。
+      - **第 ④ 步**：实线箭头沿右边那条竖线从 `DeepSeek-V3-Base` 下来，这一步的 SFT 是从底座重新训的；从第 ③ 步下来的是虚线，只传数据：第 ③ 步的模型只用来拒绝采样，产出约 60 万条推理数据。
+
+      所以第 ③ 步得到的检查点本身不在 R1 的权重里，它的作用是造数据；R1 是从底座开始，经过第 ④ 步的 SFT 和第 ⑤ 步的全场景 RL 得到的。
+  - id: r1-distill
+    type: 开放
+    q: 为什么 R1 给小模型用蒸馏，而不是直接在小模型上做 RL？蒸馏数据有什么坑？
+    a: |
+      **R1 的对照实验**（2501.12948 v1 §4.1）：在 `Qwen-32B-Base` 上用数学、代码和理工科的数据做 1 万多步大规模 RL，得到的 `DeepSeek-R1-Zero-Qwen-32B` 在 AIME 2024 上 pass@1 是 47.0，和 `QwQ-32B-Preview` 的 50.0 相当；用那约 80 万条数据蒸馏的 `DeepSeek-R1-Distill-Qwen-32B` 是 72.6（MATH-500 是 94.3）。论文的两条结论：
+
+      1. 把更强的模型蒸馏给小模型效果很好；小模型靠本文这种大规模 RL 要花大量算力，还不一定赶得上蒸馏。
+      2. 蒸馏又省又有效，但要超越现有的智能边界，可能还需要更强的底座和更大规模的 RL。
+
+      蒸馏的小模型只做 SFT，没有 RL；论文说在它们上面再做 RL 还能明显提高，但没有报告这部分结果。Qwen3（2505.09388）也这样做：小模型用从强到弱的蒸馏（off-policy 加 on-policy）。在 `Qwen3-8B` 上、从同一个 off-policy 蒸馏的检查点出发、只看数学和代码时，on-policy 蒸馏比直接做 RL 好得多，GPU 小时约为 RL 的 1/10，AIME 上的 pass@64 也提高了（RL 没有提高 pass@64）。论文还说初步实验里，蒸馏比给每个小模型都走一遍四阶段训练的 pass@1、pass@64 都高，GPU 小时只要四阶段训练的 1/10。
+
+      **坑：看了答案的推理链**（2026 年的 2607.14552）。常见的蒸馏流程是从生成器采推理链、留下答对的、用来微调学生；采不到正确的链、或者现有的链看起来很乱时，常见的补救是把标准答案给生成器看，让它写一条通往答案的链。作者表明这种链教的是错误的习惯：它从答案倒推，倾向于提前说出答案，学生也学会了这一点；它按构造就是对的，按正确性过滤抓不到。生成器、题目、过滤和配方都固定时，用强推理模型自己写的这种链训练它，MATH-500 上比用同一批题、不看答案的语料低 16.2 分；题越难差得越多，AIME 上差 27.2 分。删掉链里复述的答案能去掉大部分危害；代码题上能复现，选择题上没有损失。
+  - id: r1-aha
+    type: 开放
+    q: R1-Zero 的「aha moment」说明 RL 教会了模型反思吗？回答越来越长一定是好事吗？
+    a: |
+      **反思多半底座里就有，RL 放大了它。**
+
+      - 2503.20783 用 R1 的模板让 `DeepSeek-V3-Base` 做 500 道 MATH 题，发现它本身已经有不少自我反思，会写出「Aha」「wait」这样的词；在它测的几个底座（`Qwen2.5`、`Llama-3.1` 和 DeepSeek 系列）上，作者认为几乎都已经有「aha moment」。在同一批题上，R1-Zero 的自我反思更多，但和更高的准确率并不正相关。`Qwen2.5` 的两个数学底座不加提示模板，五个数学 benchmark 的平均分比 4-shot 提示相对提升约 60%，作者据此推测它们预训练时可能见过拼接好的问答文本。
+      - 2503.01307 在 Countdown 游戏上用同样的 RL（PPO）训 `Qwen-2.5-3B` 和 `Llama-3.2-3B`，训练结束时前者约 60%、后者约 30%。作者认为差别在于底座有没有四种行为：验证、回溯、设子目标、反向推理（backward chaining），Qwen 天然就有，Llama 起初没有。先用带这些行为的示例给 Llama 做一点 SFT，它在 RL 里就能追平甚至超过 Qwen；示例的解答是错的、但推理模式对，效果也相当。用筛选过、富含这些行为的 OpenWebMath 数据继续预训练，也能让 Llama 追上 Qwen。
+      - 2502.03373 也认为纠错这类核心能力底座里本来就有，但要在复杂任务上用 RL 激发出来，需要很多算力。
+      - 2026 年的 2612.11363 在它的抽象代数 benchmark 上发现，常用的 RL 前指标不能稳定地预测哪个底座在 RL 里收益大：`Mistral-Small-24B` 的初始成绩和解的覆盖率都更低，却涨了 28.57 个百分点，`Qwen2.5-32B` 只涨 3.40。摘要说，采到过成功的轨迹，不保证 RL 能把它们稳定地巩固下来。
+
+      **变长不全是好事。**
+
+      - 一部分可能来自 GRPO 的长度偏差：每条回答的 loss 先除以自己的长度，错误的回答越长，每个 token 受的惩罚越小（答对时反过来，越短的回答每个 token 分到的越多）。2503.20783 认为这会人为地拉长回答，尤其是错误的回答（Dr. GRPO 的修正见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页）。2502.03373 也说，用长 CoT 做过 SFT 的模型在 RL 里回答会变长，但有时不稳定，要靠奖励塑形来稳住。
+      - 训练时的长度上限会被模型学成约束：2026 年的 2611.26172 在三个小模型（`Qwen3.5-4B`、`Gemma4-E2B`、`Nemotron-3-Nano-4B`）上发现，用固定的 rollout 上限做 RLVR 以后，模型几乎不再用超出训练预算的 token：预算附近胜过底座，预算放大后准确率不再上升，甚至低于底座。在人为截断的轨迹上做 SFT 也能复现这个现象，所以它不是 RL 特有的。
+      - 想得太多、答对以后还在想的问题，Reasoning 模块之后讲过度思考时再展开。
+  - id: r1-impl
+    type: 手撕
+    q: 写出 R1 式的格式奖励和语言一致性奖励：回答要以 `<think>` 开头、两个标签各恰好一个、后面跟非空的答案；语言一致性是 CoT 里目标语言的词所占的比例。
+    a: |
+      完整代码和测试见本页「手撕」一节。核心是先拆开、再分别打分：
+
+      ```python
+      if response.count(OPEN) != 1 or response.count(CLOSE) != 1:
+          return None                     # 缺标签、重复标签
+      s = response.lstrip()
+      if not s.startswith(OPEN):
+          return None                     # 顺序颠倒、<think> 前面还有字
+      think, _, answer = s[len(OPEN):].partition(CLOSE)
+      ```
+
+      要点：
+
+      - **先数标签再看位置**：两个标签各只有一个、回答又以 `<think>` 开头时，`</think>` 一定在它后面，顺序颠倒的情况不用另写。
+      - **推理和答案都不能为空**，否则空着的 `<think></think>` 也能拿格式分。
+      - **答案只在 `</think>` 之后找**：答案框写在推理里不算，拆不开时也不判答案。答案对错复用「RLVR：可验证奖励的 RL」那一页的 `verify`。
+      - **语言一致性**：论文只说是目标语言的词所占的比例，没有写怎么切词；这里一个汉字、一串连续的拉丁字母各算一个词，公式里的变量名也会被算成英文词。一个词都没有时给 0。
+      - **格式检查比论文写的严**：论文只要求推理写在 `<think>` 和 `</think>` 之间；以 `<think>` 开头、标签各恰好一个、答案非空都是本页加的，为的是堵住上面这几种漏洞。
+      - **组合**：R1 的推理 RL 是答案对错和语言一致性直接相加；R1-Zero 的两项 v1 没写怎么组合，v2 写明是等权相加，这里也直接相加。
+related: [grpo-variants]
+papers:
+  - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
+  - { title: "Kimi k1.5: Scaling Reinforcement Learning with LLMs", arxiv: "2501.12599", year: 2025 }
+  - { title: "Demystifying Long Chain-of-Thought Reasoning in LLMs", arxiv: "2502.03373", year: 2025 }
+  - { title: "Cognitive Behaviors that Enable Self-Improving Reasoners, or, Four Habits of Highly Effective STaRs", arxiv: "2503.01307", year: 2025 }
+  - { title: "Understanding R1-Zero-Like Training: A Critical Perspective", arxiv: "2503.20783", year: 2025 }
+  - { title: "Open-Reasoner-Zero: An Open Source Approach to Scaling Up Reinforcement Learning on the Base Model", arxiv: "2503.24290", year: 2025 }
+  - { title: "Qwen3 Technical Report", arxiv: "2505.09388", year: 2025 }
+  - { title: "Answer-Conditioned Chains of Thought Degrade Verifiable-Reasoning Distillation in Large Language Models", arxiv: "2607.14552", year: 2026 }
+  - { title: "Budget Internalization: Fixed-Budget RLVR Trades Test-Time Scaling for In-Budget Accuracy", arxiv: "2611.26172", year: 2026 }
+  - { title: "Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning", arxiv: "2612.11363", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import R1Stepper from '@/components/viz/R1Stepper';
+
+## 直觉
+
+DeepSeek-R1 的做法可以分两条线看：
+
+- **R1-Zero**：拿一个没做过任何 SFT 的底座，只给规则奖励（答案对不对、格式对不对），直接做 RL。论文说模型自己学会了写很长的推理、回头检查，数学成绩大涨，但写出来的东西不好读，还会几种语言混着写。
+- **R1**：为了好读、也为了通用能力，在 RL 前后加了 SFT。先用几千条长 CoT 冷启动，再做推理 RL；然后用这个模型拒绝采样出约 60 万条推理数据，加上约 20 万条非推理数据，从底座重新 SFT；最后做一轮覆盖所有场景的 RL。小模型不做 RL，直接拿这 80 万条蒸馏。
+
+<mark>推理能力来自「能用规则验证的奖励 + 大规模 RL」；冷启动、拒绝采样和最后一轮 RL 解决的是可读性和通用性，蒸馏把能力交给小模型。</mark>
+
+还要分清哪些是 RL「教会」的：反思、验证这些行为，很多底座里本来就有，RL 把它们放大了（本页「推导」一节最后一段）。
+
+## 图示
+
+<R1Stepper client:visible />
+
+六步对应论文 v1 的 §2.2 到 §2.4。右列从 `DeepSeek-V3-Base` 往下是 R1 的四个阶段，左列是 R1-Zero 和蒸馏。读图时注意两件事：
+
+- 第 ③ 步到第 ④ 步是虚线：推理 RL 得到的模型只用来拒绝采样，第 ④ 步的 SFT 走右边那条实线，从底座重新训；
+- 第 ⑥ 步拿的是第 ④ 步的数据，小模型没有 RL。
+
+## 推导
+
+**R1-Zero 的奖励。** 一条回答写成 `<think>` $c$ `</think>` $a$：$c$ 是推理，$a$ 是答案。两项都是规则：
+
+$$
+r_\text{acc} = \mathbb 1[\,a \text{ 里的答案和标准答案等价}\,]
+$$
+
+$$
+r_\text{fmt} = \mathbb 1[\,\text{一对标签包住推理，后接答案}\,]
+$$
+
+v1 没写两项怎么组合，v2 写明两项等权相加，$r = r_\text{acc} + r_\text{fmt}$，本页的代码也这样。格式这一项论文只说推理要写在 `<think>` 和 `</think>` 之间，「后接答案」是本页加的。GRPO 对同一道题采 $G$ 条回答，用组内的均值和标准差把奖励变成优势：
+
+$$
+A_i = \frac{r_i - \operatorname{mean}(r_{1:G})}{\operatorname{std}(r_{1:G})}
+$$
+
+一组全对或全错时，没有来自奖励的梯度（还有 KL 项）。完整的目标和 clip 见「PPO、DPO 与 GRPO」那一页。
+
+**语言一致性。** R1 的推理 RL 另加一项：
+
+$$
+r_\text{lang} = \frac{c \text{ 里目标语言的词数}}{c \text{ 里的总词数}}
+$$
+
+和答案对错直接相加，$r = r_\text{acc} + r_\text{lang}$。
+
+**回答为什么越来越长。** 一部分是任务需要：难题要更多的串行计算（见「Chain-of-Thought：为什么一步一步想有用」那一页）。另一部分可能来自目标本身。GRPO 原来的写法先在每条回答内按 token 平均，再对 $G$ 条回答平均：
+
+$$
+\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|y_i|}\sum_{t=1}^{|y_i|}\ell_{i,t}
+$$
+
+$A_i<0$ 时，回答越长，每个 token 分到的惩罚 $|A_i|/|y_i|$ 越小；$A_i>0$ 时反过来，越短的回答每个 token 分到的越多。2503.20783 认为这会人为地拉长回答，尤其是错误的回答；Dr. GRPO 去掉了这个 $1/|y_i|$（也去掉了优势里除以的标准差），见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
+
+<Callout type="warn">
+「只用规则奖励」只对 R1-Zero 和 R1 的推理阶段成立。R1 的第 ④ 步有一部分数据请 `DeepSeek-V3` 当判官，第 ⑤ 步对通用数据用了 reward model。论文说神经网络 reward model「可能」被钻空子，这是不在推理 RL 里用它的理由，不是说 R1 完全没用 reward model。
+</Callout>
+
+**同类的做法。**
+
+- Kimi k1.5（2501.12599）：同样不用 MCTS、value function 和 PRM，RL 之前先用一小批长 CoT 做 SFT 热身；把 RL 的上下文扩到 128k，用 partial rollouts 复用之前轨迹的一大段来省生成；加了长度惩罚（同一道题的几条回答里，答对的越短奖励越高，答错的长回答受罚）。和 R1-Zero 不同，数学题的对错交给一个先写推理再下结论的 reward model 判（人工抽查的准确率 98.5%，普通的打分式 reward model 是 84.4%）。另外用 long2short 的几种方法（模型合并、最短拒绝采样、DPO、long2short RL）把长 CoT 的能力转给短 CoT 模型。
+- Open-Reasoner-Zero（2503.24290）：用原始的 PPO（GAE 的 $\lambda = 1$、$\gamma = 1$）和简单的规则奖励，不加 KL 正则，也不要格式奖励；在同一个 `Qwen2.5-32B` 底座上，AIME 2024、MATH-500 和 GPQA Diamond 都超过 `DeepSeek-R1-Zero-Qwen-32B`，训练步数只要 R1-Zero 流程的 1/10。
+- Qwen3（2505.09388）的旗舰模型也是四个阶段：长 CoT 冷启动、推理 RL、思考模式融合、通用 RL；小模型用蒸馏。
+
+**底座决定 RL 能放大什么。** 2503.20783 发现它测的几个底座（包括 `DeepSeek-V3-Base`）里已经有「aha moment」；2503.01307 用 Countdown 游戏和两个 3B 的底座做实验，认为验证、回溯、设子目标、反向推理这四种行为在底座里有没有，决定了 RL 能不能起效，给缺这些行为的底座先看带这些行为的示例（解答错了也行），RL 就能追上来。这些结果说明，R1-Zero 的现象更像是 RL 把底座里已有的行为挑出来、放大，而不是从零教会。RL 前的指标能不能预测哪个底座在 RL 里收益大，2026 年的实证见本页「面试追问」一节。
+
+## 手撕
+
+下面实现 R1 式的格式检查和语言一致性比例，以及两种组合：R1-Zero 的「答案对错 + 格式」和 R1 推理 RL 的「答案对错 + 语言一致性」，都是纯 Python。答案对错复用「RLVR：可验证奖励的 RL」那一页的 `verify`。测试检查：缺标签、重复标签、顺序颠倒、`<think>` 前面还有字，都拆不开、拿不到格式分；推理或答案为空没有格式分；只有数字和符号的推理，语言一致性是 0；答案框写在推理里不算答案。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="reasoning/r1_style_rl.py" region="main" />

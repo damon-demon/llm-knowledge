@@ -130,7 +130,7 @@ questions:
       4. **CISPO 的权重要 detach**，乘的是 `logp` 不是比值，也没有 `min`；论文不设下界。不 detach 的话，梯度里会多出权重本身的导数。
       5. **超长惩罚加在奖励上**，在算优势之前；Overlong Filtering 是另一回事：把被截断样本的 loss mask 掉。
       6. **过滤全对全错的组以后**，DAPO 补采到固定的 prompt 数；只筛不补也行（ScaleRL 就是这样），但有效 batch 会变，归一化要按实际留下的 token 算。
-related: [ppo-dpo-grpo, rlvr, loss-aggregation, entropy-collapse, train-inference-mismatch]
+related: [ppo-dpo-grpo, rlvr, loss-aggregation, entropy-collapse, train-inference-mismatch, r1-style-rl]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs", arxiv: "2402.14740", year: 2024 }
