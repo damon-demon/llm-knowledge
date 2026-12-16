@@ -512,3 +512,23 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
   .mm__cell .viz-block__rect { transition: none; }
 }
 .mm__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- ScalingCurveExplorer（rl-scaling 的「图示」：两条 recipe 的 sigmoid 算力曲线） ---------- */
+.rsc .viz-svg { max-width: 460px; margin-inline: auto; }
+.rsc__grid { stroke: var(--border); stroke-width: 1; }
+.rsc__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .rsc__tick { font-size: 9px; fill: var(--text-2); }
+.rsc__curve { fill: none; stroke-width: 2; }
+.rsc__curve--ref { stroke: var(--text-2); }
+.rsc__curve--p { stroke: var(--accent); }
+.rsc__asym { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; }
+.rsc__midline { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 1 3; }
+.rsc__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.2; }
+.rsc__cross { fill: none; stroke: var(--warn-text); stroke-width: 1.5; }
+.viz-svg .rsc__name { font-size: 10px; fill: var(--text-2); }
+.viz-svg .rsc__name--p { fill: var(--accent); font-weight: 600; }
+.rsc__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.rsc__read p { margin: 0; border-radius: 4px; }
+.rsc__read b { color: var(--accent); }
+.rsc__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.rsc__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
