@@ -267,6 +267,7 @@ export const GLOSSARY: GlossaryData = {
       topic: 'prm-orm',
     },
     { term: 'MATH', full: 'Mathematics Aptitude Test of Heuristics', zh: 'MATH 数学竞赛题', desc: '12500 道高中数学竞赛题，答案写在 \\boxed{} 里；常用其中 500 道（MATH-500）做评测。' },
+    { term: 'AIME', full: 'American Invitational Mathematics Examination', zh: '美国数学邀请赛', desc: '美国的高中数学竞赛，答案都是 0 到 999 的整数；常用某一年的 30 道题（如 AIME 2024）评测数学推理。' },
     {
       term: 'RLVR',
       full: 'Reinforcement Learning with Verifiable Rewards',
@@ -292,8 +293,9 @@ export const GLOSSARY: GlossaryData = {
       full: 'Generalized Advantage Estimation',
       zh: '广义优势估计',
       desc: '把 value model 每一步的估计误差按 (γλ) 的幂次加权求和得到优势，λ 在偏差和方差之间折中。',
-      topic: 'ppo-dpo-grpo',
+      topic: 'ppo-clip-gae',
     },
+    { term: 'TD', full: 'Temporal Difference', zh: '时序差分', desc: '用下一步的估计来更新这一步的估计。TD 误差 δ_t = r_t + γV(s_{t+1}) − V(s_t)，GAE 把它按 (γλ) 的幂次加权求和得到优势。' },
     {
       term: 'DPO',
       full: 'Direct Preference Optimization',

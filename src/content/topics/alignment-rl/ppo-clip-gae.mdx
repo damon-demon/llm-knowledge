@@ -1,0 +1,214 @@
+---
+title: PPO 细节：clip、GAE 与 value model
+module: alignment-rl
+order: 4
+summary: PPO 的 clip 目标在概率比越过 1 ± ε、且还在朝有利方向走时把梯度截成 0；GAE 用 λ 在偏差和方差之间折中；value model 的初始化、loss 和 clip 决定了 PPO 在长回答上能不能训稳
+keyPoints:
+  - clip 目标 $\min\big(\rho A,\ \text{clip}(\rho, 1-\varepsilon, 1+\varepsilon)A\big)$ 只截一边：$A > 0$ 时截 $\rho > 1+\varepsilon$，$A < 0$ 时截 $\rho < 1-\varepsilon$；往变差的方向走，梯度一直都在
+  - $A < 0$ 而 $\rho$ 很大时，目标 $\rho A$ 没有下界；dual-clip（1912.09729）再和 $cA$ 取 max，论文里 $c = 3$
+  - GAE 的 $\hat A_t = \sum_l (\gamma\lambda)^l \delta_{t+l}$，从后往前递推：$\lambda = 0$ 只用一步的 TD 误差，$\lambda = 1$ 是蒙特卡洛回报减去 $V(s_t)$
+  - RLHF 里每个 token 的 reward 是 KL 惩罚，reward model 的分数只加在最后一个 token 上；InstructGPT（2203.02155）的 value model 从 reward model 初始化
+  - 2503.01491 把长思维链上 PPO 的失败归到 value model 的初始化偏差和奖励沿长序列的衰减，用 value 预训练和「policy、value 用不同的 λ」来修
+stats:
+  - { value: "ε = 0.2", label: "PPO 论文的对比里 clip 范围最好的取值；dual-clip 的论文用 ε = 0.2、c = 3" }
+  - { value: "1/(1 − λ)", label: "γ = 1 时 GAE 各步权重之和，λ = 0.95 时是 20" }
+  - { value: "0.25 / 0.3 / 0.2", label: "本页例子里 λ = 0.5 时三个 token 的优势" }
+questions:
+  - id: ppo-clip-cases
+    type: 概念
+    q: PPO 的 clip 目标在什么情况下梯度为 0？$A > 0$ 和 $A < 0$ 各截哪一边？dual-clip 又是为了什么？
+    a: |
+      记 $\rho = \pi_\theta(a|s)/\pi_{\theta_\text{old}}(a|s)$，目标是 $\min\big(\rho A,\ \text{clip}(\rho, 1-\varepsilon, 1+\varepsilon)A\big)$。对 $\rho$ 求导，没被截断时是 $A$，被截断时是 0：
+
+      - **$A > 0$**（这个 token 比平均好，要提高它的概率）：$\rho > 1+\varepsilon$ 时取到常数 $(1+\varepsilon)A$，梯度为 0，不再继续提高；$\rho < 1-\varepsilon$ 时 min 取的是 $\rho A$，梯度还在，概率掉下去了可以拉回来。
+      - **$A < 0$**（要压低它的概率）：$\rho < 1-\varepsilon$ 时取到常数 $(1-\varepsilon)A$，梯度为 0；$\rho > 1+\varepsilon$ 时 min 取的是 $\rho A$，梯度还在。
+
+      所以 clip 只截「已经朝有利方向走够了」的那一边；往变差的方向走（好的 token 概率下降、坏的 token 概率上升），梯度一直都在。取 min 让目标总是不超过不截断的 $\rho A$，是一个悲观的下界：不让在同一批数据上反复更新的 policy 因为高估了收益而走得太远。
+
+      **dual-clip**（1912.09729）：$A < 0$ 时，$\rho$ 越大，$\rho A$ 越负，没有下界。这篇论文在王者荣耀上做大规模分布式训练，数据来自多种来源的策略，可能和当前策略差得很远，$\rho$ 可能非常大，作者说这会带来很大、没有上界的方差。做法是 $A < 0$ 时再和 $cA$ 取 max：
+
+      $$\max\Big(\min\big(\rho A,\ \text{clip}(\rho, 1-\varepsilon, 1+\varepsilon)A\big),\ cA\Big),\qquad c > 1$$
+
+      $\rho > c$ 时目标是常数 $cA$，梯度为 0。论文里 $\varepsilon = 0.2$、$c = 3$。$A > 0$ 时不需要：$\rho$ 大的那一边已经被 $1 + \varepsilon$ 截住了。
+
+      追问：clip 只看被采样到的那个 token 的概率比，不是真正的信任域。2602.04879 认为它是策略差异的单样本估计，对低概率的 token 罚得过重、对高概率的 token 约束不足，提出直接约束两个分布之间的差异（全变差或 KL），并给出 Binary 和 Top-K 两种省显存的近似。训练时可以监控被 clip 的 token 比例。
+  - id: ppo-gae-compare
+    type: 对比
+    q: 对照本页「图示」一节，把 GAE 的 λ 从 0 拉到 1，往后各步的 TD 误差的权重怎么变？λ = 0、0.95、1 各意味着什么？
+    a: |
+      $\gamma = 1$ 时，$\hat A_t = \sum_{l \ge 0} \lambda^l \delta_{t+l}$，图下半部分的第 $l$ 根柱子就是 $\lambda^l$：
+
+      - **$\lambda = 0$**：只剩第 0 根，$\hat A_t = \delta_t = r_t + V(s_{t+1}) - V(s_t)$。方差最小，但优势准不准全看 $V$：$V$ 估错多少，优势就偏多少。
+      - **$\lambda = 0.95$**：权重按 $0.95^l$ 衰减，第 10 步还有 0.60，权重之和 $1/(1-\lambda) = 20$。偏差和方差的折中，PPO 的常用取值。
+      - **$\lambda = 1$**：所有柱子都是 1，中间的 $V$ 全部抵消，$\hat A_t = \sum_l r_{t+l} - V(s_t)$，就是蒙特卡洛回报减去 baseline。对 $V$ 的误差没有偏差，但把后面所有 reward 的噪声都加了进来，方差最大。
+
+      LLM 的 RLHF 里 reward model 的分数只在最后一个 token 上。它对前面第 $l$ 个 token 的优势的直接贡献是 $\lambda^l$：$\lambda = 0.95$ 时，离结尾 100 个 token 只剩 $0.95^{100} \approx 0.006$，其余要靠 $V$ 传回来。这就是长回答上 $\lambda < 1$ 的问题（见本页「面试追问」一节）：`VC-PPO`（2503.01491）让 value model 的回归目标用 $\lambda = 1$，policy 的优势仍用 0.95；`VAPO`（2504.05118）让 policy 的 $\lambda$ 随回答长度 $l$ 变化，$\lambda = 1 - 1/(\alpha l)$，$\alpha = 0.05$，这样权重之和 $1/(1-\lambda) = \alpha l$，和回答长度成正比。
+  - id: ppo-gae-calc
+    type: 计算
+    q: 一条 3 个 token 的回答，$\gamma = 1$，只有最后一个 token 拿到 reward 1（不计 KL），value model 给出 $V = 0.5, 0.6, 0.8$。分别用 $\lambda = 0$、0.5、1 算每个 token 的优势和 value model 的回归目标。
+    a: |
+      先算 TD 误差，最后一个 token 之后没有状态，$V(s_3) = 0$：
+
+      $$\delta_0 = 0 + 0.6 - 0.5 = 0.1,\qquad \delta_1 = 0 + 0.8 - 0.6 = 0.2,\qquad \delta_2 = 1 + 0 - 0.8 = 0.2$$
+
+      从后往前递推 $\hat A_t = \delta_t + \lambda\hat A_{t+1}$：
+
+      - **$\lambda = 0$**：$\hat A = \delta = (0.1,\ 0.2,\ 0.2)$。
+      - **$\lambda = 0.5$**：$\hat A_2 = 0.2$，$\hat A_1 = 0.2 + 0.5 \times 0.2 = 0.3$，$\hat A_0 = 0.1 + 0.5 \times 0.3 = 0.25$。
+      - **$\lambda = 1$**：$\hat A = (0.5,\ 0.4,\ 0.2)$，正好是回报 1 减去 $V$。
+
+      value model 的回归目标是 $\hat A_t + V(s_t)$：$\lambda = 0$ 时是一步的 TD 目标 $(0.6,\ 0.8,\ 1.0)$，$\lambda = 0.5$ 时是 $(0.75,\ 0.9,\ 1.0)$，$\lambda = 1$ 时都是 1。
+
+      再算一步 clip：$\varepsilon = 0.2$，第一个 token 的优势取 $\lambda = 0.5$ 的 0.25。更新几步以后 $\rho = 1.3$，$\min(1.3 \times 0.25,\ 1.2 \times 0.25) = 0.3$，取到截断的一支，这个 token 不再有梯度。
+
+      本页「手撕」一节的测试锁定了这三组优势和 $\lambda = 0.5$ 的回归目标。
+  - id: ppo-value-side
+    type: 概念
+    q: 用 PPO 做 RLHF 时，每个 token 的 reward 怎么给？value model 怎么初始化、怎么训练？value loss 为什么有时也要 clip？
+    a: |
+      **reward。** 最后一个 token 拿到 reward model 的分数，每个 token 都扣掉 KL 惩罚：
+
+      $$r_t = \mathbb{1}[t = T]\; r_\phi(x, y) - \beta\log\frac{\pi_{\theta_\text{old}}(y_t \mid s_t)}{\pi_\text{ref}(y_t \mid s_t)}$$
+
+      KL 用采样时的策略算，不带梯度，进入 GAE 之后才影响优势。2403.17031 在摘要任务上复现 RLHF 时整理了这类细节：reward model 的分数取在结束符那个 token 上；没有生成结束符的回答直接给一个常数 −1 的分数；KL 系数 $\beta = 0.05$；在 RL 之前给 reward model 加一个偏置，让数据集里参考摘要的平均分是 0。
+
+      **value model。** InstructGPT 从 reward model 初始化 value model（2403.17031 也这样做），因为 reward model 已经会给整条回答打分；但它只在最后一个 token 上训练过，前面的前缀该打多少分，要 value model 在 RL 里自己学。回归目标是 $\hat A_t + V_\text{old}(s_t)$（λ-return），优势在一个 batch 的有效 token 上做白化（减均值、除以标准差）。
+
+      **value clip。** 新的 $V$ 离采样时的 $V_\text{old}$ 超过 $\varepsilon$ 时，用截断后的值算误差，两个误差取大的：
+
+      $$\mathcal L_V = \tfrac12\max\Big(\big(V - R\big)^2,\ \big(V_\text{old} + \text{clip}(V - V_\text{old}, -\varepsilon, \varepsilon) - R\big)^2\Big)$$
+
+      和 policy 的 clip 一样是悲观的：$V$ 离 $V_\text{old}$ 超过 $\varepsilon$、而且截断后的值离 $R$ 更远时（朝 $R$ 走、没有越过 $R$ 太多），取到截断的一支，梯度为 0；背离 $R$，或者越过 $R$ 太多时，取不截断的一支，梯度照常。例如 $V_\text{old} = 0$、$R = 1$、$\varepsilon = 0.2$：$V = 0.5$ 时 loss 是 $\tfrac12(0.2 - 1)^2 = 0.32$，梯度为 0；$V = -0.5$ 时 loss 是 $\tfrac12 \times 2.25$，梯度正常。
+
+      要不要 clip 没有定论：2006.05990（§3.4）指出 value clip 在原版 PPO 的代码里、但没写进 PPO 论文，并且在它的 5 个连续控制环境上发现它无论阈值取多少都有害。2403.17031 在摘要任务上复现时把 value clip 打开，阈值 0.2。2307.04964 在 LLM 的 RLHF 上逐个拆了 PPO 的组件，认为对策略的约束是 PPO 能有效实现的关键因素（说的是 policy 一侧）。
+  - id: ppo-long-cot
+    type: 开放
+    q: 长思维链的 RL 里，为什么很多人不用 PPO 而用 GRPO？想让 PPO 在长回答上训稳，可以改哪些地方？
+    a: |
+      PPO 的难处在 value model。2503.01491（`VC-PPO`）发现，直接用 PPO 做长思维链会失败：它 8k 上下文的消融里，原版 PPO 在 AIME 上只有 5.6 的 pass@1，回答长度塌了下去。作者给出两个原因：
+
+      - **value 的初始化有偏**：value model 从 reward model 初始化，而 reward model 只在最后一个 token 上训练过，对中间的前缀打分不准，训练初期的优势是有偏的。
+      - **奖励沿长序列衰减**：$\lambda = 0.95$ 时，结尾的奖励传到前面第 $l$ 个 token 只剩 $0.95^l$，长回答前半部分几乎收不到信号。
+
+      GRPO 去掉 value model，用同一道题 $G$ 个回答的组内平均当 baseline，绕开了这两个问题，代价是每道题要采很多个回答，也没有逐 token 的功劳分配。
+
+      想保留 value model 时的改法：
+
+      1. **value 预训练**（2503.01491）：RL 之前，用固定的 SFT 策略生成回答，以 $\lambda = 1$ 的蒙特卡洛回报离线训练 value model，到 value loss 收敛再开始 RL（消融里预训练 100 步最好，50 步和 150 步都更差，作者认为再多训可能过拟合）。
+      2. **policy 和 value 用不同的 λ**（同一篇）：value 的回归目标用 $\lambda = 1$，不衰减；policy 的优势仍用 0.95，方差小一些。
+      3. **随长度变化的 λ**：`VAPO`（2504.05118）让 policy 的 $\lambda = 1 - 1/(\alpha l)$，$l$ 是回答长度，$\alpha = 0.05$，这样权重之和 $1/(1-\lambda) = \alpha l$，和回答长度成正比；再加上 DAPO 的 Clip-Higher 和 token 级 loss、对答对的回答加一项似然 loss、每道题采多个回答。从 `Qwen2.5-32B` 的预训练模型出发、不用 SFT 数据，AIME 2024 得到 60.4，摘要说在相同设置下比此前报告的 `DeepSeek-R1-Zero-Qwen-32B` 和 DAPO 的结果高出 10 分以上，5000 步以内达到最好成绩，几次独立运行都没有崩。`VAPO` 同时沿用了上面第 1、2 条（论文一共 7 项改动）。
+      4. **换掉 value 的回归 loss**：2608.02181 把 critic 改成在离散化的取值范围上做分类，用交叉熵拟合平滑后的目标，再把期望值放进 GAE，policy 一侧不变。在数学推理、带工具的数学和搜索任务上，用 Qwen2.5 和 Qwen3 都超过了 PPO 和 DAPO 的基线。
+
+      回答时讲清：问题出在 value model 而不是 clip 本身；GRPO 是用采样次数换掉 value model；想保留逐 token 的功劳分配，就要单独把 value model 训好。
+  - id: ppo-impl
+    type: 手撕
+    q: 实现带 mask 的 GAE、优势白化、PPO 的 clip loss（可选 dual-clip）和带 clip 的 value loss。哪些地方容易写错？
+    a: |
+      完整代码和测试见本页「手撕」一节。GAE 的核心是从后往前的一行递推：
+
+      ```python
+      for t in reversed(range(T)):
+          m = mask[:, t]
+          delta = rewards[:, t] + gamma * next_value - values[:, t]
+          adv_t = (delta + gamma * lam * next_adv) * m
+          adv[:, t] = adv_t
+          next_value = values[:, t] * m
+          next_adv = adv_t
+      ```
+
+      容易写错的地方：
+
+      1. **最后一个有效 token 的 $V(s_{t+1})$ 要取 0**：右侧 padding 位置的 value 是乱的，不能拿来自举。上面乘上 mask，padding 位置的 `next_value` 和 `next_adv` 都是 0。被截断、没生成结束符的回答其实没结束，取 0 是约定；2403.17031 给这类回答 −1 的分数。
+      2. **方向**：从后往前算，$\hat A_t$ 依赖 $\hat A_{t+1}$。
+      3. **不带梯度**：`old_logp`、优势、回归目标都在采样后算好、detach；概率比用 `exp(logp - old_logp)`，不要两个概率直接相除。
+      4. **白化只用有效 token**：均值和方差不能把 padding 算进去。
+      5. **loss 对有效 token 平均**：padding 不进分子也不进分母；按 token 平均还是先按回答平均，会改变长短回答的权重（GRPO 和 DAPO 在这一点上不同）。
+      6. **dual-clip 只管 $A < 0$**：对 $A > 0$ 也用 $\max(\cdot, cA)$ 的话，因为 $\min(\cdot) \le (1+\varepsilon)A < cA$（$c = 3 > 1 + \varepsilon$），目标恒等于 $cA$，所有正优势的 token 都没有梯度。
+      7. **value clip 取 max**：取 min 就成了「哪个误差小用哪个」，失去了 clip 的意义。
+
+      测试：$\lambda = 1$ 时等于蒙特卡洛回报减 $V$，$\lambda = 0$ 时等于 TD 误差；padding 里填上乱七八糟的值，结果不变；四种 $(\rho, A)$ 组合里只有两种有梯度；等长、不带 KL 时和「PPO、DPO 与 GRPO」那一页的 `grpo_loss` 相等。
+related: [ppo-dpo-grpo, rlvr]
+papers:
+  - { title: "High-Dimensional Continuous Control Using Generalized Advantage Estimation", arxiv: "1506.02438", year: 2015 }
+  - { title: "Proximal Policy Optimization Algorithms", arxiv: "1707.06347", year: 2017 }
+  - { title: "Mastering Complex Control in MOBA Games with Deep Reinforcement Learning", arxiv: "1912.09729", year: 2019 }
+  - { title: "What Matters In On-Policy Reinforcement Learning? A Large-Scale Empirical Study", arxiv: "2006.05990", year: 2020 }
+  - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
+  - { title: "Secrets of RLHF in Large Language Models Part I: PPO", arxiv: "2307.04964", year: 2023 }
+  - { title: "The N+ Implementation Details of RLHF with PPO: A Case Study on TL;DR Summarization", arxiv: "2403.17031", year: 2024 }
+  - { title: "What's Behind PPO's Collapse in Long-CoT? Value Optimization Holds the Secret", arxiv: "2503.01491", year: 2025 }
+  - { title: "VAPO: Efficient and Reliable Reinforcement Learning for Advanced Reasoning Tasks", arxiv: "2504.05118", year: 2025 }
+  - { title: "Rethinking the Trust Region in LLM Reinforcement Learning", arxiv: "2602.04879", year: 2026 }
+  - { title: "Start Classifying: Categorical Critics for LLM Reinforcement Learning", arxiv: "2608.02181", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import PpoClipExplorer from '@/components/viz/PpoClipExplorer';
+
+## 直觉
+
+PPO 每轮先用当前策略采一批回答，再在这批数据上做好几步梯度更新。更新几步以后，策略已经不是采样时的那个了：同一个 token，新旧策略给的概率之比 $\rho$ 会偏离 1。clip 的作用是在 $\rho$ 偏离太远、而且还在朝有利方向走时停下来，不在同一批数据上更新过头。
+
+更新的方向由优势 $A$ 决定：这个 token 比「平均」好多少。RLHF 里奖励只在回答结尾给出一次，要把它分摊到每个 token 上，PPO 训练一个 value model $V(s_t)$ 估计每个前缀往后的期望回报，再用 GAE 把每一步的估计误差加权求和成优势。
+
+所以 PPO 的细节集中在三处：clip 截哪一边、GAE 的 $\lambda$ 怎么取、value model 怎么初始化和训练。三种方法放在一起的比较，见「PPO、DPO 与 GRPO」那一页。
+
+<mark>clip 只截「已经走够了」的那一边；GAE 的 λ 决定优势有多依赖 value model。</mark>
+
+## 图示
+
+<PpoClipExplorer client:visible />
+
+上图是一个 token 的 clip 目标随概率比 $\rho$ 的变化：实线是目标，虚线是不截断的 $\rho A$，阴影是梯度为 0 的区间。
+
+- 「优势的符号」切到 A > 0：阴影在 $\rho > 1+\varepsilon$ 一侧，目标在那里变平。
+- 切到 A < 0：阴影换到 $\rho < 1-\varepsilon$ 一侧；$\rho$ 很大时实线会一直往下走，图里画上了 dual-clip 的下界 $cA$（$c = 3$），$\rho > 3$ 的部分是第二块阴影。
+- 拖动「clip 范围 ε」，两条竖虚线 $1 \pm \varepsilon$ 跟着移动；下面一行读数给出当前 $\rho$ 处的目标和梯度。
+
+下图是 GAE 里往后第 $l$ 步的 TD 误差的权重 $\lambda^l$（$\gamma = 1$，画前 16 步）。拖动「GAE 的 λ」：$\lambda = 0$ 时只剩第一根，$\lambda = 1$ 时每根都是 1。
+
+电脑上把鼠标移到「手撕」里带琥珀色竖线的代码行上（手机上点一下），图里对应的部分会一起高亮：clip 那一行对应 $\varepsilon$ 截断的阴影，dual-clip 那一行对应 $cA$ 的下界和它的阴影（切到 A < 0 才有），GAE 递推那一行对应下面的权重柱。
+
+## 推导
+
+**clip 目标。** 记 $\rho_t = \pi_\theta(y_t \mid s_t) / \pi_{\theta_\text{old}}(y_t \mid s_t)$：
+
+$$
+\mathcal J_\text{CLIP} = \mathbb E_t\Big[\min\big(\rho_t \hat A_t,\ \text{clip}(\rho_t, 1-\varepsilon, 1+\varepsilon)\,\hat A_t\big)\Big]
+$$
+
+对 $\rho_t$ 的导数是 $\hat A_t$ 或 0，为 0 的区间是：
+
+$$
+\hat A_t > 0:\ \rho_t > 1 + \varepsilon, \qquad \hat A_t < 0:\ \rho_t < 1 - \varepsilon
+$$
+
+PPO 论文在 7 个连续控制任务上比较了 $\varepsilon = 0.1$、0.2、0.3，0.2 最好。$\hat A_t < 0$ 时 dual-clip 再加一个下界：目标是 $\max(\cdot,\ c\hat A_t)$，$\rho_t > c$ 时梯度也为 0。
+
+**GAE。** 一步的 TD 误差 $\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)$，回答的最后一个 token 之后 $V = 0$。优势是 TD 误差的加权和，从后往前递推：
+
+$$
+\hat A_t = \sum_{l \ge 0} (\gamma\lambda)^l\,\delta_{t+l} = \delta_t + \gamma\lambda\,\hat A_{t+1}
+$$
+
+$\lambda = 1$ 时中间的 $V$ 逐项抵消，$\hat A_t = \sum_l \gamma^l r_{t+l} - V(s_t)$；$\lambda = 0$ 时 $\hat A_t = \delta_t$。权重之和是 $1/(1-\gamma\lambda)$。value model 的回归目标是 $R_t = \hat A_t + V(s_t)$。LLM 的 RLHF 里常取 $\gamma = 1$。
+
+**RLHF 里的 reward。** 每个 token 扣掉 KL 惩罚，最后一个 token 再加上 reward model 的分数：
+
+$$
+r_t = \mathbb{1}[t = T]\; r_\phi(x, y) - \beta\log\frac{\pi_{\theta_\text{old}}(y_t \mid s_t)}{\pi_\text{ref}(y_t \mid s_t)}
+$$
+
+所以 KL 是通过 GAE 进入优势的，和 GRPO 把 KL 直接加进 loss 不同。
+
+<Callout type="warn">
+clip 只限制被采样到的 token 的概率比，不是真正的信任域：概率比越过边界以后只是没有梯度，并没有力量把它拉回来；更新的步数多、学习率大时，$\rho$ 照样可以走得很远。训练时要同时看被 clip 的 token 比例和新旧策略之间的 KL。
+</Callout>
+
+## 手撕
+
+下面实现 PPO 一轮更新要用的四个函数：带 mask 的 GAE、优势白化、clip loss（可选 dual-clip）和带 clip 的 value loss。测试检查：本页「面试追问」里那道计算题的三组优势；$\lambda = 1$ 时等于蒙特卡洛回报减去 $V$，任意 $\gamma, \lambda$ 时等于 TD 误差的加权和；padding 不影响结果；clip 只在有利的方向截断梯度；dual-clip 只管 $A < 0$；value clip 取大的误差。带琥珀色竖线的三行和上面的图联动。
+
+<AnnotatedCode src="alignment-rl/ppo_clip_gae.py" region="main" />
