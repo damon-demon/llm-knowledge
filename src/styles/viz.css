@@ -449,3 +449,17 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .dlp__tag { padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 0.7rem; line-height: 1.5; color: var(--text-2); }
 .dlp__tag--diff { border-color: var(--warn); color: var(--warn-text); }
 .dlp__tag[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- GrpoVariantPanel（grpo-variants 的 Compare 面板：每种变体改了 GRPO 目标的哪几项） ---------- */
+/* 四种变体都是直接从 GRPO 改出来的，彼此不是演变关系：这张图不画箭头，四个面板等宽 */
+.cmp:has(.grv) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.grv) .cmp__arrow { display: none; }
+.grv__terms { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; }
+.grv__row { display: grid; grid-template-columns: 2.4em minmax(0, 1fr); gap: 4px; align-items: baseline; padding: 1px 3px; border: 1px solid transparent; border-radius: 4px; font-size: 0.7rem; line-height: 1.45; }
+.grv__k { color: var(--text-2); }
+.grv__v { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.grv__row--diff { border-color: var(--warn); }
+.grv__row--diff .grv__v { color: var(--warn-text); }
+.grv__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.grv__count { margin-top: 6px; font-size: 0.7rem; text-align: center; color: var(--text-2); }
+.grv__count b { color: var(--warn-text); }
