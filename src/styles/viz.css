@@ -678,3 +678,20 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .viz-explorable:has(.pkx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- FaithGrid（cot-faithfulness 的「图示」：提示实验的 2×2 格子和承认率的算法） ---------- */
+.fg { margin: 1rem 0 1.25rem; }
+.fg .viz-svg { max-width: 440px; margin-inline: auto; }
+.viz-svg .fg__head { font-size: 9.5px; fill: var(--text-2); }
+.viz-svg .fg__name { font-size: 10px; }
+.viz-svg .fg__count { font-size: 14px; font-weight: 700; }
+.viz-svg .fg__cell--faithful text { fill: var(--on-accent); }
+.fg__box--warn .viz-block__rect { fill: var(--warn-bg); stroke: var(--warn-text); stroke-width: 1.5; }
+.viz-svg .fg__cell--silent text { fill: var(--warn-text); }
+.viz-svg .fg__noise { font-size: 9.5px; fill: var(--text-2); }
+.viz-svg .fg__noise[data-hl-on] { fill: var(--accent); font-weight: 700; }
+.fg__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.fg__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.fg__read b { color: var(--accent); }
+.fg__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.fg__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
