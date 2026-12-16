@@ -33,6 +33,7 @@ def test_deepseekmoe_example_16_top2_against_64_top8():
 def test_splitting_keeps_total_and_active_parameters():
     fine = split_experts(COARSE, 4)
     assert layer_params(fine) == layer_params(COARSE)
+    assert layer_params(split_experts(isolate_shared(COARSE, 1), 4)) == layer_params(isolate_shared(COARSE, 1))  # 先隔离再切：共享 expert 也切成 4 份
     total, active = layer_params(COARSE)
     assert total == 8 * 3 * 64 * 256
     assert active == 2 * 3 * 64 * 256
@@ -50,6 +51,8 @@ def test_a_shared_expert_counts_for_every_token_and_not_in_the_combinations():
     two = isolate_shared(fine, 2)
     assert (two["routed"], two["k"], two["shared"]) == (30, 6, 2)
     assert layer_params(two) == layer_params(fine)
+    with pytest.raises(ValueError):
+        isolate_shared(fine, 9)  # 每个 token 只选 8 个
 
 
 def test_deepseek_v3_moe_layer():

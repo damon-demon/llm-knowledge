@@ -5,15 +5,17 @@ from math import comb
 
 # @region:main
 def split_experts(cfg, m):
-    # @step:1 细粒度切分：每个 expert 的中间维度除以 m，expert 的个数和每个 token 选的个数都乘上 m
+    # @step:1 细粒度切分：每个 expert 的中间维度除以 m，路由 expert、共享 expert 的个数和每个 token 选的个数都乘上 m
     if cfg["d_ff"] % m:
         raise ValueError("d_ff 要能被 m 整除")
-    # ⚠️ 切的是中间维度，不是 d：每个小 expert 的输入、输出还是 d 维，所以总参数和激活参数都不变
-    return {**cfg, "d_ff": cfg["d_ff"] // m, "routed": cfg["routed"] * m, "k": cfg["k"] * m}
+    # ⚠️ 切的是中间维度，不是 d：每个小 expert 的输入、输出还是 d 维；共享 expert 也一起切，所以总参数和激活参数都不变
+    return {**cfg, "d_ff": cfg["d_ff"] // m, "shared": cfg["shared"] * m, "routed": cfg["routed"] * m, "k": cfg["k"] * m}
 
 
 def isolate_shared(cfg, n):
     # @step:2 共享专家：拿出 n 个 expert 给每个 token 都用，路由 expert 和每个 token 选的个数都减掉 n，激活参数不变
+    if not 0 <= n <= cfg["k"]:
+        raise ValueError("n 不能超过每个 token 选的个数")
     return {
         **cfg,
         "routed": cfg["routed"] - n,

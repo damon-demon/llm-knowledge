@@ -25,7 +25,7 @@ questions:
 
       总参数约 $45.10 + 1.34 + 0.26 \approx 46.7\text{B}$，论文写 47B。每个 token 只经过 2 个 expert：$45.10 \times 2/8 = 11.27\text{B}$，加上 attention 和 embedding，激活约 12.9B，论文写 13B。
 
-      不是 $8 \times 7\text{B} = 56\text{B}$，因为只有 FFN 有 8 份，attention、embedding 和 norm 都是共享的。同样的算法：`OLMoE-1B-7B`（2409.02060）总参 7B、每个 token 用 1B；DeepSeek-V3 是 671B 总参、37B 激活。DeepSeek-V3 的 expert 更小、更多，还有一个共享 expert，见「MoE 细粒度专家与共享专家（DeepSeekMoE）」那一页。
+      不是 $8 \times 7\text{B} = 56\text{B}$，因为只有 FFN 有 8 份，attention、embedding 和 norm 都是共享的。同样的算法：`OLMoE-1B-7B`（2409.02060）总参 7B、每个 token 用 1B；DeepSeek-V3 是 671B 总参、37B 激活。DeepSeek-V3 的 expert 比 `Mixtral 8x7B` 的更小、更多，还有一个共享 expert，见「MoE 细粒度专家与共享专家（DeepSeekMoE）」那一页。
 
       追问：每个 token 的训练 FLOPs 按激活参数算，约 $6 \times 12.9\text{B}$；显存要放下全部 46.7B。参数量和 FLOPs 的一般算法见「参数量与 FLOPs（6ND）」那一页。
   - id: moe-basics-routing
