@@ -269,6 +269,13 @@ export const GLOSSARY: GlossaryData = {
     { term: 'MATH', full: 'Mathematics Aptitude Test of Heuristics', zh: 'MATH 数学竞赛题', desc: '12500 道高中数学竞赛题，答案写在 \\boxed{} 里；常用其中 500 道（MATH-500）做评测。' },
     { term: 'AIME', full: 'American Invitational Mathematics Examination', zh: '美国数学邀请赛', desc: '美国的高中数学竞赛，答案都是 0 到 999 的整数；常用某一年的 30 道题（如 AIME 2024）评测数学推理。' },
     {
+      term: 'CoT',
+      full: 'Chain-of-Thought',
+      zh: '思维链',
+      desc: '先写出中间推理步骤再给答案。few-shot CoT 在示例里写出推理过程，zero-shot CoT 在答案前加一句 Let\'s think step by step。',
+      topic: 'chain-of-thought',
+    },
+    {
       term: 'RLVR',
       full: 'Reinforcement Learning with Verifiable Rewards',
       zh: '可验证奖励的强化学习',
