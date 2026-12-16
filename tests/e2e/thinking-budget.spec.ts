@@ -100,6 +100,22 @@ test('the Waits and the forced tokens keep the accent fill in dark mode, with th
 test('the figures fit, and the test-time scaling, hybrid, R1 and GRPO-variant pages point here', async ({ page }) => {
   await page.goto(URL);
   await expectFiguresFit(page);
+  const fig = await lastStep(page);
+  const toks = fig.locator('.bfs__tok');
+  const n = await toks.count();
+  expect(n).toBeGreaterThan(0);
+  let labelled = 0;
+  for (let i = 0; i < n; i++) {
+    const m = await toks.nth(i).evaluate((g) => {
+      const t = g.querySelector('text') as SVGTextContentElement | null;
+      if (!t) return null; // cells without a label
+      return { label: t.textContent, len: t.getComputedTextLength(), w: Number(g.querySelector('rect')!.getAttribute('width')) };
+    });
+    if (!m) continue;
+    labelled++;
+    expect(m.len, `token "${m.label}" fits its cell`).toBeLessThanOrEqual(m.w - 1);
+  }
+  expect(labelled).toBeGreaterThan(0);
   await page.goto('reasoning/test-time-scaling/');
   await expect(page.locator('#related a[href$="reasoning/thinking-budget/"]')).toHaveCount(1);
   await expect(page.locator('.article')).toContainText('「Thinking budget：预算控制与 budget forcing」那一页');
