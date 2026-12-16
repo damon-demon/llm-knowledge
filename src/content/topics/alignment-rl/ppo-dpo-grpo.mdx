@@ -95,16 +95,10 @@ questions:
     a: |
       记 $x = \log\frac{\pi_\text{ref}(o_t)}{\pi_\theta(o_t)}$，这个估计量是 $k_3 = e^x - x - 1$。
 
-      - **非负**：$f(x) = e^x - x - 1$ 的导数 $f'(x) = e^x - 1$ 在 $x < 0$ 时为负、$x > 0$ 时为正，最小值是 $f(0) = 0$。所以 $k_3 \ge 0$，只有两个分布在这个 token 上概率相同时才等于 0。
-      - **无偏**：token 是从 $\pi_\theta$ 采样的，$\mathbb{E}_{\pi_\theta}\big[\frac{\pi_\text{ref}}{\pi_\theta}\big] = \sum_o \pi_\text{ref}(o) = 1$，所以
+      - **非负**：$e^x \ge 1 + x$，只有 $x = 0$（两个分布在这个 token 上概率相同）时取等号。
+      - **无偏**：token 从 $\pi_\theta$ 采样，$\mathbb{E}_{\pi_\theta}[e^x] = \sum_o \pi_\text{ref}(o) = 1$，所以 $\mathbb{E}_{\pi_\theta}[k_3] = -\mathbb{E}_{\pi_\theta}[x] = \mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$。
 
-      $$\mathbb{E}_{\pi_\theta}[k_3] = 1 - \mathbb{E}_{\pi_\theta}\Big[\log\frac{\pi_\text{ref}}{\pi_\theta}\Big] - 1 = \mathbb{E}_{\pi_\theta}\Big[\log\frac{\pi_\theta}{\pi_\text{ref}}\Big] = \mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$$
-
-      - **值无偏，梯度未必是你想要的**：把 $k_3$ 直接放进 loss，期望梯度是 $\nabla \mathrm{KL}[\pi_\text{ref} \| \pi_\theta]$（这是 forward KL 的梯度；RLHF 里要估计、要惩罚的 $\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$ 是 reverse KL）；而且 token 是从 $\pi_\text{old}$ 采的，只有 $\pi_\theta = \pi_\text{old}$ 时值才无偏。DeepSeekMath 每轮采样后只更新一次，比值恒为 1，clip 实际不起作用。
-
-      对比最直接的估计 $k_1 = -x = \log\frac{\pi_\theta}{\pi_\text{ref}}$：它也无偏，但单个样本可以是负数。$k_3$ 等于 $k_1$ 加上一个期望为 0 的项 $e^x - 1$，每个样本都非负；两个分布接近时方差通常也更小。
-
-      GRPO 和 PPO 放 KL 的位置也不一样：PPO（InstructGPT 的做法）把 $-\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$ 加进每个 token 的 reward，经过 GAE 进入优势；GRPO 把 $\beta k_3$ 直接加进 loss，不参与优势的计算。
+      两点追问：值无偏不等于梯度对，采样策略就是 $\pi_\theta$ 时，把 $k_3$ 直接当 loss 求导，期望梯度是 forward KL $\mathbb{D}_\text{KL}[\pi_\text{ref}\|\pi_\theta]$ 的梯度；PPO 把 KL 加进每个 token 的 reward、经过 GAE 进入优势，GRPO 把 $\beta k_3$ 直接加进 loss。和 $k_1$、$k_2$ 的比较、几种放法的梯度，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。
   - id: align-dpo-loss-impl
     type: 手撕
     q: 给你 policy 和 reference 在一批偏好对上的 logits，实现 DPO loss。哪些地方容易写错？
@@ -146,7 +140,7 @@ questions:
       也可以组合起来：先用 DPO 对齐到一个不错的起点，再做在线 RL；或者做迭代式的 DPO，每轮用当前 policy 生成新回答、重新标注偏好，缩小分布差异。
 
       回答时讲清三点：reward 信号从哪来、可信度如何；在线还是离线（分布偏移）；算力和工程成本。
-related: [zero-fsdp, rlhf-rlaif, reward-models, rlvr, ppo-clip-gae]
+related: [zero-fsdp, rlhf-rlaif, reward-models, rlvr, ppo-clip-gae, kl-estimators]
 papers:
   - { title: "High-Dimensional Continuous Control Using Generalized Advantage Estimation", arxiv: "1506.02438", year: 2015 }
   - { title: "Proximal Policy Optimization Algorithms", arxiv: "1707.06347", year: 2017 }
@@ -245,7 +239,7 @@ $$
 \mathcal{J}_\text{GRPO} = \frac1G\sum_{i=1}^G\frac1{|o_i|}\sum_{t=1}^{|o_i|}\Big[\min\big(\rho_{i,t}\hat A_{i,t},\ \text{clip}(\rho_{i,t}, 1-\varepsilon, 1+\varepsilon)\,\hat A_{i,t}\big) - \beta\,\mathbb{D}_\text{KL}\big[\pi_\theta\,\|\,\pi_\text{ref}\big]\Big]
 $$
 
-KL 用 $k_3$ 估计（推导见面试追问），直接放进 loss，不进 reward。
+KL 用 $k_3$ 估计，直接放进 loss，不进 reward。为什么非负、无偏，以及这样求导得到的是哪个 KL 的梯度，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。
 
 **DPO。** 从带 KL 约束的 RLHF 目标出发，最优策略是 $\pi^*(y|x) \propto \pi_\text{ref}(y|x)\,e^{r(x,y)/\beta}$。反解出 $r = \beta\log\frac{\pi^*}{\pi_\text{ref}} + \beta\log Z(x)$，代入 Bradley-Terry 偏好模型，$Z(x)$ 抵消：
 

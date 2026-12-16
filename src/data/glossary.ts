@@ -280,6 +280,7 @@ export const GLOSSARY: GlossaryData = {
       full: 'Kullback-Leibler divergence',
       zh: 'KL 散度',
       desc: '衡量两个分布差多少，不对称。对齐训练里用它限制 policy 离 reference 的距离。',
+      topic: 'kl-estimators',
     },
     {
       term: 'PPO',

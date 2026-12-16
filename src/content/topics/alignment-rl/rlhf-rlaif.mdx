@@ -40,7 +40,7 @@ questions:
       - **KL 项（系数 $\beta$）**：reward model 只在已有模型（SFT 等）的回答上训练过，policy 走远之后，它的分数就不可靠了，policy 会找到 reward model 打高分、人并不喜欢的回答，这叫过度优化 reward model。KL 惩罚按 token 计算，把 policy 拉在 SFT 模型附近。
       - **预训练项（系数 $\gamma$）**：只做 PPO 时，模型在 SQuAD、HellaSwag 等公开评测集上的成绩会下降，论文称之为 alignment tax（对齐税）。PPO-ptx 在 PPO 的梯度里混入预训练数据上的语言模型梯度，在论文的评测里大幅减轻了这种退步，标注员的偏好评分没有下降。$\gamma = 0$ 就是普通的 PPO。
 
-      追问：KL 也是「policy 走了多远」的度量。Anthropic 训练有用、无害助手的论文（2204.05862）在它的设置里发现，RL 阶段的 reward 在训练的大部分时间里和 $\sqrt{D_\text{KL}(\pi\,\|\,\pi_0)}$ 大致成线性关系，$\pi_0$ 是 RL 的初始模型。所以比较两次 RL 训练时，要看相同 KL 下的 reward，只看 reward 会偏向走得更远的那次。KL 怎么估计见「PPO、DPO 与 GRPO」那一页。
+      追问：KL 也是「policy 走了多远」的度量。Anthropic 训练有用、无害助手的论文（2204.05862）在它的设置里发现，RL 阶段的 reward 在训练的大部分时间里和 $\sqrt{D_\text{KL}(\pi\,\|\,\pi_0)}$ 大致成线性关系，$\pi_0$ 是 RL 的初始模型。所以比较两次 RL 训练时，要看相同 KL 下的 reward，只看 reward 会偏向走得更远的那次。KL 怎么估计见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。
   - id: rlhf-compare
     type: 对比
     q: 对照本页「图示」一节，RLHF、RLAIF、Constitutional AI 三条流程哪几步一样、哪几步不一样？人工分别花在哪里？

@@ -127,7 +127,7 @@ questions:
       7. **value clip 取 max**：取 min 时，$V$ 背离回报超过 $\varepsilon$ 反而取到截断的一支、梯度为 0，偏掉的 $V$ 拉不回来。
 
       测试：$\lambda = 1$ 时等于蒙特卡洛回报减 $V$，$\lambda = 0$ 时等于 TD 误差；padding 里填上乱七八糟的值，结果不变；四种 $(\rho, A)$ 组合里只有两种有梯度；等长、不带 KL 时和「PPO、DPO 与 GRPO」那一页的 `grpo_loss` 相等。
-related: [ppo-dpo-grpo, rlvr]
+related: [ppo-dpo-grpo, rlvr, kl-estimators]
 papers:
   - { title: "High-Dimensional Continuous Control Using Generalized Advantage Estimation", arxiv: "1506.02438", year: 2015 }
   - { title: "Proximal Policy Optimization Algorithms", arxiv: "1707.06347", year: 2017 }
@@ -201,7 +201,7 @@ $$
 r_t = \mathbb{1}[t = T]\; r_\phi(x, y) - \beta\log\frac{\pi_{\theta_\text{old}}(y_t \mid s_t)}{\pi_\text{ref}(y_t \mid s_t)}
 $$
 
-所以 KL 是通过 GAE 进入优势的，和 GRPO 把 KL 直接加进 loss 不同。
+所以 KL 是通过 GAE 进入优势的，和 GRPO 把 KL 直接加进 loss 不同。两种放法得到的梯度有什么区别，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。
 
 <Callout type="warn">
 clip 只限制被采样到的 token 的概率比，不是真正的信任域：概率比朝有利方向越过边界以后只是没有梯度，并没有力量把它拉回来；更新的步数多、学习率大时，$\rho$ 照样可以走得很远。训练时要同时看被 clip 的 token 比例和新旧策略之间的 KL。

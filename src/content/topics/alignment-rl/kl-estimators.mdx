@@ -1,0 +1,193 @@
+---
+title: KL 估计器（k1/k2/k3）与 KL 放在哪里
+module: alignment-rl
+order: 5
+summary: 只拿到采样 token 的 log-prob 时，KL 散度要靠估计量：k1 无偏但方差大，k2 方差小但有偏，k3 无偏、非负、方差小。值无偏不等于梯度对，KL 放进 reward 还是直接当 loss，得到的梯度并不一样
+keyPoints:
+  - 记 $x = \log\frac{\pi_\text{ref}}{\pi_\theta}$，token 从 $\pi_\theta$ 采样：$k_1 = -x$ 和 $k_3 = e^x - x - 1$ 是 $\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$ 的无偏估计，$k_2 = x^2/2$ 有偏；$k_3$ 的每个样本都 $\ge 0$
+  - $k_3 = k_1 + (e^x - 1)$，后一项的期望为 0，是一个控制变量；两个分布接近时 $k_2$、$k_3$ 的方差都远小于 $k_1$，离得远时 $k_2$ 的偏差变大（本页的例子和 Schulman 的高斯例子里是偏大，换一组分布也可能偏小）
+  - 值无偏不等于梯度对：2510.01555 把整条回答当成一个动作，指出采样策略就是 $\pi_\theta$ 时，$k_1$ 放进 reward 是 reverse KL 有原则的做法，$k_2$ 当 loss 与它梯度等价，$k_3$ 当 loss（GRPO 的做法）只是有偏的一阶近似
+  - 放进 reward 时，KL 经过 GAE 进入优势，后面 token 的惩罚也算进回报；直接当 loss 时，2506.09477 指出不考虑序列结构只得到部分梯度
+  - 数据来自旧策略时还要考虑重要性权重：2510.01555 指出「KL 当 loss」的常见 off-policy 实现漏了这个权重，2505.17508 指出 GRPO 的 KL 惩罚漏了一个必要的重要性权重，两篇都给出修正
+stats:
+  - { value: "0.278", label: "本页玩具分布 s = 1 时的真实 KL；k1、k2、k3 的标准差是 0.709、0.176、0.215" }
+  - { value: "+47%", label: "s = 2 时 k2 的偏差：均值 1.577，真实 KL 是 1.070" }
+  - { value: "β = 0.04", label: "DeepSeekMath 里 GRPO 的 KL 系数（k3，直接加进 loss）" }
+questions:
+  - id: kl-unbiased
+    type: 计算
+    q: 记 $x = \log\frac{\pi_\text{ref}}{\pi_\theta}$，token 从 $\pi_\theta$ 采样。$k_1 = -x$、$k_2 = x^2/2$、$k_3 = e^x - x - 1$ 里哪些是 $\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$ 的无偏估计？证明 $k_3$ 非负且无偏，并在本页「图示」的玩具分布上（$s = 1$）算一遍。
+    a: |
+      - **$k_1$ 无偏**：$\mathbb{E}_{\pi_\theta}[-x] = \mathbb{E}_{\pi_\theta}\big[\log\frac{\pi_\theta}{\pi_\text{ref}}\big] = \mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$，这就是定义。
+      - **$k_3$ 非负**：$f(x) = e^x - x - 1$ 的导数 $e^x - 1$ 在 $x < 0$ 时为负、$x > 0$ 时为正，最小值 $f(0) = 0$；只有两个分布在这个 token 上概率相同时才等于 0。
+      - **$k_3$ 无偏**：$\mathbb{E}_{\pi_\theta}[e^x] = \sum_o \pi_\theta(o)\frac{\pi_\text{ref}(o)}{\pi_\theta(o)} = \sum_o \pi_\text{ref}(o) = 1$，所以
+
+      $$\mathbb{E}_{\pi_\theta}[k_3] = 1 - \mathbb{E}_{\pi_\theta}[x] - 1 = \mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$$
+
+      - **$k_2$ 有偏**：Schulman 称 $\mathbb{E}[x^2/2]$ 为 f-散度（$f(r) = \frac12(\log r)^2$）。它和 KL 的 $f''(1)$ 都是 1，两个分布接近时二阶以内一样，离得远就不一样了。
+
+      $k_3 = k_1 + (e^x - 1)$：加上的一项期望为 0，所以不改变均值。因为 $\log r \le r - 1$，系数取 1 时每个样本都非负，这就是 Schulman 的博客里的推法。
+
+      玩具分布：$\pi_\theta = (0.4, 0.3, 0.2, 0.1)$，$s = 1$ 时 $\pi_\text{ref} \approx (0.158, 0.196, 0.354, 0.292)$，四个 token 的 $x \approx (-0.928, -0.428, 0.572, 1.072)$。
+
+      - $k_1 = (0.928, 0.428, -0.572, -1.072)$，按 $\pi_\theta$ 加权平均是 0.278，正好等于真实的 KL；后两个 token 上是负数。
+      - $k_3 \approx (0.323, 0.080, 0.200, 0.849)$，加权平均也是 0.278，每个都是正数。
+      - $k_2 \approx (0.431, 0.092, 0.163, 0.574)$，加权平均 0.290，比真实值大 0.012。
+
+      顺带可以验证 $\mathbb{E}[e^x] = 0.4 \times 0.395 + 0.3 \times 0.652 + 0.2 \times 1.772 + 0.1 \times 2.921 = 1$。
+  - id: kl-compare
+    type: 对比
+    q: 对照本页「图示」一节，把 $s$ 从 0 往两边拉，$k_1$、$k_2$、$k_3$ 的偏差和标准差各怎么变？哪个估计量更好？
+    a: |
+      标准差都是单个样本的，按 $\pi_\theta$ 精确算：
+
+      - **$s = 0.2$**（两个分布很近，真实 KL 0.010）：$k_1$ 的标准差 0.142，是 KL 本身的 14 倍左右；$k_2$、$k_3$ 只有 0.009 和 0.010。$k_2$ 的偏差只有 −0.0003，几乎看不出来。
+      - **$s = 1$**（KL 0.278）：$k_1$ 0.709；$k_2$ 0.176，但均值偏大 0.012；$k_3$ 0.215，没有偏差。
+      - **$s = 2$**（KL 1.070）：$k_2$ 的均值是 1.577，偏大 47%，标准差 1.056；$k_3$ 无偏，标准差 0.674，三个里最小；$k_1$ 是 1.418。
+      - **往负方向拉到 $s = -1.5$**（KL 0.409）：$k_2$ 的均值 0.649，偏大将近 60%；$k_3$ 的标准差 0.480，仍是最小。
+
+      规律：$k_1$ 的标准差随 $|s|$ 线性变大，因为它的样本有正有负，要靠正负抵消才得到 KL；$k_2$ 在两个分布接近时又准又稳，离得远就有明显偏差（这个例子里 $s > 0.8$ 以后偏大）；$k_3$ 始终无偏、每个样本非负；在这个例子里，$s$ 在 0 到 1.3 之间时它的标准差比 $k_2$ 大（$s = 1$ 时 0.215 对 0.176，大约两成），往负方向或 $s$ 更大时都更小。Schulman 的博客用两个高斯分布做了类似的实验：真实 KL 是 0.005 时，$k_2$ 的偏差只有 0.2%；真实 KL 是 0.5 时 $k_2$ 偏大 25%，而 $k_3$ 无偏、标准差还比 $k_2$ 略小，他的结论是 $k_3$ 看起来严格更好。
+
+      所以只为了监控 KL 的值，$k_3$ 是更稳妥的选择。要拿它求梯度，还要看本页「推导」一节：值好不等于梯度对。
+  - id: kl-gradient
+    type: 概念
+    q: KL 的估计值无偏，为什么梯度还可能不对？$k_1$ 放进 reward，以及 $k_1$、$k_2$、$k_3$ 直接当 loss，各得到什么梯度？
+    a: |
+      关键在于采样分布本身也依赖 $\theta$。真正的梯度是
+
+      $$\nabla_\theta\,\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}] = \mathbb{E}_{y\sim\pi_\theta}\Big[\log\frac{\pi_\theta(y)}{\pi_\text{ref}(y)}\,\nabla_\theta\log\pi_\theta(y)\Big]$$
+
+      （另一项 $\mathbb{E}[\nabla\log\pi_\theta] = 0$）。把估计量直接当 loss 时，样本是固定的，求导只对估计量本身，算出来的是 $\mathbb{E}_y[\nabla k(y)]$，不是 $\nabla\mathbb{E}_y[k(y)]$。采样策略就是 $\pi_\theta$ 时：
+
+      - **$k_1$ 放进 reward**（PPO 的做法）：惩罚 $\log\frac{\pi_\theta}{\pi_\text{ref}}$ 不带梯度，乘上 $\nabla\log\pi_\theta$，正好是上面的式子。
+      - **$k_1$ 当 loss**：$\nabla k_1 = \nabla\log\pi_\theta$，期望是 0，这一项什么也没做。
+      - **$k_2$ 当 loss**：$\nabla k_2 = x\nabla x = \log\frac{\pi_\theta}{\pi_\text{ref}}\nabla\log\pi_\theta$，和上面一样，是 reverse KL 的梯度。
+      - **$k_3$ 当 loss**（GRPO 的做法）：$\nabla k_3 = (1 - \frac{\pi_\text{ref}}{\pi_\theta})\nabla\log\pi_\theta$，期望是 $-\sum_y \pi_\text{ref}(y)\nabla\log\pi_\theta(y) = \nabla\,\mathbb{D}_\text{KL}[\pi_\text{ref}\|\pi_\theta]$，是 forward KL 的梯度。两个方向的 KL 在 $\pi_\theta$ 靠近 $\pi_\text{ref}$ 时二阶以内相同，所以梯度一阶近似相同，离得远就不一样了。
+
+      2510.01555 把整条回答当成一个动作（用序列级的概率推导），把这几种组合整理成：on-policy 时 $k_1$ 放进 reward 是 reverse KL 有原则的做法，$k_2$ 当 loss 与它梯度等价，$k_3$ 当 loss 是有偏的一阶近似。按 token 各算一个 $k_2$ 再求和当 loss 并不等价，它漏掉了当前 token 对后面 token 的 KL 的影响。2506.09477 也指出，把 KL 的估计值直接当 loss 求导一般是错的，不考虑序列结构最多只得到部分梯度。
+
+      再往下一层是 off-policy：token 是从 $\pi_\text{old}$ 采的，只有 $\pi_\theta = \pi_\text{old}$ 时上面的结论才成立，否则要乘上重要性权重 $\pi_\theta/\pi_\text{old}$。DeepSeekMath 每轮采样后只更新一次，比值恒为 1；多步更新、复用数据时，2510.01555 指出「KL 当 loss」的常见 off-policy 实现漏了这个权重，2505.17508 指出 GRPO 的 KL 惩罚漏了一个必要的重要性权重，两篇都给出修正。2510.01555 还指出，$k_1$ 放进 reward 时惩罚和奖励合在一起，和 PPO 一起用时，这个修正随 clip 目标里的概率比 $\pi_\theta/\pi_\text{old}$ 自动带上；KL 直接当 loss 时，要给 KL 项自己补上。
+  - id: kl-placement
+    type: 开放
+    q: KL 放在 reward 里还是直接加进 loss？惩罚 reverse KL 还是 forward KL？为什么很多 RLVR 的配方干脆不要 KL？数据变成 off-policy 以后，KL 应该锚在哪个策略上？
+    a: |
+      **放在哪里。** PPO（InstructGPT 的做法）把 $-\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$ 加进每个 token 的 reward，经过 GAE 进入优势：后面 token 的 KL 惩罚也算进了前面 token 的回报，对应的是整条序列的 KL。GRPO 把 $\beta k_3$ 直接加进 loss，每个 token 只管自己那一项。2506.09477 指出，序列级 KL 的梯度要算上当前 token 对后面 token 的影响，不考虑序列结构只得到部分梯度。2512.21852 在 `Qwen2.5-7B`、`Llama-3.1-8B-Instruct`、`Qwen3-4B-Instruct-2507` 上比较了各种组合：on-policy 时梯度有偏的配置可能导致训练不稳定，梯度无偏的配置在分布内外的任务上都更好；off-policy（异步）时，KL 正则能帮助稳住训练。
+
+      **reverse 还是 forward。** 常见的直觉是 reverse KL 偏向「找一个峰」，forward KL 偏向「覆盖所有峰」。2510.20817 认为这个直觉不一定能搬到 RL 的 KL 正则上：KL 的类型决定了最优目标分布属于哪一族，系数 $\beta$ 只是在族里选一个；能不能覆盖多个峰，主要取决于正则的强度、奖励和 reference 概率的相对大小。正则很弱、几个正确答案的奖励又相同这类常见设置，往往给出单峰的最优目标，也就是说这个目标按设计就不追求多样。它的修正只对奖励的大小做很小的改动。
+
+      **RLVR 为什么常去掉 KL。** DAPO 的理由是：训练长链推理的模型时，模型的分布可能离初始模型很远，所以不需要这个约束。也不是都去掉：Tülu 3 的 RLVR 保留了 KL 惩罚（见「RLVR：可验证奖励的 RL」那一页）。去掉 KL 以后，验证器的漏洞更没有东西拦着，要更仔细地监控回答长度和留出集上的成绩。
+
+      **off-policy 时锚在哪里。** 异步生成、训练和推理的数值不一致、复用旧数据，都会让采样策略和正在训练的策略分开。两篇 2026 年的工作给出了不同的做法：2610.18738 把 KL 的 proximal 参考策略和采样策略分开，2610.08963 把 KL 锚在采样策略上。
+
+      - 2610.18738 把 proximal 参考策略和采样策略分开，用有界的「未来 KL」功劳代替 PPO 的 clip。在 7 组匹配的 off-policy 对比里（`Qwen3-1.7B` 和 `Qwen3-4B`），它都超过 GRPO，在八个数学 benchmark 的微平均上最多高 2.58%；周期性刷新的实验里，普通的策略梯度和 `CISPO` 出现了崩溃，它避免了。
+      - 2610.08963（`KLPO`）把 KL 正则锚在采样策略上，改进步有闭式的 Gibbs 解，可以用采样策略自己的轨迹做最小二乘去拟合，不需要重要性权重；每个 prompt 只要一条回答，不需要 critic，也不需要一组回答。
+
+      回答时讲清：估计值和梯度是两回事；放进 reward 管的是整条序列，放进 loss 要自己保证梯度对；去不去 KL 取决于奖励有多可靠、要走多远。
+  - id: kl-impl
+    type: 手撕
+    q: 实现 $k_1$、$k_2$、$k_3$，以及 KL 当 loss、KL 放进 reward 两种写法。怎么用测试说明「值无偏不等于梯度对」？
+    a: |
+      完整代码和测试见本页「手撕」一节。估计量只有三行：
+
+      ```python
+      x = ref_logp - logp
+      k1 = -x
+      k2 = 0.5 * x**2
+      k3 = torch.expm1(x) - x
+      ```
+
+      要点：
+
+      1. **方向**：$x = \log\pi_\text{ref} - \log\pi_\theta$，写反了 $k_1$ 的均值就成了负的 KL。
+      2. **reference 不带梯度**；放进 reward 时惩罚本身也要 detach，只乘上 $\log\pi_\theta$ 求导。
+      3. **数值**：$k_3$ 用 `expm1` 在 $x$ 接近 0 时更准；$\pi_\text{ref}$ 远大于 $\pi_\theta$ 的 token 上 $e^x$ 很大，一个 token 能主导整批的 loss。
+
+      测试的做法：在一个 5 个 token 的词表上，对每个 token 分别求梯度，再按 $\pi_\theta$ 的概率加权，得到精确的期望梯度（采样分布本身不求导，和训练时一样），然后和自动求导算出的两个方向的 KL 的梯度比较：
+
+      - $k_1$ 当 loss：期望梯度是 0。
+      - $k_2$ 当 loss、$k_1$ 放进 reward：等于 reverse KL 的梯度。
+      - $k_3$ 当 loss：等于 forward KL 的梯度；离 reference 近时和 reverse KL 的梯度的相对误差只是一阶小量，测试里距离缩小到十分之一，相对误差也缩小到十分之一左右。
+
+      另外两个测试锁定本页「图示」在 $s = 1$ 时的数字，并用 20 万个样本的蒙特卡洛均值验证 $k_3$ 无偏。
+related: [ppo-dpo-grpo, ppo-clip-gae]
+papers:
+  - { title: "Approximating KL Divergence (John Schulman's blog)", url: "http://joschu.net/blog/kl-approx.html", year: 2020 }
+  - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
+  - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
+  - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
+  - { title: "On the Design of KL-Regularized Policy Gradient Algorithms for LLM Reasoning", arxiv: "2505.17508", year: 2025 }
+  - { title: "On a few pitfalls in KL divergence gradient estimation for RL", arxiv: "2506.09477", year: 2025 }
+  - { title: "Rethinking KL Regularization in RLHF: From Value Estimation to Gradient Optimization", arxiv: "2510.01555", year: 2025 }
+  - { title: "KL-Regularized Reinforcement Learning is Designed to Mode Collapse", arxiv: "2510.20817", year: 2025 }
+  - { title: "A Comedy of Estimators: On KL Regularization in RL Training of LLMs", arxiv: "2512.21852", year: 2025 }
+  - { title: "On KL-Regularized Policy Optimization", arxiv: "2610.08963", year: 2026 }
+  - { title: "Enabling Token-wise Importance Sampling in Off-Policy RLVR with Proximal KL Regularization", arxiv: "2610.18738", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import KlEstimatorExplorer from '@/components/viz/KlEstimatorExplorer';
+
+## 直觉
+
+RLHF 和 GRPO 都要用 $\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$ 拉住 policy，不让它离 reference 太远。整条回答的 KL 要对所有可能的回答求和，算不出来；每个位置上两个分布的 KL 倒是能对整个词表求和，但要同时留着两份完整的 logits。实际的做法是只留采样到的 token 在两个模型下的 log-prob，用样本来估计。
+
+记 $x = \log\frac{\pi_\text{ref}}{\pi_\theta}$（采样到的那个 token 上），常用的估计量有三个，名字来自 Schulman 2020 年的博客：
+
+- $k_1 = -x$：直接用定义，无偏，但单个样本可正可负，方差大。
+- $k_2 = x^2/2$：每个样本都非负、方差小，但有偏。
+- $k_3 = e^x - x - 1$：无偏、每个样本都非负，方差也小。GRPO 用的就是它。
+
+估计「值」只是一半。KL 最终要拿来求梯度：放进每个 token 的 reward（PPO），还是直接加进 loss（GRPO），得到的梯度并不相同。
+
+<mark>估计量的期望对，不等于拿它求导得到的梯度对。</mark>
+
+## 图示
+
+<KlEstimatorExplorer client:visible />
+
+三条曲线是三个估计量随 $x$ 的变化，每条曲线上的 4 个点是玩具分布的 4 个 token（点越大，$\pi_\theta$ 的概率越高），水平虚线是真实的 KL。拖动「π_ref 偏离的程度 s」：
+
+- $s$ 接近 0 时，4 个点都挤在原点附近，$k_2$ 和 $k_3$ 的曲线几乎重合（$e^x - x - 1 = x^2/2 + x^3/6 + \cdots$），两者的标准差都比 $k_1$ 小一个数量级；
+- $s$ 变大，$x$ 散开：$k_1$ 有两个点落到 0 以下，要靠正负抵消才得到 KL；$k_2$ 在 $x < 0$ 的两个大点上比 $k_3$ 高、在 $x > 0$ 的两个小点上比 $k_3$ 低（$x < 0$ 时 $x^2/2 > e^x - x - 1$），按 $\pi_\theta$ 加权后，$s$ 超过 0.8 时均值超过真实的 KL；$k_3$ 的点都在 0 以上，均值仍然等于真实的 KL。
+
+读数里「反方向 KL」是 $\mathbb{D}_\text{KL}[\pi_\text{ref}\|\pi_\theta]$，本页「推导」一节会用到：把 $k_3$ 直接当 loss 求导，得到的是它的梯度。
+
+电脑上把鼠标移到「手撕」里带琥珀色竖线的三行代码上（手机上点一下），图里对应的曲线、它上面的 4 个点和读数的那一行会一起高亮。
+
+## 推导
+
+**三个估计量。** token $y \sim \pi_\theta$，$x = \log\frac{\pi_\text{ref}(y)}{\pi_\theta(y)}$，$r = e^x$。因为 $\mathbb{E}_{\pi_\theta}[r] = \sum_y \pi_\text{ref}(y) = 1$，$r - 1$ 是一个期望为 0 的量，可以拿来当控制变量：
+
+$$
+k_1 = -x, \qquad k_3 = k_1 + (r - 1) = e^x - x - 1, \qquad \mathbb{E}[k_1] = \mathbb{E}[k_3] = \mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]
+$$
+
+$\log r \le r - 1$ 保证 $k_3 \ge 0$。$k_2 = \frac12 x^2$ 的期望和 KL 在两个分布接近时二阶以内相同（写成 $\mathbb{E}_{\pi_\theta}[f(r)]$ 时，KL 是 $f(r) = -\log r$，$k_2$ 是 $f(r) = \frac12(\log r)^2$，两者都有 $f(1) = 0$、$f''(1) = 1$），所以偏差在 $s$ 小时很小。
+
+**梯度。** 真正要的梯度是 $\nabla\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}] = \mathbb{E}\big[\log\frac{\pi_\theta}{\pi_\text{ref}}\,\nabla\log\pi_\theta\big]$。把估计量当 loss 时，采样分布不求导，得到的是 $\mathbb{E}[\nabla k]$：
+
+$$
+\mathbb{E}[\nabla k_1] = 0, \qquad \mathbb{E}[\nabla k_2] = \nabla\,\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}], \qquad \mathbb{E}[\nabla k_3] = \nabla\,\mathbb{D}_\text{KL}[\pi_\text{ref}\|\pi_\theta]
+$$
+
+$k_1$ 放进 reward、不带梯度地乘上 $\nabla\log\pi_\theta$，得到的也是 reverse KL 的梯度。以上都假设采样策略就是 $\pi_\theta$，并且把 $y$ 当成一个动作（一个 token，或者整条回答用序列的概率）；按 token 各算一个再求和的情况见本页「面试追问」一节。
+
+**放进 reward。** PPO 的每个 token 的 reward 是
+
+$$
+r_t = \mathbb{1}[t = T]\; r_\phi(x, y) - \beta\log\frac{\pi_{\theta_\text{old}}(y_t \mid s_t)}{\pi_\text{ref}(y_t \mid s_t)}
+$$
+
+KL 惩罚经过 GAE 进入优势，后面 token 的惩罚也算进前面 token 的回报，管的是整条序列的 KL。这一步的细节见「PPO 细节：clip、GAE 与 value model」那一页。
+
+<Callout type="warn">
+上面的梯度都假设采样策略就是 $\pi_\theta$。多步更新、复用数据、异步生成时，token 来自旧的策略，KL 项也要乘上重要性权重，或者干脆把 KL 锚在采样策略上（见本页「面试追问」一节）。
+</Callout>
+
+## 手撕
+
+下面实现三个估计量、小词表上的精确统计，以及 KL 当 loss 和放进 reward 两种写法。测试检查：本页「图示」在 $s = 1$ 时的数字；$k_1$、$k_3$ 在任何 $s$ 下都无偏，$k_2$ 不是；蒙特卡洛均值落在真实的 KL 上；四种写法的期望梯度分别是 0、reverse KL、reverse KL 和 forward KL 的梯度；靠近 reference 时 $k_3$ 的梯度和 reverse KL 的梯度的相对误差只是一阶小量。带琥珀色竖线的三行和上面的图联动。
+
+<AnnotatedCode src="alignment-rl/kl_estimators.py" region="main" />
