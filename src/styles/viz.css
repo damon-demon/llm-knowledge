@@ -752,3 +752,24 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .bfs__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .bfs__read b { color: var(--accent); }
 .bfs__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- LengthRewardExplorer（overthinking 的「图示」：Kimi k1.5、L1、DAPO 的长度奖励） ---------- */
+.viz-svg .lrx__title { font-size: 9.5px; font-weight: 700; fill: var(--text-2); }
+.lrx__grid { stroke: var(--border); stroke-width: 1; }
+.lrx__zero { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .lrx__tick { font-size: 9px; fill: var(--text-2); }
+.lrx__mark { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 1 3; }
+.lrx__curve { fill: none; stroke-width: 2; }
+.lrx__curve--ok { stroke: var(--accent); }
+.lrx__curve--bad { stroke: var(--text-2); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.lrx__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.2; }
+.viz-svg .lrx__hit, .viz-svg [data-hl-on] .lrx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.viz-svg .lrx__legend text { font-size: 9.5px; fill: var(--text-2); }
+.lrx__key { stroke-width: 2; }
+.lrx__key--ok { stroke: var(--accent); }
+.lrx__key--bad { stroke: var(--text-2); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.lrx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.lrx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.lrx__read b { color: var(--accent); }
+.lrx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.lrx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
