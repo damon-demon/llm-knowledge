@@ -6,7 +6,7 @@ summary: reward model 怎么把「哪个回答更好」变成一个分数：Brad
 keyPoints:
   - Bradley-Terry 打分模型是 LLM 主干加一个线性头，取最后一个真实 token 的隐状态输出标量；loss 是 $-\log\sigma(r_w - r_l)$，只依赖分数之差
   - loss 对 $r_w$ 的梯度是 $-\sigma(r_l - r_w)$：排错得越厉害，这一对的梯度越大；两个分数相同时 loss 是 $\log 2 \approx 0.693$
-  - 生成式 RM 把打分写成下一个 token 预测（例如「Yes」的概率），可以先写思维链、多次采样投票；GenRM 论文（Llama 3.1 8B）里，用自己生成的推理再做 DPO 训练后，在分布内和 Bradley-Terry 打分模型大致持平、在分布外更好
+  - 生成式 RM 把打分写成下一个 token 预测（例如「Yes」的概率），可以先写思维链、多次采样投票；GenRM 论文（Llama 3.1 8B）里，在自己生成的推理上做 DPO 训练后，在分布内和 Bradley-Terry 打分模型大致持平、在分布外更好
   - rubric 奖励为每道题写一组带权重的细则，由 LLM 逐条判断，按权重算通过率；多用于没有标准答案的任务，细则没写到的地方会被 policy 钻空子
   - reward model 在固定测试集上的准确率不等于它训出来的 policy 好：2610.30765 的创意写作实验里，8 组对照中有 7 组是静态准确率更高的思考型 judge 训出的 policy 更差（以他们学出来的 32B 评估模型为准）
 stats:
@@ -55,7 +55,7 @@ questions:
       好处（都只在各自论文的设置里测过）：
 
       - **能用上 LLM 的生成能力**：Generative Verifiers（2408.15240）用 Gemma 系列模型训练这种验证器，做 Best-of-N 选答案：GSM8K 上用 Gemma2-9B 验证器挑 Gemini 1.0 Pro 的解答，解出的题从 73% 提到 93.4%；算法题上用 Gemma-2B，从 5% 提到 45.3%。这两个数来自先写评语、再采样 32 段投票的版本；不写评语、直接读「Yes」概率的版本胜过 DPO 验证器和 LLM 直接当评审，但只和判别式验证器持平或略好。
-      - **分布外更稳**：GenRM（2410.12832）的实验全部用 Llama 3.1 8B 做成对比较。不训练、直接让它当评审，在分布内比 Bradley-Terry 打分模型差 9% 到 36%；用它自己生成的推理迭代训练、再做 DPO（STaR-DPO）之后，分布内在 UltraFeedback 上和打分模型持平（推理数据 UltraInteract 上略低，90.2% 对约 94%），分布外（RewardBench）更好，摘要给的幅度是 10% 到 45%。只做 SFT 的版本在 UltraFeedback 上和没训练时差不多。
+      - **分布外更稳**：GenRM（2410.12832）的实验全部用 Llama 3.1 8B 做成对比较。不训练、直接让它当评审，在分布内比 Bradley-Terry 打分模型差 9% 到 36%；让它迭代地生成推理，把得出正确判断和错误判断的推理配成对做 DPO（STaR-DPO）之后，分布内在 UltraFeedback 上和打分模型持平（推理数据 UltraInteract 上略低，90.2% 对约 94%），分布外（RewardBench）更好，摘要给的幅度是 10% 到 45%。只在得出正确判断的推理上做 SFT 的版本（STaR-SFT），在 UltraFeedback 上和没训练时差不多。
 
       代价是写评语的版本每打一次分都要生成一段文字，RL 时要给每个采样的回答打分，推理成本高得多。之后的 RM-R1（2505.02387）先蒸馏推理链、再用可验证的奖励做 RL 来训练「先推理再判断」的 reward model；2505.14674 也用 RL 训练这类模型，不需要现成的推理示范。
   - id: rm-rubric
@@ -211,6 +211,6 @@ $$
 
 ## 手撕
 
-下面实现 reward model 的打分头、Bradley-Terry loss、把一组排序拆成比较对的 loss，以及 rubric 奖励。测试检查：分数相同时 loss 是 $\log 2$；梯度方向正确，排错的对梯度更大；所有分数加同一个常数 loss 不变；差值很负时 loss 不溢出；$K = 4$、$K = 9$ 时分别得到 6 对和 36 对；右侧 padding 的位置不影响分数；rubric 奖励按权重计算，漏掉权重大的细则扣分更多。带琥珀色竖线的行和上面的图联动：取最后一个 token 对应 Bradley-Terry 面板的中间一格，loss 对应它的训练框，rubric 奖励对应 Rubric 面板的细则。
+下面实现 reward model 的打分头、Bradley-Terry loss、把一组排序拆成比较对的 loss，以及 rubric 奖励。测试检查：分数相同时 loss 是 $\log 2$；梯度方向正确，排错的对梯度更大；所有分数加同一个常数 loss 不变；差值很负时 loss 仍是有限值；$K = 4$、$K = 9$ 时分别得到 6 对和 36 对；右侧 padding 的位置不影响分数；rubric 奖励按权重计算，漏掉权重大的细则扣分更多。带琥珀色竖线的行和上面的图联动：取最后一个 token 对应 Bradley-Terry 面板的中间一格，loss 对应它的训练框，rubric 奖励对应 Rubric 面板的细则。
 
 <AnnotatedCode src="alignment-rl/reward_models.py" region="main" />
