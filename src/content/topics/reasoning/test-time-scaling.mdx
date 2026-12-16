@@ -110,7 +110,7 @@ questions:
       关键的条件是每道题的曲线是凹的，也就是增益不增。有完美验证器时，$1-(1-p)^n$ 一定是凹的；换成多数投票就不一定了。在「Self-consistency 与投票聚合」那一页的模型里，$p = 0.3$、$q = 0.2$ 时 $N = 1, 2, 3$ 的准确率是 0.3、0.3、0.351：第 2 次采样的增益是 0，第 3 次是 0.051。只看下一次增益的贪心会低估这道题，这时要用动态规划，逐题枚举给几次。
 
       容易写错的地方：增益是「再多一次」的增益 $(1-p)^n p$，不是 $p$ 本身，否则预算全给最简单的题；单次答对概率是 0 的题增益永远是 0，只要别的题还有正的增益，它就分不到采样（别的题的增益也都是 0 时，剩下的样本给谁都一样，`max` 会给下标最小的那道）。真实场景里 $p_i$ 要估计。2408.03314 也要先估计难度，但它每道题的预算是固定的，按难度选的是花法，不是采样数。
-related: [chain-of-thought, self-consistency]
+related: [chain-of-thought, self-consistency, bon-beam-mcts]
 papers:
   - { title: "Large Language Models Cannot Self-Correct Reasoning Yet", arxiv: "2310.01798", year: 2023 }
   - { title: "On the Self-Verification Limitations of Large Language Models on Reasoning and Planning Tasks", arxiv: "2402.08115", year: 2024 }
@@ -219,7 +219,7 @@ $$
 \theta^*(N, q) = \arg\max_\theta\, P_\theta(y = y^* \mid q, N)
 $$
 
-这里的 $\theta$ 是推理时的超参数，不是模型参数。题目的难度事先不知道，论文用验证器给同样 2048 条采样的平均最终分来估计（不需要标准答案），实验没有把这部分算力算进成本。结论是最好的花法随难度变化：简单题适合顺序修改，难题适合顺序和并行的某个比例；按难度选花法，效率比 Best-of-N 基线高，摘要说 4 倍以上，正文的图是最多 4 倍。搜索怎样用 PRM 剪枝，见「PRM vs ORM」那一页的步级打分；每一步要算多少串行深度，见「Chain-of-Thought：为什么一步一步想有用」那一页。
+这里的 $\theta$ 是推理时的超参数，不是模型参数。题目的难度事先不知道，论文用验证器给同样 2048 条采样的平均最终分来估计（不需要标准答案），实验没有把这部分算力算进成本。结论是最好的花法随难度变化：简单题适合顺序修改，难题适合顺序和并行的某个比例；按难度选花法，效率比 Best-of-N 基线高，摘要说 4 倍以上，正文的图是最多 4 倍。PRM 怎样给每一步打分见「PRM vs ORM」那一页，搜索怎样用它剪枝、MCTS 怎样分配访问见「Best-of-N、PRM 引导的 beam search 与 MCTS」那一页；每一步要算多少串行深度，见「Chain-of-Thought：为什么一步一步想有用」那一页。
 
 <Callout type="warn">
 「算力相等」要说清楚按什么记账。顺序扩展和并行采样的 token 一样多时，延迟可能差好几倍；只数参数的 FLOPs 又忽略了长上下文里 attention 和显存访问的代价（2506.05333）。比较不同花法时，至少要同时报告 token 数和延迟。

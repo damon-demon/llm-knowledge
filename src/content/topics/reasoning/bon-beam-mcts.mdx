@@ -1,0 +1,230 @@
+---
+title: Best-of-N、PRM 引导的 beam search 与 MCTS
+module: reasoning
+order: 4
+summary: 用验证器在推理时挑答案的三种做法：Best-of-N 在完整解答里挑，beam search 每一步按 PRM 剪枝，MCTS 按 UCT 把访问分给更有希望的分支。搜得越细，越依赖验证器，也越容易被它的漏洞带偏
+keyPoints:
+  - Best-of-N：采 $N$ 条完整解答，用 ORM 或 PRM 打分取最高；加权 Best-of-N 把同一答案的分加起来，把投票和验证结合在一起。在 MATH 的 500 道题上每题 1860 条里挑一条，PRM 解出 78.2%，ORM 72.4%，多数投票 69.6%（2305.20050）
+  - PRM 引导的 beam search 每一步给前缀打分、只留前 $k$ 个：2408.03314 在 `PaLM 2-S*`、MATH 上发现，它在小预算和偏难的题（5 档难度的第 3、4 档）上好于 Best-of-N，在简单题上预算越大越差，大预算时总体常常不如 Best-of-N，最难的一档两者都没什么进展；论文认为收益递减可能来自 PRM 被利用
+  - MCTS 反复做四件事：按 UCT（或带先验的 PUCT）选择、展开一个新节点、估值、沿路回传。rStar-Math（2501.04519）既用它造数据、自我进化 4 轮训练 policy 和过程偏好模型，又在推理时用它搜索，两者合起来把 `Qwen2.5-Math-7B` 在 MATH 上从 58.8% 提到 90.0%（推理时 64 条轨迹）；它也用来造步级的偏好数据（2405.00451）
+  - 搜索的上限是验证器：DeepSeek-R1（2501.12948）在自己的设置里没能靠 MCTS 自我搜索迭代地提升模型，难点之一是细粒度的 value 模型难训；2510.20272 在 23 道数学题、一个模型（`Qwen2.5-Math-7B-Instruct`）上发现 PRM 引导的树搜索没有显著胜过 Best-of-N，PRM 对中间状态价值的估计随深度变差
+stats:
+  - { value: "78.2 / 72.4 / 69.6", label: "2305.20050：MATH 的 500 道题上每题 1860 条里挑一条，PRM、ORM 和多数投票解出的比例（%）" }
+  - { value: "4.0% → 74%", label: "2305.10601：24 点游戏上 CoT 和 Tree of Thoughts 的成功率" }
+  - { value: ".4 / .7", label: "本页例子里贪心和宽度 2 的 beam search 选中的解答的分：前者答错，后者答对" }
+questions:
+  - id: search-bon
+    type: 概念
+    q: Best-of-N 怎么做？加权 Best-of-N 和多数投票是什么关系？$N$ 越大越好吗？
+    a: |
+      **Best-of-N**：同一道题采 $N$ 条完整解答，用验证器给每条打分，输出分最高的一条。验证器可以是 ORM（整条一个分），也可以是 PRM（每一步一个分，再取 min、乘积或最后一步，见「PRM vs ORM」那一页）。Let's Verify Step by Step（2305.20050）在 MATH 的 500 道题上每题采 1860 条：用 PRM 挑解出 78.2%，用 ORM 挑 72.4%，多数投票 69.6%。
+
+      **加权 Best-of-N**：按最终答案分组，把同一答案的各条解答的分加起来，输出合计最高的答案。权重全相等时它就是多数投票；只看最高的一条时它就是普通的 Best-of-N。2408.03314 用的就是这种加权的做法，打分取 PRM 在最后一步的预测。加权不一定更好：Let's Verify Step by Step 试过按 reward model 加权投票，没有明显超过直接用 PRM 挑。
+
+      **$N$ 不是越大越好**：
+
+      - 挑的是验证器打分最高的一条，$N$ 越大，越可能挑到验证器的漏洞：分很高、实际是错的解答。Best-of-N 相对原 policy 的 KL 常用的闭式解是 $\log n - (n-1)/n$（2401.01879 证明它只是上界），用金标准分数衡量时，真实质量随 $n$ 先升后降，见「Reward hacking 与 RM 过优化」那一页。
+      - 正确答案要先被采到：pass@N 是 Best-of-N 的上限，验证器挑得再准也超不过它。
+      - 代价是 $N$ 条完整的生成，加上 $N$ 次打分。
+  - id: search-uct-calc
+    type: 计算
+    q: 按本页「图示」一节的 MCTS 面板：根访问过 5 次，左子节点访问 3 次、平均价值约 0.733，右子节点访问 2 次、平均价值 0.70，$c = 1$。UCT 选哪个？$c = 0$ 呢？右边新展开的节点估值 0.3，回传以后右子节点的平均价值是多少？
+    a: |
+      UCT 是平均价值加上探索项：
+
+      $$
+      \text{UCT}(v) = Q(v) + c\sqrt{\frac{\ln N(u)}{N(v)}}
+      $$
+
+      其中 $u$ 是父节点。$\ln 5 \approx 1.6094$，左边的平均价值约 $0.7333$（价值之和 2.2、访问 3 次）：
+
+      - 左：$0.7333 + \sqrt{1.6094/3} \approx 0.7333 + 0.7324 \approx 1.466$
+      - 右：$0.7 + \sqrt{1.6094/2} \approx 0.7 + 0.8971 \approx 1.597$
+
+      右边的平均价值低一点，但访问得少，探索项大，所以 $c = 1$ 时选右。$c = 0$ 时只看平均价值，选左（0.733 大于 0.70），也就是纯利用、不探索。
+
+      选到右子节点以后，它的第二个子节点没访问过，UCT 是无穷大，于是展开它、估值 0.3，再沿路回传：右子节点的访问次数从 2 变成 3，价值之和从 $0.70 \times 2 = 1.4$ 变成 $1.4 + 0.3 = 1.7$，
+
+      $$
+      Q = \frac{1.7}{3} \approx 0.567
+      $$
+
+      根的访问次数变成 6。右边的平均价值从 0.70 降到 0.567，离左边更远了；两边现在都访问了 3 次，下一次迭代探索项一样大，平均价值高的左边胜出，访问回到左边，直到两边的 UCT 再次交错。
+  - id: search-compare
+    type: 对比
+    q: 对照本页「图示」一节，Best-of-N、宽度 2 的 beam search 和 MCTS 在同一棵树上各给哪些节点打分、什么时候剪枝？为什么宽度 1（贪心）会答错？
+    a: |
+      - **Best-of-N**：只给采到的 4 条完整解答打分（取 min 后是 .3、.2、.7、.1），选 .7 那条，答对。中途不剪枝，没被采到的 4 个叶子它根本看不到。
+      - **beam search（宽度 2）**：每一层都给所有展开的前缀打分，只留前 2 个：第一层 .9 和 .7 都留下；第二层在 .8、.5、.7、.3 里留 .8 和 .7；第三层在 .3、.4、.7、.5 里选 .7，答对。被剪掉的两个前缀（.5 和 .3）的子节点从未展开。
+      - **贪心（宽度 1）**：第一步选 .9 而不是 .7，之后 .8，最后只能在 .3 和 .4 之间挑，答错。好的解答从分较低的第一步开始，贪心一开始就把它剪掉了。
+      - **MCTS**：不一次性剪枝，而是按 UCT 分配访问。图里是第 6 次迭代：右边的平均价值（.7）比左边（.73）低，但访问得少，UCT 更高（1.60 对 1.47），被选中；它没访问过的子节点直接展开，估值 .3 回传，右边的平均价值降到 .57。
+
+      三者给验证器的机会不同：Best-of-N 只在最后看一次，beam search 每一层都看并且立刻剪枝，MCTS 每次迭代看一个新节点、用回传的平均价值慢慢修正。剪得越早，越省算力，也越依赖中间步的分准不准。
+  - id: search-mcts-open
+    type: 开放
+    q: MCTS 在 LLM 推理里怎么用？DeepSeek-R1 为什么说它没有成功？现在还值得用吗？
+    a: |
+      **推理时搜索。** Tree of Thoughts（2305.10601）让模型自己提出候选的中间步骤、自己评估，用广度或深度优先搜索；在 24 点游戏的 100 道难题上，`GPT-4` 用 CoT 只有 4.0%，加 self-consistency 9.0%，Tree of Thoughts（宽度 5）74%。rStar-Math（2501.04519）用 MCTS 加一个过程偏好模型：每一步生成一段 CoT 和对应的 Python 代码，只留代码能执行的候选。它既用 MCTS 造训练数据、自我进化 4 轮（74.7 万道题），也在推理时用 MCTS 搜索，两者合起来把 `Qwen2.5-Math-7B` 在 MATH 上从 58.8% 提到 90.0%（推理时 64 条轨迹），`Phi3-mini` 从 41.4% 提到 86.4%，在 AIME 2024 上平均解出 53.3% 的题；这些提升不全来自推理时的搜索。
+
+      **造训练数据。** 2405.00451 用 MCTS 收集步级的偏好对，再迭代地做 DPO：`Mistral-7B` 在 GSM8K 上到 81.8%（比 SFT 基线 +5.9），MATH 34.7%（+5.8）。`ReST-MCTS*`（2406.03816）在已知最终答案时，用树搜索推断每一步通向正确答案的概率，作为过程奖励，同时自训练 policy 和 PRM。
+
+      **R1 的「不成功的尝试」**（2501.12948 v1 的 §4.2，v2 移到了附录 G.2）。作者先说明，分享这些失败不表示这些方法做不出好的推理模型。他们受 AlphaGo、AlphaZero 启发，让模型把解答拆成小步，用预训练的 value 模型引导 MCTS 找答案，再用找到的问答对迭代地训练 policy 和 value 模型；扩大训练规模时遇到两个困难：
+
+      1. 下棋的搜索空间比较明确，生成 token 的搜索空间大得多（指数级）；给每个节点限定最多扩展多少个，又可能陷入局部最优。
+      2. 搜索的质量取决于 value 模型，而细粒度的 value 模型很难训练。
+      3. 论文的结论是：MCTS 配上预训练好的 value 模型能提高推理时的表现，但靠自我搜索迭代地提升模型仍是很大的挑战。
+
+      **上限是验证器。** 2510.20272 在 23 道数学题上，用 `Qwen2.5-Math-7B-Instruct` 和配套的 PRM 比较多种树搜索，发现成本更高，却都没有显著胜过 Best-of-N；树搜索里 MCTS 和 beam search 最好；PRM 对中间状态价值的估计不准，越深越差，换到分布外的题上也泛化不好。2408.03314 把自己的 lookahead search 看作去掉了随机探索的 MCTS（PRM 已经训好、冻结，测试时只需要利用），认为它大体代表 MCTS 一类方法在测试时的用法；在 `PaLM 2-S*`、MATH 上，同样的生成预算下它一般不如 beam search 和 Best-of-N，论文认为一是模拟多花了算力，二是越强的搜索越容易利用 PRM。窗口内的理论工作 2609.38672 分析中间步用模型自己的似然打分、只在完整回答上用外部 RM 的 beam search：要让最优回答存活，至少需要 $\Omega(C^\star(x)^2)$ 个样本（$C^\star(x)$ 是 token 级的覆盖系数）；它提出的 `CF-Beam` 在一定条件下降到接近线性，而 Best-of-N 这类序列级方法的保证通常依赖随长度指数增长的覆盖系数。
+
+      回答时可以说：MCTS 在有可靠的估值（能执行的代码、可验证的答案、好的 value 模型）时有用，更常见的用法是离线造数据，而不是在线推理。在线推理还有工程上的代价：每次选择都要用到前面迭代回传的统计，迭代之间基本是串行的（要并行得另加技巧），不像 Best-of-N 那样一次批量生成所有解答。DeepSeek-R1 的 v2（附录 E.4）也写道，多数投票、MCTS 这类传统方法可以和长推理互补，它给出的数字是多数投票把 AIME 2024 从 79.8% 提到 86.7%。有一种解读是：长 CoT 模型把回溯和验证写进了一条轨迹，等于在 token 空间里搜索，所以不太依赖显式的树搜索；这是观点，不是定论。
+  - id: search-impl
+    type: 手撕
+    q: 在一棵给定步级分的解答树上，实现 PRM 引导的 beam search、Best-of-N，以及 MCTS 的 UCT 选择和回传。怎么测试它们对不对？
+    a: |
+      完整代码和测试见本页「手撕」一节。beam search 的核心是每一层展开、排序、截断：
+
+      ```python
+      while children.get(beam[0]):
+          cands = [c for node in beam for c in children[node]]
+          cands.sort(key=lambda c: prm_aggregate(path_scores(c, scores), "min"), reverse=True)
+          beam = cands[:width]
+      ```
+
+      前缀的分用「PRM vs ORM」那一页的 `prm_aggregate` 取 min：一步很低的前缀，后面的分再高也救不回来。MCTS 的选择是 `uct_score`，没访问过的子节点返回无穷大；回传时沿路给访问次数加 1、价值之和加上估值。
+
+      测试：
+
+      - 宽度 1 等于逐层取最好的贪心，在图里的树上答错；宽度 2 和宽度 8 都等于穷举所有叶子的最优解。
+      - 改大一个被剪掉的分支最后一步的分，取 min 的 beam search 仍然不选它。
+      - UCT 先选没访问过的子节点；同样的访问统计，$c = 0$ 选平均价值高的，$c = 1$ 选访问少的；迭代 200 次时，$c$ 越大，较差的分支分到的访问越多。
+      - 第 6 次迭代展开新节点、回传后的访问次数和平均价值和图里一致；迭代 1000 次后，访问最多的叶子就是最优解。
+related: [test-time-scaling, self-consistency, prm-orm]
+papers:
+  - { title: "Tree of Thoughts: Deliberate Problem Solving with Large Language Models", arxiv: "2305.10601", year: 2023 }
+  - { title: "Let's Verify Step by Step", arxiv: "2305.20050", year: 2023 }
+  - { title: "Monte Carlo Tree Search Boosts Reasoning via Iterative Preference Learning", arxiv: "2405.00451", year: 2024 }
+  - { title: "ReST-MCTS*: LLM Self-Training via Process Reward Guided Tree Search", arxiv: "2406.03816", year: 2024 }
+  - { title: "Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters", arxiv: "2408.03314", year: 2024 }
+  - { title: "rStar-Math: Small LLMs Can Master Math Reasoning with Self-Evolved Deep Thinking", arxiv: "2501.04519", year: 2025 }
+  - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
+  - { title: "Limits of PRM-Guided Tree Search for Mathematical Reasoning with LLMs", arxiv: "2510.20272", year: 2025 }
+  - { title: "Provable Test-Time Scaling for Beam Search in LLM Reasoning", arxiv: "2609.38672", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import SearchTree from '@/components/viz/SearchTree';
+
+## 直觉
+
+有了一个能给解答打分的验证器（ORM 或 PRM），推理时可以用它挑答案。挑法有三种，区别在验证器什么时候出场：
+
+- **Best-of-N**：先采 $N$ 条完整解答，最后让验证器各打一个分，挑最高的。
+- **beam search**：一步一步往下写，每一步都让 PRM 给所有前缀打分，只留分最高的 $k$ 个往下走。
+- **MCTS**：在解答树上反复走：从根按 UCT 选到一个还没看过的节点，估一个值，再把这个值沿路回传。访问会慢慢集中到平均价值高的分支上，访问得少的分支也会不时分到一些。
+
+验证器出场越早，越能省掉在错误前缀上浪费的生成；代价是越依赖中间步的分数准不准，验证器的漏洞也越早把搜索带偏。
+
+<mark>搜索把推理算力变成了对验证器的提问：问得越多、越早，越省生成，也越依赖验证器本身是对的。</mark>
+
+## 图示
+
+<Compare
+  label="同一棵解答树上的 Best-of-N、beam search 和 MCTS"
+  legend={[
+    { tone: 'accent', label: '选中的路径和保留的节点' },
+    { tone: 'muted', label: '看过的节点' },
+  ]}
+  legendNote="三层、每步两个候选；节点里的数是前缀的分（到这一步为止 PRM 步级分的 min），MCTS 面板里是访问次数 / 平均价值；虚线框是被剪掉或刚展开的节点，变淡的是没看到的；最下面 ✓ 是答对"
+  corner="方法"
+  mobile="stack"
+  columns={[
+    { label: '打分对象', hl: 'score' },
+    { label: '需要的模型' },
+    { label: '剪枝时机', key: true, hl: 'keep' },
+    { label: '被钻空子的位置' },
+  ]}
+  rows={[
+    { name: 'Best-of-N', cells: ['完整解答', 'policy + ORM 或 PRM', '不剪，最后挑', '验证器打高分的错解'] },
+    { name: 'beam search', cells: ['每一步的前缀', 'policy + PRM', '每一层', 'PRM 偏爱的过短解答'] },
+    { name: 'MCTS', cells: ['新展开的节点', 'policy + PRM 或 value', '按 UCT 少访问', 'value 估错的分支'] },
+  ]}
+>
+  <ComparePanel name="Best-of-N" note="4 条完整解答里挑">
+    <SearchTree kind="bon" />
+  </ComparePanel>
+  <ComparePanel name="beam search" note="宽度 2，每层剪枝" from="打分提前到每一步">
+    <SearchTree kind="beam" />
+  </ComparePanel>
+  <ComparePanel name="MCTS" note="第 6 次迭代" from="不剪，按 UCT 分配">
+    <SearchTree kind="mcts" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到 Best-of-N 叶子下面的分上（手机上点一下），这些分、读数的一行、表格的「打分对象」一列和下面代码里 `best_of_n` 的一行一起高亮；移到 beam search 保留的节点上，「剪枝时机」一列和代码里排序的一行高亮；MCTS 的 UCT 分和回传箭头也各连着代码里的一行。
+
+示意：树和分数都是假设的，最终答案正确的只有右半边的两个叶子（从左数第 5、7 个）。MCTS 面板画的是用本页「手撕」一节的 `mcts` 跑到第 6 次迭代时的状态，$c = 1$，新节点的估值取它的前缀分。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**Best-of-N。** 采 $y_1, \dots, y_N$，验证器的分是 $r(y_i)$：
+
+$$
+\hat y = \arg\max_i\, r(y_i)
+$$
+
+加权 Best-of-N 按最终答案 $a(y_i)$ 分组，把分加起来：
+
+$$
+\hat a = \arg\max_a \sum_i r(y_i)\,\mathbb{1}[a(y_i) = a]
+$$
+
+$r \equiv 1$ 时是多数投票（见「Self-consistency 与投票聚合」那一页）。
+
+**beam search。** 前缀 $y_{\le t}$ 的分用 PRM 的步级分聚合，本页取 min：
+
+$$
+s(y_{\le t}) = \min_{j \le t}\, p_j
+$$
+
+每一层把保留的 $k$ 个前缀各展开若干个候选，按 $s$ 排序，只留前 $k$ 个。$k = 1$ 是贪心，$k$ 不小于一层的候选总数时等于穷举。2408.03314（`PaLM 2-S*`、MATH）的做法是每一步采 $N$ 个候选、留前 $N/M$ 个、每个再续写 $M$ 个，下一步又是 $N$ 个（论文把 $M$ 叫 beam width，本页的 $k$ 对应 $N/M$）；一直走到解答写完或展开满 40 轮，最后对 $N$ 条完整解答做加权 Best-of-N。往前多看 $h$ 步再打分的 lookahead search 是它的推广（论文把这个步数记作 $k$；$h = 0$ 就是 beam search），论文按 $N(h+1)$ 条采样算它的成本。
+
+取 min 是本页的选择：它把步级分当成「这一步对不对」的概率，一步很低，整个前缀就低。2408.03314 的 PRM 用蒙特卡洛续写的标签训练，步级分更像「从这里往后能答对」的概率，所以它给前缀打分和给整条解答打分都只看最后一步。哪种聚合更好取决于 PRM 的标签从哪来，见「PRM vs ORM」那一页。
+
+**MCTS。** 每个节点 $v$ 记访问次数 $N(v)$ 和价值之和 $W(v)$，平均价值 $Q(v) = W(v)/N(v)$。一次迭代：
+
+1. **选择**：从根开始，每次在子节点里选 UCT 最大的，$u$ 是父节点：
+
+   $$
+   \text{UCT}(v) = Q(v) + c\sqrt{\frac{\ln N(u)}{N(v)}}
+   $$
+
+   没访问过的子节点 $N(v) = 0$，UCT 记为无穷大，先被选。AlphaGo、AlphaZero 用的 PUCT 换了探索项：policy 给这一步的先验概率 $P(v)$ 乘上 $\sqrt{N(u)}/(1 + N(v))$：
+
+   $$
+   Q(v) + c\,P(v)\,\frac{\sqrt{N(u)}}{1 + N(v)}
+   $$
+
+   没访问过的子节点得分是有限的 $c\,P(v)\sqrt{N(u)}$（$Q$ 通常记为 0），不是无穷大：先验低的候选可能一直不被展开。每一步的候选很多时（比如 LLM 下一步可以写的内容），这正是需要的。
+
+2. **扩展**：选到第一个没访问过的节点，把它加进树。
+3. **估值**：给新节点一个值，可以用 value 模型、PRM 的前缀分，或者从它往下续写到底看答案对不对（rollout）。
+4. **回传**：沿着选择的路径，每个节点 $N$ 加 1、$W$ 加上这个值。
+
+探索系数 $c$ 越大，访问少的分支越容易被选；$c = 0$ 时只看平均价值，可能一直困在一开始看起来好的分支上。
+
+<Callout type="warn">
+三种做法都只能挑出验证器认为好的解答。验证器在中间步上的分不准时，beam search 会过早剪掉对的前缀、MCTS 会把访问集中到估错的分支；在开放式任务上，reward model 和真实质量的相关可能很弱（见「Test-time compute scaling：顺序、并行与搜索」那一页的面试追问）。
+</Callout>
+
+## 手撕
+
+下面实现 Best-of-N、PRM 引导的 beam search、UCT 和 MCTS 的一次次迭代，都是纯 Python，前缀的分复用「PRM vs ORM」那一页的 `prm_aggregate`。测试用本页图里的树：宽度 1 等于贪心、答错；宽度足够时等于穷举的最优解；取 min 时，有一步很低的前缀，最后一步的分再高也排不上；UCT 先选没访问过的子节点，$c$ 越大越偏向探索；第 6 次迭代的结果和图里一致。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="reasoning/bon_beam_mcts.py" region="main" />

@@ -268,6 +268,27 @@ export const GLOSSARY: GlossaryData = {
     },
     { term: 'MATH', full: 'Mathematics Aptitude Test of Heuristics', zh: 'MATH 数学竞赛题', desc: '12500 道高中数学竞赛题，答案写在 \\boxed{} 里；常用其中 500 道（MATH-500）做评测。' },
     { term: 'AIME', full: 'American Invitational Mathematics Examination', zh: '美国数学邀请赛', desc: '美国的高中数学竞赛，答案都是 0 到 999 的整数；常用某一年的 30 道题（如 AIME 2024）评测数学推理。' },
+    {
+      term: 'MCTS',
+      full: 'Monte Carlo Tree Search',
+      zh: '蒙特卡洛树搜索',
+      desc: '在搜索树上反复做四件事：按 UCT 或 PUCT 选择、展开一个新节点、估值（value 模型、PRM 或 rollout）、沿路回传，让访问集中到更有希望的分支上。',
+      topic: 'bon-beam-mcts',
+    },
+    {
+      term: 'UCT',
+      full: 'Upper Confidence bounds applied to Trees',
+      zh: '树上的置信上界',
+      desc: 'MCTS 的选择规则：平均价值 Q 加上探索项 c·√(ln N_父 / N)，访问少的子节点探索项大，没访问过的先选。',
+      topic: 'bon-beam-mcts',
+    },
+    {
+      term: 'PUCT',
+      full: 'Predictor + Upper Confidence bounds applied to Trees',
+      zh: '带先验的 UCT',
+      desc: 'AlphaGo、AlphaZero 用的选择规则：Q + c·P·√N_父 / (1 + N)，P 是 policy 给这一步的先验概率；没访问过的子节点得分有限，先验低的可能一直不被选。',
+      topic: 'bon-beam-mcts',
+    },
     { term: 'GPQA', full: 'Graduate-Level Google-Proof Q&A', zh: '研究生水平的防搜索问答', desc: '生物、物理、化学的研究生水平多项选择题，用搜索引擎也很难查到答案；常用其中质量最高的 198 道（GPQA Diamond：按专家答对、多数非专家答错筛出来）评测推理。' },
     {
       term: 'CoT',

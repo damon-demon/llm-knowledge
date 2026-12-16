@@ -56,7 +56,7 @@ test('the code is the hand-written allocation solution, and the page points to i
   await expect(code.locator('.ac__mark--ask')).toHaveCount(1);
   await expect(page.locator('#interview .qi[data-type="对比"]')).toHaveCount(1);
   await expect(page.locator('#interview .qi__fig')).toHaveCount(1);
-  for (const t of ['「Self-consistency 与投票聚合」那一页', '「Chain-of-Thought：为什么一步一步想有用」那一页', '「PRM vs ORM」那一页'])
+  for (const t of ['「Self-consistency 与投票聚合」那一页', '「Chain-of-Thought：为什么一步一步想有用」那一页', '「PRM vs ORM」那一页', '「Best-of-N、PRM 引导的 beam search 与 MCTS」那一页'])
     await expect(page.locator('.article')).toContainText(t);
 });
 
