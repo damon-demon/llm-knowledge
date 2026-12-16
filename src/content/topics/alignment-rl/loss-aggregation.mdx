@@ -2,9 +2,9 @@
 title: token 级与序列级 loss 聚合
 module: alignment-rl
 order: 10
-summary: 每个 token 的 loss 怎么汇总成一个数，决定了长回答和短回答、正确和错误的回答在一次更新里各占多少分量。GRPO 先在回答内平均，错误的长回答每个 token 受罚更少；DAPO 把所有 token 一起平均，正、负样本的总权重又和它们的长度绑在一起；Dr. GRPO 除以常数；Balanced Aggregation 把正、负样本分开平均
+summary: 每个 token 的 loss 怎么汇总成一个数，决定了长回答和短回答、正确和错误的回答在一次更新里各占多少分量。GRPO 先在回答内平均，错误的长回答每个 token 受罚更少；DAPO 把同一道题的所有 token 一起平均，正、负样本的总权重又和它们的长度绑在一起；Dr. GRPO 除以常数；Balanced Aggregation 把正、负样本分开平均
 keyPoints:
-  - 长度为 $|o_i|$ 的回答里每个 token 的权重：GRPO（2402.03300）是 $\frac{1}{G|o_i|}$，DAPO（2503.14476）是 $\frac{1}{\sum_j|o_j|}$，Dr. GRPO（2503.20783）是 $\frac{1}{G \cdot L_\text{max}}$
+  - 长度为 $|o_i|$ 的回答里每个 token 的权重：GRPO（2402.03300）是 $\frac{1}{G|o_i|}$，DAPO（2503.14476）是 $\frac{1}{\sum_j|o_j|}$，Dr. GRPO（2503.20783）的代码实现是 $\frac{1}{G \cdot L_\text{max}}$
   - 按回答平均时，答错的长回答每个 token 受罚更少，Dr. GRPO（2503.20783）认为这会让策略在答错时偏好更长的回答；DAPO（2503.14476）在长链推理的 RL 里观察到，按回答平均时熵和回答长度不健康地增长
   - 按 token 平均时一条回答的总权重和它的长度成正比，正、负样本各占多少取决于它们有多长；Balanced Aggregation（2605.04077）在正、负样本内部分别做 token 平均，再按个数占比加权
   - GSPO（2507.18071）说的「序列级」是概率比的粒度，不是聚合方式：它的梯度里每个 token 的权重仍然带 $1/|y_i|$
@@ -12,7 +12,7 @@ keyPoints:
 stats:
   - { value: "1.25 / 0.31", label: "GRPO 下，长 400 的正确回答和长 1600 的错误回答每个 token 的权重（×10⁻³）" }
   - { value: "0.2 / 0.8", label: "同样两条回答，DAPO 的 token 级平均给它们的总权重" }
-  - { value: "1/(G·L_max)", label: "Dr. GRPO 每个 token 的权重，和回答长度无关" }
+  - { value: "1/(G·L_max)", label: "Dr. GRPO 的代码实现里每个 token 的权重，和回答长度无关" }
 questions:
   - id: agg-weights-calc
     type: 计算
@@ -40,7 +40,7 @@ questions:
       - **GRPO**：两个矩形的面积永远相等（各 $1/G$）。回答越长，矩形越扁：每个 token 的权重和长度成反比。正确回答越短，它的每个 token 得到的奖励越大；错误回答越长，它的每个 token 受罚越少。这就是 Dr. GRPO 说的长度偏差：偏向短的正确回答和长的错误回答。
       - **DAPO**：两个矩形一样高（$1/\sum_j|o_j|$），面积和长度成正比。拖长任何一条，两个矩形一起变矮，长的那条占的面积更大。
       - **Dr. GRPO**：高度固定在 $1/(G \cdot L_\text{max})$，怎么拖都不变；面积和长度成正比，两条加起来不超过 1。
-      - 两条都拖到 2000 时，三行完全一样：回答一样长时，三种方式没有区别。
+      - 两条都拖到 2000（等于 $L_\text{max}$）时，三行完全一样。回答一样长时 GRPO 和 DAPO 没有区别；Dr. GRPO 只在长度等于 $L_\text{max}$ 时和它们一样，回答比 $L_\text{max}$ 短时它给的权重更小。
 
       DAPO 和 Dr. GRPO 在一组之内都按长度分配，区别在组与组之间：DAPO 的分母随这组的总长度变，Dr. GRPO 的不变。拖动时看总权重之和：DAPO 始终是 1，Dr. GRPO 随这组的总长度变。放到多道题的 batch 里，就是 DAPO 给每道题相同的分量，Dr. GRPO 给回答更长的题更大的分量，见本页「推导」一节。
   - id: agg-tension
@@ -50,7 +50,7 @@ questions:
       **按回答平均（GRPO）。** 每条回答的总权重相同，每个 token 的权重 $\frac{1}{G|o_i|}$ 和长度成反比：
 
       - 答错时回答越长，每个 token 受罚越少，模型可以靠写长来稀释惩罚，Dr. GRPO（2503.20783）认为这可能让错误的回答越写越长；答对时偏向更短的回答。
-      - DAPO（2503.14476）认为长回答里的 token 权重太小：高质量的长推理学得不够，乱码、重复的长回答也罚得不够；它观察到熵和回答长度不健康地增长。
+      - DAPO（2503.14476）认为长回答里的 token 权重太小：高质量的长推理学得不够，乱码、重复的长回答也罚得不够；它在长链推理的 RL 里观察到熵和回答长度不健康地增长。
 
       **按 token 平均（DAPO）。** 每个 token 权重相同，一条回答的总权重和它的长度成正比。Balanced Aggregation（2605.04077）把这叫作符号和长度的耦合：一组里正、负样本的总权重取决于它们各自有多长，而不只是有多少个。反过来，按回答平均等于隐式地降低了长回答的权重。
 
@@ -63,7 +63,7 @@ questions:
 
       $k$ 是组里正样本的个数，$\mathcal L_+$、$\mathcal L_-$ 是正、负样本所有 token 的平均 loss。同一侧内部是 token 级的，长回答不被稀释；两侧之间按个数分，不受长度左右。论文在 verl 里按 DAPO 的标准配置，用 `Qwen2.5-Math-7B` 和 `Qwen3-1.7B` 在 DAPO-17k 和 Polaris 上训练；四种设置取平均后，最后一步的准确率在 6 个 benchmark 里 5 个最好或并列最好，峰值准确率和 token 级平均很接近；它也发现，哪种聚合方式更好取决于回答长度的差异有多大、正负样本的长度差有多大。
 
-      回答时讲清：选聚合方式就是在决定长回答、正负样本各占多大分量。ScaleRL（2510.13786）的消融把 loss 聚合归进主要影响效率的一类，换一种聚合方式，不要指望上限大幅提高。
+      回答时讲清：选聚合方式就是在决定长回答、正负样本各占多大分量。ScaleRL（2510.13786）在 16k GPU 小时的 leave-one-out 实验里把聚合方式换回按回答平均，渐近性能只差在误差范围内；它的摘要也把 loss 聚合归进主要影响计算效率的一类。换一种聚合方式，不要指望上限大幅提高。
   - id: agg-impl
     type: 手撕
     q: 给定 $(Q, G, T)$ 的逐 token loss 和 mask，实现按回答平均、按题平均、整个 batch 按 token 平均、除以常数和 Balanced Aggregation。怎么测每个 token 实际拿到的权重？
@@ -85,7 +85,7 @@ questions:
       2. **按题平均和整个 batch 按 token 平均**只在一道题、或各题回答总长度相同时一样；否则后者让回答总长度更长的题权重更大。
       3. **Dr. GRPO 的常数要固定**（比如最大生成长度），不能用这个 batch 里实际的最大长度。
       4. **Balanced Aggregation 里一组可能只有一种符号**：那一侧没有 token，分母要防 0。
-      5. **梯度累积**：每个 micro-batch 各自平均再相加，和整个 batch 一起平均不一样；要做 token 级平均，得先数出整个 batch 的有效 token 数再除。
+      5. **梯度累积**：每个 micro-batch 各自平均再相加，和整个 batch 一起平均不一样；要让整个 batch 按 token 平均，得先数出整个 batch 的有效 token 数再除。
 related: [grpo-variants]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
@@ -105,8 +105,8 @@ import AggWeightsExplorer from '@/components/viz/AggWeightsExplorer';
 
 GRPO 这一族方法的 loss，是很多 token 的 loss 汇总成的一个数。汇总的方式决定了每个 token 在梯度里占多大分量：
 
-- **按回答平均**（GRPO）：先在每条回答内平均，再对回答平均。每条回答分量相同，长回答里的每个 token 分得少。
-- **按 token 平均**（DAPO）：同一道题的所有 token 一起平均。每个 token 分量相同，长回答整体分得多。
+- **按回答平均**（GRPO，也叫序列级聚合）：先在每条回答内平均，再对回答平均。每条回答分量相同，长回答里的每个 token 分得少。
+- **按 token 平均**（DAPO，也叫 token 级聚合）：同一道题的所有 token 一起平均。每个 token 分量相同，长回答整体分得多。
 - **除以常数**（Dr. GRPO）：回答内求和，再除以一个固定的长度。每个 token 分量相同，而且不随这一组的长度变。
 
 <mark>同一组回答、同样的优势，换一种聚合方式，梯度就会把长回答和短回答、正确和错误的回答放在不同的分量上。</mark>
@@ -132,20 +132,20 @@ $$
 \mathcal L_\text{GRPO} = \frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\ell_{i,t},\qquad \mathcal L_\text{DAPO} = \frac{1}{\sum_j|o_j|}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\ell_{i,t},\qquad \mathcal L_\text{Dr. GRPO} = \frac{1}{G\,L_\text{max}}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\ell_{i,t}
 $$
 
-$\ell_{i,t}$ 前面的系数就是它的权重。一条回答的总权重：GRPO 是 $1/G$，和长度无关；DAPO 是 $|o_i|/\sum_j|o_j|$；Dr. GRPO 是 $|o_i|/(G\,L_\text{max})$。
+$\ell_{i,t}$ 前面的系数就是它的权重。一条回答的总权重：GRPO 是 $1/G$，和长度无关；DAPO 是 $|o_i|/\sum_j|o_j|$；Dr. GRPO 是 $|o_i|/(G\,L_\text{max})$。Dr. GRPO 论文的目标式写的是 $\frac1G\sum_i\sum_t$；除以 $G\,L_\text{max}$ 是它 Listing 1 代码里的写法，$L_\text{max}$ 是代码里取的一个常数。两者只差一个常数因子，本页按代码算。
 
-**一个 batch 有很多道题。** ScaleRL（2510.13786）把常见的做法分成三种：按回答平均（每条回答分量相同，如 GRPO）、按题平均（每道题分量相同，如 DAPO）、按 token 平均（batch 里所有 token 直接平均）。DAPO 论文把自己的做法叫 token 级 loss，但分母是一道题所有回答的 token 数，在 ScaleRL 的分法里属于按题平均；本页其他地方说「按 token 平均（DAPO）」，指的都是一道题之内。按题平均和按 token 平均在只有一道题、或每道题的回答总长度相同时一样；各题总长度不同时，按 token 平均让回答总长度更长的题分量更大。Dr. GRPO 认为，即使对整个 batch 的 token 平均（它列出了 trl、verl 的实现），分母仍然随回答长度变化，也算一种长度偏差；只有除以常数，权重才完全和长度无关。
+**一个 batch 有很多道题。** ScaleRL（2510.13786）把常见的做法分成三种：按回答平均（每条回答分量相同，如 GRPO）、按题平均（每道题分量相同，如 DAPO）、按 token 平均（batch 里所有 token 直接平均）。DAPO 论文把自己的做法叫 token 级 loss，但分母是一道题所有回答的 token 数，在 ScaleRL 的分法里属于按题平均；本页其他地方说「按 token 平均（DAPO）」，指的都是一道题之内。按题平均和整个 batch 按 token 平均在只有一道题、或每道题的回答总长度相同时一样；各题总长度不同时，后者让回答总长度更长的题分量更大。Dr. GRPO 认为，即使对整个 batch 的 token 平均（它列出了 trl、verl 的实现），分母仍然随回答长度变化，也算一种长度偏差；只有除以常数，权重才完全和长度无关。
 
 **和 GSPO 的区别。** GSPO 的梯度（论文式 10，省略了 clip）是 $\frac1G\sum_i s_i\hat A_i\cdot\frac{1}{|y_i|}\sum_t\nabla_\theta\log\pi_\theta(y_{i,t})$：每个 token 的权重 $\frac{s_i\hat A_i}{G|y_i|}$ 仍然和回答长度成反比，聚合方式和 GRPO 一样是按回答平均，改的只是概率比。
 
 **有多重要。** ScaleRL 在 8B 模型上的消融（每个 3.5k–4k GPU 小时）里，按题平均的渐近性能最高，最终的 recipe 用了它。但在 16k GPU 小时的 leave-one-out 实验里，把完整的 recipe 换回按回答平均，渐近性能只差在 ±0.02 的误差范围内，差别在效率上；这和它的摘要一致：摘要把 loss 聚合和归一化、课程、off-policy 算法一起归为主要影响计算效率、不明显改变渐近性能的设计。DAPO 自己的消融里（从 `Qwen2.5-32B` 的预训练模型出发，Table 1 逐项累加），token 级 loss 也只把 AIME 2024 从 41 提到 42，论文说它带来的提升较小，但让训练更稳定、长度增长更健康。
 
 <Callout type="warn">
-梯度累积会悄悄改掉聚合方式：每个 micro-batch 各自按 token 平均再相加，等于给每个 micro-batch 相同的分量，不管它有多少 token。要做真正的 token 级平均，得先数出整个 batch 的有效 token 数，每个 micro-batch 除以这个总数。
+梯度累积会悄悄改掉聚合方式：每个 micro-batch 各自按 token 平均再相加，等于给每个 micro-batch 相同的分量，不管它有多少 token。要让整个 batch 按 token 平均，得先数出整个 batch 的有效 token 数，每个 micro-batch 除以这个总数。
 </Callout>
 
 ## 手撕
 
-下面实现五种聚合方式：按回答平均、按题平均、整个 batch 按 token 平均、除以常数和 Balanced Aggregation。测试用自动求导读出每个 token 的权重，检查：本页计算题里的数；padding 的权重是 0；`grpo_loss` 用的是按回答平均；`dapo_loss` 把传入的所有 token 一起平均，只传一道题的回答时就是按题平均；各题总长度不同时，按题平均和按 token 平均不一样；除以常数时每个 token 权重相同；Balanced Aggregation 给正、负样本的总权重只看个数，不看长度，组里只有一种符号时也不出 NaN。带琥珀色竖线的行和上面的图联动。
+下面实现五种聚合方式：按回答平均、按题平均、整个 batch 按 token 平均、除以常数和 Balanced Aggregation。测试用自动求导读出每个 token 的权重，检查：本页计算题里的数；padding 的权重是 0；`grpo_loss` 用的是按回答平均；`dapo_loss` 把传入的所有 token 一起平均：只传一道题的回答时是按题平均，传几道题时是整个 batch 按 token 平均；各题总长度不同时，按题平均和整个 batch 按 token 平均不一样；除以常数时每个 token 权重相同；Balanced Aggregation 给正、负样本的总权重只看个数，不看长度，组里只有一种符号时也不出 NaN。带琥珀色竖线的行和上面的图联动。
 
 <AnnotatedCode src="alignment-rl/loss_aggregation.py" region="main" />

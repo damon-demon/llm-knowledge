@@ -54,6 +54,11 @@ def test_grpo_loss_uses_the_sample_mean_and_dapo_loss_the_prompt_mean():
     logp.grad = None
     dapo_loss(logp, logp.detach(), adv, m2).backward()
     torch.testing.assert_close(logp.grad, -adv[:, None] * weights(prompt_mean, mask)[0])
+    # 传两道题的回答（拉平成 4 行）时，dapo_loss 是整个 batch 按 token 平均
+    mask = lengths_mask([2, 2], [6, 6])
+    adv, logp = torch.tensor([1.0, -0.5, 2.0, -1.0]), torch.zeros(4, 6, requires_grad=True)
+    dapo_loss(logp, logp.detach(), adv, mask.reshape(4, 6)).backward()
+    torch.testing.assert_close(logp.grad, -adv[:, None] * weights(batch_token_mean, mask).reshape(4, 6))
 
 
 def test_prompt_mean_and_batch_token_mean_differ_once_prompts_have_different_total_lengths():
