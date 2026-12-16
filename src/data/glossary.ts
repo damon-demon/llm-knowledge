@@ -268,6 +268,7 @@ export const GLOSSARY: GlossaryData = {
     },
     { term: 'MATH', full: 'Mathematics Aptitude Test of Heuristics', zh: 'MATH 数学竞赛题', desc: '12500 道高中数学竞赛题，答案写在 \\boxed{} 里；常用其中 500 道（MATH-500）做评测。' },
     { term: 'AIME', full: 'American Invitational Mathematics Examination', zh: '美国数学邀请赛', desc: '美国的高中数学竞赛，答案都是 0 到 999 的整数；常用某一年的 30 道题（如 AIME 2024）评测数学推理。' },
+    { term: 'GPQA', full: 'Graduate-Level Google-Proof Q&A', zh: '研究生水平的防搜索问答', desc: '生物、物理、化学的研究生水平多项选择题，用搜索引擎也很难查到答案；常用其中质量最高的 198 道（GPQA Diamond：按专家答对、多数非专家答错筛出来）评测推理。' },
     {
       term: 'CoT',
       full: 'Chain-of-Thought',

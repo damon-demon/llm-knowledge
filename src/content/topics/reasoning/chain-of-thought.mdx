@@ -78,7 +78,7 @@ questions:
       4. **有更好的工具时**：2409.12183 把数学和逻辑题拆成「写出形式化的计划」和「执行」两步，发现 CoT 的收益主要来自执行计算的那一步；让模型写出计划（数学题是 Python 程序，逻辑题是一阶逻辑）再交给 Python 解释器或符号求解器，在大多数设置下比 CoT 更好。
 
       回答时可以总结：CoT 买的是答案之前的串行计算，适合要多步计算、能把中间结果写下来的题；查事实、常识题没有多少可算的，写出推理只增加成本。
-related: []
+related: [self-consistency]
 papers:
   - { title: "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models", arxiv: "2201.11903", year: 2022 }
   - { title: "Large Language Models are Zero-Shot Reasoners", arxiv: "2205.11916", year: 2022 }
