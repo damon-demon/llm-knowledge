@@ -129,7 +129,15 @@ GRPO 这一族方法的 loss，是很多 token 的 loss 汇总成的一个数。
 **写成权重。** 记一组 $G$ 条回答里第 $i$ 条第 $t$ 个 token 的 loss 为 $\ell_{i,t}$（已经乘上了优势）：
 
 $$
-\mathcal L_\text{GRPO} = \frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\ell_{i,t},\qquad \mathcal L_\text{DAPO} = \frac{1}{\sum_j|o_j|}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\ell_{i,t},\qquad \mathcal L_\text{Dr. GRPO} = \frac{1}{G\,L_\text{max}}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\ell_{i,t}
+\mathcal L_\text{GRPO} = \frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\ell_{i,t}
+$$
+
+$$
+\mathcal L_\text{DAPO} = \frac{1}{\sum_j|o_j|}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\ell_{i,t}
+$$
+
+$$
+\mathcal L_\text{Dr. GRPO} = \frac{1}{G\,L_\text{max}}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\ell_{i,t}
 $$
 
 $\ell_{i,t}$ 前面的系数就是它的权重。一条回答的总权重：GRPO 是 $1/G$，和长度无关；DAPO 是 $|o_i|/\sum_j|o_j|$；Dr. GRPO 是 $|o_i|/(G\,L_\text{max})$。Dr. GRPO 论文的目标式写的是 $\frac1G\sum_i\sum_t$；除以 $G\,L_\text{max}$ 是它 Listing 1 代码里的写法，$L_\text{max}$ 是代码里取的一个常数。两者只差一个常数因子，本页按代码算。

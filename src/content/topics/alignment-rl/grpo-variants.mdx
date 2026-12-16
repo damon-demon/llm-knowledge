@@ -2,7 +2,7 @@
 title: GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO
 module: alignment-rl
 order: 9
-summary: GRPO 的目标可以拆成五项：组内均值当基线、除以组内 std、按回答长度平均、token 级的概率比、对称的 clip。RLOO 的基线是其余回答的平均分，Dr. GRPO 去掉两种归一化，DAPO 放宽 clip 上界、改成所有 token 一起平均、过滤全对全错的组并去掉 KL，GSPO 把比值换成序列级，CISPO 改成截断重要性权重、保留每个 token 的梯度
+summary: GRPO 的目标可以拆成五项：组内均值当基线、除以组内 std、按回答长度平均、token 级的概率比、对称的 clip。RLOO 的基线是其余回答的平均分，Dr. GRPO 去掉两种归一化，DAPO 放宽 clip 上界、改成同一道题的所有 token 一起平均、过滤全对全错的组并去掉 KL，GSPO 把比值换成序列级，CISPO 改成截断重要性权重、保留每个 token 的梯度
 keyPoints:
   - RLOO（2402.14740）的基线是同一组其余 $G-1$ 个回答的平均分；Dr. GRPO（2503.20783）指出，只减均值的 GRPO 优势和 RLOO 只差一个常数倍，GRPO 多出来的是除以 std
   - Dr. GRPO（2503.20783）指出 GRPO 的两种偏差：按回答长度平均让错误的长回答每个 token 受罚更少，除以 std 让太简单或太难的题权重更高；它把两处都去掉
@@ -83,9 +83,9 @@ questions:
 
       **CISPO（MiniMax-M1，2506.13585）：截断权重，不丢梯度。**
 
-      $$\mathcal J_\text{CISPO} = \mathbb E\Big[\frac{1}{\sum_i|o_i|}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\text{sg}(\hat r_{i,t})\,\hat A_{i,t}\log\pi_\theta(o_{i,t}|\cdot)\Big],\qquad \hat r_{i,t} = \text{clip}\big(r_{i,t},\ 1-\varepsilon^{IS}_\text{low},\ 1+\varepsilon^{IS}_\text{high}\big)$$
+      $$\mathcal J_\text{CISPO} = \mathbb E\Big[\frac{1}{\sum_i|o_i|}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\text{sg}(\hat r_{i,t})\,\hat A_{i,t}\log\pi_\theta(o_{i,t}|\cdot)\Big]$$
 
-      这里的 $r_{i,t}$ 就是上面的 $\rho_{i,t}$。
+      其中 $\hat r_{i,t} = \text{clip}\big(r_{i,t},\ 1-\varepsilon^{IS}_\text{low},\ 1+\varepsilon^{IS}_\text{high}\big)$，$r_{i,t}$ 就是上面的 $\rho_{i,t}$。
 
       - 动机：PPO 和 GRPO 的 clip 让越过边界、而且朝有利方向走的 token（$\hat A > 0$ 时 $\rho > 1+\varepsilon$，$\hat A < 0$ 时 $\rho < 1-\varepsilon$）梯度为 0。论文在它的混合架构上做 zero-RL 时发现，However、Recheck、Wait、Aha 这类在推理里起转折作用的 token 概率低、比值大，第一次 on-policy 更新以后就被 clip 掉，不再参与之后的 off-policy 更新。每批数据做 16 轮 off-policy 更新时，DAPO 的 clip-higher 效果有限。
       - 做法：截断重要性权重本身并 stop-gradient，再乘上 $\log\pi$ 的梯度：所有 token 都有梯度，只是权重被截断。论文不设下界（$\varepsilon^{IS}_\text{low}$ 取得很大），只调 $\varepsilon^{IS}_\text{high}$；不加 KL，用组内优势和 token 级 loss，也用了 DAPO 的 dynamic sampling 和长度惩罚。
@@ -98,8 +98,8 @@ questions:
     a: |
       每个面板从上到下是 GRPO 目标的五项：基线 $r_i - \text{mean}(\mathbf r)$、除以 $\text{std}(\mathbf r)$、长度聚合 $\frac{1}{G|o_i|}$、token 级比值 $\rho_{i,t}$、对称的 clip $[0.8, 1.2]$。四个变体各改了两项（面板里琥珀色的行）：
 
-      - **Dr. GRPO**：归一化和聚合。不除以 std；长度聚合改成除以常数 $G \cdot L_\text{max}$。
-      - **DAPO**：聚合和 clip。所有 token 一起平均（$1/\sum_j|o_j|$），clip 上界放宽到 1.28。另外两项改动（过滤全对全错的组、超长惩罚）改的是采样和奖励，不在目标的五项里。
+      - **Dr. GRPO**：归一化和聚合。不除以 std；长度聚合改成除以常数（Listing 1 的代码里是 $G \cdot L_\text{max}$）。
+      - **DAPO**：聚合和 clip。同一道题的所有 token 一起平均（$1/\sum_j|o_j|$），clip 上界放宽到 1.28。另外两项改动（过滤全对全错的组、超长惩罚）改的是采样和奖励，不在目标的五项里。
       - **GSPO**：比值和 clip。比值换成序列级的 $s_i$，clip 作用在 $s_i$ 上。聚合一行没有标出：$1/|y_i|$ 挪进了 $s_i$ 的指数，求梯度时每个 token 的权重是 $\frac{s_i\hat A_i}{G|y_i|}$，和 GRPO 一样按回答长度平均。
       - **CISPO**：聚合和 clip。聚合和 DAPO 一样；clip 截的是权重，stop-gradient 以后乘上 $\log\pi$。
 
@@ -156,7 +156,11 @@ import GrpoVariantPanel from '@/components/viz/GrpoVariantPanel';
 GRPO 的目标（推导见「PPO、DPO 与 GRPO」那一页，这里省略 KL 项）可以拆成五项：
 
 $$
-\frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\min\Big(\rho_{i,t}\hat A_i,\ \text{clip}(\rho_{i,t}, 1-\varepsilon, 1+\varepsilon)\,\hat A_i\Big),\qquad \hat A_i = \frac{r_i - \text{mean}(\mathbf r)}{\text{std}(\mathbf r)}
+\frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\min\Big(\rho_{i,t}\hat A_i,\ \text{clip}(\rho_{i,t}, 1-\varepsilon, 1+\varepsilon)\,\hat A_i\Big)
+$$
+
+$$
+\hat A_i = \frac{r_i - \text{mean}(\mathbf r)}{\text{std}(\mathbf r)}
 $$
 
 - **基线**：同一道题 $G$ 个回答的平均分。
@@ -165,7 +169,7 @@ $$
 - **比值**：每个 token 一个新旧策略的概率比 $\rho_{i,t}$。
 - **clip**：对称的 $[1-\varepsilon, 1+\varepsilon]$，$\varepsilon = 0.2$。
 
-后来的方法大多只改其中一两项。RLOO 的估计量出自 2019 年的 Kool et al.，比 GRPO 早；2402.14740 把它用到 LLM 的 RLHF 上，和提出 GRPO 的 DeepSeekMath 同在 2024 年 2 月。它的基线是其余 $G-1$ 个回答的平均分，不除以 std。Dr. GRPO 去掉两种归一化。DAPO 放宽 clip 的上界、改成所有 token 一起平均，再加上过滤全对全错的组、超长回答的软惩罚，并去掉 KL。GSPO 把比值换成序列级。CISPO 把 clip 从「丢掉梯度」改成「截断权重」。
+后来的方法大多只改其中一两项。RLOO 的估计量出自 2019 年的 Kool et al.，比 GRPO 早；2402.14740 把它用到 LLM 的 RLHF 上，和提出 GRPO 的 DeepSeekMath 同在 2024 年 2 月。它的基线是其余 $G-1$ 个回答的平均分，不除以 std。Dr. GRPO 去掉两种归一化。DAPO 放宽 clip 的上界、改成同一道题的所有 token 一起平均，再加上过滤全对全错的组、超长回答的软惩罚，并去掉 KL。GSPO 把比值换成序列级。CISPO 把 clip 从「丢掉梯度」改成「截断权重」。
 
 <mark>这些改动大多在调整权重：组里哪条回答、回答里哪个 token，在一次更新里占多大分量。</mark>
 
@@ -234,10 +238,10 @@ Dr. GRPO 的附录也指出：只减均值的优势和 RLOO 只差一个常数�
 **DAPO**（2503.14476）的目标：
 
 $$
-\mathcal J_\text{DAPO} = \mathbb E\Bigg[\frac{1}{\sum_{i=1}^G|o_i|}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\min\Big(\rho_{i,t}\hat A_{i,t},\ \text{clip}(\rho_{i,t}, 1-\varepsilon_\text{low}, 1+\varepsilon_\text{high})\,\hat A_{i,t}\Big)\Bigg],\qquad 0 < \big|\{o_i : o_i\ \text{答对}\}\big| < G
+\mathcal J_\text{DAPO} = \mathbb E\Bigg[\frac{1}{\sum_{i=1}^G|o_i|}\sum_{i=1}^G\sum_{t=1}^{|o_i|}\min\Big(\rho_{i,t}\hat A_{i,t},\ \text{clip}(\rho_{i,t}, 1-\varepsilon_\text{low}, 1+\varepsilon_\text{high})\,\hat A_{i,t}\Big)\Bigg]
 $$
 
-约束条件就是 Dynamic Sampling：留下的组既不全对也不全错。超长回答的软惩罚：
+约束条件是 $0 < \big|\{o_i : o_i\ \text{答对}\}\big| < G$，也就是 Dynamic Sampling：留下的组既不全对也不全错。超长回答的软惩罚：
 
 $$
 R_\text{length}(y) = \begin{cases}0, & |y| \le L_\text{max} - L_\text{cache}\\[2pt] \dfrac{(L_\text{max} - L_\text{cache}) - |y|}{L_\text{cache}}, & L_\text{max} - L_\text{cache} < |y| \le L_\text{max}\\[2pt] -1, & |y| > L_\text{max}\end{cases}

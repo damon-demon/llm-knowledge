@@ -493,7 +493,7 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .chx__bound--low .chx__dot { fill: var(--warn-text); }
 .viz-svg .chx__tick { font-size: 9px; fill: var(--text-2); }
 .chx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
-.chx__read p { margin: 0; border-radius: 4px; }
+.chx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .chx__read b { color: var(--accent); }
 .chx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .chx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }

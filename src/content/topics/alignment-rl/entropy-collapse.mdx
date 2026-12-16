@@ -68,7 +68,7 @@ questions:
       - **熵奖励**（loss 里减去 $\alpha H$）：系数难调。2505.22617 的实验里，系数 0.0001 和 0.001 对熵影响很小，0.01 让熵爆炸，0.005 能稳住熵，但成绩没有超过基线。
       - **对 reference 的 KL**：同一篇发现它能让熵稳定，但成绩不升反降。
       - **clip-higher**（DAPO）：放宽上界，熵下降得慢一些；2505.22617 观察到它在训练后期逐渐不稳定，成绩饱和后下降。
-      - **Clip-Cov 和 KL-Cov**（2505.22617）：只管协方差项最大的一小部分 token。Clip-Cov 在协方差项落在一个很高的区间里的 token 中（论文取 1 到 5，远高于平均值：`Qwen2.5-7B` 第 1 步全体 token 的平均是 0.003）随机挑出全部 token 数的 $2\times10^{-4}$ 那么多个，不让它们产生梯度；KL-Cov 对协方差项最大的一部分 token（7B 取 $2\times10^{-3}$，32B 取 $2\times10^{-4}$）加一项到采样策略的 KL 惩罚。在 `Qwen2.5-7B` 和 `Qwen2.5-32B` 上（DAPO 的数学数据），KL-Cov 的 7 个 benchmark 平均分分别比 GRPO 高 2.0 和 6.4 个点（Clip-Cov 是 1.8 和 4.5）；基线的熵降到底以后，KL-Cov 的熵仍是它的 10 倍以上；32B 上 KL-Cov 把 AIME 2024 从 21.8 提到 36.8，只用 clip-higher 也到了 35.6。不是每个 benchmark 都提高。
+      - **Clip-Cov 和 KL-Cov**（2505.22617）：只管协方差项很高的一小部分 token。Clip-Cov 在协方差项落在一个很高的区间里的 token 中（论文取 1 到 5，远高于平均值：`Qwen2.5-7B` 第 1 步全体 token 的平均是 0.003）随机挑出全部 token 数的 $2\times10^{-4}$ 那么多个，不让它们产生梯度；KL-Cov 对协方差项最大的一部分 token（7B 取 $2\times10^{-3}$，32B 取 $2\times10^{-4}$）加一项到采样策略的 KL 惩罚。在 `Qwen2.5-7B` 和 `Qwen2.5-32B` 上（DAPO 的数学数据），KL-Cov 的 7 个 benchmark 平均分分别比 GRPO 高 2.0 和 6.4 个点（Clip-Cov 是 1.8 和 4.5）；基线的熵降到底以后，KL-Cov 的熵仍是它的 10 倍以上；32B 上 KL-Cov 把 AIME 2024 从 21.8 提到 36.8，只用 clip-higher 也到了 35.6。不是每个 benchmark 都提高。
       - **只在高熵 token 上更新**（2506.01939）：在 `Qwen3-8B` 的推理回答里，一半以上的 token 熵低于 0.01（熵最高的 20% 在 0.672 以上），这些高熵 token 多是推理里的「分叉点」。在 DAPO 里只对熵最高的 20% token 做策略梯度，`Qwen3-32B` 基座模型上的 AIME 2024 和 2025 比用全部 token 的 DAPO 高 7.71 和 11.04 分（Acc@16），8B 和全部 token 更新相当；只用熵最低的 80% 则明显变差。
       - **按优势调整 clip 边界**：2609.00444（`GAPO`）指出，固定的边界让难题上稀有的正确回答和简单题上大量的正确回答被 clip 的比例差不多，可它们的学习信号差得很多。它让每条回答的边界随优势变化，不改奖励，PPO 和 GSPO 的代理目标不变；在基座通过率较低的数学和代码任务上（Qwen 和 Llama），Pass@1 和 Pass@k 都提高。
       - **换掉 clip 的度量**：2602.04879（`DPPO`）认为采样 token 的概率比只是策略差异的单样本噪声估计，低概率 token 的更新被罚得太重，高概率 token 的大幅变化又管得太松，改用直接估计的总变差或 KL 散度做约束。2607.10169（`RIPO`）认为 PPO 的 clip 隐含地用欧氏度量，在低概率区域过于保守、高概率区域过于激进，改成黎曼流形上的等距更新；摘要报告在 AIME 2024 上比 GRPO 最多高 60%，这是单一来源的大幅提升，要谨慎看待。
@@ -90,11 +90,11 @@ questions:
       容易写错的地方：
 
       1. **熵在 float32 里算**：bf16 的 logits 先转成 float32，再用 `log_softmax` 一步算出 $\log p$。
-      2. **被屏蔽成 −inf 的 logit**：$p = 0$、$\log p = -\infty$，$0 \cdot (-\infty)$ 是 nan，要按 $0 \cdot \log 0 = 0$ 处理。这只保证前向：要对熵反传（比如当熵奖励用）时，屏蔽用一个有限的很大的负数（比如 float32 能表示的最负的数）代替 −inf，否则所有 logit 的梯度都是 nan。
+      2. **被屏蔽成 −inf 的 logit**：$p = 0$、$\log p = -\infty$，$0 \cdot (-\infty)$ 是 nan，要按 $0 \cdot \log 0 = 0$ 处理。这只保证前向：要对熵反传（比如当熵奖励用）时，屏蔽用一个有限的很大的负数代替 −inf，比如 logits 自己的类型能表示的最负的数 `torch.finfo(logits.dtype).min`，否则所有 logit 的梯度都是 nan。不要在 bf16 的 logits 上用 float32 的最小值：它超出 bf16 的范围，会变回 −inf。
       3. **熵要完整的 logits**，对整个词表求和；协方差项只用采样到的 token 的 log-prob。
       4. **协方差项的均值只在有效 token 上算**，padding 不进分子也不进分母。
       5. **Clip-Cov 挑的个数不能超过候选的个数**；挑中的 token 只是这一步不产生梯度，不是从数据里删掉。
-      6. **怎么测机制**：softmax 策略沿优势走一小步 $z \leftarrow z + \eta A$，熵的变化应当约等于 $-\eta\,\mathrm{Cov}(\log\pi, A)$，测试用有限差分核对。
+      6. **怎么测机制**：表格型 softmax 策略（每个 logit 是独立参数）沿优势走一小步 $z \leftarrow z + \eta A$，熵的变化应当约等于 $-\eta\,\mathrm{Cov}(\log\pi, A)$，测试用有限差分核对。
 related: [grpo-variants, ppo-clip-gae]
 papers:
   - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
@@ -141,15 +141,21 @@ $$
 \frac{\partial H}{\partial z_b} = -\pi_b\big(\log\pi_b - \mathbb E_{a\sim\pi}[\log\pi_a]\big)
 $$
 
-所以 logits 变化 $\Delta z$ 以后，$\Delta H \approx -\mathrm{Cov}_{a\sim\pi}(\log\pi_a, \Delta z_a)$。表格型参数化（每个 logit 是独立参数）下，普通策略梯度给 $\Delta z_a = \eta\,\pi_a A_a$，自然策略梯度给 $\Delta z_a = \eta A_a$：
+所以 logits 变化 $\Delta z$ 以后，$\Delta H \approx -\mathrm{Cov}_{a\sim\pi}(\log\pi_a, \Delta z_a)$。表格型参数化（每个 logit 是独立参数）下，普通策略梯度给 $\Delta z_a = \eta\,\pi_a A_a$，所以
 
 $$
-\Delta H \approx -\eta\,\mathrm{Cov}_{a\sim\pi}\big(\log\pi_a,\ \pi_a A_a\big)\qquad\text{或}\qquad \Delta H \approx -\eta\,\mathrm{Cov}_{a\sim\pi}\big(\log\pi_a,\ A_a\big)
+\Delta H \approx -\eta\,\mathrm{Cov}_{a\sim\pi}\big(\log\pi_a,\ \pi_a A_a\big)
+$$
+
+自然策略梯度给 $\Delta z_a = \eta A_a$，所以
+
+$$
+\Delta H \approx -\eta\,\mathrm{Cov}_{a\sim\pi}\big(\log\pi_a,\ A_a\big)
 $$
 
 LLM 的 logits 共享参数，$\Delta z$ 不再正比于 $A$；论文把这个结论当近似用到 PPO 上。训练时用一个 batch 里的 token 估计：每个 token 的协方差项是 $(\log\pi(y_i) - \overline{\log\pi})(A(y_i) - \bar A)$，均值取在所有有效 token 上。
 
-**Clip-Cov 和 KL-Cov。** 两种方法都只动协方差项最大的一小部分 token。Clip-Cov 从协方差项落在 $[1, 5]$ 的 token 里随机挑出 $\lfloor rN\rfloor$ 个（$N$ 是全部 token 数，$r = 2\times10^{-4}$），不让它们产生梯度；KL-Cov 挑协方差项最大的一部分 token，加上它和采样策略之间的 KL 惩罚。
+**Clip-Cov 和 KL-Cov。** 两种方法都只动协方差项很高的一小部分 token。Clip-Cov 从协方差项落在 $[1, 5]$ 的 token 里随机挑出 $\lfloor rN\rfloor$ 个（$N$ 是全部 token 数，$r = 2\times10^{-4}$），不让它们产生梯度；KL-Cov 挑协方差项最大的一部分 token，加上它和采样策略之间的 KL 惩罚。
 
 <Callout type="warn">
 $R = -a\,e^{H} + b$ 是拟合出来的经验关系：论文的拟合只用了不加熵损失和 KL 正则的训练；加了 Clip-Cov、KL-Cov 以后，论文说没有观察到干预后的熵和成绩之间有关系。
@@ -161,6 +167,6 @@ $R = -a\,e^{H} + b$ 是拟合出来的经验关系：论文的拟合只用了不
 
 ## 手撕
 
-下面实现 clip 给新概率的上下界、从 logits 数值稳定地算 token 熵、逐 token 的协方差项和 Clip-Cov 挑 token。测试检查：本页计算题里的上下界；低概率 token 能抬高的空间小 100 倍；均匀分布的熵是 $\log V$，极大的 logit 和被屏蔽成 −inf 的 logit 都不出 nan；bf16 的 logits 在 float32 里算；softmax 策略沿优势走一小步，熵的变化约等于（一阶）$-\eta\,\mathrm{Cov}(\log\pi, A)$，步长乘上 0.1，相对误差也大约乘上 0.1；对极大的 logit 反传也不出 nan；协方差项在有效 token 上的平均就是协方差；Clip-Cov 只在候选里挑、挑的个数正好是 $k$。带琥珀色竖线的行和上面的图联动。
+下面实现 clip 给新概率的上下界、从 logits 数值稳定地算 token 熵、逐 token 的协方差项和 Clip-Cov 挑 token。测试检查：本页计算题里的上下界；概率 0.005 的 token 能抬高的空间只有 0.5 的 token 的 1/100；均匀分布的熵是 $\log V$，极大的 logit 和被屏蔽成 −inf 的 logit 都不出 nan，对极大的 logit 反传也不出 nan；bf16 的 logits 在 float32 里算；表格型 softmax 策略沿优势走一小步，熵的变化约等于（一阶）$-\eta\,\mathrm{Cov}(\log\pi, A)$，步长乘上 0.1，相对误差也大约乘上 0.1；协方差项在有效 token 上的平均就是协方差；Clip-Cov 只在候选里挑、挑的个数正好是 $k$。带琥珀色竖线的行和上面的图联动。
 
 <AnnotatedCode src="alignment-rl/entropy_collapse.py" region="main" />

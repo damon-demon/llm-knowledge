@@ -120,6 +120,10 @@ def test_cispo_keeps_the_gradient_of_the_tokens_that_ppo_clips():
     logp = torch.full((1, 1), math.log(0.5))
     assert grad_of(lambda x: dapo_loss(x, old, t(-1.0), mask), logp).item() == 0.0
     assert grad_of(lambda x: cispo_loss(x, old, t(-1.0), mask, eps_high=0.28), logp).item() == pytest.approx(0.5)
+    # ρ = 2、A < 0：DAPO 不 clip，梯度是 −A·ρ = 2；CISPO 照样把权重截到 1.28
+    logp = torch.full((1, 1), math.log(2.0))
+    assert grad_of(lambda x: dapo_loss(x, old, t(-1.0), mask), logp).item() == pytest.approx(2.0)
+    assert grad_of(lambda x: cispo_loss(x, old, t(-1.0), mask, eps_high=0.28), logp).item() == pytest.approx(1.28)
 
 
 def test_without_clipping_cispo_has_the_same_gradient_as_dapo():

@@ -17,7 +17,7 @@ def token_entropy(logits):
     # logits: (..., V)
     # @step:2 token 熵 H = −Σ p log p：先转成 float32，再用 log_softmax 一步算出 log p
     logp = torch.log_softmax(logits.float(), dim=-1)
-    # ⚠️ 被屏蔽成 −inf 的 logit：p = 0、log p = −inf，0 乘上 −inf 是 nan，按 0·log 0 = 0 处理；这只保证前向，要对熵反传时，屏蔽用 torch.finfo(torch.float32).min 这样有限的负数代替 −inf
+    # ⚠️ 被屏蔽成 −inf 的 logit：p = 0、log p = −inf，0 乘上 −inf 是 nan，按 0·log 0 = 0 处理；这只保证前向，要对熵反传时，屏蔽用 torch.finfo(logits.dtype).min 这样有限的负数代替 −inf（bf16 的 logits 不能用 float32 的最小值，会变回 −inf）
     return -(logp.exp() * logp).nan_to_num(0.0).sum(-1)
 
 
@@ -38,7 +38,7 @@ def clip_cov_keep(cov, mask, ratio=2e-4, low=1.0, high=5.0, generator=None):
     k = min(int(ratio * mask.sum().item()), int(cand.sum().item()))
     idx = cand.flatten().nonzero().squeeze(-1)
     pick = idx[torch.randperm(idx.numel(), generator=generator)[:k]]
-    keep = torch.ones(cov.numel(), dtype=torch.bool)
+    keep = torch.ones(cov.numel(), dtype=torch.bool, device=cov.device)
     keep[pick] = False
     # ⚠️ 挑中的 token 只是不参与这一次的梯度（loss 乘上 keep），不是从数据里删掉；k 不能超过候选的个数
     return keep.view_as(cov)
