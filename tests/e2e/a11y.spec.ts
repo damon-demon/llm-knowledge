@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { TOPICS } from './content';
 
 test('keyboard focus shows an accent outline', async ({ page }, info) => {
   test.skip(info.project.name === 'mobile', 'keyboard only');
@@ -18,8 +19,10 @@ test('text on the accent color stays readable in dark mode', async ({ page }) =>
 });
 
 test('the 未审核 badge uses the darker warning text color', async ({ page }) => {
+  const unreviewed = TOPICS.find((t) => !t.reviewed);
+  test.skip(!unreviewed, 'every topic is reviewed');
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto('transformer/attention-variants/');
+  await page.goto(`${unreviewed!.module}/${unreviewed!.id}/`);
   expect(await page.locator('.badge--warn').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(138, 92, 0)');
 });
 

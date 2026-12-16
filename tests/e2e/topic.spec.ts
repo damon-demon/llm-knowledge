@@ -6,7 +6,7 @@ const URL = 'transformer/attention-variants/';
 test('topic page shows header, badges and freshness', async ({ page }) => {
   await page.goto(URL);
   await expect(page.getByRole('heading', { level: 1, name: 'MHA / MQA / GQA / MLA' })).toBeVisible();
-  await expect(page.getByText('未审核', { exact: true })).toBeVisible();
+  await expect(page.getByText('未审核', { exact: true })).toHaveCount(topic('attention-variants').reviewed ? 0 : 1);
   await expect(page.locator('.topic-meta')).toContainText('内容更新于 2026-12');
 });
 
