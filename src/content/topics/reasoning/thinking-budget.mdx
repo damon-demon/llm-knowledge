@@ -1,0 +1,166 @@
+---
+title: Thinking budget：预算控制与 budget forcing
+module: reasoning
+order: 9
+summary: 推理模型自己决定想多久，部署时却常常有延迟和成本的上限。最直接的控制在解码时做：思考写到上限就接上结束标记，强制作答；模型想提前结束时屏蔽结束标记，接上「Wait」让它接着想，这就是 s1 的 budget forcing。也可以训练模型读懂预算：在提示里写目标长度、把预算分给思考和作答，或在中途提醒还剩多少
+keyPoints:
+  - 两种控制：上限是写到预算就接上思考结束标记（可选再接「Final Answer:」）、让模型给出当前最好的答案；下限是模型想结束时屏蔽结束标记（可选接上「Wait」）、让它接着想。s1（2501.19393）把这套只在解码时做、不改权重的做法叫 budget forcing
+  - s1 的设置：从 59,029 道题里按难度、多样性和质量选出 1,000 道，在 `Qwen2.5-32B-Instruct` 上 SFT，16 块 H100 训 26 分钟；论文说 budget forcing 让 AIME 2024 从不干预时的 50% 到 57%，追加多了会平掉，太频繁地屏蔽结束标记可能陷入重复
+  - 训练模型遵守预算：`L1`（2503.04697）在提示里写「Think for N tokens.」，用 RL 奖励答对、惩罚和目标长度的偏差；`Elastic Reasoning`（2505.05315）把预算分给思考和作答两段，训练时就截断思考；`BudgetThinker`（2508.17196）在解码中途插入控制 token，告诉模型还剩多少预算
+  - 不改权重的引导：budget guidance（2506.13752）用一个轻量的预测器估计剩余思考长度的 Gamma 分布，逐 token 软性地引导生成；Qwen3（2505.09388）的思考预算到阈值就插入一句提示（大意是时间有限，直接根据已有的思考作答）再结束思考，论文说这个能力是思考模式融合以后自然出现的
+stats:
+  - { value: "50% → 57%", label: "2501.19393：论文报告的 32B 模型用 budget forcing 在 AIME 2024 上的提升" }
+  - { value: "1,000 道", label: "2501.19393：SFT 用的精选推理题，从 59,029 道里选出" }
+  - { value: "20 个百分点", label: "2503.04697：引言说同样条件下，按目标长度训练的 1.5B 模型比 s1 的截断在数学题上最多高的绝对幅度（相对最多 100%）" }
+questions:
+  - id: budget-forcing
+    type: 概念
+    q: 什么是 budget forcing？s1 是怎么做的，上限和下限分别怎么实现？
+    a: |
+      budget forcing 是 s1（2501.19393）提出的解码时的长度控制，不改模型权重，只在生成时盯着思考的长度：
+
+      - **上限**：思考写到预算的 token 数时，直接接上思考结束标记，可选再接「Final Answer:」，让模型提前结束思考、给出当前最好的答案。
+      - **下限**：模型想写思考结束标记、但还没到下限时，不让结束标记出来，可选在推理后面接上「Wait」，鼓励模型回头检查刚才的推理。每屏蔽一次接一个「Wait」。
+
+      s1 的模型本身很简单：从 16 个来源的 59,029 道题里，按难度、多样性和质量选出 1,000 道（s1K），推理过程来自 `Gemini 2.0 Flash Thinking`，在 `Qwen2.5-32B-Instruct` 上 SFT，16 块 H100 训 26 分钟。论文把 budget forcing 和按 token 数、步数或长短类别写进提示的条件控制、拒绝采样放在一起比（表 3，AIME 2024）：论文的结论是 budget forcing 控制得最准（上限是硬截断，遵守预算的比例是 100%）、scaling 也好，AIME 2024 上的分数最高（56.7，即 30 道题答对 17 道；别的方法都不超过 40.0）。表里的几个对照：
+
+      - 只在提示里写 token 数：模型即使训练过也数不准，遵守预算的比例只有 40%，scaling 是负的；加上 budget forcing 的截断以后才到 100%。
+      - 按长短类别写进提示：scaling 的分数是 25，比 budget forcing 的 15 高，但只有短、长两个设置，遵守预算的比例 50%，最高分 36.7。
+      - 拒绝采样（一直采到长度落进预算为止）：遵守预算的比例也是 100%，scaling 却是 −35，允许的长度越大越差。论文推测短的回答往往是一开始就走对了的，长的回答多半是犯了错、在回头检查和修改。
+
+      论文说 s1-32B 在 AIME 2024 上从不干预时的 50% 到 57%，在竞赛数学（MATH 和 AIME 2024）上比 `o1-preview` 最多高 27%；这是相对幅度，对应 AIME 2024 上 56.7 对 44.6。
+
+      论文也说了限制：追加多了准确率会平掉；太频繁地屏蔽结束标记，模型可能陷入重复的循环，而不是接着推理；而且总长度受上下文窗口限制。
+  - id: budget-compare
+    type: 对比
+    q: 对照本页「图示」一节，上限和下限两条分别在哪里改了模型的输出？三条的思考长度和追加次数各是多少？
+    a: |
+      - **不加预算**：玩具模型想 8 个 token 以后自己写出 `</think>`，思考 8 个、追加 0 次。
+      - **上限 5**：写满 5 个 token 时模型还没想完，解码循环在第 5 个之后（警示色的竖线）接上 `</think>` 和「Final Answer:」（主色的两格）。改的是思考的结尾：模型本来还要再想 3 个，被截掉了。思考 5 个、追加 0 次、被截断。
+      - **下限 13**：模型第 8 个 token 之后想结束，被屏蔽，接上第一个「Wait」；又想 3 个以后再想结束，这时思考里有 12 个（含「Wait」），还不够 13，再屏蔽一次、接上第二个「Wait」；之后想 2 个，长度 15 过了下限，`</think>` 放行。改的是模型想结束的两个地方。思考 15 个、追加 2 次、自己结束。
+
+      两者方向相反：上限只会让思考变短、在模型没想完时作答；下限只会让思考变长，变长的部分是模型被「Wait」推着写的。图里的「Wait」也算进思考的长度，所以下限 13 落在第二个「Wait」之后。
+  - id: budget-wait
+    type: 开放
+    q: 追加「Wait」真的让模型想得更好吗？s1 那条随思考长度上升的曲线该怎么读？
+    a: |
+      **s1 自己的说法。** 论文的 scaling 曲线把预算从小到大排：小预算靠上限截断；大预算那一端（最右边三个点）不是按 token 数设下限，而是屏蔽结束标记 2、4、6 次，每次接上「Wait」。它说 s1-32B 在 AIME 2024 上从不干预时的 50% 到 57%，追加到 6 次时平掉，太频繁地屏蔽结束标记可能陷入重复的循环。
+
+      **读这条曲线要分开两件事。** 曲线左边（预算小于模型自然想的长度）的点是被截断的思考，准确率低是因为没想完；右边（预算大于自然长度）的点才是延长的效果。一条从左到右上升的曲线，可能大部分来自左边：截断越狠越差，不等于延长越多越好。要知道延长有没有用，得比较「同一条思考，追加和不追加」的准确率，并且估计同样的设置跑几遍本身有多少波动。
+
+      **之后的复查。** 2026 年的 2612.02436 的摘要说，大部分 scaling 来自截断这一点此前已有人报告，它测的是延长的效果有多大、单次运行里有多少是噪声，用了 10 个开源模型约 41 万个答案，以及对 s1 作者公开输出的配对重分析：
+
+      - s1-32B、150 道竞赛题、4 次运行，每一档强制都接着同一条轨迹写：4 次强制「Wait」让准确率变化 +0.67 个百分点（95% 置信区间 [−0.67, +2.00]），思考 token 多 28%；在预先设定的 ±5 个百分点的范围内等价于 0，也排除了公布的那么大的提升。同样的轨迹在 2000 个 token 处截断，损失 10.8 个百分点。作者的结论是「这条 scaling 曲线是一条截断曲线」。
+      - 在 s1 作者自己的文件里，那个提升是 30 道题里的 2 道（精确检验 $p = 0.50$），42 组比较没有一组显著。
+      - 6 个推理模型、8192 个 token 的预算：效果小而为正（+1.24 个百分点），来自其中 2 个模型，而且随被截断轨迹的计分方式变号。
+      - 噪声有多大：同样的贪心请求，推理模型 3–7% 的答案判分会翻转；模拟一个 30 道题的研究，真实效果是 +0.67 时，配对的轨迹有 6% 的机会、分开跑的有 23% 的机会报出至少 6.7 个百分点的提升。明显失败的只有一例：一个小的蒸馏模型被推着循环到上限；别的情况下大多作用不大，还多花了 token。
+      - 作者也说，自己的流程没能复现 s1-32B 公开的基线。
+
+      **面试时的回答。** 上限是可靠的控制手段，能保证延迟和成本；「Wait」能让模型多写，但多写的部分不一定带来更高的准确率，比较时要用配对的轨迹、多跑几遍。想让模型在给定的预算里用好预算，要靠训练（本页「推导」一节的 `L1` 是一例，它比 s1 的截断强的地方主要在小预算下），而不是在解码时硬推。
+  - id: budget-train
+    type: 开放
+    q: 怎么训练模型遵守给定的思考预算？训练时的 rollout 长度上限又会怎样影响测试时的 scaling？
+    a: |
+      **把预算告诉模型，再用 RL 训。**
+
+      1. `L1`（2503.04697）：在提示里加「Think for N tokens.」，训练时 $N$ 从 100 到 4000 均匀抽，奖励是答对与否减去 $\alpha\,|N - n_y|$（$n_y$ 是实际长度，$\alpha = 0.0003$），这一版叫 `L1-Exact`；另一版 `L1-Max` 从 `L1-Exact` 接着训，奖励改成软性地惩罚超过 $N$ 的长度，也鼓励写得更短。底座是 `DeepScaleR-1.5B-Preview`，用 GRPO，训练时上下文限在 4K 个 token、只用数学题。论文的引言说同样条件下在数学题上比 s1 的截断（到预算就接上「Final Answer」）最多高 100%（相对）、20 个百分点（绝对）；§5 说在 512 和 1024 个 token 的预算下相对高 100–150%、绝对高 20–25 个百分点，并认为原因是 s1 常在推理中途截断，而 `L1` 学会了在预算内写完。论文还说，在短 CoT 的长度下，1.5B 的 `L1` 超过同样长度的 `GPT-4o`。
+      2. `Elastic Reasoning`（2505.05315）：把预算分成思考和作答两段，思考写满就强制 `</think>`，作答另有预算。训练时在 GRPO 里就用截断的思考做 rollout，让模型学会「思考被打断也能作答」，并能推广到没见过的预算。摘要说训练成本比基线低得多（正文：数学模型只训 200 步，思考和作答各 1K 个 token；`L1-Exact` 是 700 步、4K 个 token）；论文说不设预算时 AIME 2024 上的 token 也少 32.1%，准确率保持住了。和 `L1` 不同，提示里不写预算；论文训了一个 1.5B 的数学模型和一个 14B 的代码模型。
+      3. `BudgetThinker`（2508.17196）：解码时定期插入控制 token，告诉模型还剩多少预算；先 SFT 让模型认识这些 token，再用带长度项的奖励做课程式的 RL。正文里控制 token 按预算的比例插入（共 $K = 8$ 个，从开头起每隔 1/8 的预算插一个）；长度项对超出预算罚得重（系数 16，不足时是 1）；RL 的预算从 6k 逐段降到 2k，最后混合各档。模型是 1.5B 和 7B 的 R1 蒸馏模型，RL 只用数学题，在 MATH-500、`AMC 2023`、AIME 2024 上评测。
+
+      **不训练。** budget guidance（2506.13752）训练一个轻量的预测器，在生成时估计剩余思考长度的 Gamma 分布，用它软性地引导每个 token；摘要说在紧预算下 MATH-500 上比基线最多高 26%（正文说这里比的是 budget forcing），用完整思考的 63% 的 token 保持有竞争力的准确率；训练时模型本身不动，只更新预测器。Qwen3（2505.09388）的思考预算是到阈值就插一句提示（大意是时间有限，直接根据已有的思考作答）再结束思考，论文说这个能力没有专门训练，是思考模式融合以后自然出现的。
+
+      **训练时的长度上限。** RL 的 rollout 总有长度上限，超出的回答被截断。`DAPO`（2503.14476）的做法是屏蔽被截断样本的 loss，或者在接近上限时线性扣分（见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页）。2026 年的 2611.26172 发现这个上限会被模型学成约束：用固定的 rollout 上限做 RLVR 以后，模型几乎不再用超出训练预算的 token，在预算附近好于底座，预算放大后准确率不再上升、并低于底座，作者称为 budget internalization。
+
+      - 在 `Qwen3.5-4B`、`Gemma4-E2B`、`Nemotron-3-Nano-4B` 和两类任务上都观察到，能从数学迁移到科学和代码。
+      - 消融（`Qwen3.5-4B`）：训练目标上的大部分改动只找回很少的 scaling；更强的 KL、训练数据里更少的截断能保住更多 scaling，但更强的 KL 会降低预算内的准确率；对被截断的 rollout 强制作答基本消除这一效应，也去掉了大部分预算内的增益。
+      - 在人为截断的轨迹上做 SFT 能复现，在天然就短的轨迹上不能，所以作者认为它来自「长度被截断的后训练」，不是 RL 特有的。
+
+      也就是说，训练时的上限不只是省算力的工程参数：它决定了模型学到「想多久」，测试时给再多预算也未必用得上。
+  - id: budget-impl
+    type: 手撕
+    q: 在一个按脚本出 token 的玩具模型上，写 budget forcing 的解码循环：上限、屏蔽结束标记、追加「Wait」、强制作答前缀。
+    a: |
+      完整代码和测试见本页「手撕」一节。核心是一个循环，两个地方改模型的输出：
+
+      ```python
+      while max_think is None or len(thinking) < max_think:
+          tok = next_token(thinking)
+          if tok == END:
+              if len(thinking) < min_think:
+                  thinking.append(WAIT); waits += 1; continue
+              return thinking, waits, [END]
+          thinking.append(tok)
+      return thinking, waits, [END, ANSWER_PREFIX]
+      ```
+
+      要点：
+
+      - **上限**：循环条件里判断，写满就跳出，接上结束标记和作答前缀。上限正好等于模型想写的长度时也算截断：循环先到上限，轮不到模型自己写结束标记。
+      - **下限**：只在模型想结束时检查，不够就换成「Wait」；「Wait」本身也算进思考的长度。
+      - **两者都设**：下限不能超过上限，否则抛 `ValueError`；同时设时上限优先。
+      - **测试**：不加预算时自己结束；上限 5 截断在 5 个、接上作答前缀；下限 13 追加 2 次、下标是 8 和 12（第 9 和第 13 个 token）；正好在下限结束时不追加；任意上限和下限的组合下，长度不超过上限、不低于下限，截断时长度正好等于上限。
+related: [test-time-scaling, hybrid-thinking]
+papers:
+  - { title: "s1: Simple test-time scaling", arxiv: "2501.19393", year: 2025 }
+  - { title: "L1: Controlling How Long A Reasoning Model Thinks With Reinforcement Learning", arxiv: "2503.04697", year: 2025 }
+  - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
+  - { title: "Scalable Chain of Thoughts via Elastic Reasoning", arxiv: "2505.05315", year: 2025 }
+  - { title: "Qwen3 Technical Report", arxiv: "2505.09388", year: 2025 }
+  - { title: "Steering LLM Thinking with Budget Guidance", arxiv: "2506.13752", year: 2025 }
+  - { title: "BudgetThinker: Empowering Budget-aware LLM Reasoning with Control Tokens", arxiv: "2508.17196", year: 2025 }
+  - { title: "Budget Internalization: Fixed-Budget RLVR Trades Test-Time Scaling for In-Budget Accuracy", arxiv: "2611.26172", year: 2026 }
+  - { title: "When Budget Forcing Fails: Forced \"Wait\" Extensions Add Little Beyond the Token Cap and Run-to-Run Noise", arxiv: "2612.02436", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import BudgetStepper from '@/components/viz/BudgetStepper';
+
+## 直觉
+
+推理模型想多久是它自己决定的：简单题可能想几千个 token，难题可能想到上下文用完。部署时却常常有硬约束：这个请求最多等几秒、最多花多少钱。「Test-time compute scaling：顺序、并行与搜索」那一页说的顺序扩展，是让一条推理写得更长；本页讲反过来的问题：给定预算，怎么让模型正好想这么多。
+
+最直接的办法在解码时做，不碰权重。思考写满了，就替模型写下结束标记，逼它作答；模型想早早收工，就不让结束标记出来，替它写一个「Wait」。s1 把这两招合起来叫 budget forcing。
+
+<mark>上限是可靠的：截断总能把延迟压住，代价是没想完。下限只保证模型多写，不保证多写的部分有用。</mark>
+
+## 图示
+
+<BudgetStepper client:visible />
+
+点「下一步 →」，三条依次画出来：不加预算、上限 5、下限 13。电脑上把鼠标移到主色的「Wait」上（手机上点一下），它和「手撕」里接上「Wait」的一行一起高亮；移到被强制接上的 `</think>` 或「Final Answer:」上，它们和代码里到上限以后的 return 一起高亮。最后一步的读数也能悬停。
+
+示意：玩具模型按脚本出 token（先想 8 个，每次「Wait」之后再想 3 个、2 个），机制照 s1。
+
+## 推导
+
+**解码规则。** 记 $\ell$ 为当前的思考长度（「Wait」也算），$e$ 为思考结束标记，上限和下限分别是 $L_\text{max}$、$L_\text{min}$。每一步模型给出一个 token $y$，budget forcing 改成：
+
+$$
+y' = \begin{cases}
+e \text{ 加作答前缀} & \ell = L_\text{max} \\
+\text{Wait} & y = e,\ \ell < L_\text{min} \\
+y & \text{其他}
+\end{cases}
+$$
+
+上限不看模型想不想结束，所以思考长度一定不超过 $L_\text{max}$；下限只在 $y = e$ 时起作用，所以思考长度一定不低于 $L_\text{min}$，但模型可以在下限以上的任何地方自己结束。两者都设时要 $L_\text{min} \le L_\text{max}$。
+
+**训练模型读懂预算。** `L1` 把目标长度 $N$ 写进提示，奖励是：
+
+$$
+r = \mathbf{1}[\text{答对}] - \alpha \, |N - n_y|
+$$
+
+其中 $n_y$ 是回答的实际长度，$\alpha = 0.0003$。差 1000 个 token 扣 0.3 分，比答错（少 1 分）轻，所以偏差不太大时模型先保证答对，再往目标长度靠；偏差超过 $1/\alpha \approx 3333$ 个 token 时，长度项就比答对与否还重。这和 budget forcing 的区别是：预算进了模型的输入，模型可以提前规划怎么在 $N$ 个 token 里想完，而不是写到一半被截断。
+
+<Callout type="warn">
+s1 报告的 budget forcing 的效果来自一个 32B 模型和 AIME 2024、MATH-500、GPQA Diamond 三个基准，论文也说追加多了会平掉、太频繁地屏蔽可能陷入重复。`L1`、`Elastic Reasoning`、`BudgetThinker` 训练的都是 1.5B 到 14B 的模型，RL 主要用数学题：`L1` 的主实验是 1.5B 的模型、只用数学题（附录里还有一个 7B），`BudgetThinker` 是 1.5B 和 7B、RL 只用数学题，只有 `Elastic Reasoning` 另训了一个 14B 的代码模型。比较不同的长度控制时，要在同样的预算下比准确率。
+</Callout>
+
+## 手撕
+
+下面用纯 Python 写 budget forcing 的解码循环，模型换成一个按脚本出 token 的玩具（`scripted_thinker`）。测试检查：不加预算时自己结束；上限截断以后接上结束标记和作答前缀；下限追加「Wait」的次数和位置；正好在下限结束时不追加；任意上限和下限的组合下，长度都在两者之间；下限超过上限时报错。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="reasoning/thinking_budget.py" region="main" />

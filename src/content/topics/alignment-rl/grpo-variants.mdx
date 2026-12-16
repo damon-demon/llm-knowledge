@@ -40,7 +40,7 @@ questions:
       1. **Clip-Higher**：clip 的上下界分开，$\varepsilon_\text{low} = 0.2$，$\varepsilon_\text{high} = 0.28$。对称 clip 下，$\hat A > 0$ 时新概率最多到 $\pi_\text{old}(1 + \varepsilon)$：概率 0.01 的 token 最多升到 0.012，0.9 的 token 上限是 1.08，等于不限。低概率的探索 token 抬不起来，熵很快塌缩。下界不放宽：调大 $\varepsilon_\text{low}$ 会把低概率 token 压到 0，采样空间塌缩。
       2. **Dynamic Sampling**：一组全对或全错时优势全是 0，DAPO 又没有 KL 项，这组没有梯度。过采样，过滤掉准确率为 1 和 0 的组，直到 batch 填满。
       3. **token 级的 loss**：一组里所有 token 的 loss 加起来，再除以这组的总 token 数 $\sum_i |o_i|$。式子按一道题写；实现里常把整个 batch 的 token 一起平均，Dr. GRPO 的 Listing 1 把这种写法也算作带长度偏差。按回答平均时，长回答里每个 token 的权重小：高质量的长回答学得不够，乱码、重复这类长回答也罚得不够；论文在长链推理的 RL 里观察到熵和回答长度不健康地增长。
-      4. **超长回答**：Overlong Filtering 屏蔽被截断样本的 loss；Soft Overlong Punishment 在长度超过 $L_\text{max} - L_\text{cache}$ 以后线性扣分，到 $L_\text{max}$ 扣到 −1，加在对错的奖励上。论文取 $L_\text{max} = 20480$、$L_\text{cache} = 4096$。
+      4. **超长回答**：Overlong Filtering 屏蔽被截断样本的 loss；Soft Overlong Punishment 在长度超过 $L_\text{max} - L_\text{cache}$ 以后线性扣分，到 $L_\text{max}$ 扣到 −1，加在对错的奖励上。论文取 $L_\text{max} = 20480$、$L_\text{cache} = 4096$。训练时固定的长度上限会不会限制测试时想得更久，见「Thinking budget：预算控制与 budget forcing」那一页。
 
       **消融**（AIME 2024，avg@32，逐项累加）：朴素 GRPO 30，加上 Overlong Filtering 36，加上 Clip-Higher 38，加上 Soft Overlong Punishment 41，加上 token 级 loss 42，最后加上 Dynamic Sampling 50。最后一步涨得最多。对照：`DeepSeek-R1-Zero-Qwen-32B` 是 47，DAPO 只用了它一半的训练步数。
 
