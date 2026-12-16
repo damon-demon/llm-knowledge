@@ -93,7 +93,7 @@ questions:
       - **测试集怎么构造**：RewardBench（2403.13787）用 chat、推理、安全几类的「prompt、chosen、rejected」三元组评测，有些比较对的好坏差别很细微（例如代码里有个 bug、一个事实错误）。它测的是排序能力，和 RL 时的用法不同。
       - **Bradley-Terry 假设本身的限制**：它假设偏好可以用一个标量排序，无法表示「A 胜 B、B 胜 C、C 胜 A」这样的循环偏好。2410.02197 在构造的循环偏好上发现 Bradley-Terry 打分模型只相当于随机猜，改用把回答嵌入成向量的一般偏好模型可以表示这种结构。
       - **数据的质量**：Skywork-Reward（2410.18451）从公开偏好数据里筛出约 8 万个偏好对训练，报告发表时它的 27B 模型在 RewardBench 排行榜上排第一。
-      - **要看下游**：选 reward model 时，最好在小规模的 RL 或 Best-of-N 上直接比较 policy 的效果，并检查 policy 是否在钻 reward model 的空子（回答变长、格式化的套话）。
+      - **要看下游**：选 reward model 时，最好在小规模的 RL 或 Best-of-N 上直接比较 policy 的效果，并检查 policy 是否在钻 reward model 的空子（回答变长、格式化的套话）。常见的钻空子方式和缓解办法见「Reward hacking 与 RM 过优化」那一页。
   - id: rm-bt-impl
     type: 手撕
     q: 实现 reward model 的打分头（取最后一个真实 token）、Bradley-Terry loss，以及把一组排序拆成比较对的 loss。
@@ -104,7 +104,7 @@ questions:
       2. loss 用 `-F.logsigmoid(r_w - r_l).mean()`，不要写成 `log(sigmoid(·))`，差值很负时后者会下溢。
       3. $K$ 个排好序的回答用 `itertools.combinations` 拆成 $\binom{K}{2}$ 对，前一个是 chosen；同一个 prompt 的所有比较一起取平均。
       4. 测试检查：分数相同时 loss 是 $\log 2$；梯度让 chosen 的分数上升、rejected 下降，排错的那对梯度更大；所有分数加同一个常数 loss 不变；差值是 −200 时 loss 仍是有限的 200；$K = 4$、$K = 9$ 时分别是 6 对、36 对。
-related: [rlhf-rlaif, ppo-dpo-grpo, prm-orm, rlvr, dpo-variants]
+related: [rlhf-rlaif, ppo-dpo-grpo, prm-orm, rlvr, dpo-variants, reward-hacking]
 papers:
   - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
   - { title: "RewardBench: Evaluating Reward Models for Language Modeling", arxiv: "2403.13787", year: 2024 }

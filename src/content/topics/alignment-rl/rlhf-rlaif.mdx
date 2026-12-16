@@ -37,7 +37,7 @@ questions:
 
       $$\text{objective}(\phi) = \mathbb{E}_{(x,y)\sim\pi_\phi^\text{RL}}\Big[r_\theta(x,y) - \beta\log\frac{\pi_\phi^\text{RL}(y\mid x)}{\pi^\text{SFT}(y\mid x)}\Big] + \gamma\,\mathbb{E}_{x\sim D_\text{pretrain}}\big[\log\pi_\phi^\text{RL}(x)\big]$$
 
-      - **KL 项（系数 $\beta$）**：reward model 只在已有模型（SFT 等）的回答上训练过，policy 走远之后，它的分数就不可靠了，policy 会找到 reward model 打高分、人并不喜欢的回答，这叫过度优化 reward model。KL 惩罚按 token 计算，把 policy 拉在 SFT 模型附近。
+      - **KL 项（系数 $\beta$）**：reward model 只在已有模型（SFT 等）的回答上训练过，policy 走远之后，它的分数就不可靠了，policy 会找到 reward model 打高分、人并不喜欢的回答，这叫过度优化 reward model，它的规律和缓解办法见「Reward hacking 与 RM 过优化」那一页。KL 惩罚按 token 计算，把 policy 拉在 SFT 模型附近。
       - **预训练项（系数 $\gamma$）**：只做 PPO 时，模型在 SQuAD、HellaSwag 等公开评测集上的成绩会下降，论文称之为 alignment tax（对齐税）。PPO-ptx 在 PPO 的梯度里混入预训练数据上的语言模型梯度，在论文的评测里大幅减轻了这种退步，标注员的偏好评分没有下降。$\gamma = 0$ 就是普通的 PPO。
 
       追问：KL 也是「policy 走了多远」的度量。Anthropic 训练有用、无害助手的论文（2204.05862）在它的设置里发现，RL 阶段的 reward 在训练的大部分时间里和 $\sqrt{D_\text{KL}(\pi\,\|\,\pi_0)}$ 大致成线性关系，$\pi_0$ 是 RL 的初始模型。所以比较两次 RL 训练时，要看相同 KL 下的 reward，只看 reward 会偏向走得更远的那次。KL 怎么估计见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。
@@ -85,7 +85,7 @@ questions:
       - **一种理论解释**：2603.03000 提出「潜在价值」假说：预训练已经把人的价值判断编码成表示空间里的方向，原则清单的作用是把这些方向投影出来。在它的线性模型下，RLAIF 能达到的对齐程度有一个上限，由表示把价值编码得多好决定；如果编码质量随模型规模提高，这个上限也随之提高（论文把这当作待检验的预测）。也存在能激活有害方向的对抗性原则。这是单篇论文在简化模型下的分析，不是实验结论。
 
       追问：可以连 reward model 也不训练。RLAIF 论文的 d-RLAIF 在 RL 时直接让 LLM（PaLM 2 Extra-Small）给每个回答打 1 到 10 分，按概率加权、缩放到 $[-1, 1]$ 当 reward。摘要任务上它对 SFT 的胜率是 74%，同样大小标注模型的普通 RLAIF 是 68%，两者直接比较时 60% 更喜欢 d-RLAIF；有用性对话上没有和普通 RLAIF 直接比较。
-related: [ppo-dpo-grpo, reward-models, rlvr]
+related: [ppo-dpo-grpo, reward-models, rlvr, reward-hacking]
 papers:
   - { title: "Deep reinforcement learning from human preferences", arxiv: "1706.03741", year: 2017 }
   - { title: "Fine-Tuning Language Models from Human Preferences", arxiv: "1909.08593", year: 2019 }

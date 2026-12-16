@@ -72,7 +72,7 @@ questions:
       - 验证器写严：要求恰好一个答案，做等价判断（数值、分数、符号化简），对格式单独打分。
       - 保留 KL 惩罚，监控回答长度、格式比例和留出集上的真实成绩，不只看训练奖励。
       - 训练前抽样检查验证器在 policy 的回答上的误判率；把它和 policy 的解题率放在一起看。
-      - 能验证的任务之外，「验证器」本身就是一个模型（rubric 评审或生成式 RM），见「奖励模型：Bradley-Terry、生成式 RM 与 rubric 奖励」那一页。2503.23829 在医学、化学、心理学等领域，用有专家参考答案时的生成式打分把 RLVR 推广到自由形式的答案。
+      - 能验证的任务之外，「验证器」本身就是一个模型（rubric 评审或生成式 RM），见「奖励模型：Bradley-Terry、生成式 RM 与 rubric 奖励」那一页。2503.23829 在医学、化学、心理学等领域，用有专家参考答案时的生成式打分把 RLVR 推广到自由形式的答案。验证器换成模型以后，它的分数同样会被过度优化，见「Reward hacking 与 RM 过优化」那一页。
   - id: rlvr-verifier-impl
     type: 手撕
     q: 写一个数学题的规则验证器：从回答里取出最后一个答案框，规范化，和标准答案比较。
@@ -86,7 +86,7 @@ questions:
       5. 测试里要有一个漏判（`\sqrt{4}` 和 2）和一个误判（两个答案框、只看最后一个时得分），说明规则在两个方向上都会错。
 
       真实的验证器还要处理单位、`\text{}`、千位分隔符、`\%`、`^\circ` 和 `\,`，并用符号计算判断等价（要设超时）；「只能有一个框」也会误伤把中间结果框起来的回答，也可以只在几个框的内容不一致时给 0。
-related: [rlhf-rlaif, reward-models, prm-orm, ppo-dpo-grpo, ppo-clip-gae, grpo-variants, rl-scaling]
+related: [rlhf-rlaif, reward-models, prm-orm, ppo-dpo-grpo, ppo-clip-gae, grpo-variants, rl-scaling, reward-hacking]
 papers:
   - { title: "Tulu 3: Pushing Frontiers in Open Language Model Post-Training", arxiv: "2411.15124", year: 2024 }
   - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }

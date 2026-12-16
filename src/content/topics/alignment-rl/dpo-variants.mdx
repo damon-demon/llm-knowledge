@@ -84,6 +84,7 @@ questions:
       - 监控 chosen 和 rejected 的 log-prob、回答长度，不只看 loss 和隐式 reward 的准确率。
       - 在 chosen 上加一项 SFT 的负对数似然。ORPO（2403.07691）把这一步做成主体：在 SFT 的 loss 上加一项 odds ratio 的惩罚，不要 reference，也不需要单独的偏好对齐阶段。
       - 控制长度：2403.19159 发现 DPO 会利用长度，并把它和分布外的自举联系起来；加一个长度正则后，在摘要和对话上、控制长度的胜率最多提高 20%。
+      - 留意过度优化：没有单独的 RM 也会过度优化，2406.02900 发现直接对齐方法常常不到一个 epoch 就开始退步，见「Reward hacking 与 RM 过优化」那一页。
 
       **离线和在线的差距。** DPO 只在固定的数据上训练，数据往往由别的模型生成，和当前 policy 的分布不一致，模型也无法在自己的回答上得到反馈。
 
@@ -117,7 +118,7 @@ questions:
       3. **SimPO 的平均只算回答部分**：用回答的 mask 求和再除以回答长度，prompt 和 padding 不能算进去；序列 log-prob 复用「PPO、DPO 与 GRPO」那一页的 `sequence_logprob`。
       4. **$\gamma$ 减在 sigmoid 里面**；SimPO 的 $\beta$ 比 DPO 大得多（论文建议 $\beta$ 取 2.0 到 2.5、$\gamma$ 取 0.5 到 1.5），因为平均 log-prob 之差本身很小。
       5. 和 DPO 一样用 `logsigmoid`，不要写 `log(sigmoid(·))`。
-related: [ppo-dpo-grpo, reward-models]
+related: [ppo-dpo-grpo, reward-models, reward-hacking]
 papers:
   - { title: "Direct Preference Optimization: Your Language Model is Secretly a Reward Model", arxiv: "2305.18290", year: 2023 }
   - { title: "A General Theoretical Paradigm to Understand Learning from Human Preferences", arxiv: "2310.12036", year: 2023 }
