@@ -470,6 +470,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '每秒训练的 token 数乘上每个 token 理论上需要的 FLOPs（6N，再加 attention 那一项），除以硬件的峰值算力；不算重算激活多做的 FLOPs。PaLM 提出。',
       topic: 'params-flops',
     },
+    {
+      term: 'MoE',
+      full: 'Mixture of Experts',
+      zh: '混合专家',
+      desc: '把 FFN 换成多个 expert 和一个 router，每个 token 只经过得分最高的几个 expert：总参数随 expert 数增长，每个 token 的计算只取决于激活的那几个。',
+      topic: 'moe-basics',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

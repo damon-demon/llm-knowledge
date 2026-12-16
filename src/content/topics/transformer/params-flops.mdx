@@ -50,7 +50,7 @@ questions:
 
       Chinchilla（2203.15556，附录 F）连嵌入和 softmax 都算上，和 $6ND$ 之比在 73M 到 6.8B 的模型上是 0.99 到 1.10，差别很小。它把输入嵌入按每个 token $2Vd$ 的矩阵乘计入，$N$ 也含嵌入，attention 按完整的 $T\times T$ 算。
 
-      追问：MoE 的 $N$ 取每个 token 激活的参数；推理只有前向，每个 token 约 $2N$，再加 attention 的 $4LTq$。
+      追问：MoE 的 $N$ 取每个 token 激活的参数（总参数和激活参数怎么算，见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页）；推理只有前向，每个 token 约 $2N$，再加 attention 的 $4LTq$。
   - id: params-flops-attn
     type: 计算
     q: attention 的 $QK^\top$ 和 $AV$ 每个 token 要多少训练 FLOPs？Llama 2 7B 在 4096 和 32768 的上下文下，它们各占总量的多少？

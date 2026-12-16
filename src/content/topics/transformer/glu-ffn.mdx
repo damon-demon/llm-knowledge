@@ -26,7 +26,7 @@ questions:
 
       **它在做什么。** Geva et al.（2012.14913）把 FFN 看成 key-value 记忆：$W_1$ 的每一列是一个 key，和输入的内积决定这个单元激活多少；$W_2$ 对应的那一行是 value，按激活加权写回残差流。他们发现 key 对应训练文本里人能看懂的模式，浅层多是表层模式，深层更偏语义；value 投到词表上时，概率集中在这些模式之后最可能出现的 token 上（深层尤其明显）。一层 FFN 的输出是许多记忆的组合，再经残差连接在后面各层逐步修正。
 
-      追问：MoE 换掉的是哪一部分？就是 FFN：把一个 FFN 换成多个 expert（现在一般也是 SwiGLU），每个 token 只路由到其中几个，总参数变大，每个 token 的计算量只取决于激活的那几个 expert 的大小和个数，和 expert 总数无关。
+      追问：MoE 换掉的是哪一部分？就是 FFN：把一个 FFN 换成多个 expert（现在一般也是 SwiGLU），每个 token 只路由到其中几个，总参数变大，每个 token 的计算量只取决于激活的那几个 expert 的大小和个数，和 expert 总数无关。展开见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页。
   - id: glu-ffn-swiglu-vs-relu
     type: 对比
     q: GLU、SwiGLU 是什么？和 ReLU FFN 相比好在哪里，证据有多强？
@@ -91,7 +91,7 @@ questions:
       3. 把 SiLU 写成 sigmoid：就成了原始的 GLU，函数变了，在 2002.05202 的比较里也更差（1.663 对 1.636）。
 
       本页「手撕」一节的实现和测试覆盖了这些情形，还检查了隐藏维度为 $8d/3$ 时参数量恰好等于 $4d$ 的标准 FFN。
-related: [rmsnorm-dyt, gated-attention, params-flops]
+related: [rmsnorm-dyt, gated-attention, params-flops, moe-basics]
 papers:
   - { title: "Language Modeling with Gated Convolutional Networks", arxiv: "1612.08083", year: 2016 }
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
