@@ -103,7 +103,7 @@ questions:
       - **z-loss**：`torch.logsumexp` 以后平方、取平均。
       - **aux-loss-free**：按 $s + b$ 选，门权重从原始的 $s$ 里取；更新只看负载和平均之差的符号。
       - **统计范围**：按 micro-batch 时每块各算一次再平均；按整个 batch 时 $f$ 在所有 token 上一起数。
-      - **测试**：均匀时是 1、塌缩时是 $N$；top-2 按 $kT$ 次分配算；对概率的梯度是 $N f_i / T$；z-loss 的值、平移以后变大；两项加权的总和；偏置改变选择、不改门权重；更新的方向；本页图里的玩具例子 3 次更新均衡；只有 1 个 micro-batch 时两种统计一样；第 6 步的 1.341 对 1.000。
+      - **测试**：均匀时是 1、塌缩时是 $N$；top-2 按 $kT$ 次分配算；对概率的梯度是 $N f_i / T$；z-loss 的值、logits 都加 5 以后变大；两项加权的总和；偏置改变选择、不改门权重；更新的方向；本页图里的玩具例子 3 次更新均衡；只有 1 个 micro-batch 时两种统计一样；第 6 步的 1.341 对 1.000。
 related: [moe-basics, moe-fine-grained-shared]
 papers:
   - { title: "Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer", arxiv: "1701.06538", year: 2017 }
@@ -130,7 +130,7 @@ import LoadBalanceStepper from '@/components/viz/LoadBalanceStepper';
 
 MoE 的 router 和 expert 一起训（见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页）。不加约束时，一开始稍微被偏爱的 expert 拿到更多 token、训得更快，于是更容易被选中，最后大部分 token 都挤到少数几个 expert 上：有容量时丢 token，不丢 token 时等最忙的那个，其余 expert 白放着。
 
-办法有两类。一类在损失里加一项：Switch Transformer 的辅助损失直接惩罚不均匀的分配；router z-loss 不管均衡，管的是进 router 的 logits 别太大、训练别发散。另一类不加损失：aux-loss-free 给每个 expert 一个偏置，谁忙就把谁的选择分数调低一点，只改选谁，不改门权重。还有一个容易忽略的细节：负载在多大的范围里统计。按一条序列统计，每条序列都得均匀；按整个 batch 统计，单条序列可以偏向几个 expert，expert 才可能按领域分工。
+办法有两类。一类在损失里加一项：Switch Transformer 的辅助损失直接惩罚不均匀的分配；router z-loss 不管均衡，管的是进 router 的 logits 别太大、训练别发散。另一类不加损失：aux-loss-free 给每个 expert 一个偏置，谁忙就把谁的选择分数调低一点，只改选谁，不改门权重。还有一个容易忽略的细节：负载在多大的范围里统计。按一条序列统计，每条序列都得均匀；按整个 batch 统计，单条序列可以偏向几个 expert，expert 更容易按领域分工。
 
 <mark>负载均衡要的是整个 batch 上每个 expert 一样忙：辅助损失用梯度推 router，aux-loss-free 用偏置改选择；统计的范围越小，约束越严，越妨碍 expert 分工。</mark>
 
@@ -190,6 +190,6 @@ $$
 
 ## 手撕
 
-下面用 PyTorch 写辅助损失、z-loss、aux-loss-free 的选择和更新、两种统计范围，选 expert 复用「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页的 `topk_route`。测试检查：完全均匀时辅助损失是 1、全部塌缩时是 $N$；top-2 按 $kT$ 次分配算；对概率的梯度是 $N f_i / T$；z-loss 的值，以及 logits 整体平移以后变大；偏置改变选择、不改门权重；更新的方向；本页图里的玩具例子 3 次更新以后均衡；只有一个 micro-batch 时两种统计一样；本页图里第 6 步的 1.341 对 1.000。带琥珀色竖线的行和上面的图联动。
+下面用 PyTorch 写辅助损失、z-loss、aux-loss-free 的选择和更新、两种统计范围，选 expert 复用「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页的 `topk_route`。测试检查：完全均匀时辅助损失是 1、全部塌缩时是 $N$；top-2 按 $kT$ 次分配算；对概率的梯度是 $N f_i / T$；z-loss 的值，以及 logits 整体加 5 以后变大；偏置改变选择、不改门权重；更新的方向；本页图里的玩具例子 3 次更新以后均衡；只有一个 micro-batch 时两种统计一样；本页图里第 6 步的 1.341 对 1.000。带琥珀色竖线的行和上面的图联动。
 
 <AnnotatedCode src="architectures/moe_load_balancing.py" region="main" />

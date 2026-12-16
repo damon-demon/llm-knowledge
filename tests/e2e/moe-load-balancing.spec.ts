@@ -18,6 +18,17 @@ async function expectLabelsFit(cells: Locator) {
   }
 }
 
+/** 每个 .lbx__count 都画在平均线之后（文档顺序靠后），它的描边才能把平均线在数字后面断开 */
+async function expectCountsOverMean(fig: Locator) {
+  const r = await fig.evaluate((root) => {
+    const mean = root.querySelector('.lbx__mean')!;
+    const counts = [...root.querySelectorAll('.lbx__count')];
+    return { n: counts.length, after: counts.filter((c) => !!(mean.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)).length };
+  });
+  expect(r.n).toBeGreaterThan(0);
+  expect(r.after, 'every count label is painted after the mean line').toBe(r.n);
+}
+
 /** 按按钮：触屏上点按。Playwright 在触屏项目里的 click 会把鼠标移过去，页面滚动以后鼠标可能正好停在带 data-hl 的行上，触发悬停高亮 */
 async function press(button: Locator, mobile: boolean) {
   if (mobile) await button.tap();
@@ -47,27 +58,32 @@ test('the stepper walks from collapse to balance, then shows the gate of token 9
   await expect(v('max')).toHaveText('2.50');
   await expect(fig.locator('.lbx__row')).toHaveCount(1);
 
+  await expectCountsOverMean(fig);
   await next.click();
   await expect(v('aux')).toHaveText('1.313');
 
+  await expectCountsOverMean(fig);
   await next.click();
   await expect(v('load')).toHaveText('7 / 4 / 4 / 1');
   await expect(fig.locator('.lbx__chip--moved')).toHaveText(['e1', 'e2', 'e2']);
   await expect(fig.locator('.lbx__b')).toHaveText(['−0.03', '+0.03', '+0.03', '+0.03']);
   await expect(v('aux')).toHaveText('1.167');
 
+  await expectCountsOverMean(fig);
   await next.click();
   await expect(v('load')).toHaveText('4 / 4 / 4 / 4');
   await expect(fig.locator('.lbx__chip--moved')).toHaveCount(4);
   await expect(v('bias')).toHaveText('−0.09 / +0.03 / +0.03 / +0.09');
   await expect(v('aux')).toHaveText('1.000');
 
+  await expectCountsOverMean(fig);
   await next.click();
   await expect(fig.locator('.lbx__chip--gate')).toHaveAttribute('data-t', '9');
   await expect(v('pick')).toHaveText('e3');
   await expect(v('sb')).toHaveText('0.422');
   await expect(v('gate')).toHaveText('0.332');
 
+  await expectCountsOverMean(fig);
   await next.click();
   await expect(v('seqA')).toHaveText('1.607');
   await expect(v('seqB')).toHaveText('1.076');
@@ -75,6 +91,7 @@ test('the stepper walks from collapse to balance, then shows the gate of token 9
   await expect(v('global')).toHaveText('1.000');
   await expect(fig.locator('.lbx__seg')).toHaveCount(4);
   await expect(next).toHaveAttribute('aria-disabled', 'true');
+  await expectCountsOverMean(fig);
   expect(errors).toEqual([]);
 });
 
@@ -155,7 +172,7 @@ test('the gate token keeps the accent fill in dark mode; moved tokens are outlin
   expect(await fig.locator('.lbx__chip--gate rect').evaluate((el) => getComputedStyle(el).fill)).toBe(accent);
   expect(await fig.locator('.lbx__chip--gate text').evaluate((el) => getComputedStyle(el).fill)).toBe(await tokenColor(page, '--on-accent'));
   await next.click();
-  expect(await fig.locator('.lbx__seg--b').first().evaluate((el) => getComputedStyle(el).fill)).toBe(await tokenColor(page, '--viz-latent'));
+  expect(await fig.locator('.lbx__scope .lbx__seg--b').first().evaluate((el) => getComputedStyle(el).fill)).toBe(await tokenColor(page, '--viz-latent'));
 });
 
 test('the figures fit, and the MoE basics page points here', async ({ page }) => {
