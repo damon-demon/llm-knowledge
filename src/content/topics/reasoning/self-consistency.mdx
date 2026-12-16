@@ -98,7 +98,7 @@ questions:
       - **平票**：组按第一次出现的顺序排，`max` 遇到并列返回第一个，所以先出现的赢。各次采样独立同分布时，这和随机挑一个的准确率一样。
       - **加权投票**：每组的权重加起来再取最大，权重全相等时退化成多数投票。2612.23018 把 self-consistency 和 Best-of-N 看成同一个 Boltzmann 加权投票族的特例：每条的权重是 $e^{\tau s_i}$（$s_i$ 是这条的分数，$\tau \ge 0$），$\tau = 0$ 时权重全是 1，就是多数投票；$\tau \to \infty$ 时分数最高的那条说了算，就是 Best-of-N。这个 $\tau$ 和采样温度无关。
       - **`F2R` 要有上限**：答案很分散时可能一直不重复，到上限时退回多数投票。
-related: [chain-of-thought]
+related: [chain-of-thought, test-time-scaling]
 papers:
   - { title: "Self-Consistency Improves Chain of Thought Reasoning in Language Models", arxiv: "2203.11171", year: 2022 }
   - { title: "Universal Self-Consistency for Large Language Model Generation", arxiv: "2311.17311", year: 2023 }
