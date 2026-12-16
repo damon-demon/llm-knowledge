@@ -16,7 +16,7 @@ def test_split_think_returns_the_reasoning_and_the_answer():
         "答案是 \\boxed{391}",  # 缺两个标签
         "<think>先算乘法 答案是 \\boxed{391}",  # 缺 </think>
         "先算乘法</think> \\boxed{391}",  # 缺 <think>
-        "<think>a</think><think>b</think> \\boxed{391}",  # 重复
+        "<think>a<think>b</think> \\boxed{391}",  # <think> 重复
         "<think>a</think> b </think>",  # </think> 重复
         "</think>a<think> \\boxed{391}",  # 顺序颠倒
         "好的。<think>a</think> \\boxed{391}",  # <think> 前面还有字
@@ -64,3 +64,4 @@ def test_r1_reasoning_reward_adds_language_consistency_instead_of_format():
     assert r1_reasoning_reward(mixed, "391") == pytest.approx(1.5)
     assert r1_reasoning_reward(mixed, "391", target="en") == pytest.approx(1.5)
     assert r1_reasoning_reward("\\boxed{391}", "391") == 0.0
+    assert r1_reasoning_reward("<think>答案是 \\boxed{391}</think> 见上", "391") == pytest.approx(0.75)  # 答案框写在推理里不算，只剩语言一致性：3 个汉字、1 个英文词 boxed

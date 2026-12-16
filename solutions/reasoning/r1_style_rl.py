@@ -51,7 +51,7 @@ def r1_zero_reward(response, gold):
 
 
 def r1_reasoning_reward(response, gold, target="zh"):
-    # @step:5 R1 的推理 RL：答案对错和语言一致性直接相加（论文原话是 directly summing）
+    # @step:5 R1 的推理 RL：答案对错和语言一致性直接相加（v1 原话是 directly summing）
     parts = split_think(response)
     if parts is None:
         return 0.0

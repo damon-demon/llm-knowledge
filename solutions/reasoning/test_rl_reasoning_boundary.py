@@ -51,7 +51,7 @@ def test_the_worked_example_of_the_page():
 def test_sharpening_moves_problems_by_their_evidence_and_never_lifts_p_zero():
     rl = sharpen(BASE, 1.5)
     assert all(q > p for p, q in zip(BASE[:6], rl[:6]))
-    assert all(q < p for p, q in zip(BASE[7:10], rl[7:10]))  # 证据不到一半：p < 1 − 2^(−1/8) ≈ 0.083
+    assert all(q < p for p, q in zip(BASE[6:10], rl[6:10]))  # 证据不到一半：p < 1 − 2^(−1/8) ≈ 0.083，0.08 也在内
     assert rl[10:] == [0.0, 0.0]
     lifted = sharpen(BASE, 1.5, rescue=True)
     assert all(q > p for p, q in zip(BASE[:10], lifted[:10]))
@@ -70,6 +70,7 @@ def test_the_curves_cross_where_the_page_says():
     assert pass_curve(rl, k) == pytest.approx(pass_curve(BASE, k), abs=1e-9)
     assert pass_curve(rl, 8) > pass_curve(BASE, 8) and pass_curve(rl, 9) < pass_curve(BASE, 9)
     assert round(crossing(BASE, sharpen(BASE, 3.0)), 1) == 7.6
+    assert round(crossing(BASE, sharpen(BASE, 1.5, group=16))) == 17  # 阈值由组大小决定
 
 
 def test_no_crossing_without_sharpening_or_when_zero_success_problems_are_lifted():
