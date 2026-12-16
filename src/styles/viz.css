@@ -794,3 +794,28 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .mrx__read b { color: var(--accent); }
 .mrx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .mrx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- LoadBalanceStepper（moe-load-balancing 的「图示」：塌缩、辅助损失、aux-loss-free 的偏置、门权重和统计范围） ---------- */
+.viz-svg .lbx__title { font-size: 9.5px; font-weight: 700; fill: var(--text-2); }
+.lbx__chip rect { fill: var(--surface); stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .lbx__chip text { font-size: 8.5px; fill: var(--text); }
+.lbx__chip--moved rect { stroke: var(--accent); stroke-width: 2; }
+.viz-svg .lbx__chip--moved text { fill: var(--accent); font-weight: 700; }
+.lbx__chip--gate rect { fill: var(--accent); stroke: var(--accent); }
+.viz-svg .lbx__chip--gate text { fill: var(--on-accent); font-weight: 700; }
+.lbx__seqs path { fill: none; stroke: var(--text-2); stroke-width: 1; }
+.viz-svg .lbx__seqs text { font-size: 8px; fill: var(--text-2); }
+.lbx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.lbx__bar, .lbx__seg--a { fill: var(--accent); }
+.lbx__seg--b { fill: var(--viz-latent); }
+.viz-svg .lbx__count { font-size: 9px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.lbx__mean line { stroke: var(--warn-text); stroke-width: 1.2; stroke-dasharray: 4 2; }
+.viz-svg .lbx__mean text { font-size: 8.5px; font-weight: 700; fill: var(--warn-text); }
+.viz-svg .lbx__expert { font-size: 9px; fill: var(--text-2); }
+.viz-svg .lbx__b { font-size: 8.5px; font-weight: 700; fill: var(--accent); }
+.lbx__biasbox { fill: transparent; stroke: none; }
+.lbx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.lbx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.lbx__read b { color: var(--accent); }
+.lbx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.lbx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
