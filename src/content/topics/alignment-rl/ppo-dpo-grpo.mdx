@@ -67,28 +67,18 @@ questions:
 
       GAE 的递推和带 mask 的实现、clip 分情况的分析、value model 的初始化和 loss，见「PPO 细节：clip、GAE 与 value model」那一页。
   - id: align-grpo-variants
-    type: 对比
+    type: 概念
     q: GRPO 的 loss 有哪些已知的偏差？Dr. GRPO 和 DAPO 各自怎么改？
     a: |
       GRPO 的目标（省略 KL 项）：
 
       $$\frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\min\Big(\rho_{i,t}\hat A_i,\ \text{clip}(\rho_{i,t}, 1-\varepsilon, 1+\varepsilon)\,\hat A_i\Big),\qquad \hat A_i = \frac{r_i - \text{mean}(\mathbf r)}{\text{std}(\mathbf r)}$$
 
-      $\rho_{i,t}$ 是新旧策略在第 $t$ 个 token 上的概率比。Dr. GRPO 指出两个归一化各带来一种偏差：
+      **Dr. GRPO** 指出两个归一化各带来一种偏差，并把两处都去掉：除以回答长度 $|o_i|$，答错时回答越长、每个 token 受罚越少，错误的回答越写越长；除以组内 std，太简单或太难的题权重更高。
 
-      - **除以回答长度 $|o_i|$**：答错（$\hat A_i < 0$）时，回答越长，每个 token 分到的惩罚越小，错误的回答会越写越长；答对时则偏向更短的回答。
-      - **除以组内标准差**：分数几乎一样的组（太简单或太难的题）标准差很小，优势被放大，这些题在更新里的权重反而更高。
+      **DAPO** 去掉 KL 项，再做四个改动：clip 的上界放宽到 $1 + 0.28$、过滤全对或全错的组、所有 token 一起平均的 loss、超长回答的软惩罚。
 
-      **Dr. GRPO**：两处都去掉。不再除以标准差；也不按每个回答的长度平均，改成除以一个常数（例如最大生成长度）。
-
-      **DAPO** 的四个改动：
-
-      1. **Clip-Higher**：上下界分开设，$\varepsilon_\text{low} = 0.2$，$\varepsilon_\text{high} = 0.28$。放宽上界，原本概率低的 token 也能被明显抬高，保持探索，避免熵塌缩。
-      2. **Dynamic Sampling**：过滤掉全对或全错的组（这些组的优势全是 0，没有梯度），继续采样，直到 batch 里都是有效的组。
-      3. **token 级的 loss**：一组里所有 token 的 loss 加起来，再除以总 token 数 $\sum_i|o_i|$。长回答里的每个 token 不再因为回答长而被稀释。
-      4. **Overlong Reward Shaping**：对超长的回答按长度逐步加罚，减少截断带来的 reward 噪声。论文的 Overlong Reward Shaping 包括两部分：Overlong Filtering 直接屏蔽被截断样本的 loss，Soft Overlong Punishment 对超长样本加按长度递增的惩罚。
-
-      DAPO 还去掉了 KL 项，理由是训练长链推理的模型时，模型的分布可能离初始模型很远，所以不需要这个约束。
+      每个改动的动机和 DAPO 的消融数字，以及 RLOO、GSPO、CISPO 的做法，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
   - id: align-k3-kl
     type: 计算
     q: GRPO 用 $\frac{\pi_\text{ref}}{\pi_\theta} - \log\frac{\pi_\text{ref}}{\pi_\theta} - 1$ 估计 KL 散度。证明它非负，并且是 $\mathbb{D}_\text{KL}[\pi_\theta\|\pi_\text{ref}]$ 的无偏估计。
@@ -140,7 +130,7 @@ questions:
       也可以组合起来：先用 DPO 对齐到一个不错的起点，再做在线 RL；或者做迭代式的 DPO，每轮用当前 policy 生成新回答、重新标注偏好，缩小分布差异。
 
       回答时讲清三点：reward 信号从哪来、可信度如何；在线还是离线（分布偏移）；算力和工程成本。
-related: [zero-fsdp, rlhf-rlaif, reward-models, rlvr, ppo-clip-gae, kl-estimators, dpo-variants]
+related: [zero-fsdp, rlhf-rlaif, reward-models, rlvr, ppo-clip-gae, kl-estimators, dpo-variants, grpo-variants]
 papers:
   - { title: "High-Dimensional Continuous Control Using Generalized Advantage Estimation", arxiv: "1506.02438", year: 2015 }
   - { title: "Proximal Policy Optimization Algorithms", arxiv: "1707.06347", year: 2017 }
@@ -153,6 +143,7 @@ papers:
   - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
   - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
   - { title: "Understanding R1-Zero-Like Training: A Critical Perspective", arxiv: "2503.20783", year: 2025 }
+  - { title: "MiniMax-M1: Scaling Test-Time Compute Efficiently with Lightning Attention", arxiv: "2506.13585", year: 2025 }
   - { title: "Group Sequence Policy Optimization", arxiv: "2507.18071", year: 2025 }
 reviewed: false
 updated: 2026-12-15
@@ -255,7 +246,10 @@ $$
 
 - **Dr. GRPO**：去掉按回答长度和按组内标准差的归一化，消除「错误回答越写越长」和「难度」两种偏差。
 - **DAPO**：上下界分开的 clip（Clip-Higher）、过滤全对或全错的组、token 级平均的 loss、超长回答的长度惩罚，并去掉 KL 项。
-- **GSPO**：序列似然比按长度做几何平均（$s_i = (\pi_\theta/\pi_\text{old})^{1/|y_i|}$）再 clip，动机是 MoE 模型里专家激活波动导致 token 级比值不稳定。
+- **GSPO**：序列似然比按长度做几何平均（$s_i = (\pi_\theta/\pi_\text{old})^{1/|y_i|}$）再 clip，动机是 token 级重要性权重的噪声随长度累积，MoE 模型里专家激活的波动让它更严重。
+- **CISPO**（MiniMax-M1）：不把 PPO 会 clip 掉的 token 的梯度丢掉，而是截断重要性权重本身并 stop-gradient，每个 token 都保留梯度。
+
+几种改法各改了 GRPO 目标的哪一项，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
 
 ## 手撕
 

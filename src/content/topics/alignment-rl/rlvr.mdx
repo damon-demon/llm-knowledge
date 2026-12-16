@@ -86,7 +86,7 @@ questions:
       5. 测试里要有一个漏判（`\sqrt{4}` 和 2）和一个误判（两个答案框、只看最后一个时得分），说明规则在两个方向上都会错。
 
       真实的验证器还要处理单位、`\text{}`、千位分隔符、`\%`、`^\circ` 和 `\,`，并用符号计算判断等价（要设超时）；「只能有一个框」也会误伤把中间结果框起来的回答，也可以只在几个框的内容不一致时给 0。
-related: [rlhf-rlaif, reward-models, prm-orm, ppo-dpo-grpo, ppo-clip-gae]
+related: [rlhf-rlaif, reward-models, prm-orm, ppo-dpo-grpo, ppo-clip-gae, grpo-variants]
 papers:
   - { title: "Tulu 3: Pushing Frontiers in Open Language Model Post-Training", arxiv: "2411.15124", year: 2024 }
   - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
