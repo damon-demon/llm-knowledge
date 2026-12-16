@@ -477,3 +477,23 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .agx__read b { color: var(--accent); font-weight: 600; }
 .agx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .agx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- ClipHigherExplorer（entropy-collapse 的「图示」：clip 给新概率留了多少空间） ---------- */
+.chx .viz-svg { max-width: 360px; margin-inline: auto; }
+.chx__wedge { fill: var(--accent); fill-opacity: 0.12; stroke: none; }
+.chx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.chx__diag { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 1 3; }
+.chx__sym { fill: none; stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 4 3; }
+.chx__now { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 2 2; }
+.chx__line { fill: none; stroke-width: 2; }
+.chx__bound--high .chx__line { stroke: var(--accent); }
+.chx__bound--low .chx__line { stroke: var(--warn-text); }
+.chx__dot { stroke: var(--surface); stroke-width: 1.2; }
+.chx__bound--high .chx__dot { fill: var(--accent); }
+.chx__bound--low .chx__dot { fill: var(--warn-text); }
+.viz-svg .chx__tick { font-size: 9px; fill: var(--text-2); }
+.chx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.chx__read p { margin: 0; border-radius: 4px; }
+.chx__read b { color: var(--accent); }
+.chx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.chx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
