@@ -35,7 +35,7 @@ questions:
 
       普通策略梯度的结论类似，协方差里的 $A$ 换成 $\pi A$。2505.22617 在 `Qwen2.5-7B` 上做 on-policy 的 GRPO 训练（不用 PPO 的代理目标，整条回答当一个动作），测的就是普通策略梯度的这个协方差：它一直为正，在简单的题上更大。论文的解释是训练初期模型校准得不错，高概率的回答更常是对的，所以「概率高、优势为正」占多数，熵一路下降。LLM 的 logits 共享参数，$\Delta z$ 不再正比于 $A$；论文把这个结论当近似用到 PPO 上。
 
-      **后果。** 熵低了，同一道题采样的回答越来越像：探索变少，GRPO 的组更容易全对或全错，有效的梯度变少。和 pass@k 的关系（采样次数多时被基座模型反超）放在 Reasoning 模块讨论。
+      **后果。** 熵低了，同一道题采样的回答越来越像：探索变少，GRPO 的组更容易全对或全错，有效的梯度变少。和 pass@k 的关系（采样次数多时被基座模型反超）见「RL 能否扩展推理能力：pass@k 之争」那一页。
   - id: entropy-clip-calc
     type: 计算
     q: PPO 用对称的 $\varepsilon = 0.2$。两个 token 的 $p_\text{old}$ 分别是 0.01 和 0.9，优势都为正。同一批数据的几次更新里，它们的概率升到多少就不再有梯度？DAPO 把上界放宽到 $\varepsilon_\text{high} = 0.28$ 呢？优势为负时下界是多少？
@@ -73,7 +73,7 @@ questions:
       - **按优势调整 clip 边界**：2609.00444（`GAPO`）指出，固定的边界让难题上稀有的正确回答和简单题上大量的正确回答被 clip 的比例差不多，可它们的学习信号差得很多。它让每条回答的边界随优势变化，不改奖励，PPO 和 GSPO 的代理目标不变；在基座通过率较低的数学和代码任务上（Qwen 和 Llama），Pass@1 和 Pass@k 都提高。
       - **换掉 clip 的度量**：2602.04879（`DPPO`）认为采样 token 的概率比只是策略差异的单样本噪声估计，低概率 token 的更新被罚得太重，高概率 token 的大幅变化又管得太松，改用直接估计的总变差或 KL 散度做约束。2607.10169（`RIPO`）认为 PPO 的 clip 隐含地用欧氏度量，在低概率区域过于保守、高概率区域过于激进，改成黎曼流形上的等距更新；摘要报告在 AIME 2024 上比 GRPO 最多高 60%，这是单一来源的大幅提升，要谨慎看待。
 
-      回答时讲清：熵不是越高越好，目标是不让它过早耗尽；最直接的熵奖励反而最难调。pass@k 的下降还有别的解释：2606.15455 认为，在每道题 rollout 很少的标准设置下，只要观察到一次成功，这道题对大 $k$ 的 pass@k 就已接近饱和，所以从推理边界的角度看，标准 RLVR 的大多数更新都是过度训练；2610.39295 把 RLVR 建模成对基座策略的指数倾斜，证明在 exclusive specialization 的条件下，提高 pass@1 的更新必然让某些题的成功率下降，同一个倾斜恒等式也推出熵塌缩和熵与成绩的经验关系。这部分在 Reasoning 模块展开。
+      回答时讲清：熵不是越高越好，目标是不让它过早耗尽；最直接的熵奖励反而最难调。pass@k 的下降还有别的解释：2606.15455 认为，在每道题 rollout 很少的标准设置下，只要观察到一次成功，这道题对大 $k$ 的 pass@k 就已接近饱和，所以从推理边界的角度看，标准 RLVR 的大多数更新都是过度训练；2610.39295 把 RLVR 建模成对基座策略的指数倾斜，证明在 exclusive specialization 的条件下，提高 pass@1 的更新必然让某些题的成功率下降，同一个倾斜恒等式也推出熵塌缩和熵与成绩的经验关系。这两种解释在「RL 能否扩展推理能力：pass@k 之争」那一页展开。
   - id: entropy-impl
     type: 手撕
     q: 实现 clip 给新概率的上下界、从 logits 数值稳定地算 token 熵、逐 token 的协方差项和 Clip-Cov 挑 token。哪些地方容易写错？
@@ -95,7 +95,7 @@ questions:
       4. **协方差项的均值只在有效 token 上算**，padding 不进分子也不进分母。
       5. **Clip-Cov 挑的个数不能超过候选的个数**；挑中的 token 只是这一步不产生梯度，不是从数据里删掉。
       6. **怎么测机制**：表格型 softmax 策略（每个 logit 是独立参数）沿优势走一小步 $z \leftarrow z + \eta A$，熵的变化应当约等于 $-\eta\,\mathrm{Cov}(\log\pi, A)$，测试用有限差分核对。
-related: [grpo-variants, ppo-clip-gae]
+related: [grpo-variants, ppo-clip-gae, rl-reasoning-boundary]
 papers:
   - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
   - { title: "The Entropy Mechanism of Reinforcement Learning for Reasoning Language Models", arxiv: "2505.22617", year: 2025 }

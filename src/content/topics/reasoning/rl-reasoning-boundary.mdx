@@ -1,0 +1,200 @@
+---
+title: RL 能否扩展推理能力：pass@k 之争
+module: reasoning
+order: 7
+summary: RL 之后 pass@1 涨了，采样次数 k 很大时却被底座反超。这是 RL 只在底座的分布里锐化、牺牲了稀有的正确路径，还是测量本身的假象？先把 pass@k 估对，再看两边的证据
+keyPoints:
+  - pass@k 是采 k 次至少一次对的概率。无偏估计（2107.03374）在采 n 次、c 次对时取 $1-\binom{n-c}{k}/\binom{n}{k}$，写成连乘避免大数；先估 $\hat p = c/n$ 再代入 $1-(1-\hat p)^k$ 会系统性地偏低
+  - 2504.13837 在多个模型族、多种 RL 算法和数学、代码、视觉推理的 benchmark 上发现：RL 之后的模型 $k$ 小时更好，$k$ 大时底座的 pass@k 更高；作者认为 RL 主要在底座的分布里锐化，蒸馏则能从老师那里带来新的推理模式
+  - 反方：同时检查推理过程的 CoT-Pass@K（2506.14245）和长时间训练的 ProRL（2505.24864）都认为 RL 能扩展边界；ProRL 的起点是蒸馏过的 1.5B 模型，它也发现起点已经做得好的任务上边界几乎不扩、甚至变窄，起点越弱的任务扩得越多
+  - 交叉本身分不清「RL 只会锐化」和「有限采样丢掉了边界题」；测量还要防答案空间小时蒙对，2506.14245 因此改用同时检查推理过程的 CoT-Pass@K
+  - 想扩展边界：把 pass@k 当训练目标（2508.10751）、保住熵、训练得更久且任务更多样（ProRL）；底座成功率为 0 的题只靠挪概率挪不出来，要有新的信息进来（老师、蒸馏），或者探索真的采到新的路径
+stats:
+  - { value: "0.917 vs 0.832", label: "n = 10、c = 3 时 pass@5 的无偏估计和先估 p 再代入的结果" }
+  - { value: "k ≈ 8.1", label: "本页玩具模型里 RL 之后被底座反超的位置，组大小是 8" }
+  - { value: "约 9%", label: "2504.13837：Minerva 上 32B 模型在 k = 128 时底座比 RL 之后多解出的题" }
+questions:
+  - id: passk-estimator
+    type: 计算
+    q: 对一道题采 $n = 10$ 次，$c = 3$ 次对。用无偏估计算 pass@5；直接用 $\hat p = 0.3$ 代入 $1-(1-\hat p)^5$ 得多少？pass@8 呢？
+    a: |
+      **无偏估计**（2107.03374）：从 10 个样本里不放回地挑 5 个，全是错的概率是 $\binom{7}{5}/\binom{10}{5}$：
+
+      $$
+      1 - \frac{\binom{7}{5}}{\binom{10}{5}} = 1 - \frac{21}{252} \approx 0.917
+      $$
+
+      **先估再代入**：
+
+      $$
+      1 - 0.7^5 \approx 0.832
+      $$
+
+      低了 0.085。$(1-\hat p)^k$ 是 $\hat p$ 的凸函数，按 Jensen 不等式，它的期望不小于 $(1-p)^k$，所以 $1-(1-\hat p)^k$ 的期望系统性地偏低；2107.03374 的附录 A 说，即使 $n > 5k$，差距也没有完全消失。论文里每道题采 $n = 200$ 次，报告 $k \le 100$ 的 pass@k。
+
+      **pass@8**：错的样本只有 7 个，挑 8 个一定有对的，估计值是 1；先估再代入是 $1-0.7^8 \approx 0.942$。无偏估计要求 $n \ge k$，并且 $n$ 要比 $k$ 大得多，方差才小。
+  - id: passk-crossover
+    type: 概念
+    q: 2504.13837 说的「$k$ 大时底座反超」是什么现象？作者据此得出了什么结论？
+    a: |
+      Yue 等（2504.13837）用大 $k$ 的 pass@k 衡量模型的推理边界：只要 $k$ 次里有一次对，这道题就算「能解」。
+
+      - **现象**：数学上主要用 `Qwen2.5` 的 7B、14B、32B 底座和 `LLaMA-3.1-8B`，代码、视觉推理上也测了。RL 之后的模型在 $k$ 小（比如 $k = 1$）时更好；$k$ 增大到几十、几百时，底座追上并反超。例如 Minerva 上的 32B 模型，$k = 128$ 时底座比 RL 之后的模型高约 9%。
+      - **分析**：在 AIME 2024 和 MATH-500 上，RL 之后能解的题几乎是底座能解的题的子集。在 AIME 2024 随机抽的两道题上，RL 之后模型的回答在底座下的困惑度落在底座自己回答的低困惑度那一段，「很可能本来就能由底座生成」；训练中这个困惑度还在下降。作者据此认为，RLVR 主要在底座的先验分布里锐化，没有扩展到分布之外。
+      - **蒙对的检查**：作者人工检查了答对的 CoT。GSM8K 上平均准确率在 0 到 5% 之间的最难的题，底座答对了 25 道，其中 24 道至少有一条正确的 CoT；AIME 2024 去掉容易蒙对的题以后剩 18 道，最难的题里底座答对了 7 道，除去 1 道判不清的，6 道里有 5 道至少有一条正确的 CoT。
+      - **训练设置**：每题的回答数从 8 加到 32，大 $k$ 的 pass@k 略好，但最后仍被底座反超；加系数 0.001 的 KL 项，pass@1 差不多，pass@128 低得多。
+      - **算法**：在 Omni-MATH 的测试集上，PPO、GRPO、Reinforce++、RLOO、ReMax、DAPO 六种算法表现相近：用底座的 pass@256 当上界，RL 之后的 pass@1 离它都还差 40 分以上，离「把底座的潜力用满」都还很远。
+      - **蒸馏不一样**：`DeepSeek-R1-Distill-Qwen-7B` 能超过 `Qwen2.5-Math-7B` 底座的推理边界，作者认为蒸馏能从老师那里带来新的推理模式。
+
+      作者的结论是：现在的 RLVR 还没有激发出底座之外的、真正新的推理能力，需要更好的 RL 范式，比如持续的 scaling 和多轮的 agent 与环境交互。
+  - id: passk-compare
+    type: 对比
+    q: 对照本页「图示」一节，初始设置下 RL 之后的 pass@1 和 pass@64 各是多少？为什么一个比底座高、一个比底座低？切到「也提升零成功的题」以后，交叉点为什么消失？
+    a: |
+      初始设置是锐化强度 $\lambda = 1.5$、组大小 8：
+
+      - **pass@1**：底座 0.275，RL 之后 0.370。pass@1 就是平均的成功率，被往上挪的是成功率高于约 0.083 的 6 道题，它们拉高了平均值。
+      - **pass@64**：底座 0.760，RL 之后 0.689。$k$ 大时一道题只要有一次对就算解出，成功率高的题本来就接近 1，锐化几乎加不了分；成功率 0.08 的题只降到 0.077，0.04、0.02、0.01 的三道题被往下挪到 0.021、0.007、0.003，在 64 次里采到正确答案的概率明显下降，这部分损失显出来了。两条曲线在 $k \approx 8.1$ 交叉，接近组大小 8：玩具里往下挪的阈值 $1-2^{-1/8}$ 由组大小决定，把 `sharpen` 的 `group` 换成 16，交叉点挪到约 17。这是玩具的性质，2504.13837 里的交叉在 $k$ 为几十到几百的地方。
+
+      切到「也提升零成功的题」：每道底座能解的题都往上挪，RL 之后每道题的成功率都不低于底座，曲线处处在底座上面，没有交叉点，pass@64 是 0.828。
+
+      两种做法下，$k$ 很大时两条曲线都趋于 0.833：最后两道题底座从来解不出，这个玩具里的 RL 只挪 logit，把它们留在 0。
+  - id: passk-evidence
+    type: 开放
+    q: 「$k$ 大时被底座反超」能证明 RL 没有扩展推理能力吗？说说反方的证据和测量上的陷阱。
+    a: |
+      **认为 RL 能扩展边界的证据：**
+
+      - **CoT-Pass@K**（2506.14245）：只有答案和推理过程都对才算成功（用一个模型判推理过程）。在 AIME 2024 和 AIME 2025 上，`DAPO-Qwen-32B` 和 `Qwen2.5-32B` 底座之间，所有 $K$（直到 1024）都有一致、显著的差距。大 $k$ 时底座的 pass@k 有一部分是推理错了、答案碰巧对。
+      - **ProRL**（2505.24864）：长时间的 RL（KL 控制、reference policy 重置、多样的任务），起点是蒸馏过的 `DeepSeek-R1-Distill-Qwen-1.5B`，训练出的模型在很多 pass@k 评测上都好于这个起点，包括它采多少次都解不出的任务。作者认为推理边界的提升和起点在这类任务上的能力、训练时长强相关：起点越弱的任务扩得越多，起点已经做得好（pass@128 高）的任务上增益很小甚至为负。细节见「RL scaling：ProRL 与 ScaleRL」那一页。
+      - **过度训练**（2606.15455）：一道题对指标的贡献饱和以后，后续更新不再扩大能解的题，只把概率继续集中到 on-policy 采样偏好的轨迹上；每道题 rollout 少时，一次成功就让它对大 $k$ 的 pass@k 接近饱和。作者据此认为，pass@k 整体下降本身不能说明没有新能力：标准的 RLVR 训练中，一开始解不出的题里有不小的一部分变得能解；只在零成功的题上更新，pass@256 能在难的 benchmark 上超过底座。
+
+      **解释交叉为什么会出现：**
+
+      - **理论**（2610.39295，单作者，依赖建模假设）：把 RLVR 建模成底座策略在一组解题策略上的指数倾斜，这些解题策略在不同 prompt 之间共享。在「互斥专精」的条件下，每一次提高 pass@1 的更新都严格降低某个 prompt 的成功率；损失落到最难的 prompt 上时必然出现交叉，交叉次数有紧的上界。本页玩具里每道题的 logit 各挪各的，所以「也提升零成功的题」能让每道题一起变好；在这个模型的互斥专精条件下，这样的更新不存在。
+      - **诊断**（2607.20543，单作者）：pass@k 的反转集中在「边界题」，底座里有稀有的正确轨迹，多采样能找到，但太稀疏，有限的 rollout 组可靠地采不到。作者认为这是「缺乏证据」式的失败：这些轨迹可能在 RLVR 足够多次地采到、强化它们之前就消失了。
+      - **第三种解读**（2610.04158）：在 `Qwen` 和 `Gemma` 两个模型族上，大采样预算下的 coverage 在一些任务上变宽、在另一些任务上变窄。作者用「先选策略、再按题执行」的两阶段模型证明，RL 改变的是选哪种推理策略的偏好，即使策略的集合没有扩大，也能在给定预算下让 coverage 变宽或变窄。
+      - 蒸馏也有类似的现象（2608.11829）：on-policy 蒸馏有时在小、大预算下都提高 pass@K，有时提高小预算下的 pass@K、降低大预算下的；作者给出了一个保证出现这种反转的条件，还构造了一个理想化的 reverse KL 反例，老师在每道题上都更准时也会这样。
+
+      **测量上的陷阱：**
+
+      - **答案空间小**（选择题、小整数答案）时，$k$ 大的 pass@k 奖励蒙对。
+      - pass@k 看不出概率质量在不同推理机制之间怎么分布（2610.07405）：在 `Qwen2.5-1.5B-Instruct` 和 GSM8K 上，GRPO 和拒绝采样微调在 pass@8、pass@32 上没有一致的胜者，3 个种子上的多样性指标（token 的熵、答案的熵、不同答案的个数）方向却相反。
+      - **改过的题**（2612.03956，单作者）：比较 6 对公开的底座和 RLVR 模型，在 MATH-Perturb 上，RLVR 模型给出「原题旧答案」的次数是底座的 1.21 倍（95% 置信区间 1.07–1.35），最常见的其他错答只有 0.84 倍；在 260 道新写的题上，旧答案是 0.68 倍。新题的来源和风格也和 MATH 不同，作者没能确定原因，建议改题测试同时比较旧答案和其他错答，并加入新写的题。
+
+      回答时可以总结：交叉是真实的现象，但它同时符合「只锐化」和「有限采样丢掉了边界题」两种解释，不能单独证明 RL 没有扩展能力；要看推理过程、看底座完全解不出的题，并且把 pass@k 估对。
+  - id: passk-expand
+    type: 开放
+    q: 怎么让 RL 真的扩展能力边界，而不只是把已会的题锐化？
+    a: |
+      - **把 pass@k 当训练目标**（2508.10751）：一组回答的奖励用这组的 pass@k，作者推出了优势的解析解；pass@k 提高，pass@1 不受损。作者认为探索和利用不一定冲突，可以互相促进。
+      - **保住熵**：熵塌缩以后同一道题的回答越来越像，组里更容易全对或全错，稀有的正确路径更采不到。clip-higher 这类做法见「熵塌缩与 clip-higher」那一页。但熵不是全部原因：2504.13837 把 RL 之后模型的采样温度调高、让输出的熵和底座一样，大 $k$ 的 pass@k 仍然低于底座。
+      - **把有风险的题锚在底座上**：2607.20543 的 `PBA`（Per-Problem Base Anchoring）是一个刻意简单的概念验证，冻结的底座给出足够正确证据的题照常锐化，有风险的题锚在底座的分布上。在 Omni-MATH-Test 上 3 个种子，`PBA` 相对匹配的 GRPO 同时提高了 pass@1 和大预算下的 coverage，MATH-500 作为次要验证。
+      - **只更新零成功的题**（2606.15455）：这是作者的干预实验，不在已经饱和的题上继续集中概率，pass@256 在难的 benchmark 上超过底座。作者据此提出 `BBG`（Bayesian Boundary Gating）：估计每道题对推理边界的边际贡献，把优化从过度训练上引开；摘要说它在多个推理 benchmark 上提高了很宽一段 $k$ 上的平均 pass@k。
+      - **课程加教师引导**（2606.22317）：先用 pass@k 采样定位当前的能力边界，对边界附近和之外的样本加教师引导，再用 RL 巩固。在 `Qwen`、`Llama`、`DeepSeek` 底座上 pass@1 和 pass@256 都提高，pass@256 平均比底座高 9.8 个百分点、比普通 RLVR 高 10.3 个百分点；增益里有教师引导的贡献，不是单纯的 RL。
+      - **训练得更久、任务更多样**：ProRL 的做法，见「RL scaling：ProRL 与 ScaleRL」那一页。
+
+      本页「图示」的玩具模型也说明了一个限制：底座成功率为 0 的题，只靠挪概率挪不出来，要么有新的信息进来（老师、蒸馏），要么探索真的采到了新的路径。玩具里每道题的 logit 各挪各的，成功率为 0 就一直是 0；真实模型的概率很少严格为 0，参数又在题目之间共享，在别的题上学到的东西可能让一道原来几乎采不到对的题变得能解。
+  - id: passk-impl
+    type: 手撕
+    q: 实现 pass@k 的无偏估计，要求不算大组合数；再在一组已知成功率的题上算出底座和 RL 之后的 pass@k 曲线，找出交叉点。
+    a: |
+      完整代码和测试见本页「手撕」一节。估计量的核心两行：
+
+      ```python
+      if n - c < k:
+          return 1.0      # 错的不到 k 个，挑出来的 k 个里一定有对的
+      return 1.0 - prod(1.0 - k / i for i in range(n - c + 1, n + 1))
+      ```
+
+      要点：
+
+      - **连乘形式**：$\binom{n-c}{k}/\binom{n}{k} = \prod_{i=n-c+1}^{n}(1 - k/i)$，$n = 200$、$k = 100$ 时 $\binom{200}{100}$ 约 $9\times10^{58}$，连乘不用算它。
+      - **边界**：前提是 $k \le n$，否则 $c = 0$ 时也会走到「直接返回 1」；$k = 1$ 时等于 $c/n$；$c = 0$ 时乘积是空的，结果是 0；$n - c < k$ 时直接返回 1。
+      - **测试无偏**：对 $c \sim \mathrm{Binomial}(n, p)$ 精确求期望，等于 $1-(1-p)^k$；先估 $\hat p$ 再代入的版本期望偏低。
+      - **曲线和交叉点**：成功率已知时，题目集合上的 pass@k 是 $1-(1-p_i)^k$ 的平均，$k$ 可以取实数；从 $k = 1$ 起在对数轴上往右找第一个 RL 低于底座的点，再二分。
+related: [r1-style-rl, entropy-collapse, rl-scaling]
+papers:
+  - { title: "Evaluating Large Language Models Trained on Code", arxiv: "2107.03374", year: 2021 }
+  - { title: "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?", arxiv: "2504.13837", year: 2025 }
+  - { title: "ProRL: Prolonged Reinforcement Learning Expands Reasoning Boundaries in Large Language Models", arxiv: "2505.24864", year: 2025 }
+  - { title: "Reinforcement Learning with Verifiable Rewards Implicitly Incentivizes Correct Reasoning in Base LLMs", arxiv: "2506.14245", year: 2025 }
+  - { title: "Pass@k Training for Adaptively Balancing Exploration and Exploitation of Large Reasoning Models", arxiv: "2508.10751", year: 2025 }
+  - { title: "Understanding Diversity Collapse in RLVR via the Lens of Overtraining", arxiv: "2606.15455", year: 2026 }
+  - { title: "Curriculum Reinforcement Learning Can Incentivize Reasoning Capacity in LLMs Beyond the Base Model", arxiv: "2606.22317", year: 2026 }
+  - { title: "When RLVR Shrinks the Reasoning Boundary: Diagnosing Pass@k Inversion", arxiv: "2607.20543", year: 2026 }
+  - { title: "Towards Understanding On-Policy Distillation through the Lens of Test-Time Scaling", arxiv: "2608.11829", year: 2026 }
+  - { title: "How RL Reshapes LLM Reasoning: Transferability, Coverage, and Scaling Laws", arxiv: "2610.04158", year: 2026 }
+  - { title: "What pass@k Cannot Measure: Evaluating Diversity and Capability Retention after Post-Training", arxiv: "2610.07405", year: 2026 }
+  - { title: "There Is No Free Lunch in RLVR: Every pass@1 Gain Has a pass@k Price", arxiv: "2610.39295", year: 2026 }
+  - { title: "RLVR Makes Old Answers More Common on MATH-Perturb but Not on New Problems", arxiv: "2612.03956", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import PassKExplorer from '@/components/viz/PassKExplorer';
+
+## 直觉
+
+pass@k 问的是：同一道题采 $k$ 次，只要有一次对就算解出，解出的概率是多少。$k = 1$ 时它就是平均每次的成功率；$k$ 很大时，它几乎只看「底座有没有可能解出这道题」。
+
+RL 之后，模型把概率集中到它已经会的解法上：会做的题更稳了，pass@1 上涨。代价可能落在那些只有很少几条正确路径的题上：训练时一组只采几条回答，常常一条对的都采不到，这些路径得不到强化，概率还被挤掉。$k$ 小时这部分损失看不出来，$k$ 一大，底座「偶尔能解」的题都算解出，RL 之后的模型反而被反超。
+
+<mark>pass@1 看平均每次的成功率，大 $k$ 的 pass@k 看能不能解出；锐化提高前者，可能牺牲后者。交叉是真实的现象，但它本身分不清「RL 只会锐化」和「有限采样丢掉了边界题」。</mark>
+
+## 图示
+
+<PassKExplorer client:visible />
+
+- 初始设置（$\lambda = 1.5$，$k = 64$）：pass@1 从 0.275 涨到 0.370，pass@64 从 0.760 掉到 0.689，交叉点在 $k \approx 8.1$，接近组大小 8（玩具里往下挪的阈值由组大小决定）。
+- 切到「也提升零成功的题」：RL 之后的曲线处处在底座上面，没有交叉点。
+- 两种做法下 $k$ 很大时都趋于 0.833：最后两道题底座从来解不出，只挪概率挪不出来。
+
+## 推导
+
+**pass@k 的无偏估计。** 一道题的成功率是 $p$ 时，pass@k 是 $1-(1-p)^k$。$p$ 不知道，于是采 $n \ge k$ 次、数出 $c$ 次对，从中不放回地挑 $k$ 个，算至少一个对的概率（2107.03374）：
+
+$$
+\widehat{\text{pass@}k} = 1 - \frac{\binom{n-c}{k}}{\binom{n}{k}}
+$$
+
+它是无偏的：$c \sim \mathrm{Binomial}(n, p)$ 时，$\binom{n-c}{k}/\binom{n}{k}$ 是「随机挑的 $k$ 个样本全错」的概率，期望正好是 $(1-p)^k$。组合数会很大，展开约掉以后写成连乘：
+
+$$
+\frac{\binom{n-c}{k}}{\binom{n}{k}} = \prod_{i=n-c+1}^{n}\Big(1-\frac{k}{i}\Big)
+$$
+
+先估 $\hat p = c/n$ 再算 $1-(1-\hat p)^k$ 不行：$(1-x)^k$ 是凸函数，$\mathbb E[(1-\hat p)^k] \ge (1-p)^k$，估出来的 pass@k 期望偏低。
+
+**玩具模型。** 图里每道题 $i$ 有底座的成功率 $p_i$。「只锐化已解的题」用组里 $G$ 条回答至少一条对的概率当证据：
+
+$$
+e_i = 1 - (1-p_i)^G
+$$
+
+再按证据挪 logit：
+
+$$
+\operatorname{logit} p_i' = \operatorname{logit} p_i + \lambda\,(2e_i - 1)
+$$
+
+$e_i < 1/2$，即 $p_i < 1 - 2^{-1/G}$（$G = 8$ 时约 0.083）的题被往下挪。「也提升零成功的题」把 $\lambda(2e_i-1)$ 换成 $\lambda$。两条曲线的差是
+
+$$
+\Delta(k) = \frac1N\sum_i\Big[(1-p_i)^k - (1-p_i')^k\Big]
+$$
+
+被往上挪的题（$p_i' > p_i$）贡献正项，但 $k$ 一大，$(1-p_i)^k$ 和 $(1-p_i')^k$ 都趋于 0，正项很快消失；被往下挪的题成功率本来就小，负项要到 $k$ 很大才衰减。所以 $k$ 小时 RL 领先，$k$ 大时被反超。这只是一个示意：它说明交叉不需要「RL 学坏了」，只要有限的组采不到稀有的正确路径、这些题的概率又被挤掉就够了；只往上挪、不往下挪的话，每一项都不小于 0，不会交叉。玩具里的「往下挪」是假设：GRPO 里一组全错时优势都是 0，这道题本身没有梯度，概率下降来自所有题共享的参数，别的题上的更新把它的概率挤走。
+
+<Callout type="warn">
+交叉不等于「没有新能力」。题目集合上的 pass@k 是各题的平均：一部分题被挤掉、另一部分题新被解出时，平均值照样可能下降。另一方面，答案空间小时，大 $k$ 的 pass@k 奖励蒙对，底座的高分也未必是真的会做。
+</Callout>
+
+**两种解读。** 2504.13837 认为交叉说明 RLVR 主要在底座的分布里锐化：在 AIME 2024、MATH-500 上，RL 之后能解的题几乎是底座能解的题的子集。反方的证据是：2506.14245 只算推理过程也对的回答（CoT-Pass@K），在 AIME 2024、AIME 2025 上 RL 之后的模型在所有 $K$ 上都领先；ProRL（2505.24864，起点是蒸馏过的 1.5B 模型）在起点采多少次都解不出的一些任务上训出了能解的模型。上面的玩具说明，只锐化、不加任何新能力，就足以产生交叉，所以交叉本身分不出谁对。理论模型和按题诊断交叉的工作见本页「面试追问」一节；RLVR 本身怎么训练、奖励怎么来，见「RLVR：可验证奖励的 RL」那一页。
+
+## 手撕
+
+下面实现 pass@k 的无偏估计（连乘形式）、作对照的「先估再代入」、题目集合上的精确 pass@k 曲线、玩具的锐化和交叉点，都是纯 Python，和上面的图用同一组数据。测试检查：$k = 1$ 时等于 $c/n$；$c = 0$ 时为 0；$n - c < k$ 时为 1；$n \le 30$ 时和组合数公式一致；对二项分布精确求期望，无偏估计等于真值、先估再代入的偏低；初始设置下交叉点在 8.1。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="reasoning/rl_reasoning_boundary.py" region="main" />

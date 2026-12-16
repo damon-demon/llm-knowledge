@@ -54,7 +54,7 @@ questions:
     type: 开放
     q: 除了一直加训练步数，RL 的算力还能往哪里加？ProRL、BroRL 各做了什么？能不能先在小模型上调好再放大？
     a: |
-      **加训练步数：ProRL**（2505.24864）。ProRL 在 1.5B 模型上训练了 2000 多步，约 16k GPU 小时（原文 §3.2：每步 256 道题、每题 16 个回答，mini-batch 64，即每步更新 4 次）；按 ScaleRL 的描述，它靠 KL 正则、policy 重置、熵控制这些办法保持稳定；ProRL 的摘要列出的是 KL 控制、reference policy 重置和多样的任务。作者报告训练出的模型在很多 pass@k 评测上都好于基座模型，包括基座采样多少次都解不出的题，并认为推理边界的提升和基座在这类任务上的能力、训练时长强相关；发布的模型是 `Nemotron-Research-Reasoning-Qwen-1.5B`。RL 到底有没有扩展能力边界还有争论，在 Reasoning 模块展开。
+      **加训练步数：ProRL**（2505.24864）。ProRL 在 1.5B 模型上训练了 2000 多步，约 16k GPU 小时（原文 §3.2：每步 256 道题、每题 16 个回答，mini-batch 64，即每步更新 4 次）；按 ScaleRL 的描述，它靠 KL 正则、policy 重置、熵控制这些办法保持稳定；ProRL 的摘要列出的是 KL 控制、reference policy 重置和多样的任务。作者报告训练出的模型在很多 pass@k 评测上都好于基座模型，包括基座采样多少次都解不出的题，并认为推理边界的提升和基座在这类任务上的能力、训练时长强相关；发布的模型是 `Nemotron-Research-Reasoning-Qwen-1.5B`。RL 到底有没有扩展能力边界还有争论，见「RL 能否扩展推理能力：pass@k 之争」那一页。
 
       **加每题的 rollout 数：BroRL**（2510.01180）。它认为 ProRL 训练几千步以后成绩进入平台期，加步数的回报递减；改为把每个样本的 rollout 数加到数百个。它用一个「质量守恒」式的分析说明：在一步 RL 的假设下，采到的 token 总是让正确 token 的概率质量增加，没采到的 token 可能增也可能减，rollout 数越大，后者的影响越小。在训练了 3K 步、已经饱和的 ProRL 模型上（比 ProRL 论文里的 2000 多步更长），它继续稳定提升，1.5B 模型在多个 benchmark 上达到当时最好的结果。
 
@@ -87,7 +87,7 @@ questions:
       4. **数据要越过 $C_\text{mid}$**：测试里，同样的噪声下只用 $C_\text{mid}$ 以前的点，十次拟合的 $A$ 最小 0.45、最大 0.995，正好撞到网格的两端；用到 50k 的点，十次都在 0.65 附近。拟合出的 $A$ 落在网格边界上，说明数据定不住上限，不能拿去外推。
       5. **幂律会高估上限**：对同样的点拟合 $R = A - D/C^B$，测试里得到 $A = 0.70$、$B \approx 0.61$，真实是 0.65 和 1.5：幂律对 $\log C$ 处处是凹的，只能用更小的 $B$ 和更高的 $A$ 去贴近 $C_\text{mid}$ 附近接近直线的一段。ScaleRL 在 8B 的 100k GPU 小时训练里用 1.5k–50k 的点，幂律得到 1.0。
       6. **外推别太远**：ScaleRL 报告的几次外推是 8B 从 50k 到 100k、留一法从 8k 到 16k、`Llama-4 Scout` 从 16k 到 45k，终点最多是拟合终点的 3 倍左右；`scaling_curve` 不检查外推的倍数，外推越远，拟合的误差影响越大。
-related: [loss-aggregation, rlvr]
+related: [loss-aggregation, rlvr, rl-reasoning-boundary]
 papers:
   - { title: "ProRL: Prolonged Reinforcement Learning Expands Reasoning Boundaries in Large Language Models", arxiv: "2505.24864", year: 2025 }
   - { title: "BroRL: Scaling Reinforcement Learning via Broadened Exploration", arxiv: "2510.01180", year: 2025 }

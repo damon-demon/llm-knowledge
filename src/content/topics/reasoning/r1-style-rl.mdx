@@ -55,6 +55,8 @@ questions:
 
       蒸馏的小模型只做 SFT，没有 RL；论文说在它们上面再做 RL 还能明显提高，但没有报告这部分结果。Qwen3（2505.09388）也这样做：小模型用从强到弱的蒸馏（off-policy 加 on-policy）。在 `Qwen3-8B` 上、从同一个 off-policy 蒸馏的检查点出发、只看数学和代码时，on-policy 蒸馏比直接做 RL 好得多，GPU 小时约为 RL 的 1/10，AIME 上的 pass@64 也提高了（RL 没有提高 pass@64）。论文还说初步实验里，蒸馏比给每个小模型都走一遍四阶段训练的 pass@1、pass@64 都高，GPU 小时只要四阶段训练的 1/10。
 
+      蒸馏和 RL 在能力边界上也不一样：2504.13837 认为蒸馏能从老师那里带来新的推理模式，RL 则受限于底座，见「RL 能否扩展推理能力：pass@k 之争」那一页。
+
       **坑：看了答案的推理链**（2026 年的 2607.14552）。常见的蒸馏流程是从生成器采推理链、留下答对的、用来微调学生；采不到正确的链、或者现有的链看起来很乱时，常见的补救是把标准答案给生成器看，让它写一条通往答案的链。作者表明这种链教的是错误的习惯：它从答案倒推，倾向于提前说出答案，学生也学会了这一点；它按构造就是对的，按正确性过滤抓不到。生成器、题目、过滤和配方都固定时，用强推理模型自己写的这种链训练它，MATH-500 上比用同一批题、不看答案的语料低 16.2 分；题越难差得越多，AIME 上差 27.2 分。删掉链里复述的答案能去掉大部分危害；代码题上能复现，选择题上没有损失。
   - id: r1-aha
     type: 开放
@@ -95,7 +97,7 @@ questions:
       - **语言一致性**：论文只说是目标语言的词所占的比例，没有写怎么切词；这里一个汉字、一串连续的拉丁字母各算一个词，公式里的变量名也会被算成英文词。一个词都没有时给 0。
       - **格式检查比论文写的严**：论文只要求推理写在 `<think>` 和 `</think>` 之间；以 `<think>` 开头、标签各恰好一个、答案非空都是本页加的，为的是堵住上面这几种漏洞。
       - **组合**：R1 的推理 RL，v1 写的是答案对错和语言一致性直接相加；R1-Zero 的两项 v1 没写怎么组合，v2 写明是等权相加，这里也直接相加。
-related: [grpo-variants]
+related: [grpo-variants, rl-reasoning-boundary]
 papers:
   - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
   - { title: "Kimi k1.5: Scaling Reinforcement Learning with LLMs", arxiv: "2501.12599", year: 2025 }
@@ -103,6 +105,7 @@ papers:
   - { title: "Cognitive Behaviors that Enable Self-Improving Reasoners, or, Four Habits of Highly Effective STaRs", arxiv: "2503.01307", year: 2025 }
   - { title: "Understanding R1-Zero-Like Training: A Critical Perspective", arxiv: "2503.20783", year: 2025 }
   - { title: "Open-Reasoner-Zero: An Open Source Approach to Scaling Up Reinforcement Learning on the Base Model", arxiv: "2503.24290", year: 2025 }
+  - { title: "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?", arxiv: "2504.13837", year: 2025 }
   - { title: "Qwen3 Technical Report", arxiv: "2505.09388", year: 2025 }
   - { title: "Answer-Conditioned Chains of Thought Degrade Verifiable-Reasoning Distillation in Large Language Models", arxiv: "2607.14552", year: 2026 }
   - { title: "Budget Internalization: Fixed-Budget RLVR Trades Test-Time Scaling for In-Budget Accuracy", arxiv: "2611.26172", year: 2026 }
