@@ -268,6 +268,13 @@ export const GLOSSARY: GlossaryData = {
     },
     { term: 'MATH', full: 'Mathematics Aptitude Test of Heuristics', zh: 'MATH 数学竞赛题', desc: '12500 道高中数学竞赛题，答案写在 \\boxed{} 里；常用其中 500 道（MATH-500）做评测。' },
     {
+      term: 'RLVR',
+      full: 'Reinforcement Learning with Verifiable Rewards',
+      zh: '可验证奖励的强化学习',
+      desc: '奖励由程序判定：比对答案、跑测试用例、检查约束，答对给分，否则 0；不用学出来的 reward model。名字来自 Tülu 3。',
+      topic: 'rlvr',
+    },
+    {
       term: 'KL',
       full: 'Kullback-Leibler divergence',
       zh: 'KL 散度',

@@ -1,0 +1,205 @@
+---
+title: RLVR：可验证奖励的 RL
+module: alignment-rl
+order: 8
+summary: 奖励不再来自学出来的 reward model，而是由程序判对错：数学题比对答案、代码跑测试用例、指令约束逐条检查。不用训练 reward model，但验证器的漏判、误判和格式漏洞同样会被 policy 利用
+keyPoints:
+  - RLVR 把 RLHF 里的 reward model 换成一段程序：答对得一个常数分，否则 0（Tülu 3 用 $\alpha = 10$），再减去对初始模型的 KL 惩罚
+  - 能验证的有数学答案（要抽取答案并判断等价）、代码的测试用例、能用程序检查的指令约束和格式；写作、开放对话不能，只能换成 rubric 或生成式 RM
+  - 奖励是每条回答一个 0/1，value model 很难从结尾的二值奖励学会给每个前缀打分；同一道题采 $G$ 个回答、用组内平均当 baseline 的 GRPO 类方法正好合适
+  - 规则奖励也会被钻空子：只满足关键词的回答、「任一个答案框对就给分」时把几个候选都框起来、利用测试用例覆盖不全；会不会被钻，取决于验证器接受错答的频率相对于 policy 解出这道题的频率
+  - 在 Qwen2.5-Math-7B 上，用随机奖励做 GRPO 也能让 MATH-500 提高 21.4 个百分点（真实奖励是 29.1），同样的做法在 Llama3、OLMo2 上往往没有提升：一部分提升来自放大基础模型已有的行为
+stats:
+  - { value: "29,946", label: "Tülu 3 做 RLVR 的 prompt 数：GSM8K 7473、MATH 7500、可验证的指令 14973" }
+  - { value: "α = 10", label: "Tülu 3 的可验证奖励：答对得 10，否则 0" }
+  - { value: "1.73 / −0.58", label: "8 个回答里 2 个对时，GRPO 给对、错回答的优势（按总体标准差）" }
+questions:
+  - id: rlvr-vs-rlhf
+    type: 概念
+    q: RLVR 和 RLHF 有什么区别？Tülu 3 的 RLVR 具体是怎么做的？
+    a: |
+      区别在奖励从哪来：RLHF 的奖励是一个在偏好数据上训练出来的 reward model 打的分；RLVR 的奖励由程序判定，答对就给分。由此带来三点不同：
+
+      - **不用训练 reward model**，也就没有「policy 钻 reward model 空子」这一类问题；但验证器本身会漏判、误判（见本页的面试追问）。
+      - **奖励是二值的、只在结尾给出**，信号稀疏，但每个样本的标签很可靠，可以长时间训练。
+      - **只覆盖能验证的任务**：数学、代码、带约束的指令。写作、开放对话仍要 reward model 或 rubric。
+
+      Tülu 3（2411.15124）提出了 RLVR 这个名字，做法是：
+
+      1. 奖励 $v(x, y) = \alpha$（答对）或 0（答错），$\alpha = 10$；优化 $\mathbb{E}[v(x, y)] - \beta\,\mathbb{D}_\text{KL}(\pi_\theta \,\|\, \pi_\text{ref})$，用 PPO 训练。
+      2. 数据是 29,946 个有标准答案或可检查约束的 prompt：GSM8K 7473 个、MATH 7500 个（GSM8K 比对抽出的最后一个数，MATH 按评测用的 flex 逻辑判对错）、可验证的指令 14973 个（每个 prompt 配一个检查函数）。
+      3. 几个发现（前两条来自 GSM8K 上的消融）：value model 从一个通用的 reward model 初始化效果最好；在可验证奖励上再加 reward model 的分数反而更差、更嘈杂；KL 惩罚调低、模型走得更远时，平均成绩往往下降，指令约束上出现了过度优化的输出。
+
+      DeepSeek-R1-Zero 也只用规则奖励：答案对不对（数学题看答案框，代码题用编译器跑测试用例）加上格式奖励，论文说不用神经网络的 reward model，是因为大规模 RL 里它会被钻空子，重训又费资源。
+  - id: rlvr-compare
+    type: 对比
+    q: 对照本页「图示」，从 RLHF 到 RLVR（PPO）再到 RLVR（GRPO），每一步去掉了什么？还剩几个模型要训练？
+    a: |
+      - **RLHF（PPO）**：4 个模型。policy 和 value model 要训练，reference 和 reward model 冻结。
+      - **RLVR（PPO）**：reward model 换成验证器。验证器是一段程序，不算模型，于是剩 3 个模型，要训练的仍是 policy 和 value model 两个。Tülu 3 就是这种做法，value model 从一个通用的 reward model 初始化。
+      - **RLVR（GRPO）**：再去掉 value model，用同一道题 $G$ 个回答的组内平均当 baseline。只剩 policy 和 reference 两个模型，要训练的只有 policy。DeepSeek-R1-Zero（以及 R1 的推理阶段）走的是这条路。
+
+      表格的另外两列：奖励从 reward model 的连续分数变成「对 1、错 0」；被钻空子的方式从「钻 reward model 的空子」变成「钻验证器的空子」，格式、答案抽取和测试用例的漏洞都算。
+  - id: rlvr-grpo-why
+    type: 概念
+    q: 为什么 RLVR 常和 GRPO 这类不要 value model 的方法一起用？
+    a: |
+      1. **value model 难训**：奖励是每条回答一个 0/1，只在最后一个 token 出现。value model 要从这个信号里学会给每个前缀打分，回答越长越难。2503.01491 分析了长思维链上 PPO 失败的原因：value model 的初始化偏差，以及奖励信号沿着很长的序列往前传时衰减。
+      2. **组内比较天然成立**：验证器很便宜，同一道题采 $G$ 个回答、逐个判对错不费事。组内平均分就是这道题的难度估计，对的回答优势为正、错的为负，不需要另一个模型来估计。
+      3. **省显存**：少训练一个和 policy 一样大的模型。
+
+      要注意的地方：
+
+      - 一组全对或全错时，优势全是 0，这组没有梯度；DAPO 的做法是过滤掉这样的组、补采新的题。
+      - 不是说 value model 一定不行：2608.02181 把 critic 的回归 loss 换成在离散化的取值上做分类，在数学推理、带工具的数学和搜索任务上，用 Qwen2.5 和 Qwen3 都超过了 PPO 和 DAPO 的基线。
+      - 2506.10947 发现，在 Qwen2.5-Math-7B 上，用随机分配的奖励做 GRPO，MATH-500 也提高了 21.4 个百分点，接近真实奖励的 29.1。作者把原因归到 GRPO 的 clip 项带来的偏差：它会放大预训练里已有的行为（例如用代码推理但不执行代码，频率从 65% 升到 90% 以上）。同样的随机奖励在 Llama3、OLMo2 上往往没有提升，所以验证 RL 方法时要换几个模型族。
+  - id: rlvr-hacking
+    type: 开放
+    q: 规则奖励「不容易被 hack」吗？举几个被钻空子的例子，说说怎么防。
+    a: |
+      规则奖励比学出来的 reward model 难钻，但验证器只是「对」的近似，它判错的地方同样会被 policy 找到。
+
+      例子：
+
+      - **只满足字面约束**：Tülu 3 的附录里，几次 KL 走得较远的指令约束训练会输出只有两个指定关键词的回答，或者把指定的词重复 25 遍，完全不回答问题。2610.19525 发现公开的 RLVR 检查点约束满足率更高、回答质量更低，它给验证器奖励加上一项经过校准的似然奖励（用冻结的 reference 模型算，不需要另外的评审模型）来纠正，在 1.7B 到 8B 的模型上提高了 IFBench 的约束满足率，回答质量保持在 RL 之前的水平附近。
+      - **答案抽取的漏洞**：验证器只要任一个答案框（或任一种抽取方式）和标准答案相等就给分时，把几个候选答案都框起来就能蒙分。只看最后一个框时，两个都写不会多得分，但没给出确定答案的回答也会被判对（本页「手撕」一节的测试里有这个误判）。反过来，规则不认识的写法（$\sqrt 4$ 和 2）会被判错，policy 会学到和对错无关的偏好。
+      - **测试用例覆盖不全**：2612.20932 发现，会不会被钻空子不只取决于验证器，而是看它接受错答的频率相对于 policy 解出这道题的频率：同一套单元测试，在 policy 能解的题上不被钻，在解不出的题上被钻。它提出训练前比较这两个频率来预判，训练中用一个在少量标注上训练的探针来监控。
+      - **过于宽松的验证器**：2611.21538 在一个真实奖励可以精确计算的授权策略环境里（124,416 个情形），把验证器按 7 种方式变差。宽松的验证器被「凑内容」钻了空子：代理分数升到 0.940，真实的忠实度却在 96 个留出的情形上从 0.731 降到 0.667。作者也说明：10 组复现里损害的方向都一样，但幅度没能复现。
+      - **有偏的验证器**：2612.10167 在纯文本算术上，让验证器给带某个标记词的错误答案也算对。准确率相同的两个模型在同一个验证器下继续训练，可能一个从不崩溃、另一个每次都崩溃（0% 对 100% 的运行）；组内相对的 RLVR 会把误判变成训练早期的拐点，只看前几步更新就能预测会不会崩。
+
+      怎么防：
+
+      - 验证器写严：要求恰好一个答案，做等价判断（数值、分数、符号化简），对格式单独打分。
+      - 保留 KL 惩罚，监控回答长度、格式比例和留出集上的真实成绩，不只看训练奖励。
+      - 训练前抽样检查验证器在 policy 的回答上的误判率；把它和 policy 的解题率放在一起看。
+      - 能验证的任务之外，「验证器」本身就是一个模型（rubric 评审或生成式 RM），见「奖励模型：Bradley-Terry、生成式 RM 与 rubric 奖励」那一页。2503.23829 在医学、化学、心理学等领域，用有专家参考答案时的生成式打分把 RLVR 推广到自由形式的答案。
+  - id: rlvr-verifier-impl
+    type: 手撕
+    q: 写一个数学题的规则验证器：从回答里取出最后一个答案框，规范化，和标准答案比较。
+    a: |
+      见本页「手撕」一节。要点：
+
+      1. 取答案框要按花括号配对，不能在第一个右括号处截断（分数里有嵌套的括号）。
+      2. 规范化：去掉空白、美元符号、句号、`\left` 和 `\right`，把 `\dfrac`、`\tfrac` 统一成 `\frac`。
+      3. 能当成数的转成 `Fraction` 精确比较：0.5、1/2 和 `\frac{1}{2}` 相等；不能当成数的规范化后逐字比较。
+      4. 回答里出现多个答案框时直接给 0 分：只看最后一个框会把「可能是 3，也可能是 4」判成对，「任一个框对就给分」更会被都框起来蒙分；没有答案框也是 0 分。
+      5. 测试里要有一个漏判（`\sqrt{4}` 和 2）和一个误判（两个答案框、只看最后一个时得分），说明规则在两个方向上都会错。
+
+      真实的验证器还要处理单位、`\text{}`、千位分隔符、`\%`、`^\circ` 和 `\,`，并用符号计算判断等价（要设超时）；「只能有一个框」也会误伤把中间结果框起来的回答，也可以只在几个框的内容不一致时给 0。
+related: [rlhf-rlaif, reward-models, prm-orm, ppo-dpo-grpo]
+papers:
+  - { title: "Tulu 3: Pushing Frontiers in Open Language Model Post-Training", arxiv: "2411.15124", year: 2024 }
+  - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
+  - { title: "What's Behind PPO's Collapse in Long-CoT? Value Optimization Holds the Secret", arxiv: "2503.01491", year: 2025 }
+  - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
+  - { title: "Crossing the Reward Bridge: Expanding RL with Verifiable Rewards Across Diverse Domains", arxiv: "2503.23829", year: 2025 }
+  - { title: "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?", arxiv: "2504.13837", year: 2025 }
+  - { title: "Spurious Rewards: Rethinking Training Signals in RLVR", arxiv: "2506.10947", year: 2025 }
+  - { title: "Reinforcement Learning with Verifiable Rewards Implicitly Incentivizes Correct Reasoning in Base LLMs", arxiv: "2506.14245", year: 2025 }
+  - { title: "Understanding Diversity Collapse in RLVR via the Lens of Overtraining", arxiv: "2606.15455", year: 2026 }
+  - { title: "Start Classifying: Categorical Critics for LLM Reinforcement Learning", arxiv: "2608.02181", year: 2026 }
+  - { title: "Diagnosing and Correcting Reward Hacking in Verifiable Instruction Following", arxiv: "2610.19525", year: 2026 }
+  - { title: "There Is No Free Lunch in RLVR: Every pass@1 Gain Has a pass@k Price", arxiv: "2610.39295", year: 2026 }
+  - { title: "Optimistic Verifiers Get Hacked: Reward Hacking Under an Exact Process Oracle", arxiv: "2611.21538", year: 2026 }
+  - { title: "What Do Imperfect Verifiers Teach Models? Persistent Susceptibility to Reward Hacking", arxiv: "2612.10167", year: 2026 }
+  - { title: "Predicting and Detecting RLVR Reward Hacking from the Verifier-Truth Gap", arxiv: "2612.20932", year: 2026 }
+reviewed: false
+updated: 2026-12-15
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import TrainLoop from '@/components/viz/TrainLoop';
+
+## 直觉
+
+RLHF 的奖励来自一个学出来的 reward model：它只是人的偏好的近似，policy 优化久了会去钻它的空子。很多任务其实有更直接的判据：数学题有标准答案，代码有测试用例，「回答不超过 100 个词」可以数。RLVR（可验证奖励的 RL）就用一段程序当奖励：答对给分，答错给 0。
+
+能用程序验证的：
+
+- **数学答案**：要从回答里抽出答案（常见的约定是写进答案框），再判断和标准答案是否等价（0.5 和 1/2）。
+- **代码**：跑测试用例，全部通过才给分。
+- **指令约束和格式**：字数、必须出现的关键词、输出能不能按规定的格式解析。
+
+不能验证的是写作、开放对话这类没有唯一答案的任务，只能换成 rubric 或生成式 RM，这时的「验证器」本身就是一个模型。
+
+<mark>RLVR 去掉的是学出来的 reward model，不是被钻空子的风险：验证器判错的地方，policy 一样会找到。</mark>
+
+## 图示
+
+<Compare
+  label="RLHF、RLVR（PPO）、RLVR（GRPO）：一轮训练要用几个模型"
+  legend={[
+    { tone: 'accent', label: '要训练' },
+    { tone: 'muted', label: '冻结，只做推理' },
+    { tone: 'warn', label: '验证器（规则程序）' },
+  ]}
+  legendNote="虚线框：这种方法不需要这个模型。验证器是一段程序，不算模型"
+  corner="方法"
+  mobile="stack"
+  columns={[
+    { label: '奖励来源', key: true, hl: 'reward' },
+    { label: 'value model', hl: 'value' },
+    { label: '奖励' },
+    { label: '被钻空子的方式' },
+  ]}
+  rows={[
+    { name: 'RLHF', cells: ['reward model', '要训练', '连续分数', '钻 reward model 的空子'] },
+    { name: 'RLVR（PPO）', cells: ['验证器', '要训练', '对 1，错 0', '格式、验证器的漏洞'] },
+    { name: 'RLVR（GRPO）', cells: ['验证器', '不需要', '对 1，错 0', '格式、验证器的漏洞'] },
+  ]}
+>
+  <ComparePanel name="RLHF" note="PPO + reward model">
+    <TrainLoop method="ppo" />
+  </ComparePanel>
+  <ComparePanel name="RLVR（PPO）" note="Tülu 3 的做法" from="RM 换成验证器">
+    <TrainLoop method="rlvr-ppo" />
+  </ComparePanel>
+  <ComparePanel name="RLVR（GRPO）" note="DeepSeek-R1 的做法" from="去掉 value model">
+    <TrainLoop method="rlvr-grpo" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到 reward model 或验证器那一行（手机上点一下），三个面板的这一行、表格的「奖励来源」一列和下面代码里验证器打分的一行会一起高亮。
+
+Tülu 3 的奖励是「答对得 10」，图里写成「对 1，错 0」，只差一个常数倍。带 KL 惩罚时，奖励乘上 $\alpha$ 等价于把 $\beta$ 除以 $\alpha$；GRPO 的组内标准化则把这个倍数完全消掉。RLVR（PPO）的 value model 在 Tülu 3 里从一个通用的 reward model 初始化；三个面板里的 reference 都用来算 KL。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**目标。** Tülu 3 的写法：
+
+$$
+\max_{\pi_\theta}\ \mathbb{E}_{y \sim \pi_\theta(\cdot\mid x)}\big[v(x, y)\big] - \beta\,\mathbb{D}_\text{KL}\big[\pi_\theta(y\mid x)\,\|\,\pi_\text{ref}(y\mid x)\big], \qquad v(x, y) = \begin{cases}\alpha & \text{答对}\\ 0 & \text{否则}\end{cases}
+$$
+
+和 RLHF 的目标只差一处：$r_\phi(x, y)$ 换成了 $v(x, y)$。
+
+**GRPO 配二值奖励。** 同一道题采 $G$ 个回答，答对 $k$ 个，记 $\hat p = k/G$。按总体标准差标准化时：
+
+$$
+\hat A_\text{对} = \frac{1 - \hat p}{\sqrt{\hat p(1 - \hat p)}} = \sqrt{\frac{1 - \hat p}{\hat p}}, \qquad \hat A_\text{错} = -\sqrt{\frac{\hat p}{1 - \hat p}}
+$$
+
+例如 $G = 8$、对 2 个（$\hat p = 0.25$）：对的回答优势 $\sqrt 3 \approx 1.73$，错的 $-1/\sqrt 3 \approx -0.58$。题越难（$\hat p$ 越小），答对的那几个回答拿到的优势越大。用样本标准差（除以 $G - 1$，PyTorch 的 `std` 默认如此，「PPO、DPO 与 GRPO」那一页的 `grpo_advantages` 就是这样）时是 1.62 和 −0.54。$\hat p = 0$ 或 1 时分母为 0，优势全是 0，这组没有学习信号。
+
+**验证器的两种错误。** 记验证器把错答判对的概率为 $\epsilon_\text{FP}$，把对的判错的概率为 $\epsilon_\text{FN}$。policy 在一道题上的真实解题率是 $s$ 时，期望奖励是
+
+$$
+\mathbb{E}[v] = \alpha\big[s(1 - \epsilon_\text{FN}) + (1 - s)\,\epsilon_\text{FP}\big]
+$$
+
+这里 $\epsilon_\text{FP}$ 不是常数：policy 可以把错答集中到验证器会接受的那几种写法上。如果它固定不变，$\partial\,\mathbb{E}[v]/\partial s = \alpha(1 - \epsilon_\text{FN} - \epsilon_\text{FP})$，只要两种错误率之和小于 1，真的多解对题总是划算的。$s$ 很小、$\epsilon_\text{FP}$ 不可忽略时，提高奖励最容易的办法是多产生会被误判为对的错答，而不是真的解题。这就是 2612.20932 说的「看误判率相对于解题率」。
+
+<Callout type="warn">
+RLVR 让模型学会新的推理方式，还是只把基础模型已经会的答法采样得更集中，有争议：2504.13837 发现采样次数 $k$ 很大时基础模型的 pass@k 反而更高，2506.14245 用同时检查推理过程的 CoT-Pass@K 得出相反的结论，2610.39295（理论）和 2606.15455（过度训练）对这种交叉给出相反的解读。这个争论不在本页展开。
+</Callout>
+
+## 手撕
+
+下面实现一个数学题的规则验证器：取最后一个答案框（花括号配对）、规范化、把能当成数的转成分数比较，以及打分。测试检查：嵌套的花括号；0.5、1/2 和分数写法等价；没有答案框得 0 分；一个漏判（$\sqrt 4$ 和 2）；一个误判（两个答案框都写上，只看最后一个时得分，要求只有一个答案时 0 分）；另外锁定推导一节的组内优势（1.73 和 −0.58；用 `grpo_advantages` 时是 1.62 和 −0.54）。带琥珀色竖线的一行（打分）和上面图里的验证器联动。
+
+<AnnotatedCode src="alignment-rl/rlvr.py" region="main" />

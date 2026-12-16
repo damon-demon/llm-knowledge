@@ -104,7 +104,7 @@ questions:
       2. loss 用 `-F.logsigmoid(r_w - r_l).mean()`，不要写成 `log(sigmoid(·))`，差值很负时后者会下溢。
       3. $K$ 个排好序的回答用 `itertools.combinations` 拆成 $\binom{K}{2}$ 对，前一个是 chosen；同一个 prompt 的所有比较一起取平均。
       4. 测试检查：分数相同时 loss 是 $\log 2$；梯度让 chosen 的分数上升、rejected 下降，排错的那对梯度更大；所有分数加同一个常数 loss 不变；$K = 4$、$K = 9$ 时分别是 6 对、36 对。
-related: [rlhf-rlaif, ppo-dpo-grpo, prm-orm]
+related: [rlhf-rlaif, ppo-dpo-grpo, prm-orm, rlvr]
 papers:
   - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
   - { title: "RewardBench: Evaluating Reward Models for Language Modeling", arxiv: "2403.13787", year: 2024 }
@@ -137,7 +137,7 @@ RL 需要一个数来优化，而「回答好不好」往往没有现成的数�
 
 <mark>从左到右，分数越来越可解释，打一次分大致也越来越贵；不管哪种，分数都只是人的偏好的近似，policy 会去找它判错的地方。</mark>
 
-这三种都给整条回答打分。数学推理里还可以给每一步打分，见「PRM vs ORM」那一页。
+这三种都给整条回答打分。数学推理里还可以给每一步打分，见「PRM vs ORM」那一页；答案能用程序判对错时，可以不用 reward model，见「RLVR：可验证奖励的 RL」那一页。
 
 ## 图示
 
