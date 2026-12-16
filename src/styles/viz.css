@@ -711,3 +711,17 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .lat__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .lat__read b { color: var(--accent); }
 .lat__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- ParallelPanel（parallel-thinking 的「图示」：独立采样、原生 fork–join、多轮汇总） ---------- */
+.par__edge { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .par__q .viz-block__label, .viz-svg .par__agg .viz-block__label { font-size: 9.5px; }
+.viz-svg .par__ans { font-size: 9.5px; font-weight: 700; fill: var(--text-2); }
+.viz-svg .par__ans--win { fill: var(--accent); }
+.par__cut { fill: transparent; stroke: var(--warn-text); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.viz-svg .par__poslabel { font-size: 8.5px; fill: var(--text-2); }
+.viz-svg .par__posnum { font-size: 8.5px; font-weight: 700; fill: var(--accent); }
+.viz-svg .par__pos[data-hl-on] .par__poslabel { fill: var(--accent); font-weight: 700; }
+.par__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.par__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.par__read b { color: var(--accent); }
+.par__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
