@@ -10,7 +10,7 @@ keyPoints:
   - RLHF 里每个 token 的 reward 是 KL 惩罚，reward model 的分数只加在最后一个 token 上；InstructGPT（2203.02155）的 value model 从 reward model 初始化
   - 2503.01491 把长思维链上 PPO 的失败归到 value model 的初始化偏差和奖励沿长序列的衰减，用 value 预训练和「policy、value 用不同的 λ」来修
 stats:
-  - { value: "ε = 0.2", label: "PPO 论文的对比里 clip 范围最好的取值；dual-clip 的论文用 ε = 0.2、c = 3" }
+  - { value: "ε = 0.2", label: "PPO 论文在 7 个连续控制任务上比较 clip 范围时最好的取值；dual-clip 的论文用 ε = 0.2、c = 3" }
   - { value: "1/(1 − λ)", label: "γ = 1 时 GAE 各步权重之和，λ = 0.95 时是 20" }
   - { value: "0.25 / 0.3 / 0.2", label: "本页例子里 λ = 0.5 时三个 token 的优势" }
 questions:
