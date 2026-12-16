@@ -11,7 +11,7 @@ def test_bt_loss_is_log2_for_equal_scores_and_shrinks_as_the_margin_grows():
     # r_w − r_l = 1：log(1 + e^{-1}) ≈ 0.3133；差值反过来时 log(1 + e) ≈ 1.3133
     torch.testing.assert_close(bt_loss(torch.tensor([1.0]), torch.tensor([0.0])), torch.tensor(math.log1p(math.exp(-1))))
     torch.testing.assert_close(bt_loss(torch.tensor([0.0]), torch.tensor([1.0])), torch.tensor(math.log1p(math.e)))
-    # 差值很负时 log(sigmoid(·)) 会下溢成 inf，logsigmoid 不会
+    # 差值很负时 sigmoid 下溢成 0，log(sigmoid(·)) 得到 −inf、loss 变成 inf；logsigmoid 不会
     torch.testing.assert_close(bt_loss(torch.tensor([-200.0]), torch.tensor([0.0])), torch.tensor(200.0))
 
 
@@ -42,7 +42,7 @@ def test_a_ranking_of_k_answers_gives_k_choose_2_pairs_with_the_better_one_first
 def test_ranking_loss_averages_bt_loss_over_every_pair_of_the_prompt():
     rewards = torch.tensor([0.5, -1.0, 2.0, 0.0])
     order = [2, 0, 3, 1]
-    expected = sum(-math.log(1 / (1 + math.exp(-(rewards[w] - rewards[l]).item()))) for w, l in ranking_pairs(order)) / 6
+    expected = sum(-math.log(1 / (1 + math.exp(-(rewards[w] - rewards[l]).item()))) for w, l in [(2, 0), (2, 3), (2, 1), (0, 3), (0, 1), (3, 1)]) / 6
     torch.testing.assert_close(ranking_loss(rewards, order), torch.tensor(expected))
     # 分数完全按排序排好时，loss 比完全排反时小
     assert ranking_loss(rewards, order) < ranking_loss(rewards, order[::-1])
