@@ -73,7 +73,7 @@ questions:
 
       1. **显存**：全部 expert 都要放下，`Mixtral 8x7B` 激活 13B，却要放 47B 的参数。
       2. **通信**：expert 分在不同的卡上（专家并行），每个 MoE 层前后各一次 all-to-all，把 token 送到它的 expert、再收回来。
-      3. **负载**：router 会偏向少数 expert，要加约束；容量和丢 token 是另一层折中（本页「推导」一节）。
+      3. **负载**：router 会偏向少数 expert，要加约束（辅助损失、按负载调偏置，见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页，那一页也讲管训练稳定的 router z-loss）；容量和丢 token 是另一层折中（本页「推导」一节）。
       4. **不稳定**：路由是离散的，一点数值差就换掉 expert。RL 里同一条回答在训练端和推理端可能走不同的 expert，见「训推不一致与修正」那一页；GSPO 的论文说，在 48 层的 `Qwen3-30B-A3B-Base` 上，每次梯度更新以后同一条回答激活的 expert 约有 10% 变了，GRPO 要靠 Routing Replay 才能正常收敛，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
       5. **小 batch 推理**：每个 expert 分到的 token 少，矩阵乘的算术强度低。
 
@@ -101,7 +101,7 @@ questions:
       - **排队**：`idx` 是 $(T, k)$，转置后展平，就是先排所有 token 的第一选择、再排第二选择；`cumsum` 给出每次分配在它的 expert 里排第几，`pos < capacity` 的留下。
       - **前向**：每个 expert 只算分给它、没被丢掉的 token，用 `index_add` 按门权重加回去；分配全被丢掉的 token 输出是 0，只剩残差。
       - **测试**：1 个 expert、top-1 时等于稠密 FFN；不丢时输出等于门加权的 expert 之和；容量向上取整；第一选择排在第二选择前面；每个 expert 留下的不超过容量；被所有 expert 丢掉的 token 输出为 0；本页图里的玩具打分丢 5 次分配。
-related: [glu-ffn, train-inference-mismatch]
+related: [glu-ffn, moe-load-balancing, train-inference-mismatch]
 papers:
   - { title: "Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer", arxiv: "1701.06538", year: 2017 }
   - { title: "GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding", arxiv: "2006.16668", year: 2020 }

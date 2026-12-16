@@ -1,0 +1,195 @@
+---
+title: MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free
+module: architectures
+order: 2
+summary: 不加约束的 router 会把大部分 token 送给少数几个 expert，而且越偏越厉害。Switch Transformer 的辅助损失把每个 expert 分到的 token 份额乘上 router 给它的平均概率再求和，梯度经过平均概率把负载往均匀推；router z-loss 压住进 router 的 logits，管的是训练稳定；aux-loss-free 不加损失，按负载给每个 expert 的选择分数加减一个偏置，门权重仍用原始分数。负载按 micro-batch 统计还是按整个 batch 统计，会影响 expert 能不能按领域分工
+keyPoints:
+  - 为什么要均衡：1701.06538 观察到 router 会收敛到总给同几个 expert 大权重的状态，而且这种不均衡会自我强化。负载不均时，有容量的 MoE 丢 token，不丢 token 的 MoE 等最忙的 expert；2408.15664 的实验里辅助损失的系数太小会路由塌缩，太大会明显伤害效果
+  - Switch Transformer（2101.03961）的辅助损失 $\alpha N \sum_i f_i P_i$：$f_i$ 是分到 expert $i$ 的 token 比例（不可导），$P_i$ 是 router 给它的平均概率，梯度只经过 $P$；完全均匀时 $N \sum_i f_i P_i = 1$，论文说辅助损失在均匀分布时最小，用 $\alpha = 10^{-2}$
+  - router z-loss（2202.08906）惩罚每个 token 进 router 的 logits 的 $\log \sum_j e^{z_j}$ 的平方，减少指数里的舍入误差；在和 `T5-XL` 算力相当的稀疏模型上（mC4，训练 20k 步），不加时 6 次里 4 次稳定，加了 3 次都稳定、质量略好，系数 $c_z = 0.001$
+  - aux-loss-free（2408.15664）：每个 expert 一个偏置，只加在选 expert 的分数上，按这一步的负载高低加减 $\gamma$；门权重用原始分数，没有辅助损失的梯度。论文在训 100B、200B token 的 1B、3B 模型上，困惑度和负载均衡都比系数 0.001 的辅助损失好；DeepSeek-V3（2412.19437）用这种做法，另加系数 0.0001 的按序列统计的辅助损失
+  - 统计范围（2501.11873）：框架通常在 micro-batch 里算 $f_i$，而 micro-batch 只有几条序列，均衡几乎是按序列的；改在整个 batch 上统计（多同步一次计数），论文在最多 42.8B 总参、400B token 的模型上看到困惑度和下游都更好，expert 才出现按领域的分工。Qwen3（2505.09388）用了这种做法
+stats:
+  - { value: "0.72 → 0.04", label: "1B 模型训 100B token，辅助损失换成 aux-loss-free 后验证集上的全局 MaxVio：最忙的 expert 超出平均负载的比例（2408.15664 表 2）" }
+  - { value: "4/6 → 3/3", label: "32 个 expert 的稀疏模型在 mC4 上训 20k 步：不加 / 加 router z-loss 时训练稳定的次数（2202.08906 表 4）" }
+  - { value: "8.167 → 8.038", label: "3.4B 总参、0.6B 激活的 MoE 训 120B token：统计 f 的范围从一个 micro-batch（4）扩大到整个 batch（512）后的平均困惑度（2501.11873 表 1）" }
+questions:
+  - id: moe-lb-why
+    type: 概念
+    q: MoE 为什么需要负载均衡？不均衡会带来哪些问题？均衡是不是越强越好？
+    a: |
+      **路由会塌缩。** router 和 expert 一起训：被选得多的 expert 拿到的梯度多、训得快，更容易被选中。1701.06538 观察到门控网络会收敛到总给同几个 expert 大权重的状态，而且这种不均衡会自我强化。本页「图示」一节的第 1 步就是这样：16 个 token 里 10 个选了 e0。
+
+      不均衡的代价：
+
+      - **丢 token**：有容量的 MoE（见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页），最忙的 expert 超出容量的分配被丢掉，只走残差。
+      - **等最忙的**：不丢 token 时，专家并行把 expert 放在不同的卡上，最忙的那张卡决定这一层要算多久。
+      - **expert 白放着**：很少被选中的 expert 几乎学不到东西。
+
+      **不是越强越好。** 2408.15664 把辅助损失的系数在 $10^{-2}$、$10^{-3}$、$10^{-4}$ 和 0 之间调：系数小了路由塌缩，可能有的 expert 训练不足；系数大了负载是均衡了，效果明显变差。论文说大的辅助损失会给训练带来不可忽视的干扰梯度，这是 aux-loss-free 想解决的（本页「推导」一节）。
+
+      **追问：负载均衡能不能过头？** 2026 年的 2609.04453 摘要说，有一种「过度分散」的路由，和训练时激进的负载均衡有关：token 几乎均匀地分到所有 expert，router 的概率不再能当 expert 重要性的信号，剪枝以后的困惑度也预测不了下游准确率。在 `gpt-oss-20B` 上剪掉 expert 时，困惑度最低的剪枝配置数学推理最差，困惑度最高的反而保住了数学推理；`Mixtral-8x7B-Instruct` 这种常规路由上没有这个现象，困惑度和准确率一起变差。
+  - id: moe-lb-aux-calc
+    type: 计算
+    q: 4 个 expert、16 个 token、每个 token 选 1 个。分到各 expert 的 token 是 10、3、2、1 个，router 给各 expert 的平均概率约是 0.40、0.23、0.19、0.18。算 Switch Transformer 的辅助损失 $N \sum_i f_i P_i$（不乘 $\alpha$）；完全均匀和全部塌缩时各是多少？辅助损失的梯度怎样推动 router？
+    a: |
+      $f = (10, 3, 2, 1) / 16 = (0.625, 0.1875, 0.125, 0.0625)$。$f_i P_i$ 依次约是 0.25、0.0431、0.0238、0.0113，和是 0.328，乘上 $N = 4$ 得 1.31。本页「图示」一节用的是没有四舍五入的概率，读数是 1.313。
+
+      - **完全均匀**：$f_i = P_i = 1/N$，$N \cdot N \cdot (1/N)^2 = 1$。乘 $N$ 是为了让这个值不随 expert 数变（Switch Transformer 的说法）。
+      - **全部塌缩**：所有 token 都选同一个 expert、概率也都给它，$f = P = (1, 0, 0, 0)$，损失是 $N = 4$。
+      - **为什么说均匀时最小**：$f$ 和 $P$ 一致时 $N \sum_i P_i^2 \ge 1$（柯西不等式），等号只在均匀时成立；但 $f$ 当作常数时这一项对 $P$ 是线性的，梯度只把概率从 $f$ 大的 expert 推开，$f$ 跟着第一选择变了，两者才一起走向均匀。
+      - **梯度**：$f$ 是计数，不可导；对每个 token 的概率 $p_i(x)$ 求导是 $\alpha N f_i / T$。e0 的 $f$ 最大，router 给 e0 的概率被压得最狠，力度是 e3 的 $0.625 / 0.0625 = 10$ 倍。乘上 $\alpha = 10^{-2}$，这一项加进总损失的约是 0.013。
+
+      追问：top-k 时 $f_i$ 按 $kT$ 次分配算比例，完全均匀时仍是 1。DeepSeek-V3（2412.19437）的按序列损失把 $f_i$ 写成 $\frac{N}{kT} \sum_t \mathbb{1}(\cdot)$，等于这里的 $N f_i$，形式一样。
+  - id: moe-lb-zloss
+    type: 概念
+    q: router z-loss 是什么？它和负载均衡的辅助损失管的是同一件事吗？
+    a: |
+      `ST-MoE`（2202.08906）的 router z-loss 是 $\mathcal{L}_z = \frac{1}{T} \sum_t \big(\log \sum_j e^{z_{t,j}}\big)^2$，$z_t$ 是第 $t$ 个 token 进 router 的 logits，公式见本页「推导」一节。z-loss 惩罚 logits 太大：logits 越大，指数函数里的舍入误差越大。router 本来已经用 float32 算概率，论文说在最大的规模上这还不足以让训练可靠。
+
+      - **效果**：在和 `T5-XL` 算力相当的稀疏模型上（多语言的 mC4，训练 20k 步），不加时 6 次里 4 次稳定，加了 z-loss 3 次都稳定，质量（英文上的负对数困惑度）从 −1.755 到 −1.741；对 Adafactor 的更新做裁剪也能稳定，但质量掉到 −4.206（表 4）。系数 $c_z = 0.001$ 是扫参选的，总损失是交叉熵、$c_B$ 乘辅助损失、$c_z$ 乘 z-loss 三项之和。
+      - **为什么不直接裁剪 logits**：论文说裁剪发生在舍入误差之后，反而造成更大的不连续（从某种角度看，裁剪本身就是一种舍入误差）；z-loss 让模型自己产生小的 logits。
+      - **和辅助损失的区别**：z-loss 只看 logits 的大小，不看分给谁。每个 logit 都加同一个常数 $c$，softmax 不变、负载不变，$\log \sum_j e^{z_j}$ 却也加上了 $c$，z-loss 跟着变（本页「手撕」一节的测试加 5，z-loss 变大）；辅助损失只看分配和概率，不管 logits 的绝对大小。两者常一起用。
+
+      追问：论文的脚注说，他们也试过在 attention 的 logits 上加 z-loss，同样改善了不稳定，不伤质量。论文说 router z-loss 是从 Mesh TensorFlow 里用在最后一层 softmax logits 上的 z-loss 改来的；输出层上的那一项管的是预训练里输出 softmax 的数值稳定。
+  - id: moe-lb-compare
+    type: 对比
+    q: 对照本页「图示」一节，比较第 2 步的辅助损失和第 3、4 步的 aux-loss-free：两种做法各改动了什么、靠什么让负载变均匀？第 5 步的 token 9 说明了什么？
+    a: |
+      - **辅助损失（第 2 步）**：负载 10 / 3 / 2 / 1 时 $N \sum_i f_i P_i = 1.313$，比均匀时的 1 大。这一项加进训练损失，梯度经过 $P$ 改的是 router 的参数：这个梯度压低 router 给 e0 的概率，同一个 token 在 e0 上的门权重也跟着变小，这个梯度和语言建模的梯度混在一起（2408.15664 说的干扰梯度）。
+      - **aux-loss-free（第 3、4 步）**：router 不动，只改每个 expert 的偏置：过载的 e0 每次减 0.03，欠载的加 0.03，等于平均的不动。一次以后负载 7 / 4 / 4 / 1，描边的三个 token 都是从 e0 换走的；三次以后 4 / 4 / 4 / 4，偏置停在 −0.09、+0.03、+0.03、+0.09。读数里的辅助损失从 1.313 降到 1.000，但它没有参与训练。
+      - **token 9（第 5 步）**：原始分数最高的是 e0（0.448），加上偏置以后 e3 最高（0.422），所以送到 e3；乘到输出上的门权重是原始分数 0.332。偏置只改变送到哪个 expert，没有梯度，也不改门权重的大小。
+
+      所以辅助损失改的是 router 的打分本身，aux-loss-free 改的是从打分到选择的那一步。代价是偏置按已经发生的负载更新，总是慢一步，均衡的快慢由 $\gamma$ 决定：本页的 0.03 是为了几步就看到效果，DeepSeek-V3 前 14.3T 个 token 用 0.001。
+
+      **追问：两种做法能不能统一地看？** 2512.03915 把 aux-loss-free 写成求解分配问题的原始–对偶方法，每次训练迭代做一次常数时间的更新，并在 1B 参数的 DeepSeekMoE 上做了实验。2026 年的 2611.09252 摘要说，把每个 expert 的负载偏离看成控制误差、每个 expert 的路由偏置看成控制输入，辅助损失像比例控制，aux-loss-free 的偏置更新是作用在误差符号上的积分控制；论文把 router 看成有一步延迟的静态映射，论证只有积分项既能消除持续的不均衡、又能平均掉每一步负载的波动，于是只用积分项。实验在数据配比会变的训练上做：从头训练、中途换配比的 `OLMoE` 骨干（每层 16–64 个 expert），以及 `OLMoE-1B-7B` 换新语料的继续预训练；困惑度相当时，只用积分项的做法在配比变化以前保持均衡，变化以后比辅助损失和 aux-loss-free 恢复得更好。
+  - id: moe-lb-scope
+    type: 概念
+    q: 负载均衡损失按 micro-batch 统计和按整个 batch（global batch）统计有什么区别？为什么会影响 expert 的分工？
+    a: |
+      2501.11873 指出，训练框架通常在每个 micro-batch 里算 $f_i$ 和辅助损失，再在并行组之间取平均。训练十亿级参数的模型时，一个 micro-batch 只有几条序列，这样算几乎就是按序列统计：每条序列都得把 token 均匀分给所有 expert，连代码这样单一领域的序列也一样，expert 很难按领域分工。改成在整个 batch 上统计 $f_i$，只需在并行组之间同步 $N$ 个计数（两种写法见本页「推导」一节）；机器不够、要靠梯度累积凑成整个 batch 时，论文用一个缓冲区累加各个累积步同步过的计数，近似按整个 batch 统计。
+
+      本页「图示」一节的第 6 步：序列 A 只用 e0、e1，序列 B 只用 e2、e3，整个 batch 正好均匀。按序列统计，A、B 各是 1.607、1.076，平均 1.341，损失要把两条序列各自打散；按整个 batch 统计是 1.000，和完全均匀时一样，不再推这个路由。
+
+      2501.11873 的结果（最多 42.8B 总参、400B token）：
+
+      - 3.4B 总参、0.6B 激活的模型训 120B token：统计 $f$ 的范围从一个 micro-batch（4）扩大到整个 batch（512），平均困惑度 8.167 → 8.038；aux-loss-free 也一样，4 时 8.521、512 时 8.080（表 1）。这一组里 aux-loss-free（用 sigmoid 打分）在两种范围下困惑度都比同范围的辅助损失高（8.521 对 8.167、8.080 对 8.038）。
+      - 不只是因为数 $f$ 的 token 变多了：从整个 batch 里随机抽和一个 micro-batch 一样多的 token 来数 $f$，困惑度 8.041，和按整个 batch 的 8.038 接近，明显好于按 micro-batch 的 8.167（表 2）；论文认为起作用的是 token 的分布更多样，不是 token 更多。
+      - 按 micro-batch 统计时几乎看不出领域分工，按整个 batch 统计以后才明显出现。
+      - 代价：43B 总参、6.6B 激活的设置里，每步从 1.55 秒变成 1.64 秒（慢 5.8%），论文说约 1% 来自通信，其余主要来自不丢 token 时局部的负载不均；论文从第 20k 步起又加了一项 micro-batch 损失来缓解，权重是按整个 batch 算的那一项的 1%，每步回到 1.59 秒（比按 micro-batch 统计慢 2.6%），效果只略降（表 5）。
+
+      Qwen3（2505.09388）的 MoE 用的就是按整个 batch 统计的负载均衡损失。DeepSeek-V3（2412.19437）主要靠 aux-loss-free，偏置按每一步整个 batch 的负载更新，另加系数 0.0001 的按序列统计的损失，论文说只是为了避免单条序列里极端的不均衡。DeepSeek-V3 的消融（§4.5.3）认为，aux-loss-free 和按序列统计的辅助损失的关键区别在统计范围：负载均衡的程度相近时，按整个 batch 统计的辅助损失和 aux-loss-free 一样好，1B 的 MoE 上验证损失都是 2.253（按序列 2.258），3B 上都是 2.080（按序列 2.085）。2604.09780 从另一个角度解释：摘要说论文证明了负载均衡损失会压制隐状态里共享的方向来维持路由的多样性，这「可能」解释数据不够多样（例如小 batch）时专业化的塌缩。
+
+      **追问：全局均衡和局部均衡是两件事吗？** 2026 年的 2609.28053 摘要说，MoE 训练既要全局均衡，防止 expert 利用不足，也要局部（micro-batch 级）均衡，专家并行才能高效执行；与 token 无关的 expert 偏置保证不了 micro-batch 级的均衡。论文提出两种方法，在 7.5B 参数、最多 500B token 的 MoE 上实验：其中把局部负载误差直接注入 router 分数梯度的 `LEI` 改善了局部均衡，在质量相当时优于 GShard 的损失。
+
+      **追问：后训练还要不要加负载均衡损失？** 2026 年的 2609.08115 摘要说，底座的 router 已经编码了不均匀的 expert 共激活结构，后训练时再施加均衡损失会把这种结构抹平。论文的做法 Router Prior Bias 在训练时加一个偏置，把 router 的 logits 软性地拉向从冻结的底座 router 读出的先验，router 本身仍然可训。在 `Moonlight-16B-A3B` 的数学后训练上，这种做法领域内准确率 45.77，重新施加均衡损失 31.91，不加锚定直接微调 29.44，领域外的能力也保留得更多；比均衡损失好这一点在 `Qwen3-30B-A3B-Base` 上也成立。锚定在 router 的权重、logits 还是输出分布上效果差不多，论文据此认为起作用的是约束的「软」，而不是具体用了哪种先验；用硬分配强制同样的先验时效果大幅下降。
+  - id: moe-lb-impl
+    type: 手撕
+    q: 用 PyTorch 写 Switch Transformer 的辅助损失、router z-loss、aux-loss-free 的选择和偏置更新，以及按 micro-batch 和按整个 batch 统计的辅助损失。
+    a: |
+      完整代码和测试见本页「手撕」一节。关键几行：
+
+      ```python
+      f = expert_load(idx, n).to(probs.dtype) / idx.numel()
+      aux = n * (f * probs.mean(dim=0)).sum()
+      idx = (scores + bias).topk(k, dim=-1).indices
+      gates = scores.gather(-1, idx)
+      bias = bias + gamma * torch.sign(load.mean() - load)
+      ```
+
+      要点：
+
+      - **辅助损失**：$f$ 用 `bincount` 数出来，不可导，梯度只经过 $P$；top-k 时除以 $kT$。
+      - **z-loss**：`torch.logsumexp` 以后平方、取平均。
+      - **aux-loss-free**：按 $s + b$ 选，门权重从原始的 $s$ 里取；更新只看负载和平均之差的符号。
+      - **统计范围**：按 micro-batch 时每块各算一次再平均；按整个 batch 时 $f$ 在所有 token 上一起数。
+      - **测试**：均匀时是 1、塌缩时是 $N$；top-2 按 $kT$ 次分配算；对概率的梯度是 $N f_i / T$；z-loss 的值、平移以后变大；两项加权的总和；偏置改变选择、不改门权重；更新的方向；本页图里的玩具例子 3 次更新均衡；只有 1 个 micro-batch 时两种统计一样；第 6 步的 1.341 对 1.000。
+related: [moe-basics]
+papers:
+  - { title: "Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer", arxiv: "1701.06538", year: 2017 }
+  - { title: "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity", arxiv: "2101.03961", year: 2021 }
+  - { title: "ST-MoE: Designing Stable and Transferable Sparse Expert Models", arxiv: "2202.08906", year: 2022 }
+  - { title: "Auxiliary-Loss-Free Load Balancing Strategy for Mixture-of-Experts", arxiv: "2408.15664", year: 2024 }
+  - { title: "DeepSeek-V3 Technical Report", arxiv: "2412.19437", year: 2024 }
+  - { title: "Demons in the Detail: On Implementing Load Balancing Loss for Training Specialized Mixture-of-Expert Models", arxiv: "2501.11873", year: 2025 }
+  - { title: "Qwen3 Technical Report", arxiv: "2505.09388", year: 2025 }
+  - { title: "A Theoretical Framework for Auxiliary-Loss-Free Load Balancing of Sparse Mixture-of-Experts in Large-Scale AI Models", arxiv: "2512.03915", year: 2025 }
+  - { title: "The Myth of Expert Specialization in MoEs: Why Routing Reflects Geometry, Not Necessarily Domain Expertise", arxiv: "2604.09780", year: 2026 }
+  - { title: "When Load-Balancing Goes Too Far: Expert Pruning in Over-Dispersed Mixture-of-Experts Models", arxiv: "2609.04453", year: 2026 }
+  - { title: "Router Prior Bias: Preserving Base Routing Structure in MoE Post-Training", arxiv: "2609.08115", year: 2026 }
+  - { title: "Exact Quantile Balancing and Load-Error Injection for Mixture-of-Experts", arxiv: "2609.28053", year: 2026 }
+  - { title: "Rethinking MoE Load Balancing as Feedback Control", arxiv: "2611.09252", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import LoadBalanceStepper from '@/components/viz/LoadBalanceStepper';
+
+## 直觉
+
+MoE 的 router 和 expert 一起训（见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页）。不加约束时，一开始稍微被偏爱的 expert 拿到更多 token、训得更快，于是更容易被选中，最后大部分 token 都挤到少数几个 expert 上：有容量时丢 token，不丢 token 时等最忙的那个，其余 expert 白放着。
+
+办法有两类。一类在损失里加一项：Switch Transformer 的辅助损失直接惩罚不均匀的分配；router z-loss 不管均衡，管的是进 router 的 logits 别太大、训练别发散。另一类不加损失：aux-loss-free 给每个 expert 一个偏置，谁忙就把谁的选择分数调低一点，只改选谁，不改门权重。还有一个容易忽略的细节：负载在多大的范围里统计。按一条序列统计，每条序列都得均匀；按整个 batch 统计，单条序列可以偏向几个 expert，expert 才可能按领域分工。
+
+<mark>负载均衡要的是整个 batch 上每个 expert 一样忙：辅助损失用梯度推 router，aux-loss-free 用偏置改选择；统计的范围越小，约束越严，越妨碍 expert 分工。</mark>
+
+## 图示
+
+<LoadBalanceStepper client:visible />
+
+电脑上把鼠标移到柱子下面的偏置、第 5 步的 token 9 或第 6 步的柱子上（手机上点一下），读数里对应的一行和「手撕」里算它的一行一起高亮。第 3 步描边的三个 token 都是从过载的 e0 换走的；第 4 步有一个从 e2 换到 e3（token 8）：偏置更新只看负载，一个 token 可能被推着换好几次。
+
+## 推导
+
+**辅助损失。** $N$ 个 expert，一个 batch 有 $T$ 个 token；$f_i$ 是分到 expert $i$ 的 token 比例，$P_i = \frac{1}{T} \sum_x p_i(x)$ 是 router 给它的平均概率：
+
+$$
+\mathcal{L}_\text{aux} = \alpha N \sum_{i=1}^{N} f_i P_i
+$$
+
+$f_i$ 是计数，不可导；梯度只经过 $P$，对每个 token 的概率是 $\partial \mathcal{L}_\text{aux} / \partial p_i(x) = \alpha N f_i / T$，越忙的 expert 被压得越狠。完全均匀时 $f_i = P_i = 1/N$，$N \sum_i f_i P_i = 1$，乘 $N$ 让这个值不随 expert 数变。Switch Transformer（2101.03961）说辅助损失在均匀分布时最小，用 $\alpha = 10^{-2}$。top-k 时 $f_i$ 按 $kT$ 次分配算。
+
+**router z-loss。** `ST-MoE`（2202.08906）在总损失里再加一项，$z_t$ 是第 $t$ 个 token 进 router 的 logits：
+
+$$
+\mathcal{L}_z = \frac{1}{T} \sum_{t=1}^{T} \Big( \log \sum_{j=1}^{N} e^{z_{t,j}} \Big)^2
+$$
+
+系数 $c_z = 0.001$。z-loss 压住 logits 的大小，让指数里的舍入误差小一些，和分给谁无关。
+
+**aux-loss-free。** 2408.15664 给每个 expert 一个偏置 $b_i$，只在选 expert 时加上，门权重用原始分数 $s_i$：
+
+$$
+\mathcal{T} = \operatorname{TopK}_i \, (s_i + b_i), \quad g_i = s_i
+$$
+
+每一步结束后，按这一步的负载 $c_i$ 和平均负载 $\bar c$ 更新：
+
+$$
+b_i \leftarrow b_i + \gamma \operatorname{sign}(\bar c - c_i)
+$$
+
+没有损失，也就没有梯度去干扰语言建模。论文说偏置要按已经发生的负载更新：用当前序列的负载会破坏语言建模的因果约束，泄露后面 token 的信息；同样的理由，论文认为 expert 选 token 虽然负载完全均匀，但后面的 token 会影响前面 token 的分配，泄露未来的信息（§5.2）。论文的主实验用 sigmoid 打分，$\gamma$（论文记作 $u$）只在 1B 模型上调过：0.0001 可能收敛太慢，0.01 可能在训练后期让偏置来回抖，0.001 合适；按误差的大小更新（$b_i \leftarrow b_i + \gamma (\bar c - c_i)$）负载略好，困惑度没有更好，所以保留符号（表 3）。DeepSeek-V3（2412.19437）的打分是 sigmoid，门权重在选中的 expert 上归一化，偏置同样只用于选择；$\gamma$ 在前 14.3T 个 token 是 0.001，最后 500B 个是 0；另加一项 $\alpha = 0.0001$ 的按序列统计的辅助损失，论文说只是为了避免单条序列里极端的不均衡。训练和推理都不丢 token。
+
+**统计范围。** 一个 batch 分成 $M$ 个 micro-batch。按 micro-batch 统计时每块各算一次再平均；按整个 batch 统计时 $\bar f_i$ 在全部 $M$ 块上一起数，$\bar P_i$ 是各块 $P_i^{(m)}$ 的平均（2501.11873）：
+
+$$
+\mathcal{L}_\text{micro} = \frac{1}{M} \sum_{m=1}^{M} N \sum_{i} f_i^{(m)} P_i^{(m)}
+$$
+
+$$
+\mathcal{L}_\text{global} = N \sum_{i} \bar f_i \, \bar P_i
+$$
+
+每块一样大时，$\mathcal{L}_\text{global}$ 就是把整个 batch 当成一块算的辅助损失；$M = 1$ 时两者相同。
+
+<Callout type="warn">
+本页的数字来自各自的设置：z-loss 的稳定次数来自和 `T5-XL` 算力相当的稀疏模型、在 mC4 上训练 20k 步；aux-loss-free 的困惑度和 MaxVio 来自训 100B、200B token 的 1B、3B 模型；统计范围的结果来自最多 42.8B 总参、400B token 的模型。图里的打分是假设的，$\gamma = 0.03$ 只是为了几步就看到效果。
+</Callout>
+
+## 手撕
+
+下面用 PyTorch 写辅助损失、z-loss、aux-loss-free 的选择和更新、两种统计范围，选 expert 复用「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页的 `topk_route`。测试检查：完全均匀时辅助损失是 1、全部塌缩时是 $N$；top-2 按 $kT$ 次分配算；对概率的梯度是 $N f_i / T$；z-loss 的值，以及 logits 整体平移以后变大；偏置改变选择、不改门权重；更新的方向；本页图里的玩具例子 3 次更新以后均衡；只有一个 micro-batch 时两种统计一样；本页图里第 6 步的 1.341 对 1.000。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="architectures/moe_load_balancing.py" region="main" />
