@@ -38,7 +38,7 @@ questions:
 
       **训练数据的角度。** 2304.03843 的假设是：训练数据由一簇簇相互影响很强、彼此有重叠的局部变量组成时，两个相隔很远的变量在训练里没有一起出现过，直接估计它们的关系有偏差；把准确的局部推断经过中间变量一步步串起来，能估计得更准。论文只在最简单的情形下证明了这种差距（reasoning gap）：在链状概率模型的局部样本上训练的自回归密度估计器，经过中间变量推理能减小偏差。在贝叶斯网络的样本上训练语言模型的实验里，也只有训练数据按变量之间的依赖局部成块时，中间步骤才有帮助。
 
-      写出来的推理是不是模型真正的计算过程，是另一个问题（忠实性），本页不展开。
+      写出来的推理是不是模型真正的计算过程，是另一个问题（忠实性），见「CoT 忠实性与可监控性」那一页。
   - id: cot-depth-calc
     type: 计算
     q: 一个 32 层、8B 参数的模型做一道题，CoT 先写 200 个 token，再写 1 个答案 token。答案之前的串行深度是多少层？生成这些 token 的前向 FLOPs 大约多少？和直接回答（只写 1 个答案 token）比呢？
@@ -78,7 +78,7 @@ questions:
       4. **有更好的工具时**：2409.12183 把数学和逻辑题拆成「写出形式化的计划」和「执行」两步，发现 CoT 的收益主要来自执行计算的那一步；让模型写出计划（数学题是 Python 程序，逻辑题是一阶逻辑）再交给 Python 解释器或符号求解器，在大多数设置下比 CoT 更好。
 
       回答时可以总结：CoT 买的是答案之前的串行计算，适合要多步计算、能把中间结果写下来的题；查事实、常识题没有多少可算的，写出推理只增加成本。
-related: [self-consistency, test-time-scaling]
+related: [self-consistency, test-time-scaling, cot-faithfulness]
 papers:
   - { title: "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models", arxiv: "2201.11903", year: 2022 }
   - { title: "Large Language Models are Zero-Shot Reasoners", arxiv: "2205.11916", year: 2022 }

@@ -113,7 +113,7 @@ questions:
       3. **跳过概率为 0 的项**：$0 \cdot \log 0$ 按 0 算，直接代进去是 nan。
       4. **RL 形式在 $d = 0$ 处**：$\log 0$ 是 $-\infty$，乘上 0 得 nan，要按定义取 0。Gao 等也说这个形式在原点附近大概不成立（斜率是无穷大）。
       5. **峰值和回到 0 的位置别混**：BoN 的峰值在 $d = \alpha/(2\beta)$，回到 0 在 $\alpha/\beta$；RL 的峰值在 $e^{\alpha/\beta - 1}$，回到 0 在 $e^{\alpha/\beta}$。
-related: [reward-models, rlvr, rlhf-rlaif, dpo-variants]
+related: [reward-models, rlvr, rlhf-rlaif, dpo-variants, cot-faithfulness]
 papers:
   - { title: "Scaling Laws for Reward Model Overoptimization", arxiv: "2210.10760", year: 2022 }
   - { title: "Reward Model Ensembles Help Mitigate Overoptimization", arxiv: "2310.02743", year: 2023 }
