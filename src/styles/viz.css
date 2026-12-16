@@ -586,3 +586,20 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .vtx__read b { color: var(--accent); }
 .vtx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .vtx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- TtsPanel（test-time-scaling 的「图示」：同样 12 步，顺序、并行、搜索三种花法） ---------- */
+.tts .viz-svg { max-width: 200px; margin: 6px auto 8px; }
+.tts__edge { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .tts__q .viz-block__label, .viz-svg .tts__ans .viz-block__label, .viz-svg .tts__agg .viz-block__label { font-size: 9.5px; }
+.viz-svg .tts__score { font-size: 8.5px; fill: var(--text-2); }
+.viz-svg .tts__node--kept .tts__score { fill: var(--on-accent); font-weight: 600; }
+.viz-svg .tts__note { font-size: 9px; fill: var(--text-2); }
+.tts__finishline { stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.viz-svg .tts__finishlabel { font-size: 9.5px; fill: var(--accent); font-weight: 600; }
+.tts__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.tts__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.tts__read b { color: var(--accent); }
+.tts__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+@media (max-width: 600px) {
+  .tts .viz-svg { max-width: 180px; }
+}
