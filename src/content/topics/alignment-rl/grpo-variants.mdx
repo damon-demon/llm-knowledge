@@ -45,6 +45,8 @@ questions:
       **消融**（AIME 2024，avg@32，逐项累加）：朴素 GRPO 30，加上 Overlong Filtering 36，加上 Clip-Higher 38，加上 Soft Overlong Punishment 41，加上 token 级 loss 42，最后加上 Dynamic Sampling 50。最后一步涨得最多。对照：`DeepSeek-R1-Zero-Qwen-32B` 是 47，DAPO 只用了它一半的训练步数。
 
       注意这是累加的消融：每一行的提升是在前面的改动都已加上的基础上测的，不是各项单独的效果。训练设置：学习率 $10^{-6}$，每步 512 个 prompt、每个采 16 个回答，每次 rollout 之后做 16 次梯度更新。
+
+      熵为什么会塌缩、clip 给不同概率的 token 留了多少空间，见「熵塌缩与 clip-higher」那一页。
   - id: grpo-dynamic-sampling
     type: 开放
     q: DAPO 的 Dynamic Sampling 为什么有效？代价是什么？还有什么别的做法？
@@ -128,7 +130,7 @@ questions:
       4. **CISPO 的权重要 detach**，乘的是 `logp` 不是比值，也没有 `min`；论文不设下界。不 detach 的话，梯度里会多出权重本身的导数。
       5. **超长惩罚加在奖励上**，在算优势之前；Overlong Filtering 是另一回事：把被截断样本的 loss mask 掉。
       6. **过滤全对全错的组以后**，DAPO 补采到固定的 prompt 数；只筛不补也行（ScaleRL 就是这样），但有效 batch 会变，归一化要按实际留下的 token 算。
-related: [ppo-dpo-grpo, rlvr, loss-aggregation]
+related: [ppo-dpo-grpo, rlvr, loss-aggregation, entropy-collapse]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs", arxiv: "2402.14740", year: 2024 }
