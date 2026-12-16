@@ -53,7 +53,7 @@ describe('TtsPanel', () => {
     expect(out).toContain('class="viz-block viz-tone-accent tts__agg" data-hl="verify"');
     expect(out).toContain('>投票或挑一条</text>');
     expect(out).toContain('>第 4 步出答案</text>');
-    expect(out).toContain('<b data-v="verify">3</b> 次（Best-of-N；投票时 0 次）</p>');
+    expect(out).toContain('<b data-v="verify">3</b> 次（挑一条时；投票时 0 次）</p>');
     expect(out).not.toContain('<!-- -->');
   });
   it('search: four levels of three scored candidates, one kept per level', () => {
@@ -63,7 +63,7 @@ describe('TtsPanel', () => {
     expect(count(out, /stroke-dasharray="4 3"/g)).toBe(8);
     expect(count(out, /class="tts__score" data-hl="verify"/g)).toBe(12);
     expect(out).toContain('>.85</text>');
-    expect(out).toContain('<b data-v="path">4</b> 步，每层等一次打分</p>');
+    expect(out).toContain('<b data-v="path">4</b> 步，每层等打分</p>');
     expect(out).toContain('<b data-v="verify">12</b> 次</p>');
     expect(out).not.toContain('<!-- -->');
   });

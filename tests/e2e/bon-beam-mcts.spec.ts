@@ -50,6 +50,7 @@ test('the UCT scores and the backup arrow link to their lines of code', async ({
     await line.first().scrollIntoViewIfNeeded();
     await point(line.first().locator('span').first(), info.project.name === 'mobile');
     await expect(panel(page, 'MCTS').locator(`.bbm__row[data-hl="${k}"][data-hl-on]`), k).toHaveCount(1);
+    if (k === 'uct') await expect(panel(page, 'MCTS').locator('.bbm__uct[data-hl-on]'), k).toHaveCount(4);
   }
   await expect(panel(page, 'MCTS').locator('svg [data-hl="backup"][data-hl-on]')).toHaveCount(1);
   await expect(code.locator('.ac__file')).toHaveText('solutions/reasoning/bon_beam_mcts.py');

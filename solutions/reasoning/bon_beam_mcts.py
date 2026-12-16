@@ -13,6 +13,7 @@ def path_scores(node, scores):
 # @region:main
 def best_of_n(candidates, scores):
     # @step:1 Best-of-N：N 条完整解答，每条把步级分聚合成一个分（这里取 min），取最高的
+    # path_scores(c, scores)：从第一步到 c 每一步的 PRM 分（节点名的前缀就是祖先，函数定义在这段代码之外）
     return max(candidates, key=lambda c: prm_aggregate(path_scores(c, scores), "min"))  # @hl:score
 
 
@@ -20,6 +21,7 @@ def beam_search(children, scores, width):
     # children[node]：node 之后的候选步骤（根是 ""）；scores[node]：PRM 给这一步的分
     # @step:2 beam search：每一层展开所有保留前缀的候选，按前缀的分（到这一步为止取 min）排序，只留前 width 个
     beam = [""]
+    # 💡 这里假设所有解答一样长（`beam[0]` 没有子节点就停）；长短不一时，写完的解答要单独留下，最后和其他候选一起比
     while children.get(beam[0]):
         cands = [c for node in beam for c in children[node]]
         cands.sort(key=lambda c: prm_aggregate(path_scores(c, scores), "min"), reverse=True)  # @hl:keep

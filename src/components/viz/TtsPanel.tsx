@@ -78,12 +78,12 @@ export default function TtsPanel({ kind }: Props) {
         <p className="tts__row" data-hl="path">
           {'关键路径：'}
           <b data-v="path">{String(criticalPath(kind))}</b>
-          {kind === 'seq' ? ' 步' : kind === 'par' ? ' 步，再聚合一次' : ' 步，每层等一次打分'}
+          {kind === 'seq' ? ' 步' : kind === 'par' ? ' 步，再聚合一次' : ' 步，每层等打分'}
         </p>
         <p className="tts__row" data-hl="verify">
           {'验证器打分：'}
           <b data-v="verify">{String(verifierCalls(kind))}</b>
-          {kind === 'par' ? ' 次（Best-of-N；投票时 0 次）' : ' 次'}
+          {kind === 'par' ? ' 次（挑一条时；投票时 0 次）' : ' 次'}
         </p>
       </div>
     </div>

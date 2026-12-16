@@ -625,3 +625,4 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .bbm__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
 .bbm__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .bbm__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.viz-svg .bbm__back .bbm__backhit, .viz-svg .bbm__back[data-hl-on] .bbm__backhit { fill: none; stroke: transparent; stroke-width: 10px; }

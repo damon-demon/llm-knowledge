@@ -112,10 +112,11 @@ export default function SearchTree({ kind }: Props) {
   // 回传的箭头：从新节点的右边往上，指回它的父节点
   const back = mcts
     ? (() => {
-        const x = stX('b2') + ST.NODE_W / 2 + 4;
+        const x0 = stX('b2') + ST.NODE_W / 2;
+        const x = x0 + 4;
         const yB = top('b') + ST.NODE_H / 2;
         const tip = arrowHead(x, yB, stX('b') + ST.NODE_W / 2 + 2, yB, 5);
-        return { d: `M ${x} ${top('b2') + ST.NODE_H / 2} V ${yB} H ${tip.base.x}`, tip: tip.points };
+        return { d: `M ${x0} ${top('b2') + ST.NODE_H / 2} H ${x} V ${yB} H ${tip.base.x}`, tip: tip.points };
       })()
     : null;
   return (
@@ -124,7 +125,7 @@ export default function SearchTree({ kind }: Props) {
         {edges.map((e) => (
           <line key={e.v} className={e.cls} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} />
         ))}
-        <Block x={stX('') - 16} y={0} w={32} h={ST.NODE_H} label={mcts ? `N=${mcts.rootN}` : '题目'} className="bbm__root" />
+        <Block x={stX('') - 16} y={top('')} w={32} h={ST.NODE_H} label={mcts ? `N=${mcts.rootN}` : '题目'} className="bbm__root" />
         {ALL.map((v) => {
           const n = nodes[v];
           const w = nodeW(v);
@@ -162,6 +163,7 @@ export default function SearchTree({ kind }: Props) {
         ))}
         {back && (
           <g className="bbm__back" data-hl="backup">
+            <path className="bbm__backhit" d={back.d} />
             <path className="bbm__backline" d={back.d} />
             <polygon className="bbm__backhead" points={back.tip} />
           </g>
