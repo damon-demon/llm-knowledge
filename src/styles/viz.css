@@ -1177,3 +1177,31 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .cdx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .cdx__read b { color: var(--accent); }
 .cdx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- SpecDecodeExplorer（speculative-decoding 的「图示」：接受率、草稿长度和草稿的相对时间，每轮写出几个 token、加速多少） ---------- */
+.sdx .viz-svg { max-width: 560px; margin-inline: auto; }
+.sdx__grid { stroke: var(--border); stroke-width: 1; }
+.viz-svg .sdx__tick, .viz-svg .sdx__g, .viz-svg .sdx__axis { font-size: 8.5px; fill: var(--text-2); }
+.viz-svg .sdx__g--on { fill: var(--accent); font-weight: 700; }
+/* 虚线：不加速的 1 */
+.sdx__one { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 3 3; }
+/* 灰色的柱：每轮平均写出的 token 数，当前的 γ 用主色 */
+.sdx__bar { fill: color-mix(in srgb, var(--viz-muted) 55%, transparent); }
+.sdx__bar--on { fill: var(--accent); }
+/* 折线：加速；警示色的圈：加速最大的 γ */
+.sdx__line { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.sdx__dot { fill: var(--text); }
+.sdx__dot--on { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+.sdx__best { fill: none; stroke: var(--warn-text); stroke-width: 1.8; }
+/* 折线外面的透明命中层，指针落得上去 */
+.viz-svg .sdx__hit, .viz-svg [data-hl-on] .sdx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.sdx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.sdx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.sdx__read b { color: var(--accent); }
+.sdx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.sdx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 三个滑块的名字长短不一：名字一栏固定 9em（最长的「草稿的相对时间 c」约 7.8em），三条滑条的左端对齐 */
+.viz-explorable:has(.sdx) .viz-slider { grid-template-columns: 9em minmax(0, 1fr) 4.5em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.sdx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
