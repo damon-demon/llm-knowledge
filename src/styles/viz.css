@@ -984,3 +984,24 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .fax__read b { color: var(--accent); }
 .fax__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .fax__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- PagedKvPanel（paged-attention 的「图示」：同一批序列的 KV 连续存、分页存、分页加写时复制） ---------- */
+.cmp:has(.pkv) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.pkv) .cmp__arrow { display: none; }
+.pkv .viz-svg { max-width: 240px; margin: 6px auto 8px; }
+.viz-svg .pkv__head text, .viz-svg .pkv__rowlabel, .viz-svg .pkv__note { font-size: 8.5px; fill: var(--text-2); }
+.pkv__cell rect { stroke-width: 1; }
+.pkv__cell--a rect { fill: color-mix(in srgb, var(--accent) 22%, var(--surface)); stroke: var(--accent); }
+.pkv__cell--r2 rect, .pkv__cell--shared rect, .pkv__cell--copy rect { fill: color-mix(in srgb, var(--viz-latent) 22%, var(--surface)); stroke: var(--viz-latent); }
+/* 共用的块描粗边，写时复制出来的块用虚线边 */
+.pkv__cell--shared rect { stroke-width: 2; }
+.pkv__cell--copy rect { stroke-width: 1.5; stroke-dasharray: 3 1.5; }
+.viz-svg .pkv__cell text { font-size: 8.5px; fill: var(--text); }
+/* 浪费的槽：分给了序列却没用上的（内部碎片）和谁都用不上的空隙（外部碎片），都要有填充色，指针才落得上去 */
+.pkv__cell--waste rect, .pkv__cell--ext rect { fill: var(--warn-bg); stroke: var(--warn-text); stroke-dasharray: 2 1.5; }
+.pkv__cell--free rect { fill: var(--surface); stroke: var(--viz-muted); stroke-opacity: 0.6; }
+.viz-svg .pkv__note[data-hl-on] { fill: var(--accent); font-weight: 700; }
+.pkv__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.pkv__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.pkv__read b { color: var(--accent); }
+.pkv__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
