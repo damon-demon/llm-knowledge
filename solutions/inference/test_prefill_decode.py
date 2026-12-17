@@ -81,6 +81,9 @@ def test_decode_step_time_matches_the_figure():
     assert round(step(1, 1024) * 1e3, 4) == 4.0336
     assert round(step(256, 1024) * 1e3, 4) == 15.4166
     assert round(step(1, 131072) * 1e3, 4) == 8.295
+    # attention 也取大者（MLA 这类结构可以受算力限制）；权重换成 1 字节时读权重减半
+    assert decode_step_time(P, 1, 2**30, 2.4e12, BW, PEAK) == pytest.approx(4e-3 + 2.4e12 / PEAK)
+    assert decode_step_time(P, 1, 0, 0, BW, PEAK, 1) == pytest.approx(2e-3)
 
 
 def test_small_batches_are_almost_free_but_the_kv_read_never_amortises():
