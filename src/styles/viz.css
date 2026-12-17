@@ -1005,3 +1005,28 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .pkv__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .pkv__read b { color: var(--accent); }
 .pkv__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- BatchTimelinePanel（continuous-batching 的「图示」：4 个请求在静态 batch、迭代级调度、chunked prefill 下的时间线） ---------- */
+.cmp:has(.cbt) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.cbt) .cmp__arrow { display: none; }
+.cbt .viz-svg { max-width: 260px; margin: 6px auto 8px; }
+.viz-svg .cbt__name { font-size: 9px; font-weight: 600; fill: var(--text); }
+.viz-svg .cbt__axis text { font-size: 8.5px; fill: var(--text-2); }
+.cbt__axis line { stroke: var(--viz-muted); stroke-width: 0.8; }
+/* 每一步的边界：很淡的竖线 */
+.cbt__steps line { stroke: var(--viz-muted); stroke-opacity: 0.35; stroke-width: 0.6; }
+.cbt__pre rect { fill: color-mix(in srgb, var(--accent) 28%, var(--surface)); stroke: var(--accent); stroke-width: 1; }
+.cbt__toks circle { fill: var(--accent); }
+/* 排队：虚线；做完了还占着位置：表面色的虚线框 */
+.cbt__dash { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 2; }
+.cbt__held { fill: var(--surface-2); stroke: var(--viz-muted); stroke-width: 0.8; stroke-dasharray: 2 1.5; }
+.cbt__gapline { stroke: var(--warn-text); stroke-width: 1.5; }
+/* 细线外面的透明命中层，指针落得上去 */
+.viz-svg .cbt__hit, .viz-svg [data-hl-on] .cbt__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.cbt__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.cbt__grid { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 0 6px; }
+.cbt__h { color: var(--text-2); }
+.cbt__cell { padding: 0 4px; border-radius: 4px; }
+.cbt__read b { color: var(--accent); }
+.cbt__cell[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.cbt__row { margin: 4px 0 0; }
