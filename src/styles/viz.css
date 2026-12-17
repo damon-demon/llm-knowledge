@@ -1290,3 +1290,32 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .cmp:has(.lbp) .cmp__panels { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- MoeInferenceExplorer（moe-inference 的「图示」：expert 数、k、batch、专家并行的卡数和路由，每个 expert 的 token、算术强度、每张卡的负载、all-to-all） ---------- */
+.mie .viz-svg { max-width: 620px; margin-inline: auto; }
+.viz-svg .mie__title, .viz-svg .mie__axis { font-size: 7.5px; fill: var(--text-2); }
+.viz-svg .mie__ax { font-size: 7px; fill: var(--text-2); }
+.mie__grid { stroke: var(--border); stroke-width: 0.5; }
+.mie__base { stroke: var(--viz-muted); stroke-width: 0.8; }
+/* 卡与卡之间的分隔：只是背景，不接指针 */
+.mie__sep { stroke: var(--border); stroke-width: 0.6; stroke-dasharray: 1.5 1.5; pointer-events: none; }
+/* 每个 expert 的柱：灰色，到拐点以上的用主色 */
+.mie__bar { fill: var(--viz-muted); }
+.mie__bar--hot { fill: var(--accent); }
+.mie__ridge-l { stroke: var(--warn); stroke-width: 1; stroke-dasharray: 3 2; }
+.mie__gpu { fill: var(--viz-latent); }
+.mie__mean { stroke: var(--text); stroke-width: 0.8; stroke-dasharray: 3 2; }
+/* 两条虚线外面的透明命中线 */
+.viz-svg .mie__hit, .viz-svg [data-hl-on] .mie__hit { fill: none; stroke: transparent; stroke-width: 8px; }
+/* 柱很窄，点亮时描边细一点，免得糊成一片 */
+.viz-svg .mie__bars[data-hl-on] .mie__bar, .viz-svg .mie__gpus[data-hl-on] .mie__gpu { stroke-width: 0.5px; }
+.mie__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.mie__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.mie__read b { color: var(--accent); }
+.mie__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.mie__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 五个滑块的名字一栏固定 8.5em（最长的「每个 token 选 k 个」约 8em），值一栏 4em（最长的「4096」「64 张」），滑条左端对齐 */
+.viz-explorable:has(.mie) .viz-slider { grid-template-columns: 8.5em minmax(0, 1fr) 4em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.mie) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
