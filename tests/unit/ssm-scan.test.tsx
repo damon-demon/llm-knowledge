@@ -50,7 +50,10 @@ describe('ssm-scan data', () => {
     expect(crosses(2, 0)).toBe(false);
     expect(ssMode(0, 1)).toContain('被跳过');
     expect(ssMode(4, zoh(4, -2).a)).toContain('重新开始');
+    expect(ssMode(4, zoh(4, -2).a)).toContain('Δ₄·|A| 很大');
+    expect(ssMode(1.5, zoh(1.5, -2).a)).toContain('重新开始'); // e^{-3} ≈ 0.0498 < 0.05
     expect(ssMode(2, zoh(2, -0.5).a)).toContain('忘得越多');
+    expect(ssMode(1.25, zoh(1.25, -2).a)).toContain('忘得越多'); // e^{-2.5} ≈ 0.082
   });
   it('the grid and its outline fit in the board', () => {
     expect(GRID).toBe(158);

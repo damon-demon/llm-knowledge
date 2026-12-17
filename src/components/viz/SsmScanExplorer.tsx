@@ -14,7 +14,7 @@ interface Props {
 }
 
 /**
- * 一个通道的选择性 SSM 的衰减 mask L（行是第几个状态 h_i，列是第几个输入 x_j），颜色越深越接近 1；框住的是穿过第 4 个 token 的格子。
+ * 一个通道的选择性 SSM 的衰减 mask L（行是第几个状态 h_i，列是第几个输入 x_j），颜色越浓越接近 1；框住的是穿过第 4 个 token 的格子。
  * 联动 key：mask（L 的格子 ↔ selective_ssm.py 里算 L 的一行）、scan（外框和 L₈₁ 那一行读数 ↔ 递推的一行）、zoh（a₄、b̄₄ 那一行读数 ↔ ZOH 的一行）。
  * 外框不接鼠标（pointer-events: none），格子照常悬停；外框靠读数和代码行点亮。
  */
@@ -24,7 +24,7 @@ export function SsmScanPlot({ A, d4 }: Props) {
   const box = crossBox();
   return (
     <div className="ssx" data-a={A} data-d4={d4}>
-      <Board width={SS.W} height={SS.H} label={`A = ${A}、第 4 个 token 的 Δ = ${d4} 时的衰减 mask：第 i 行第 j 列是第 j 个输入在第 i 个状态里还剩多少，颜色越深越接近 1`}>
+      <Board width={SS.W} height={SS.H} label={`A = ${A}、第 4 个 token 的 Δ = ${d4} 时的衰减 mask：第 i 行第 j 列是第 j 个输入在第 i 个状态里还剩多少，颜色越浓越接近 1`}>
         <Heatmap values={L} x={SS.X0} y={SS.Y0} cell={SS.CELL} gap={SS.GAP} hl="mask" rowLabels={LABELS} colLabels={LABELS} />
         <rect className="ssx__cross" data-hl="scan" x={box.x} y={box.y} width={box.w} height={box.h} rx={3} />
       </Board>
@@ -61,7 +61,7 @@ export default function SsmScanExplorer() {
         <>
           <SsmScanPlot A={aOf(A)} d4={dOf(d)} />
           <p className="ssx__note">
-            {`一个通道、状态维度 1，B = C = 1；除第 4 个 token 以外，每个 token 的 Δ 都是 0.5。第 i 行第 j 列是第 j 个输入在第 i 个状态里还剩多少（不算输入权重 b̄），等于第 j+1 到第 i 个 token 的 a 连乘，所以格子越往左下越浅；框里是穿过第 4 个 token 的格子，都乘上了 a₄。示意：数按 ZOH 的公式精确算出。`}
+            {`一个通道、状态维度 1，B = C = 1；除第 4 个 token 以外，每个 token 的 Δ 都是 0.5。第 i 行第 j 列是第 j 个输入在第 i 个状态里还剩多少（不算输入权重 b̄），等于第 j+1 到第 i 个 token 的 a 连乘，所以格子越往左下颜色越淡；框里是穿过第 4 个 token 的格子，都乘上了 a₄。示意：数按 ZOH 的公式精确算出。`}
           </p>
         </>
       )}
