@@ -26,7 +26,7 @@ def fake_quant_fp8(x, scale=None):
     # @step:3 FP8 E4M3：默认整个张量一个 scale，把最大的值放到 448；转成 float8_e4m3fn 再转回来
     if scale is None:
         scale = x.abs().max() / E4M3_MAX  # @hl:scale
-    # ⚠️ float8_e4m3fn 没有无穷，超过 464 的数直接转成 NaN；scale 来自校准集时新的激活可能更大，先截到 ±448
+    # ⚠️ float8_e4m3fn 没有无穷：不截断时 2.12 把超过 464 的数转成 NaN，2.15 自己截到 ±448；先截断，不依赖版本
     q = torch.clamp(x / scale, -E4M3_MAX, E4M3_MAX).to(torch.float8_e4m3fn)  # @hl:e4m3
     return q.to(x.dtype) * scale
 

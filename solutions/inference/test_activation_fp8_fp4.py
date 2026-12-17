@@ -75,8 +75,9 @@ def test_e4m3_rounding_and_saturation():
     assert [q(v) for v in (1.3, 0.3, 17.0, 19.0, 448.0, 449.0, 464.0, 500.0, -1e6)] == [1.25, 0.3125, 16.0, 20.0, 448.0, 448.0,
                                                                                           448.0, 448.0, -448.0]
     assert [q(v) for v in (2.0 ** -9, 3 * 2.0 ** -11, 2.0 ** -10)] == [2.0 ** -9, 2.0 ** -9, 0.0]
-    # 不先截断：float8_e4m3fn 没有无穷，500 直接转成 NaN
-    assert torch.tensor([500.0]).to(torch.float8_e4m3fn).float().isnan().all()
+    # 不先截断时看 PyTorch 的版本：2.12 上 500 转成 NaN，2.15 上截到 448；fake_quant_fp8 先截断，两个版本都是 448
+    raw = torch.tensor([500.0]).to(torch.float8_e4m3fn).float().item()
+    assert math.isnan(raw) or raw == 448.0
     # 默认的 scale 把最大的值放到 448，最大的值原样回来
     x = toy()
     assert fake_quant_fp8(x)[9].item() == pytest.approx(23.0, abs=1e-12)
