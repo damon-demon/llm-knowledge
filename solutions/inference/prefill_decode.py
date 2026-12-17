@@ -48,7 +48,8 @@ def decode_arithmetic_intensity(B, d_in, d_out, bytes_per_value=2):
     return flops / moved
 
 
-def decode_step_time(params, batch, kv_bytes, attn_flops, bandwidth, peak, bytes_per_value=2):
+def decode_step_time(params, batch, kv_bytes, attn_flops, bandwidth, peak,
+                     bytes_per_value=2):
     # @step:6 decode 一步的时间：线性层和 attention 各取读写和计算中较大的那个，再加起来
     linear = max(params * bytes_per_value / bandwidth, 2 * params * batch / peak)  # @hl:weight
     # ⚠️ attention 每个请求读自己的 KV，batch 变大时读的字节跟着变多，算术强度不随 batch 提高

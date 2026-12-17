@@ -66,6 +66,8 @@ describe('flash-attention data', () => {
     expect(r4(a.lse)).toBe(3.3339);
     expect(r4(b.lse)).toBe(3.7303);
     for (const r of [6, 7]) expect(r4(onlineRow(FA_S[r], FA_BLOCK).lse)).toBe(r4(logsumexp(FA_S[r])));
+    // 每个块里最大分数的位置是整行里的列号：块 1 的 [0, 3] 里最大的 3 在第 3 列，不是 j * 块长
+    expect(onlineRow([0, 1, 0, 3], 2).steps[1].argmax).toBe(3);
     // 分数整体加上一个很大的数也不溢出，logsumexp 跟着加上同一个数
     expect(r4(onlineRow(FA_S[7].map((s) => s + 1000), FA_BLOCK).lse)).toBe(r4(b.lse + 1000));
   });
@@ -120,6 +122,7 @@ describe('flash-attention data', () => {
 describe('FlashFigure', () => {
   it('step 1: 64 cells in HBM and the standard traffic', () => {
     const html = renderToStaticMarkup(<FlashFigure step={0} />);
+    expect(html).not.toContain('<!-- -->');
     expect(count(html, /class="fax__cell fax__cell--hbm"/g)).toBe(64);
     expect(v(html, 'hbm')).toBe('320');
     expect(v(html, 'sp')).toBe('256');
@@ -131,6 +134,7 @@ describe('FlashFigure', () => {
   });
   it('step 2: the tile in SRAM is linked to the code, rows 6 and 7 show their scores', () => {
     const html = renderToStaticMarkup(<FlashFigure step={1} />);
+    expect(html).not.toContain('<!-- -->');
     expect(count(html, /class="fax__cell fax__cell--tile" data-rc="\d-\d" data-hl="tile"/g)).toBe(4);
     expect(count(html, /class="fax__cell fax__cell--todo"/g)).toBe(12);
     expect(count(html, /<p class="fax__row" data-hl="tile">/g)).toBe(1);
@@ -141,6 +145,7 @@ describe('FlashFigure', () => {
   });
   it('step 3: the three cells that raise m and the rescale row are linked, logsumexp of rows 6 and 7', () => {
     const html = renderToStaticMarkup(<FlashFigure step={2} />);
+    expect(html).not.toContain('<!-- -->');
     expect([...html.matchAll(/fax__cell--max" data-rc="(\d-\d)" data-hl="rescale"/g)].map((m) => m[1])).toEqual(['6-4', '7-2', '7-6']);
     expect(count(html, /<p class="fax__row" data-hl="rescale">/g)).toBe(1);
     expect([v(html, 'm6'), v(html, 'm7')]).toEqual(['1.0 → 1.0 → 2.5 → 2.5', '1.0 → 2.0 → 2.0 → 3.0']);
@@ -149,6 +154,7 @@ describe('FlashFigure', () => {
   });
   it('step 4: six skipped blocks linked to the code, four masked cells, the causal traffic', () => {
     const html = renderToStaticMarkup(<FlashFigure step={3} />);
+    expect(html).not.toContain('<!-- -->');
     expect([...html.matchAll(/class="fax__skip" data-hl="skip" data-ij="(\d-\d)"/g)].map((m) => m[1])).toEqual(['0-1', '0-2', '0-3', '1-2', '1-3', '2-3']);
     expect(count(html, /class="fax__cell fax__cell--mask"/g)).toBe(4);
     expect(count(html, /class="fax__cell fax__cell--done"/g)).toBe(36);
@@ -158,6 +164,7 @@ describe('FlashFigure', () => {
   });
   it('step 5: the two loop orders, FlashAttention-2 linked to the code', () => {
     const html = renderToStaticMarkup(<FlashFigure step={4} />);
+    expect(html).not.toContain('<!-- -->');
     expect(count(html, /class="fax__mc"/g)).toBe(32);
     expect(count(html, /<g class="fax__mini fax__mini--fa2" data-hl="order">/g)).toBe(1);
     expect(count(html, /<p class="fax__row" data-hl="order">/g)).toBe(1);
@@ -169,6 +176,7 @@ describe('FlashFigure', () => {
   });
   it('step 6: one decode row in four segments, each with its logsumexp, merged into the full row', () => {
     const html = renderToStaticMarkup(<FlashFigure step={5} />);
+    expect(html).not.toContain('<!-- -->');
     expect(count(html, /class="fax__cell fax__cell--done" data-rc="7-\d"/g)).toBe(8);
     expect(count(html, /class="fax__seg"/g)).toBe(4);
     expect(count(html, /<g class="fax__merge" data-hl="merge">/g)).toBe(1);

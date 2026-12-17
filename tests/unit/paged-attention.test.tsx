@@ -119,6 +119,8 @@ describe('PagedKvPanel', () => {
     expect(out).toContain('<p class="pkv__row" data-hl="cow">写时复制 <b data-v="copies">1</b> 次：B 写新 token 之前，先把共用的块 2 复制成块 4</p>');
     expect(out).toContain('<p class="pkv__row" data-hl="shared">块 1 由 B、C 共用，引用计数 <b data-v="ref">2</b></p>');
     expect(out).toContain('块表 A <b data-v="ta">0、3</b> · B <b data-v="tb">1、4</b> · C <b data-v="tc">1、2</b>');
+    expect(out).toContain('空闲 <b data-v="free">3</b> 块');
+    expect(out).toContain('空着 <b data-v="internal">3</b> 个槽');
     expect(out).not.toContain('<!-- -->');
   });
 });

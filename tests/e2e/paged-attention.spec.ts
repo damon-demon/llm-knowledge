@@ -86,7 +86,7 @@ test('pointing at a wasted slot, the shared block, the copied block or a block t
   await expect(page.locator('[data-hl-on]')).toHaveCount(8);
   await point(panel(page, '分页 + 写时复制').locator('.pkv__cell--copy').first(), mobile);
   await expect(page.locator('.pkv__note[data-hl-on]')).toHaveText(['B 块 1（复制）']);
-  await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toContainText('self.k_pool[new], self.v_pool[new] = self.k_pool[table[-1]], self.v_pool[table[-1]]');
+  await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toContainText('self.k_pool[new] = self.k_pool[table[-1]]');
   await expect(page.locator('[data-hl-on]')).toHaveCount(4);
   await point(panel(page, '分页').locator('.pkv__row[data-hl="table"]'), mobile);
   // 两个分页面板的块表、「kernel 是否要改」一列和按块表取 K 的一行
@@ -100,7 +100,7 @@ test('each linked line of the code lights its blocks, readouts and column', asyn
   await page.goto(URL);
   const code = page.locator(CODE);
   for (const [key, text, n] of [
-    ['cow', 'self.k_pool[new], self.v_pool[new] = self.k_pool[table[-1]], self.v_pool[table[-1]]', 4],
+    ['cow', 'self.k_pool[new] = self.k_pool[table[-1]]', 4],
     ['shared', 'self.ref[b] += 1', 8],
     ['table', 'k = k_pool[block_table].reshape(-1, k_pool.shape[-1])[:seq_len]', 7],
   ] as const) {

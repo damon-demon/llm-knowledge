@@ -2,17 +2,17 @@
 title: FlashAttention 1/2/3：分块、online softmax 与 split-KV
 module: inference
 order: 2
-summary: 'FlashAttention 把 Q、K、V 切成块，一次只把几块读进 GPU 片上的 SRAM 算，用 online softmax 一边读一边更新每行的最大值、指数和与输出，S、P 这两个 N × N 的矩阵不写进 HBM，结果和标准 attention 数学上相等，浮点运算并没有变少（causal 时跳过整块被遮住的部分另算）。FlashAttention-2 把外层循环换成 Q 块，循环里不再除以指数和，只存 logsumexp，并按序列长度并行。FlashAttention 和 FlashAttention-2 在 causal 时都把对角线以上的块整块跳过。FlashAttention-3 在 H100 上让数据搬运、矩阵乘和 softmax 异步重叠，并支持 FP8。decode 时一个请求一步只有 1 个 query，Flash-Decoding 把 K、V 切成几段并行算，再按每段的 logsumexp 合并'
+summary: 'FlashAttention 把 Q、K、V 切成块，一次只把几块读进 GPU 片上的 SRAM 算，用 online softmax 一边读一边更新每行的最大值、指数和与输出，S、P 这两个 N × N 的矩阵不写进 HBM，结果和标准 attention 数学上相等，浮点运算并没有变少（causal 时跳过整块被遮住的部分另算）。FlashAttention-2 把外层循环换成 Q 块，循环里不再除以指数和，只存 logsumexp，并按序列长度并行。FlashAttention 和 FlashAttention-2 在 causal 时都把对角线以上的块整块跳过。FlashAttention-3 在 H100 上让数据搬运、矩阵乘和 softmax 异步重叠，并支持 FP8。decode 时一个请求一步只有 1 个 query，batch 又小时，Flash-Decoding 把 K、V 切成几段并行算，再按每段的 logsumexp 合并'
 keyPoints:
-  - 'HBM 读写：标准实现把 $S = QK^\top / \sqrt{d}$ 和 $P = \operatorname{softmax}(S)$ 各写进 GPU 显存（HBM）一遍、读出来一遍，$N$ 个 token 时是 $4N^2$ 个数；FlashAttention（2205.14135）分块算，S、P 不出片上的 SRAM。论文的定理 2：SRAM 能放 $M$ 个数、$d \le M \le Nd$ 时，标准实现要 $\Theta(Nd + N^2)$ 次 HBM 访问，FlashAttention 是 $\Theta(N^2 d^2 / M)$。省的是显存和显存读写，浮点运算不少：反向要重算 S、P，还略多一些（causal 时跳过整块被遮住的部分另算）'
-  - 'online softmax：每行记到目前为止的最大分数 $m$ 和 $e^{s - m}$ 的和 $\ell$；读到新的一块、$m$ 变大时，旧的 $\ell$ 和输出先乘上 $e^{m_\text{旧} - m_\text{新}}$，再加上这一块。读完所有块，输出除以 $\ell$，和一次算整行数学上相等；每行存下 logsumexp $m + \log \ell$，反向传播靠它按块重算 $P$'
-  - 'FlashAttention-2（2307.08691）：外层循环换成 Q 块，一个 Q 块的输出和统计量一直留在片上，最后写一次；循环里不再每步除以 $\ell$，只存 logsumexp；除了 batch 和 head，按序列长度并行。causal 时对角线以上的块整块跳过，论文说 FlashAttention 和 FlashAttention-2 都按块算，都能这样跳。论文在 A100 上测到前向最高达到理论算力的 73%，FlashAttention 是 30% 到 50%'
-  - 'FlashAttention-3（2407.08608）针对 H100：一部分 warp 专门搬数据，和做矩阵乘的 warp 异步重叠；两组 warp 交替做 softmax 和矩阵乘；支持 FP8（Q、K、V 按块量化，Q、K 先乘一个随机正交矩阵压平离群值）。论文说 FP16 前向比 FlashAttention-2 快 1.5 到 2.0 倍，最高 740 TFLOPs/s（理论算力的 75%），FP8 接近 1.2 PFLOPs/s'
+  - 'HBM 读写：标准实现把 $S = QK^\top / \sqrt{d}$ 和 $P = \operatorname{softmax}(S)$ 各写进 GPU 显存（HBM）一遍、读出来一遍，$N$ 个 token 时是 $4N^2$ 个数；FlashAttention（2205.14135）分块算，$S$、$P$ 不出片上的 SRAM。论文的定理 2：SRAM 能放 $M$ 个数、$d \le M \le Nd$ 时，标准实现要 $\Theta(Nd + N^2)$ 次 HBM 访问，FlashAttention 是 $\Theta(N^2 d^2 / M)$。省的是显存和显存读写，浮点运算不少：反向要重算 $S$、$P$，还略多一些（causal 时跳过整块被遮住的部分另算）'
+  - 'online softmax：每行记到目前为止的最大分数 $m$ 和 $e^{x - m}$ 的和 $\ell$（$x$ 是这一行的分数）；读到新的一块、$m$ 变大时，旧的 $\ell$ 和输出先乘上 $e^{m_\text{旧} - m_\text{新}}$，再加上这一块。读完所有块，输出除以 $\ell$，和一次算整行数学上相等；每行存下 logsumexp $m + \log \ell$，反向传播靠它按块重算 $P$'
+  - 'FlashAttention-2（2307.08691）：外层循环换成 Q 块，一个 Q 块的输出和统计量一直留在片上，最后写一次；循环里不再每步除以 $\ell$，只存 logsumexp；除了 batch 和 head，按序列长度并行。causal 时对角线以上的块整块跳过，论文说 FlashAttention 和 FlashAttention-2 都按块算，都能这样跳。论文在 A100 上的 attention 单项测试里（序列 512 到 16K）前向最高达到理论算力的 73%，FlashAttention 是 30% 到 50%'
+  - 'FlashAttention-3（2407.08608）针对 H100：一部分 warp 专门搬数据，和做矩阵乘的 warp 异步重叠；两组 warp 交替做 softmax 和矩阵乘；支持 FP8（Q、K、V 按块量化，Q、K 先乘一个随机正交矩阵压平离群值）。论文说 attention 单项测试里（序列 512 到 16K）FP16 前向比 FlashAttention-2 快 1.5 到 2.0 倍，最高 740 TFLOPs/s（理论算力的 75%），FP8 接近 1.2 PFLOPs/s'
   - 'decode 的 split-KV：decode 时每个请求一步只有 1 个 query，batch 又比 GPU 上流式多处理器的个数少时，按 batch 和 query 的块并行占不满 GPU。Flash-Decoding（2023 年的博客）把 K、V 沿序列切成几段并行算，每段多写每行一个 logsumexp，最后按 $e^{\mathrm{lse}_s - \mathrm{lse}}$ 加权合并；FlashInfer（2501.01005）把（输出，logsumexp）这一对叫作 attention state，合并满足结合律和交换律'
 stats:
   - { value: "4N²", label: "标准 attention 进出 HBM 的中间结果：S、P 两个 N × N 矩阵各写一遍、读一遍；FlashAttention 一个也不写" }
-  - { value: "73%", label: "FlashAttention-2（2307.08691）在 A100 上前向最高达到的理论算力比例；FlashAttention 是 30% 到 50%" }
-  - { value: "740 TFLOPs/s", label: "FlashAttention-3（2407.08608）在 H100 上 FP16 前向的最高速度，理论算力的 75%" }
+  - { value: "73%", label: "FlashAttention-2（2307.08691）在 A100 上 attention 单项测试的前向最高理论算力比例；FlashAttention 是 30% 到 50%" }
+  - { value: "740 TFLOPs/s", label: "FlashAttention-3（2407.08608）在 H100 上 attention 单项测试里 FP16 前向的最高速度，理论算力的 75%" }
 questions:
   - id: flash-attn-io
     type: 计算
@@ -26,7 +26,7 @@ questions:
 
       **为什么快。** softmax、mask、dropout 这些逐元素的运算几乎不怎么算，标准实现的时间主要花在把 $S$、$P$ 搬进搬出 HBM 上。FlashAttention 把矩阵乘、softmax、mask 融合进一个 kernel，中间结果留在片上。2205.14135 §2.1 举的 A100：HBM 40 到 80 GB、带宽 1.5 到 2.0 TB/s；108 个流式多处理器各有 192 KB 的片上 SRAM，加起来的带宽估计约 19 TB/s（论文图 1 写的是 SRAM 一共 20 MB）。论文图 2 里的小表（`GPT-2` medium，序列 1024、head 维度 64、16 个 head、batch 64，A100，前向加反向）：FlashAttention 的浮点运算是 75.2 GFLOPs，比标准实现的 66.6 GFLOPs 还多（反向要重算），HBM 读写却从 40.3 GB 降到 4.4 GB，耗时从 41.7 ms 降到 7.3 ms。
 
-      **追问：矩阵乘换成更低的精度以后，瓶颈在哪？** 2026 年的 2609.33135（MpFA）摘要说，在 Blackwell 的 `FP4` Tensor Core 上，整个 attention 都用 `FP4` 往往换不来端到端的加速，原因在矩阵乘以外：softmax 之后的在线量化、tensor memory 和共享内存上的数据搬运、softmax 那一段的资源争用。它的做法是 $QK^\top$ 用 `NVFP4`、$PV$ 用 FP8（摘要写作 `QK4PV8`），再加一个实现成额外一次 Tensor Core 矩阵乘的秩一平滑补偿来找回准确率。摘要（v2）说在一张 Nvidia `SM100` GPU 上（v1 写的是 B200）、16K 到 128K 的上下文、`Llama-3.1-8B` 和 `Qwen3-14B` 上，端到端的输出吞吐是 BF16 FlashAttention-4 的 2.81 倍，没写这是平均还是最高，也没写 batch；在 5 组基准、两个模型上，补偿找回了 62.5% 的准确率损失，kernel 多花约 2.0% 的时间。
+      **追问：矩阵乘换成更低的精度以后，瓶颈在哪？** 2026 年的 2609.33135（MpFA）摘要说，在 Blackwell 的 `FP4` Tensor Core 上，整个 attention 都用 `FP4` 往往换不来端到端的加速，原因在矩阵乘以外：softmax 之后的在线量化、tensor memory 和共享内存上的数据搬运、softmax 那一段的资源争用。MpFA 的做法是 $QK^\top$ 用 `NVFP4`、$PV$ 用 FP8（摘要写作 `QK4PV8`），再加一个实现成额外一次 Tensor Core 矩阵乘的秩一平滑补偿来找回准确率。摘要（v2）说在一张 Nvidia `SM100` GPU 上（v1 写的是 B200）、16K 到 128K 的上下文、`Llama-3.1-8B` 和 `Qwen3-14B` 上，端到端的输出吞吐是 BF16 FlashAttention-4 的 2.81 倍，没写这是平均还是最高，也没写 batch；在 5 组基准、两个模型上，补偿找回了 62.5% 的准确率损失，kernel 多花约 2.0% 的时间。
   - id: flash-attn-online
     type: 概念
     q: online softmax 怎样做到分块算、结果仍和整行 softmax 数学上相等？为什么数值上稳定？反向传播存什么、怎么算？
@@ -50,13 +50,13 @@ questions:
     a: |
       **FlashAttention（2205.14135，2022）。** 分块、online softmax、反向重算，矩阵乘、softmax、mask、dropout 融合进一个 CUDA kernel；外层循环 K、V 块，内层循环 Q 块，每算一对块就把这个 Q 块的 $O$、$\ell$、$m$ 写回 HBM。论文报告的端到端训练速度：`BERT-large`（序列 512）比 MLPerf 1.1 的训练速度纪录快 15%（纪录是 Nvidia 提交的成绩；论文在 8 张 A100 上训练）；`GPT-2`（序列 1K，8 张 A100）比 HuggingFace 的实现快 3 倍（表 2 里 small 是 3.5 倍、medium 是 3.0 倍），比 `Megatron-LM` 最多快 1.7 倍（第 4 节开头的列表里写的是 1.8 倍）；long-range arena（序列 1K 到 4K）比标准 attention 快 2.4 倍，这是 5 个任务的几何平均，没写 GPU。
 
-      **FlashAttention-2（2307.08691，2023）。** 论文说 FlashAttention 在 A100 上前向只到理论算力的 30% 到 50%，反向 25% 到 35%，原因是线程块和 warp 之间的分工不好。三处改动：
+      **FlashAttention-2（2307.08691，2023）。** 论文说 FlashAttention 在 A100 上前向只到理论算力的 30% 到 50%，反向 25% 到 35%（摘要笼统写的是 25% 到 40%），原因是线程块和 warp 之间的分工不好。三处改动：
 
       - **矩阵乘以外的运算能省就省。** A100 的 FP16/BF16 矩阵乘是 312 TFLOPs/s，FP32 的非矩阵乘运算只有 19.5 TFLOPs/s，论文说每个非矩阵乘的浮点运算贵 16 倍。所以循环里不再每步除以 $\ell$，读完才除一次；给反向传播只存每行一个 logsumexp，不再存 $m$ 和 $\ell$ 两个数。
       - **外层循环换成 Q 块。** 不同的 Q 块交给不同的线程块，除了 batch 和 head，序列长度这一维也能并行，序列长、batch 或 head 数少时更能用满 GPU。论文说这个循环顺序和按序列长度并行最早是 Phil Tillet 在 Triton 实现里提出的。
       - **线程块里 warp 的分工。** FlashAttention 把 K、V 分给 4 个 warp（论文叫「split-K」），各 warp 的中间结果要写进共享内存、同步、再加起来；FlashAttention-2 改成把 Q 分给各个 warp，warp 之间不用通信。
 
-      causal 时对角线以上的块整块跳过，这一点不是 FlashAttention-2 才有：论文说 FlashAttention 和 FlashAttention-2 都按块算，都可以这样跳，比不带 causal mask 快约 1.7 到 1.8 倍，没写这个数的测试设置。在 A100（80GB）上，前向最高到理论算力的 73%、反向最高 63%，论文说约是 FlashAttention 的 2 倍；端到端训练 `GPT3-2.7B`（8K 上下文，8 张 A100）时每张卡 225 TFLOPs/s，是 72% 的 MFU（模型 FLOPs 利用率），算 FLOPs 时 causal 的 attention 没有减半。
+      causal 时对角线以上的块整块跳过，这一点不是 FlashAttention-2 才有：论文说 FlashAttention 和 FlashAttention-2 都按块算，都可以这样跳，比不带 causal mask 快约 1.7 到 1.8 倍，没写这个数的测试设置。在 A100（80GB）上的 attention 单项测试里（序列 512 到 16K，总 token 数固定为 16K，head 维度 64 或 128），前向最高到理论算力的 73%、反向最高 63%，论文说约是 FlashAttention 的 2 倍；端到端训练 `GPT3-2.7B`（8K 上下文，8 张 A100）时每张卡 225 TFLOPs/s，是 72% 的 MFU（模型 FLOPs 利用率），算 FLOPs 时 causal 的 attention 没有减半。
 
       **FlashAttention-3（2407.08608，2024）。** 论文说 FlashAttention-2 在 H100 上只到 35% 的利用率。H100 上矩阵乘（FP16 989 TFLOPs/s）和指数这类特殊函数（3.9 TFLOPs/s）差得更远：head 维度 128 的 FP16 前向里，矩阵乘的浮点运算是指数的 512 倍，指数的吞吐却只有矩阵乘的 1/256，指数能占到矩阵乘一半的时间。办法有三个：
 
@@ -64,7 +64,7 @@ questions:
       - **softmax 和矩阵乘错开。** 两组 warp 交替（pingpong），一组做 softmax 时另一组做矩阵乘；论文举的例子是 head 维度 128、序列 8192 的 FP16 前向，从 570 升到 620 到 640 TFLOPs/s。同一组 warp 里也跨迭代把 softmax 和矩阵乘错开。
       - **FP8。** Q、K、V 按块各自量化，Q、K 先乘一个随机正交矩阵（随机 ±1 的对角阵乘 Hadamard 矩阵），把离群值摊平。
 
-      论文说在 H100 上 FP16 前向比 FlashAttention-2 快 1.5 到 2.0 倍（反向 1.5 到 1.75 倍），最高 740 TFLOPs/s（75%）；FP8 接近 1.2 PFLOPs/s。在注入了离群值的合成输入上，FP8 的均方根误差降到按整个张量缩放的 FP8 标准实现的 1/2.6；表 3 里去掉按块量化误差几乎不变，去掉正交变换就回到基线的误差。
+      论文说在 H100 上的 attention 单项测试里（序列 512 到 16K，总 token 数固定为 16K，head 维度 64、128、256），FP16 前向比 FlashAttention-2 快 1.5 到 2.0 倍（反向 1.5 到 1.75 倍），最高 740 TFLOPs/s（75%）；FP8 接近 1.2 PFLOPs/s。在注入了离群值的合成输入上，FP8 的均方根误差降到按整个张量缩放的 FP8 标准实现的 1/2.6；表 3 里去掉按块量化误差几乎不变，去掉正交变换就回到基线的误差。
 
       **FlashAttention-4（2603.05451，2026）。** 针对 Blackwell（B200）。论文说 B200 的 Tensor Core 吞吐翻了一倍（FP16/BF16 是 2.25 对 H100 的 1 PFLOPs/s），指数单元和共享内存带宽不变或增长得慢（每个流式多处理器上和 H100 一样），瓶颈变成共享内存的读写和指数。办法：更大的块、完全异步的矩阵乘流水线；每行一部分指数（10% 到 25%）用 `FMA` 单元上的多项式模拟，和硬件的指数单元同时算；只在最大值涨得足够多时才 rescale；反向用 tensor memory 和 `2-CTA` 的矩阵乘模式，降低共享内存的读写，全局原子加的次数减半。论文正文说在 B200、BF16 上比 cuDNN 9.13 最多快 1.3 倍、比 Triton 最多快 2.7 倍（这两个数来自前向，序列 1K 到 32K，总 token 数固定为 32K），最高 1613 TFLOPs/s（71%），附录 A.1 的测试环境却写的是 `B100 180GB SXM6`；图 4 的说明也写了，较新版本的 cuDNN 吸收了这些技术以后，速度和 FlashAttention-4 差不多。
 
@@ -91,7 +91,7 @@ questions:
 
       **为什么对。** $e^{\mathrm{lse}_s}$ 就是第 $s$ 段的 $\sum e^{x}$，$o_s$ 是这一段按段内归一化的加权平均。乘上 $e^{\mathrm{lse}_s}$ 还原成没归一化的和，各段加起来再除以总的 $e^{\mathrm{lse}}$，就是整行的 softmax 加权。实现时先减去各段 $\mathrm{lse}_s$ 的最大值再取指数，不会溢出。博客说 online softmax 在 Flash-Decoding 里用了两层：段内像 FlashAttention 那样分块，段间做最后的合并。
 
-      **效果。** 博客说在 `CodeLlama-34B` 上、batch 1、序列 512 到 64K，序列很长时生成最多快 8 倍，比较的是 2.2 版以前的 FlashAttention-2；正文没写这组端到端测试用的 GPU 型号，图的标题写的是 4 路模型并行。博客的 attention 单项测试（A100、FP16，比的是 FlashAttention v2.0.9）正文说最多快 50 倍，但它发布的表里最大约 43 倍（batch 1、序列 128K）。
+      **效果。** 博客说在 `CodeLlama-34B` 上、batch 1、序列 512 到 64K，序列很长时生成最多快 8 倍，比较的是 2.2 版以前的 FlashAttention-2；正文没写这组端到端测试用的 GPU 型号，图的标题写的是 4 路模型并行。博客的 attention 单项测试（A100、FP16，比的是 FlashAttention v2.0.9）正文说最多快 50 倍，但博客发布的表里最大约 43 倍（batch 1、序列 128K）。
 
       **FlashInfer 的写法。** FlashInfer（2501.01005）把一对 $[o; \mathrm{lse}]$ 叫作 attention state，两段的合并记作 $\oplus$；$\oplus$ 满足结合律和交换律，几段可以按任意顺序、任意分组合并，attention 的输出和这个合并就像矩阵乘里的部分和与加法。FlashInfer 的调度只把 KV 长的请求切段，按长度把各段分给线程块做负载均衡；为了输出确定，不用原子加来合并。按块存放的 KV cache（见「PagedAttention：分页的 KV cache、块表与写时复制」那一页）在 FlashInfer 里也统一成一种块稀疏的格式来读。
 
@@ -213,7 +213,7 @@ $$
 
 和 $4N^2$ 之比约 $d / (2B_r)$。2205.14135 的定理 2 按 SRAM 大小给出：$d \le M \le Nd$ 时，标准实现要 $\Theta(Nd + N^2)$ 次 HBM 访问，FlashAttention 是 $\Theta(N^2 d^2 / M)$，块长按 SRAM 取（$B_c = \lceil M / 4d \rceil$）。论文说典型的 $d$（64 到 128）和 $M$（约 100KB）下，$d^2$ 远小于 $M$。
 
-**causal。** 第 $r$ 行只看位置不超过 $r$ 的 key。Q 块 $i$（从 1 数）只需要 K、V 块 $1$ 到 $\min(\lceil iB_r / B_c \rceil, T_c)$，后面的块整块不读、不算，只有和对角线相交的块要逐格加 mask。$B_r = B_c$ 时要算 $T_r(T_r + 1)/2$ 对块，块数多时接近一半。FlashAttention-2 的论文说这让 causal 比不带 mask 快约 1.7 到 1.8 倍。
+**causal。** 第 $r$ 行只看位置不超过 $r$ 的 key。Q 块 $i$（从 1 数）只需要 K、V 块 $1$ 到 $\min(\lceil iB_r / B_c \rceil, T_c)$，后面的块整块不读、不算，只有和对角线相交的块要逐格加 mask。$B_r = B_c$ 时要算 $T_r(T_r + 1)/2$ 对块，块数多时接近一半。FlashAttention-2 的论文说这让 causal 比不带 mask 快约 1.7 到 1.8 倍，没写这个数的测试设置。
 
 **反向。** 2205.14135 存 $O$ 和每行的 $m$、$\ell$，FlashAttention-2 只存 $L$；反向按块从 $Q$、$K$、$V$ 重算 $S$，$P = e^{S - L}$，不用存 $N \times N$ 的 $P$。重算多了浮点运算，$d \le M \le Nd$ 时 HBM 访问仍是 $\Theta(N^2 d^2 / M)$（2205.14135 的定理 5）。
 
@@ -230,7 +230,7 @@ $$
 FlashInfer（2501.01005）把一对 $[o; \mathrm{lse}]$ 叫作 attention state，两段的合并记作 $\oplus$；$\oplus$ 满足结合律和交换律，几段可以按任意顺序、任意分组合并。
 
 <Callout type="warn">
-「FlashAttention 把 attention 变成了线性复杂度」是误解。额外的显存是 $O(N)$，计算仍是 $O(N^2 d)$，HBM 读写也仍随 $N^2$ 增长，只是常数小得多（K、V 重复读的遍数由块长、也就是 SRAM 大小决定）。它是精确的 attention，和标准实现只差浮点舍入的顺序；块稀疏 FlashAttention 按事先给定的块级稀疏图样跳过整块，那才是近似。
+「FlashAttention 把 attention 变成了线性复杂度」是误解。额外的显存是 $O(N)$，计算仍是 $O(N^2 d)$，HBM 读写也仍随 $N^2$ 增长，只是常数小得多（K、V 重复读的遍数由块长、也就是 SRAM 大小决定）。FlashAttention 是精确的 attention，和标准实现只差浮点舍入的顺序；块稀疏 FlashAttention 按事先给定的块级稀疏图样跳过整块，那才是近似。
 </Callout>
 
 ## 手撕

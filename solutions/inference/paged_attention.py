@@ -47,7 +47,8 @@ class BlockAllocator:
         elif self.ref[table[-1]] > 1:
             # ⚠️ 只复制这一块：前面填满的块以后不会再写，一直共用；原来的块引用计数减 1，减到 1 以后剩下的那个序列直接写
             new = self._take()
-            self.k_pool[new], self.v_pool[new] = self.k_pool[table[-1]], self.v_pool[table[-1]]  # @hl:cow
+            self.k_pool[new] = self.k_pool[table[-1]]  # @hl:cow
+            self.v_pool[new] = self.v_pool[table[-1]]
             self.ref[table[-1]] -= 1
             table[-1] = new
         self._write(seq, k_t, v_t)

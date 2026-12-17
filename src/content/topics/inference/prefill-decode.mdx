@@ -5,7 +5,7 @@ order: 1
 summary: 'LLM 推理分两个阶段。prefill 一次并行处理整个提示，写入 KV cache，产出第一个 token；decode 每一步每个请求只算一个新 token，却要读一遍全部权重和这个请求的全部 KV。decode 时线性层的算术强度约等于 batch 大小（BF16 权重），batch 小于 GPU 的拐点时受显存带宽限制，加大 batch 几乎不增加线性层的时间，读 KV 比读权重少得多时吞吐近似随 batch 线性上升；attention 部分每个请求读自己的 KV，算术强度不随 batch 提高，MHA、GQA 时 batch 再大也受带宽限制。指标上，TTFT 由排队和 prefill 决定，TPOT 由 decode 一步的时间决定，goodput 是在 SLO 达标率的目标下（一个请求要同时满足 TTFT 和 TPOT 的 SLO 才算达标）每张卡能服务的最大请求率。KV cache 随 batch 和上下文线性增长，显存装不下就限制了 batch'
 keyPoints:
   - '两个阶段：prefill 一次算完提示的 $T$ 个 token，矩阵乘的输入是 $T$ 行，写入 KV cache 并产出第一个 token；decode 每一步每个请求只有 1 个新 token，却要读一遍全部权重和这个请求的 KV。Sarathi（2308.16369）在 `LLaMA-13B`、A6000、序列长度 1024 上测到，batch 1 时 decode 每个 token 的耗时多达 prefill 的 200 倍'
-  - '算术强度：batch 为 $B$ 的 decode 过一个 $d_{in} \times d_{out}$ 的 BF16 线性层，FLOPs 约 $2Bd_{in}d_{out}$、读权重 $2d_{in}d_{out}$ 字节，强度约为 $B$ FLOPs / 字节；低于 GPU 的拐点（算力除以带宽）时受显存带宽限制，加大 batch 几乎不增加线性层的时间（读 KV 比读权重少得多时，整步也几乎不变）。attention 每个请求读自己的 KV，强度和 batch 无关（BF16、GQA 每组 $g$ 个 query head 时约为 $g$），batch 大到线性层受算力限制以后，读 KV 仍然受带宽限制'
+  - '算术强度：batch 为 $B$ 的 decode 过一个 $d_{in} \times d_{out}$ 的 BF16 线性层，FLOPs 约 $2Bd_{in}d_{out}$、读权重 $2d_{in}d_{out}$ 字节，强度约为 $B$ FLOPs / 字节；低于 GPU 的拐点（算力除以带宽）时受显存带宽限制，加大 batch 几乎不增加线性层的时间（读 KV 比读权重少得多时，整步也几乎不变）。attention 每个请求读自己的 KV，强度和 batch 无关（BF16、GQA 每组 $g$ 个 query head 时约为 $g$），batch 大到线性层受算力限制以后，MHA、GQA 读 KV 仍然受带宽限制'
   - '指标：TTFT（首 token 延迟）是从请求到达到第一个 token 的时间，包括排队和 prefill；DistServe（2401.09670）把 TPOT（每个输出 token 的时间）定义为一个请求除第一个 token 外每个输出 token 的平均耗时，把 goodput 定义为在 SLO（服务等级目标）达标率的目标下（论文举的例子是 90%，一个请求要同时满足 TTFT 和 TPOT 才算达标）每张 GPU 能服务的最大请求率。batch 变大时吞吐上升、TPOT 变差'
   - 'KV cache：每层每个 token 存 K、V 各 $h_{kv} d_h$ 个数（$h_{kv}$ 个 KV head、head 维度 $d_h$），本页的示意模型（32 层、8 个 KV head、head 维度 128、BF16）是每个 token 128 KiB。KV cache 随 batch 和上下文线性增长，权重之外的显存装不下时就限制了 batch，也就限制了 decode 的吞吐；vLLM（2309.06180）的出发点就是每个请求的 KV cache 很大，而且动态增减'
   - '长输出：Kinetics（2506.05333）的代价模型把读 KV 算进去（大 batch 时读权重被分摊、不算）；按这个模型，生成超过 4096 个 token 的长 CoT 里 attention 的代价是参数计算的 10 到 1000 倍，只数参数的 FLOPs 会明显高估小模型的效果'
@@ -50,7 +50,7 @@ questions:
       **定义**（DistServe，2401.09670）：
 
       - **TTFT**（首 token 延迟）：从请求到达到输出第一个 token。DistServe 把 TTFT 定义成 prefill 阶段的时长，论文的排队模型和评测里也算上了排队。
-      - **TPOT**（每个输出 token 的时间）：一个请求除第一个 token 外，每个输出 token 的平均耗时。Splitwise（2311.18677）看的是相邻两个 token 的间隔，SLO 按 P50、P90、P99 分别定。TPOT 是一个请求里的平均，偶尔一次很长的间隔（比如一个长 prefill 插进了这一批）会被摊薄，看每个间隔的分位数才看得出这种卡顿。
+      - **TPOT**（每个输出 token 的时间）：一个请求除第一个 token 外，每个输出 token 的平均耗时。Splitwise（2311.18677）看的是相邻两个 token 的间隔，SLO 按 P50、P90、P99 分别定。TPOT 是一个请求里的平均，偶尔一次很长的间隔（比如一个长 prefill 插进了这一批）会被摊薄，要按每个间隔统计（而不是每个请求的平均）才看得出这种卡顿；Splitwise 的表 `II` 把这个间隔写成平均的流式延迟，没说分位数是按间隔还是按请求算的。
       - **端到端延迟**：TTFT 加上 TPOT 乘上 decode 阶段生成的 token 数。
       - **吞吐**：每秒输出的 token 数（或完成的请求数），看的是整台机器。
       - **goodput**：在 SLO 达标率的目标下（论文举的例子是 90%），每张 GPU 能服务的最大请求率；一个请求要同时满足 TTFT 和 TPOT 才算达标。
@@ -143,15 +143,15 @@ import PrefillDecodeExplorer from '@/components/viz/PrefillDecodeExplorer';
 
 两个阶段的瓶颈不同。prefill 的矩阵乘一次处理 $T$ 行，读一遍权重能做很多计算，提示不太短时 GPU 的算力用得满。decode 每一步每个请求只有 1 行，读一遍全部权重只做一点点计算；batch 里有 $B$ 个请求时，这一遍读被 $B$ 个请求共用，所以 batch 越大越划算。但 attention 读的 KV 是每个请求自己的，batch 再大也分摊不了。
 
-<mark>decode 时线性层的算术强度约等于 batch 大小（BF16 权重），batch 小于 GPU 的拐点时受显存带宽限制，线性层的时间几乎不随 batch 增加；attention 读 KV 的部分算术强度不随 batch 提高（BF16、GQA 时约为每组的 query head 数），时间随 batch 和上下文线性增长，batch 再大也受带宽限制。prefill 的强度随提示长度增长（提示比隐藏维度短时约等于提示长度），提示不太短时受算力限制。</mark>
+<mark>decode 时线性层的算术强度约等于 batch 大小（BF16 权重），batch 小于 GPU 的拐点时受显存带宽限制，线性层的时间几乎不随 batch 增加；attention 读 KV 的部分算术强度不随 batch 提高（BF16、GQA 时约为每组的 query head 数），时间随 batch 和上下文线性增长，MHA、GQA 时 batch 再大也受带宽限制。prefill 的强度随提示长度增长（提示比隐藏维度短时约等于提示长度），提示不太短时受算力限制。</mark>
 
 ## 图示
 
 <PrefillDecodeExplorer client:visible />
 
-上面四根条是 decode 一步：线性层读权重和计算，attention 读 KV 和计算；下面两根是一个请求单独 prefill 的读写和计算（不算排队）。每组按组里最长的一根归一，主色是读写，紫色是计算；每一部分里较短的那根颜色淡，这一部分的时间由较长的那根决定。电脑上把鼠标移到条或读数上（手机上点一下），同一种东西和「手撕」里算它的一行一起高亮。
+上面四根条是 decode 一步：线性层读权重和计算，attention 读 KV 和计算；下面两根是一个请求单独 prefill 的读写和计算（不算排队），提示长度就是上下文长度。每组按组里最长的一根归一，主色是读写，紫色是计算；每一部分里较短的那根颜色淡，这一部分的时间由较长的那根决定。电脑上把鼠标移到条或读数上（手机上点一下），同一种东西和「手撕」里算它的一行一起高亮。
 
-上下文拖到 1K，batch 从 1 拖到 8，decode 一步只多了约 6%，每秒输出的 token 数接近 8 倍（停在 4K 时一步多出约 23%，吞吐约 6.5 倍，多出来的是读 KV）；batch 拖到 256，线性层的计算（紫色）超过了读权重，attention 那一组还是读 KV 更长；上下文 4K 时这一批已经装不下。batch 拖回 16、上下文拖到 32K，读 KV 压过读权重。
+上下文拖到 1K，batch 从 1 拖到 8，decode 一步只多了约 6%，每秒输出的 token 数是 7.6 倍（停在 4K 时一步多出约 23%，吞吐约 6.5 倍，多出来的是读 KV）；batch 拖到 256，线性层的计算（紫色）超过了读权重，attention 那一部分还是读 KV 更长；上下文 4K 时这一批已经装不下（图里的时间按装得下算）。batch 拖回 16、上下文拖到 32K，读 KV 压过读权重。
 
 ## 推导
 
@@ -205,6 +205,6 @@ $$
 
 ## 手撕
 
-一层单头 attention 的玩具：prefill 一次算完提示，decode 每一步只算新 token 的 Q、K、V，拼进 cache；另外三个函数算 KV 的字节数、decode 时线性层的算术强度和 decode 一步的时间（和图里的算法一样）。测试检查增量解码每一步都和整段重算一致。
+一层单头 attention 的玩具：prefill 一次算完提示，decode 每一步只算新 token 的 Q、K、V，拼进 cache；另外三个函数算 KV 的字节数、decode 时线性层的算术强度和 decode 一步的时间（这个和图里的算法一样；算术强度把输入、输出也算上，图里只数读权重）。测试检查增量解码每一步都和整段重算一致。
 
 <AnnotatedCode src="inference/prefill_decode.py" region="main" />

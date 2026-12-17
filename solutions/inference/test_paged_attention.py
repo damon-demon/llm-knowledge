@@ -20,7 +20,7 @@ def test_a_prompt_of_L_tokens_takes_ceil_L_over_B_blocks(L):
     assert len(a.free_blocks) == 8 - -(-L // 4)
     # 再生成到 9 个 token：块数一直是 ⌈长度 / B⌉
     for t in range(L, 9):
-        a.append_token("s", *kv(1, t))
+        a.append_token("s", *[x[0] for x in kv(1, t)])
         assert len(a.tables["s"]) == -(-(t + 1) // 4)
 
 
@@ -43,7 +43,7 @@ def test_a_write_copies_only_the_last_partial_block_and_the_second_writer_writes
     a.fork("B", "C")
     kb, vb = kv(1, 1)
     a.append_token("B", kb[0], vb[0])
-    # B 的最后一块是复制出来的块 2：前两个槽是提示的第 4、5 个 token，第 3 个槽是新 token
+    # B 的最后一块是复制出来的块 2：前两个槽是提示的位置 4、5，第 3 个槽是新 token
     assert a.tables["B"] == [0, 2] and a.tables["C"] == [0, 1]
     assert a.ref[:3] == [2, 1, 1]
     np.testing.assert_array_equal(a.k_pool[2, :2], k[4:6])
@@ -55,6 +55,20 @@ def test_a_write_copies_only_the_last_partial_block_and_the_second_writer_writes
     a.append_token("C", kc[0], vc[0])
     assert a.tables["C"] == [0, 1] and len(a.free_blocks) == 5
     np.testing.assert_array_equal(a.k_pool[1, 2], kc[0])
+
+
+def test_with_three_sharers_the_second_writer_copies_too_and_only_the_last_one_writes_in_place():
+    a = BlockAllocator(8, 4, D)
+    a.allocate("B", *kv(6, 0))
+    a.fork("B", "C")
+    a.fork("B", "E")
+    assert a.ref[:2] == [3, 3]
+    for s in "BC":
+        a.append_token(s, *[x[0] for x in kv(1, ord(s))])
+    assert a.tables == {"B": [0, 2], "C": [0, 3], "E": [0, 1]}
+    assert a.ref[:4] == [3, 1, 1, 1]
+    a.append_token("E", *[x[0] for x in kv(1, 5)])
+    assert a.tables["E"] == [0, 1] and len(a.free_blocks) == 4
 
 
 def test_a_full_last_block_is_never_copied():
