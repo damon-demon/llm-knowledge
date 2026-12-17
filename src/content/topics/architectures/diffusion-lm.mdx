@@ -1,0 +1,190 @@
+---
+title: Diffusion 语言模型：masked diffusion、LLaDA 与 block diffusion
+module: architectures
+order: 9
+summary: 自回归模型从左到右一次生成一个 token。masked diffusion 语言模型换一种生成方式：训练时把文本里的 token 随机换成掩码，只在被遮住的位置学着猜原来的 token；生成时从一整段掩码开始，每一轮同时预测所有被遮住的位置，留下最有把握的几个、其余重新遮住。LLaDA 从头训练到 8B，block diffusion 让块和块之间从左到右、块内去噪，换回了 KV cache 和不定长的生成。masked diffusion 能并行地揭开 token、不受从左到右的顺序限制，代价是整段去噪时每一轮都要重算整段，数据充足时训练到自回归模型同样的验证损失也要多花很多计算
+keyPoints:
+  - 前向过程把每个 token 各自以概率 $t$ 换成 `[MASK]`；训练目标只在被遮住的位置算交叉熵、乘上 $1/t$（LLaDA，2502.09992 式 3），是负对数似然的上界。遮住比例在 0 到 1 之间随机，所以它是不同遮住比例的 masked language modeling 损失的加权平均（2406.07524）
+  - 采样从一整段长 $L$ 的 `[MASK]` 开始，走 $N$ 轮：每一轮一次前向同时预测所有被遮住的位置，留下置信度（预测 token 的概率）最高的几个、其余重新遮住，第 $k$ 轮结束时一共揭开 $\lfloor Lk/N \rfloor$ 个；揭开的 token 以后不再改。LLaDA（2502.09992）v3 表 9 里，随机重遮在 GSM8K 上只有 21.3，低置信度重遮是 70.0（Base，回答长度和步数都是 256）
+  - LLaDA 8B（2502.09992）不用因果 mask，从头预训练 2.3T token，再用 450 万对数据做 SFT；v3 的摘要说它和自建的自回归基线表现相当（v1 写的是超过），古诗的反向补全上比 `GPT-4o` 好、正向差得多
+  - block diffusion（2503.09573）：块和块之间从左到右、块内做 diffusion，块级因果的 attention 让前面块的 K、V 可以缓存，生成长度也不再固定；块长 1 时训练目标在期望上等于自回归，块长取整段就是普通的 masked diffusion。块长 4 的 block diffusion 是这篇论文里最好的 diffusion 模型，OpenWebText 上（110M 参数、训 524B token）的困惑度上界 20.73，同样设置的自回归是 17.54
+  - 和自回归比：数据受限、同一批数据要重复很多遍时 diffusion 更耐用（2507.15857，不重复的 token 只有 2500 万到 1 亿个时）；数据充足时要达到同样的验证损失，masked diffusion 要约 16 倍的计算，训练时把 $1/t$ 换成常数约 14 倍（2602.15014，SlimPajama 上 $10^{20}$ FLOPs 以内的 IsoFLOP 拟合）；整段去噪的 attention 是双向的，不能直接用 KV cache
+stats:
+  - { value: "2.3T", label: "LLaDA 8B 从头预训练用的 token 数（2502.09992），之后用 450 万对数据做 SFT" }
+  - { value: "约 16 倍到约 14 倍", label: "数据充足时（SlimPajama 上的 IsoFLOP 拟合）masked diffusion 达到自回归模型同样的验证损失要多花的计算，后者是训练时把 1/t 的权重换成常数（2602.15014）" }
+  - { value: "20.73 对 17.54", label: "OpenWebText 上块长 4 的 block diffusion 和自回归模型的困惑度，前者是上界（2503.09573，110M 参数、524B token）" }
+questions:
+  - id: dlm-objective
+    type: 概念
+    q: masked diffusion 语言模型的前向过程和训练目标是什么？为什么说训练目标是加权的 masked language modeling 损失，$1/t$ 从哪来？
+    a: |
+      **前向过程。** 取一个遮住比例 $t \in (0, 1]$，序列里每个 token 各自以概率 $t$ 换成 `[MASK]`，换掉的不再变回来（吸收态）。$t = 1$ 时全部遮住，$t$ 接近 0 时几乎不遮。这是 `D3PM`（2107.03006）吸收态转移的一个特例：每一步每个 token 要么不变、要么以一定概率变成 `[MASK]`，最后所有的概率都落在 `[MASK]` 上。2406.07524 的写法是 $q(z_t \mid x) = \operatorname{Cat}(z_t;\ \alpha_t x + (1 - \alpha_t) m)$，$m$ 是 `[MASK]` 的 one-hot；实验用的是 $\alpha_t = 1 - t$：论文把调度写成 $\alpha_t = e^{-\sigma(t)}$，$\sigma(t) = -\log(1 - t)$ 叫作 log-linear 调度。
+
+      **训练目标。** 只在被遮住的位置算交叉熵，乘上 $1/t$（LLaDA，2502.09992 式 3，见本页「推导」一节）：
+
+      $$
+      \frac{1}{t} \sum_{i:\, x_t^i = \mathrm{M}} -\log p_\theta(x_0^i \mid x_t)
+      $$
+
+      再对 $t$、数据和遮住的方式取期望。LLaDA 引用 2406.07524 等三篇的证明：它是模型负对数似然的上界。算法 1 里每条序列的损失除以 $t \cdot L$（$L$ 是序列长度），不是除以被遮住的个数。
+
+      - **为什么是加权的 masked language modeling 损失**：固定一个 $t$，就是 `BERT` 那样「遮住一部分、猜被遮住的」交叉熵；对 $t$ 取期望，就是不同遮住比例的损失按 $1/t$ 加权平均。2406.07524 摘要的说法是「经典 masked language modeling 损失的混合」。和 `BERT` 不同的是遮住比例在 0 到 1 之间随机（`BERT` 用固定的比例），而且有 $1/t$ 的权重；LLaDA 说 `MaskGIT` 的训练目标少了 $1/t$，和最大似然没有理论上的联系。
+      - **$1/t$ 从哪来**：2406.07524 的连续时间上界（式 12、13）给被遮住位置的交叉熵乘上 $-\alpha'_t / (1 - \alpha_t)$；$\alpha_t = 1 - t$ 时 $\alpha'_t = -1$、$1 - \alpha_t = t$，权重就是 $1/t$。这一步是代入得到的，2406.07524 原文没有直接写 $1/t$，LLaDA 的式 3 写了。可以这样理解：被遮住的平均有 $tL$ 个，乘上 $1/t$ 正好抵消个数随 $t$ 的变化。
+      - **模型怎么配合**：2406.07524 的 `SUBS` 参数化有两条，输出里 `[MASK]` 的 logit 设成 $-\infty$，没被遮住的位置直接照抄输入。所以式 13 虽然对所有位置求和，没被遮住的位置不贡献损失。模型也不用输入 $t$：LLaDA 附录 A.1 引用的结论是，被遮住位置的条件分布只取决于没被遮住的 token、和 $t$ 无关；2406.07524 说模型可以不输入 $t$（附录 E.5 的消融里，有没有时间条件困惑度差不多），这样没有新揭开 token 的那一步可以直接复用上一步的输出。
+
+      **追问：除了换成 `[MASK]`，还有别的加噪方式吗？** `D3PM` 里已经有均匀转移：每个 token 以一定概率换成词表里的任意一个，最后是均匀分布。2310.16834（`SEDD`）学的是只差一个 token 的两个序列的概率之比（concrete score），用 score entropy 训练，吸收态和均匀两种转移都试了，论文的实验里吸收态更好。2602.15014 给出了 uniform-state 和插值两类离散扩散的 scaling law（摘要说是第一次）：uniform-state 的反向过程可以多次修改同一个位置（论文叫「自我纠错」），步数很小时采样效果更好；要达到自回归模型的困惑度，uniform-state 的 `Duo` 约要 23 倍的计算。论文的结论是困惑度在同一类方法里有用，跨类比较可能误导：似然更差的一类，采样可能更快、更实用。2026 年的 2606.19005（`Sumi`）从头预训练了一个 7B 的 uniform diffusion 语言模型，用了 1.5T token；摘要说它在知识、推理和代码基准上和 token 预算相近的自回归模型有竞争力，常识基准落后，作者认为偏教育的数据配比可能是原因之一。
+  - id: dlm-steps
+    type: 计算
+    q: 提示长 $P = 512$、回答长 $L = 256$，用 LLaDA 的低置信度重遮采样 $N = 64$ 步。每一步揭开几个 token？一共要几次前向、每次前向算多少个位置？和带 KV cache 的自回归比呢？换成块长 32 的 block diffusion、总步数不变呢？$L = 10$、$N = 4$ 时每一步揭开几个？
+    a: |
+      LLaDA 的采样（2502.09992 §2.4、算法 5）让时间从 $t = 1$ 每步减 $1/N$，从 $t$ 走到 $s = t - 1/N$ 时预测所有被遮住的位置，按置信度留下一部分，使 $s$ 时揭开的个数是 $\lfloor L(1 - s) \rfloor$，也就是第 $k$ 步结束时 $\lfloor Lk/N \rfloor$ 个。第 $k$ 步揭开
+
+      $$
+      \Big\lfloor \frac{Lk}{N} \Big\rfloor - \Big\lfloor \frac{L(k-1)}{N} \Big\rfloor
+      $$
+
+      个，其余重新遮住。
+
+      - **每步揭开几个**：$L = 256$、$N = 64$ 时每步 4 个。$L = 10$、$N = 4$ 时累计揭开 $\lfloor 10/4 \rfloor = 2$、$\lfloor 20/4 \rfloor = 5$、$\lfloor 30/4 \rfloor = 7$、10 个，每步揭开 2、3、2、3 个。本页图里是 $L = 8$、$N = 4$，每步 2 个。
+      - **整段去噪**：前向 64 次。attention 是双向的，回答里每揭开一些 token，所有位置（连同提示）从第 2 层起的 K、V 都会跟着变，每一步都要把 $P + L = 768$ 个位置整段重算，一共 $64 \times 768 = 49{,}152$ 个位置。LLaDA 论文的主要结果每步只揭开 1 个（$N = L$，v3 附录 B.6），就是 $256 \times 768 = 196{,}608$ 个。
+      - **自回归**：prefill 一次算 512 个位置、给出第 1 个 token，之后每次前向只算 1 个新位置（前面的 K、V 在 cache 里），一共 256 次前向、$512 + 255 = 767$ 个位置。整段去噪的前向次数是自回归的 1/4，算的位置却约是 64 倍。
+      - **block diffusion**：8 块，每块 $64 / 8 = 8$ 步、每步揭开 4 个。块级因果的 attention 下，当前块只看提示、前面的块和自己，前面的 K、V 不再变，可以缓存（2503.09573），每步只算当前块的 32 个位置：prefill 512 个，去噪 $64 \times 32 = 2048$ 个。缓存的应该是揭开以后的 K、V，而每块最后一步的输入里还有 `[MASK]`，所以一块揭开以后要再算一次它的 32 个位置（可以和下一块的第一步合进同一次前向），前 7 块一共 224 个。合计 $512 + 2048 + 224 = 2784$ 个，约是自回归的 3.6 倍。
+
+      这几个数要分开看：batch 小的时候，一次前向的时间主要花在从显存读权重上，前向的次数少就可能更快；batch 大了计算成为瓶颈，多算的位置就要付出代价。2505.22618 的局限一节说，batch 小时它加速以后的 LLaDA 吞吐和 `LLaMA` 相当甚至更高，batch 变大以后就追不上了。
+  - id: dlm-compare
+    type: 对比
+    q: 对照本页「图示」一节，比较第 4 步的整段去噪和第 5 步的 block diffusion：每一轮模型看得见哪些位置、每次前向算几个位置、哪些 K、V 能缓存、揭开的顺序有什么不同？块长取 1 和取整段时各是什么？
+    a: |
+      图里的回答长 8 个 token（位置从 0 数起），一共 4 轮、每轮揭开 2 个。
+
+      - **整段去噪（第 4 步）**：每一轮都把提示和整段回答喂进去，算全部 8 个回答位置，4 次前向一共 32 个（不算提示）。attention 是双向的，还没揭开的位置也会影响已揭开位置的表示，K、V 每一轮都在变，不能缓存。揭开的顺序只看置信度：依次是位置 0 和 7、1 和 6、3 和 5、2 和 4，第 1 轮就揭开了结尾的「。」，不是从左到右。
+      - **block diffusion（第 5 步，块长 4）**：块 1（位置 0 到 3）去噪 2 轮、全部揭开以后固定，块 2 再去噪 2 轮。块 1 去噪时模型只看提示和块 1，块 2 去噪时看提示、块 1 和块 2，每次前向只算当前块的 4 个位置，4 次一共 16 个。块 1 揭开以后它的 K、V 不再变，可以缓存（要按揭开后的 token 再算一次，图里没画）。块内的顺序仍然只看置信度（块 2 先揭开 5 和 7），块和块之间从左到右。
+      - **两头**：块长取 1 时每块只有一个 token，每块一步就揭开，生成就是一次一个 token 的自回归；2503.09573 说这时训练目标在期望上等于自回归的负对数似然。块长取整段就是第 4 步的整段去噪。块越小越接近自回归：能缓存的越多、每次算的位置越少，但每一轮能并行揭开的 token 也越少。
+
+      图里的置信度是一张固定的表，玩具模型只按回答里已经揭开了几个 token 查表，块 2 的预测并不真的依赖块 1 写了什么；真实的模型里，块 2 的每一个预测都以块 1 为条件。
+
+      **追问：块长取 1 时，困惑度为什么还比自回归差？** 2503.09573 在 `LM1B` 上训了 16B token：块长 1 的困惑度上界是 25.56，自回归是 22.88。论文认为差距来自训练的方差：自回归每一步在所有 token 上算交叉熵，diffusion 的目标只在被遮住的 token 上算，平均只有一半，估计梯度用的 token 少了一半，训练的方差更大。训练时总是全部遮住，块长 1 的目标就和自回归一样，困惑度也到了 22.88。于是论文把遮住比例从 $[0, 1]$ 上的均匀分布换成截断的区间 $[\beta, \omega]$，按训练方差选区间：块长 4 时取 $[0.45, 0.95]$，块长 16 时取 $[0.3, 0.8]$，块越小、遮得越多。
+  - id: dlm-vs-ar
+    type: 开放
+    q: diffusion 语言模型能替代自回归模型吗？它比自回归强在哪里、弱在哪里？
+    a: |
+      **可能强的地方：**
+
+      - **并行、不限顺序**：一次前向可以揭开好几个 token，揭开的顺序也不必从左到右。但每步揭开几个是质量和速度的取舍：LLaDA 论文的主要结果每步只揭开 1 个（v3 附录 B.6，步数等于回答长度）。2505.22618 认为并行解码掉质量的根源是各位置按条件独立来采样，破坏了 token 之间的依赖（两个位置各自合理、拼在一起不搭），改成只揭开置信度超过阈值（默认 0.9）的 token，一个都没超过时揭开置信度最高的一个。
+      - **双向**：LLaDA 用 496 对中国古诗做「给一句，写下一句或上一句」的测试，`LLaDA 8B Instruct` 正向 51.8、反向 45.6，`GPT-4o` 是 82.7 和 34.3（v3 表 4；v1、v2 里 LLaDA 是 48.8 和 42.4）。正向远不如 `GPT-4o`，好的是两个方向差距小。论文直观的说法是 LLaDA 对 token 一视同仁、没有归纳偏置，所以两个方向的表现均衡。
+      - **数据受限时更耐用**：2507.15857 在 C4 上训了 100 个 masked diffusion 和 100 个自回归模型（7M 到 2.5B 参数），不重复的 token 只有 2500 万、5000 万、1 亿个，最多重复 800 个 epoch。算力充足而数据少时，diffusion 的验证损失更低、下游更好：1 亿个不重复 token 时 diffusion 在 500 个 epoch 达到最好，自回归在 50 个。论文拟合的「数据复用的半衰期」diffusion 是 512.85 个 epoch，自回归是 31.93（v7 §3.2 的正文；表 1 第二步的拟合写作 493.89 和 31.19）。作者认为随机遮住相当于在很多种 token 顺序上训练，是一种隐式的数据增强；v7 加了一组消融支持这一说法：278M 的自回归模型在几种固定的 token 顺序上训练 100 个 epoch，顺序越多验证损失越低，16 种时接近 diffusion。论文的建议：算力受限用自回归，数据受限用 diffusion。
+
+      **弱的地方：**
+
+      - **计算效率**：数据充足时（2602.15014 在 SlimPajama 上做的 IsoFLOP 拟合，计算量 $6 \times 10^{18}$ 到 $10^{20}$ FLOPs），要达到自回归同样的验证损失，masked diffusion 要约 16 倍的计算，论文说这复现了此前工作的结论；$t \to 0$ 时 $1/t$ 趋于无穷、训练的方差大，训练时把这个权重换成常数（评估仍用真正的上界），降到约 14 倍。2507.15857 推测原因之一是自回归每次更新在所有 token 上都有监督，diffusion 只在被遮住的那部分上算损失。LLaDA（v3 §3.1）也提到这个 16 倍，但认为似然是下游表现比较间接的指标，diffusion 优化的又是似然的上界，不能和自回归直接比；LLaDA 在 $10^{20}$ 到 $10^{23}$ FLOPs 上比 6 个下游任务，总体和用同样数据训的自回归基线相当（论文没有拟合定量的曲线）。
+      - **似然**：2503.09573 里最好的 diffusion 模型（块长 4 的 block diffusion）在 OpenWebText 上（110M 参数、训 524B token）的困惑度上界是 20.73，同样设置的自回归是 17.54。
+      - **KV cache 和长度**：整段去噪的 attention 是双向的，回答里每揭开一些 token，前面的 K、V 就会变，不能像自回归那样缓存（LLaDA 说它和 KV cache 不兼容）；回答的长度也要事先定好，LLaDA 把它当作超参数，生成完丢掉结束符后面的部分。2505.22618 不重新训练，按块解码、给 LLaDA 加上近似的 KV cache（同一块的几步共用一份，块解完再整体刷新）和按阈值的并行解码：前后的块都缓存（DualCache）、GSM8K 8-shot、生成长度 1024、一张 A100、batch 1 时，吞吐从 0.7 升到 19.3 token/s（27.6 倍），准确率从 77.3 到 76.0；默认的只缓存前面的块，同样设置下是 18.6 倍（准确率 75.7）。这两个倍数都是和原版 LLaDA 比，不是和自回归模型比。
+      - **实际的并行度**：2602.15014 在 1.7B 的规模上（各自预训练 2.1T token）比较 GSM8K 时说，基于置信度的采样实际上会退化成从左到右的生成，所以所有模型都改成从左到右、一次一个 token 地生成；`Duo` 的 65.8 高过自回归的 62.9，是在 GSM8K 专门的 SFT 之后、用这种生成方式得到的。
+
+      **追问：diffusion 语言模型从头训练能追上自回归吗？** 2026 年的 2606.25331（`iLLaDA`）是一个从头训练、完全双向 attention 的 8B masked diffusion 模型，预训练 12T token，SFT 用 25B token 的指令语料训 12 个 epoch。摘要说和 LLaDA 比，Base 在 `BBH` 上高 21.6 分、`ARC-Challenge` 上高 14.9 分，Instruct 在 MATH 上高 14.5 分、HumanEval 上高 16.5 分，在若干基准上和 `Qwen2.5 7B` 有竞争力。`iLLaDA` 同时换了多选题的打分方法（基于置信度），多选基准上的提升有多少来自评测方法，摘要没有分开。
+
+      **追问：能不能复用已有的自回归模型？** 2026 年的 2606.26493（`TwoTower`，v2）把「表示上下文」和「迭代去噪」拆成两个塔：冻结的自回归上下文塔按因果处理干净的 token，可训练的去噪塔在块内用双向 attention、通过 cross-attention 读上下文，一块一块地生成。`TwoTower` 建在 `Nemotron-3-Nano-30B-A3B`（30B 的 Mamba-Transformer 混合 MoE）上，训了约 2.1T token。摘要说它保留了自回归基线 98.7% 的质量，生成的实际吞吐是 2.42 倍；摘要没有说质量怎样算、吞吐在什么硬件和 batch 上测。
+
+      **追问：diffusion 语言模型能和线性 attention 结合吗？** 2026 年的 2611.24636（`Clover-35B-A3B-Preview`）是一个 35B 总参、3B 激活的 MoE diffusion 语言模型，支持思考模式。它把 Gated DeltaNet 改造成适合 block diffusion 的形式：已经生成的上下文存在循环记忆里，当前块内用双向的 softmax attention，从历史记忆读出的结果和当前块的 token 在同一个 softmax 里竞争。摘要说 `Clover` 在评测的 7 个 agent 指标上领先报告里的基线（`SWE-bench Verified` 73.6、Terminal-Bench 2.1 51.7）；在内部的 agent 负载上，一张 `GB300`、BF16、batch 1 时报告的生成速度是 680 token/s。Gated DeltaNet 见「Delta rule 家族：DeltaNet、Gated DeltaNet 与 KDA」那一页。
+
+      **追问：循环深度的模型和 diffusion 语言模型有什么关系？** 2510.14961 给循环深度的 Transformer 设计了一个 diffusion forcing 式的采样器：不等一个位置的循环收敛，就先从中间状态解出草稿、往后推进一个位置，下一次前向同时细化前面几个位置的草稿。模型照旧是因果的，信息仍然从左往右传，FLOPs 并没有降下来，只是更好地用上了 GPU 的并行。在 3.5B 的 `Huginn-0125` 上不用调参，batch 1、`A100-40GB` 上比固定 32 次循环的自回归采样快 4.4 到 4.8 倍（GSM8K、MATH-500、HumanEval、`MBPP`），HumanEval 的准确率低 2.44 个百分点。摘要说这类模型可以自然地看成很强的连续（但仍是因果的）diffusion 语言模型，结论一节是用问句提出的。`Huginn-0125` 见「Latent reasoning：连续思维与循环深度」那一页。
+  - id: dlm-impl
+    type: 手撕
+    q: 用 PyTorch 写 masked diffusion 的前向过程（遮住 token）、训练损失和低置信度重遮的采样器（可选 block 模式），并说明怎样测试。
+    a: |
+      完整代码和测试见本页「手撕」一节。关键几行：
+
+      ```python
+      masked = torch.rand(x0.shape, generator=generator) < t[:, None]
+      ce = torch.where(masked, ce, 0.0)                              # 没遮住的位置不算
+      return (ce.sum(dim=1) / (t * x0.shape[1])).mean()              # 除以 t·L
+      conf = torch.where(x[s:e] == mask_id, conf, -math.inf)         # 揭开的不再竞争
+      keep = conf.topk(commit_count(k, per_block, block)).indices
+      ```
+
+      要点：
+
+      - **遮住**：每个 token 各自和 $t$ 比一个均匀随机数，用 `torch.where` 换成 `mask_id`，同时返回遮住了哪些位置（算损失要用）。
+      - **损失**：逐位置的交叉熵用 `torch.where` 把没遮住的位置设成 0，每条序列除以 $t \cdot L$（LLaDA 算法 1）。改成每条序列除以自己被遮住的个数，期望上差不多（被遮住的平均有 $tL$ 个），但不是算法 1 的写法：同一组被遮住的位置、$t$ 减半时，算法 1 的损失加倍，按个数平均的不变，下面「测试」一条里「$t$ 减半损失加倍」查的就是这一点。真正丢掉 $1/t$ 的是把整个 batch 里被遮住的 token 放在一起取平均：遮得多的序列权重大，和只求和、不乘 $1/t$ 大致只差一个常数倍，也就是 LLaDA 说的 `MaskGIT` 的目标。
+      - **采样**：每一轮一次前向，置信度取预测 token 的概率（softmax 的最大值）；已经揭开的位置置信度设成 $-\infty$，不再参加竞争；第 $k$ 轮留下置信度最高的 $\lfloor Lk/N \rfloor - \lfloor L(k-1)/N \rfloor$ 个，其余位置这一轮的预测丢掉。LLaDA 算法 5 第 14 行的条件（Lowest-$n_{\mathrm{un}}$）和第 15 行的注释照字面读都是「置信度最低的 $n_{\mathrm{un}}$ 个位置重新遮住」，和第 12 行的注释（$s$ 时揭开的是 $n_{\mathrm{un}}$ 个）、正文都对不上（v1 和 v3 一样）；按正文实现：重新遮住置信度最低的 $L - n_{\mathrm{un}}$ 个，也就是留下置信度最高的 $n_{\mathrm{un}}$ 个，以前揭开的置信度记为 1，总在其中。
+      - **block 模式**：只把当前块为止的序列喂给模型，只在当前块里选；块长要整除回答长度，步数要整除块数。
+      - **测试**：$t = 1$ 时全部遮住，$t = 0$ 时都不遮；遮住的比例接近 $t$；改没遮住位置的 logits，损失不变；同一组被遮住的位置，$t$ 减半损失加倍；每轮揭开的个数加起来正好是 $L$（$L = 10$、$N = 4$ 是 2、3、2、3）；知道原文的模型能恢复原文；和本页图里的玩具用同一张置信度表，揭开同样的位置；揭开的 token 以后不变；block 模式每次喂进去的长度是提示加 4、4、8、8，第 1 块揭开以后不变。
+related: []
+papers:
+  - { title: "Structured Denoising Diffusion Models in Discrete State-Spaces", arxiv: "2107.03006", year: 2021 }
+  - { title: "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution", arxiv: "2310.16834", year: 2023 }
+  - { title: "Simple and Effective Masked Diffusion Language Models", arxiv: "2406.07524", year: 2024 }
+  - { title: "Large Language Diffusion Models", arxiv: "2502.09992", year: 2025 }
+  - { title: "Block Diffusion: Interpolating Between Autoregressive and Diffusion Language Models", arxiv: "2503.09573", year: 2025 }
+  - { title: "Fast-dLLM: Training-free Acceleration of Diffusion LLM by Enabling KV Cache and Parallel Decoding", arxiv: "2505.22618", year: 2025 }
+  - { title: "Diffusion Beats Autoregressive in Data-Constrained Settings", arxiv: "2507.15857", year: 2025 }
+  - { title: "LLaDA-MoE: A Sparse MoE Diffusion Language Model", arxiv: "2509.24389", year: 2025 }
+  - { title: "Efficient Parallel Samplers for Recurrent-Depth Models and Their Connection to Diffusion Language Models", arxiv: "2510.14961", year: 2025 }
+  - { title: "Scaling Beyond Masked Diffusion Language Models", arxiv: "2602.15014", year: 2026 }
+  - { title: "Sumi: Open Uniform Diffusion Language Model from Scratch", arxiv: "2606.19005", year: 2026 }
+  - { title: "Improved Large Language Diffusion Models", arxiv: "2606.25331", year: 2026 }
+  - { title: "Nemotron-Labs-TwoTower: Diffusion Language Modeling with Pretrained Autoregressive Context", arxiv: "2606.26493", year: 2026 }
+  - { title: "Clover-35B-A3B-Preview Technical Report", arxiv: "2611.24636", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RemaskStepper from '@/components/viz/RemaskStepper';
+
+## 直觉
+
+自回归模型从左到右一次生成一个 token，每个 token 只看前面的。diffusion 语言模型换一种生成方式：先放一段全是 `[MASK]` 的回答，模型一次前向同时猜所有被遮住的位置，每一轮只留下最有把握的几个、其余重新遮住，几轮以后全部揭开。训练时反过来：把一段文本随机遮住一部分（比例在 0 到 1 之间随机取），让模型猜被遮住的 token。模型的 attention 不加因果 mask，每个位置都看得到整段（因果 mask 见「SDPA 与 causal mask」那一页）。
+
+<mark>masked diffusion 语言模型训练时随机遮住一部分 token，只在被遮住的位置算交叉熵并乘上 $1/t$；生成时每一轮同时预测所有被遮住的位置，留下置信度最高的几个，揭开的 token 以后不再改。</mark>
+
+## 图示
+
+<RemaskStepper client:visible />
+
+电脑上把鼠标移到预测的那一行、揭开的格子、第 5 步的块括号或下面的读数上（手机上点一下），同一种东西和「手撕」里算它的一行一起高亮。
+
+示意：置信度是一张固定的表，玩具模型只看回答里已经揭开了几个 token；回答长 8 个 token、去噪 4 轮，每轮揭开 2 个。真实的模型每一轮都以已经揭开的 token 为条件重新预测：图里第 1 轮位置 2 猜成「今」、把握很低，被重新遮住，第 2 轮有了「我」「。」以后预测成了「明」。
+
+## 推导
+
+**前向过程。** 时间 $t$ 从 0 走到 1，每个 token 各自以概率 $t$ 变成 `[MASK]`，变成 `[MASK]` 的不再变回来（LLaDA 附录 A.1 式 8）：
+
+$$
+q(x_t^i \mid x_0^i) = \begin{cases} 1 - t, & x_t^i = x_0^i \\ t, & x_t^i = \mathrm{M} \end{cases}
+$$
+
+$\mathrm{M}$ 是 `[MASK]`。LLaDA 说取成线性，是假设文本里的信息平均和 token 数成正比。
+
+**训练目标。** LLaDA（2502.09992）式 3：
+
+$$
+\begin{aligned}
+\mathcal{L}(\theta) = -\mathbb{E}_{t, x_0, x_t}\Big[ & \frac{1}{t} \sum_{i=1}^{L} \mathbf{1}[x_t^i = \mathrm{M}] \\
+& \cdot \log p_\theta(x_0^i \mid x_t) \Big]
+\end{aligned}
+$$
+
+$t$ 在 $[0, 1]$ 上均匀地取（算法 1 写的是 $(0, 1]$），$L$ 是序列长度，模型是不带因果 mask 的 Transformer。LLaDA 引用 2406.07524 等三篇的证明：$\mathcal{L}(\theta)$ 是负对数似然的上界。SFT 时只遮回答、提示不动；补在回答后面的结束符也算回答的一部分，同样会被遮住、参加训练。
+
+**采样。** 生成长度和步数 $N$ 都是事先定的超参数。从全是 `[MASK]` 的回答开始，时间从 $t$ 走到 $s = t - 1/N$ 时，把提示和当前的回答一起喂进去，同时预测所有被遮住的位置（取概率最大的 token），再把刚预测出来的一部分重新遮住（2502.09992 §2.4、算法 4 和 5），已经揭开的 token 不会被重新遮住。LLaDA 说按原理重遮应该是随机的：每个刚预测的位置各自以概率 $s/t$ 重新遮住（算法 4），$s$ 时揭开的个数期望上是 $L(1 - s)$。论文实际默认用的是低置信度重遮（算法 5）：置信度最低的重新遮住，使 $s$ 时正好揭开 $\lfloor L(1 - s) \rfloor$ 个，和 `MaskGIT` 的做法一样。v3 表 9（Base，回答长度和步数都是 256）里随机重遮在 GSM8K 上是 21.3，低置信度重遮是 70.0。论文推测低置信度重遮的作用类似自回归模型默认用的退火采样，靠降低生成句子的多样性提高准确率（v3 附录 B.4）。
+
+**LLaDA 的规模。** LLaDA 8B 是 32 层、隐藏维度 4096 的 Transformer，32 个 query head、32 个 KV head（普通的 MHA），不加因果 mask；从头预训练 2.3T token（序列长 4096），用了 0.13M 个 H800 GPU 小时，再用 450 万对数据做 SFT（100 万对人工标注、350 万对合成），没有做 RL。v3 和 v1 的说法不一样：v3 的摘要说它和自建的自回归基线「表现相当」（v1 写的是超过），Instruct 的主要结果改成整段去噪（GSM8K 69.4），v1 用的是分块的半自回归重遮（78.6）；v3 正文仍写了分块采样的 78.6，并说差别来自 SFT 数据里补齐用的大量结束符，让整段的低置信度重遮过早结束（v3 的整段去噪因此在 GSM8K 等任务上把结束符的置信度设成 0）。2509.24389（LLaDA-MoE）把 LLaDA 改成 MoE：7B 非嵌入参数、1.4B 激活，64 个 expert 选 8 个，预训练约 20T token（MoE 见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页）。
+
+**block diffusion。** 把长 $L$ 的序列切成 $B$ 块、每块长 $L'$，块和块之间按自回归分解，每一块用 diffusion 建模（2503.09573 式 4）：
+
+$$
+\log p_\theta(x) = \sum_{b=1}^{B} \log p_\theta\big(x^b \mid x^{<b}\big)
+$$
+
+一个 Transformer 服务所有的块，attention 用块级因果的 mask：第 $b$ 块的 token 看第 1 到第 $b$ 块。生成时一块一块地来，前面块的 K、V 像自回归那样缓存；块内可以并行地揭开，生成的长度也不再受训练长度限制。$L' = 1$ 时训练目标在期望上等于自回归的负对数似然，$L' = L$ 就是普通的 masked diffusion。训练时每一块都要过两遍模型，一遍是加噪的块（算损失），一遍是干净的块（给后面的块当上下文）；论文把两者拼成一个长 $2L$ 的输入、配一个专门的 attention mask，一次前向算完，比分两遍快 20% 到 25%。结果（110M 参数）：OpenWebText 上训 524B token，块长 4、8、16 的困惑度上界是 20.73、21.68、22.27，普通的 masked diffusion 是 22.98，自回归是 17.54。论文说这是 diffusion 模型里最好的结果，离自回归还有距离。
+
+<Callout type="warn">
+「重遮」只把这一轮刚预测出来、还没揭开的位置放回 `[MASK]`；已经揭开的 token 以后不再改（LLaDA 算法 4、5，2503.09573 附录 C.5 也是这样）。所以 masked diffusion 揭开以后改不了错，第 1 轮就揭开的 token 只能靠置信度把关。能反复修改同一个位置的是 uniform-state 的离散扩散（本页「面试追问」一节的 `dlm-objective`）。
+</Callout>
+
+## 手撕
+
+下面用 PyTorch 写 masked diffusion 的三个部件：前向过程（遮住 token）、训练损失（只在被遮住的位置算交叉熵，除以 $t \cdot L$）和低置信度重遮的采样器（可选 block 模式）。测试检查：$t = 1$ 时全部遮住；损失只来自被遮住的位置，$t$ 减半时加倍；每轮揭开的个数加起来正好是回答长度；知道原文的模型能恢复原文；揭开的 token 以后不变；block 模式只把当前块为止的序列喂给模型，揭开的块以后不变；和本页图里的玩具用同一张置信度表，揭开同样的位置。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="architectures/diffusion_lm.py" region="main" />
