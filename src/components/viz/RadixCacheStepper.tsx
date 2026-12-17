@@ -27,7 +27,7 @@ export const RADIX_STEP_DEFS: StepDef[] = [
   {
     title: '⑤ 混合模型：命中截到最近一份状态',
     caption:
-      '换成 attention 层和 SSM 层混合的模型。KV 每个 token 一份，从哪个位置都能接着用；SSM 层只有一个往前滚的状态，要从某个 token 接着算，就得有这个 token 处的状态，而状态很大，不能每个 token 都存（这里每 4 个 token 存一份）。E 是 S1–S4 a1 a2 e1，KV 命中 6 个，第 6 个 token 处没有状态，只能从第 4 个接着算：a1 a2 白命中，连同 e1 重算 3 个。',
+      '换成 attention 层和 SSM 层混合的模型。KV 每个 token 一份，从哪个位置都能接着用；SSM 层只有一个往前滚的状态，要从某个 token 接着算，就得有这个 token 处的状态，而状态很大，不能每个 token 都存（这里每 4 个 token 存一份）。E 是 S1–S4 a1 a2 e1，KV 命中 6 个，第 6 个 token 处没有状态，只能从第 4 个接着算：a1 a2 命中了也用不上，连同 e1 重算 3 个。',
   },
 ];
 
