@@ -23,7 +23,7 @@ questions:
       **来源。**
 
       - **kernel 和归约顺序**：两边为了速度用不同的计算 kernel；浮点加法不满足结合律，求和顺序一变，结果就变（2510.11370）。
-      - **batch 不变性**：推理端为了吞吐通常不用 batch 不变的 kernel，同一个输入放在不同的 batch 里，结果也不同（2512.01374 引 Thinking Machines Lab 2025 的博客）。
+      - **batch 不变性**：推理端为了吞吐通常不用 batch 不变的 kernel，同一个输入放在不同的 batch 里，结果也不同（2512.01374 引 Thinking Machines Lab 2025 的博客）。服务端的 batch 为什么一直在变、怎样做到每次一样，见「Continuous batching：迭代级调度与 chunked prefill」那一页。
       - **精度**：BF16 只有 7 位尾数，误差比 FP16（10 位）大（2510.26788）；推理端用 FP8、训练端用 BF16 时差得更多，2512.01374 把这个组合当作压力测试。
       - **MoE 的路由**：router 取 Top-K，很小的数值差就能换掉选中的专家，整条计算路径都变了。2510.11370 用 SGLang 生成 2048 道数学题的回答、用 Megatron 重算概率，按 token 估计训推 KL（$k_3$ 估计量）：`Qwen3-30B-A3B` 约为 $1.5\times10^{-3}$，dense 的 `Qwen3-8B` 是 $6.4\times10^{-4}$；训推比值大于 2 或小于 0.5 的 token，MoE 模型比 dense 模型多一个数量级。
 
@@ -113,7 +113,7 @@ questions:
       5. **序列级是求和，不是平均**：按长度平均得到的是 GSPO 的几何平均，那是另一种比值。
       6. **训推比值用 trainer 在采样时的权重上的 logprob**：policy lag 交给 PPO 的比值 $r_t$ 和 clip，两者分开乘。
       7. **怎么测**：在一个完整的离散分布上精确求期望，不截断时加权平均等于 $\pi$ 下的期望（无偏）；截到 $C$ 以后，权重的期望正好少了 leak。
-related: [grpo-variants, kl-estimators, moe-basics]
+related: [grpo-variants, kl-estimators, moe-basics, continuous-batching]
 papers:
   - { title: "Your Efficient RL Framework Secretly Brings You Off-Policy RL Training", url: "https://fengyao.notion.site/off-policy-rl", year: 2025 }
   - { title: "When Speed Kills Stability: Demystifying RL Collapse from the Training-Inference Mismatch", url: "https://richardli.xyz/rl-collapse", year: 2025 }

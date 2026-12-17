@@ -185,6 +185,6 @@ test('prefill-decode and flash-attention point here, and the three inference pag
 test('the inference module lists paged-attention third, with code', async ({ page }) => {
   await page.goto('inference/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
-  expect(ids).toEqual(['prefill-decode', 'flash-attention', 'paged-attention']);
+  expect(ids.slice(0, 3)).toEqual(['prefill-decode', 'flash-attention', 'paged-attention']);
   await expect(page.locator('article[data-topic="paged-attention"]')).toContainText('5 道面试题 · 含手撕');
 });

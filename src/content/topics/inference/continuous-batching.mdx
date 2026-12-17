@@ -1,0 +1,215 @@
+---
+title: Continuous batching：迭代级调度与 chunked prefill
+module: inference
+order: 4
+summary: '请求级的静态 batch 要等整批做完才收新请求：先做完的请求占着位置，新请求只能排队。迭代级调度（Orca 提出，后来常叫 continuous batching）每跑完一步模型就重新决定下一步跑哪些请求，做完的马上离开，有空位时新请求下一步就能加入。新请求的 prompt 整段放进正在 decode 的那一步时，这一步变得很长，别的请求两个 token 之间隔得很久；chunked prefill 把 prompt 切成块，每一步先放 decode，再用 prefill 块把 token 预算填满，间隔短而稳定，代价是长 prompt 的首 token 晚一点、每一块都要重读前面的 KV'
+keyPoints:
+  - '请求级的静态 batch 有两个问题（Orca，2022，§3）：先做完的请求要等整批结束才能返回，还继续占着计算；新到的请求要等当前这一批全部做完才开始。迭代级调度让引擎每次只跑一个 iteration（模型的全部层跑一遍），每一步都重新选这一步跑哪些请求'
+  - 'Orca 的 selective batching：线性层、LayerNorm 这些不区分请求的算子，把这一步所有请求的 token 摊平成 $[\sum L, H]$ 的矩阵一起算（$L$ 是一个请求这一步的 token 数，$H$ 是隐藏维度），attention 按请求拆开各算各的，所以新请求的整段 prompt 能和别的请求的 decode 放进同一步。Orca 在请求第一次被调度时按这个请求的 `max_tokens`（最多有多少个 token，含 prompt）预留 KV 的槽'
+  - 'generation stall：一个长 prompt 整段放进来的那一步很长，正在 decode 的请求这两个 token 之间隔得很久。Sarathi-Serve（2403.02310）说 Orca 的混合 batch 照样会这样；Sarathi-Serve 描述的 vLLM 一步只跑全是 prefill 或全是 decode 的 batch，有显存就先跑新请求的 prefill'
+  - 'chunked prefill 加 stall-free batching（Sarathi-Serve）：每一步先放所有正在 decode 的请求，再放没做完的 prefill，最后用新请求的 prefill 块把 token 预算填满。预算按 P99 的相邻 token 间隔的 SLO（服务等级目标）用一次 profiling 选，论文在严格的 SLO 下用 512、宽松的用 2048（LLaMA2-70B 宽松时用 1536）。2403.02310 v3 的摘要说，在尾延迟的约束下，Mistral-7B 在一张 A100 上的服务容量（满足 SLO 时能承受的最大请求率）是 vLLM 的 2.6 倍，Yi-34B 在两张 A100 上最多 3.7 倍'
+  - '预算的取舍：预算越小，每一步越短、间隔越稳，但 prefill 被切得越碎，GPU 利用率低，每一块的 attention 还要重读前面几块的 KV；2403.02310 v3 在 Yi-34B（两张 A100，张量并行）上测到 chunk 512 时 prefill 最多慢约 25%，chunk 2048 时几乎没有开销'
+stats:
+  - { value: "36.9 倍", label: "Orca 在 GPT-3 175B（16 张 A100-40GB，合成负载）上，端到端延迟除以生成 token 数以后的中位数同为 190 毫秒时，吞吐相对 FasterTransformer 的倍数" }
+  - { value: "512 / 2048", label: "Sarathi-Serve 在严格和宽松的 SLO 下用的 token 预算，也就是每一步最多处理的 token 数（宽松时只有 LLaMA2-70B 用 1536）" }
+  - { value: "约 25%", label: "Sarathi-Serve v3 在 Yi-34B、两张 A100 上测到的 chunk 512 时 prefill 最多慢的比例；chunk 2048 时几乎没有开销" }
+questions:
+  - id: batching-why
+    type: 概念
+    q: LLM 服务为什么要按迭代调度（continuous batching）？请求级的静态 batch 浪费在哪？Orca 怎么让长度、阶段都不同的请求放进同一步？
+    a: |
+      **静态 batch 的两个问题。** 生成一个回答要跑很多步，每个请求要跑的步数不同，事先也不知道。以前的服务系统（Orca 对比的是 FasterTransformer）按请求调度：一批请求一起开始，等这一批全部做完才换下一批。Orca（2022）§3 指出两个问题：
+
+      - **先做完的请求出不去**：它要等整批结束才能返回给用户，这期间还留在 batch 里占着计算。
+      - **新请求进不来**：当前这一批没做完，新到的请求只能排队，哪怕 batch 里已经有请求做完了。
+
+      训练没有这个问题：teacher forcing 一次前向就处理完整个 batch。
+
+      **迭代级调度。** 调度器每次只让引擎跑一个 iteration（模型的全部层跑一遍，每个请求往前走一个 token），拿到结果就重新决定下一步跑哪些请求：做完的请求马上返回、离开 batch，新请求在下一步就能加入。Orca 自己的说法是 iteration-level scheduling；continuous batching 是后来的系统和文章常用的叫法。
+
+      **长度、阶段都不同怎么放进同一步（selective batching）。** 同一步里有的请求在 prefill（Orca 叫 initiation phase，一次处理整段 prompt），有的在 decode（increment phase，每步 1 个 token），长度也都不同，拼不成一个规整的三维张量。Orca 的做法是线性层、LayerNorm、残差相加这些不区分请求的算子，把这一步所有请求的 token 摊平成一个 $[\sum L, H]$ 的矩阵一起算（$L$ 是一个请求这一步的 token 数，$H$ 是隐藏维度）；attention 要区分请求，就按请求拆开各算各的，算完再拼回去。Orca 观察到 attention 不合批对效率影响很小（§6.1 里和 FasterTransformer 差得不多），理由是 attention 没有参数，合批省不了读权重（batch 不大时读权重为什么是 decode 的大头，见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页）。
+
+      **KV 的显存。** Orca 在请求第一次被调度时按这个请求的 `max_tokens`（最多有多少个 token，含 prompt）预留 KV 的槽，保证生成到一半不会因为显存不够停下来；没用上的槽就浪费了。按需分块的做法见「PagedAttention：分页的 KV cache、块表与写时复制」那一页。
+
+      **效果。** Orca 在 `GPT-3` 175B（16 张 A100-40GB，合成负载：prompt 32 到 512 个 token、输出 1 到 128 个）上，端到端延迟除以生成 token 数以后的中位数同为 190 毫秒时，吞吐是 FasterTransformer 的 36.9 倍（每秒 6.81 个请求对 0.185 个）。这是同一延迟下的一个点，不是两者峰值吞吐的比。
+  - id: batching-compare
+    type: 对比
+    q: 对照本页「图示」一节，同样 4 个请求，静态 batch、迭代级调度、chunked prefill 三种做法里，D 的 TTFT、A 的最大间隔、全部做完的时间各是多少？差别从哪来？
+    a: |
+      数都按图里的假设算：一步 $2 + n/16$ 毫秒，$n$ 是这一步处理的 token 数；读数保留一位小数。
+
+      - **静态 batch**：A、B、C 一起 prefill（144 个 token，11 毫秒），之后每步 decode。B 在 15.4 毫秒、A 在 23.9 毫秒就出完了，但要等 C 在 28 毫秒做完，整批才一起离开；8 毫秒到达的 D 一直排到 28 毫秒，再单独 prefill 256 个 token（18 毫秒），TTFT 38.0 毫秒。decode 的步都很短，A 的最大间隔只有 2.2 毫秒。全部做完 54.3 毫秒，14 步。
+      - **迭代级调度**：B 在 15.4 毫秒离开，下一步 D 就加入，TTFT 降到 25.5 毫秒。这一步要算 D 的 256 个 token 加 A、C 各 1 个 decode，一共 258 个 token、18.1 毫秒，A、C 的这两个 token 之间就隔了 18.1 毫秒。全部做完 44.3 毫秒，9 步：位置一空出来就有人用。
+      - **chunked prefill**：每一步先放 decode，再用 prefill 填满 96 个 token 的预算，一步最长 8 毫秒。D 的 prompt 分 94、94、68 三块，和 A、C 的 decode 一起跑，A、C 的最大间隔降到 8.0 毫秒；D 的 TTFT 是 29.7 毫秒，比迭代级调度晚 4.2 毫秒。第一步的预算被 A、B 的 prompt（64 + 32）用完，这一步只有 96 个 token、8 毫秒，A、B 的 TTFT 从 11.0 提前到 8.0 毫秒；C 的 prompt 推到第二步，C 的 TTFT 从 11.0 变成 13.1 毫秒。全部做完 46.3 毫秒，10 步。
+
+      **差别从哪来。** 三种做法只有两处不同：新请求什么时候能加入（静态 batch 要等整批做完，另外两种有空位的下一步就行），prefill 怎么放（整段放进一步，还是切成块和 decode 一起放）。一步的时间随 token 数增长，整段 prefill 放进来的那一步，所有正在 decode 的请求都被这段 prefill 拖住；切成块以后每一步的长度有了上限，代价是 prefill 拖成几步。三种做法处理的 token 一样多，做完的时间只差在步数上：每多一步，多付一次 2 毫秒的固定开销（见本页「推导」一节）。
+  - id: batching-budget
+    type: 计算
+    q: 按本页「图示」的时间模型（一步 $2 + n/16$ 毫秒），A、C 两个请求一直在 decode，D 的 256 个 token 用 chunked prefill 做。要相邻两个 token 的间隔不超过 8 毫秒，token 预算最多多大？D 的 prefill 要几步、一共多久？预算取 32 呢？真实系统里预算怎么定？
+    a: |
+      **预算上限。** 每一步的时间 $2 + n/16 \le 8$，所以 $n \le 96$，预算最多 96 个 token。A、C 各占 1 个，每步留给 D 的 prefill 94 个。
+
+      **预算 96。** D 要 $\lceil 256 / 94 \rceil = 3$ 步：94、94、68。前两步都是满预算，各 8 毫秒；第三步 $68 + 2 = 70$ 个 token，$2 + 70/16 = 6.375$ 毫秒。prefill 一共 22.375 毫秒。本页图里的 chunked prefill 面板就是这个数：D 在 15.3125 毫秒加入，TTFT $= (15.3125 - 8) + 22.375 = 29.6875$ 毫秒，读数写 29.7。
+
+      **预算 32。** 每步留给 D 30 个，要 $\lceil 256 / 30 \rceil = 9$ 步：8 步各 30 个，最后一步 16 个。前 8 步各 $2 + 32/16 = 4$ 毫秒，最后一步 $2 + 18/16 = 3.125$ 毫秒，一共 35.125 毫秒。间隔降到 4 毫秒，prefill 却慢了 12.75 毫秒：每一步 2 毫秒的固定开销付了 9 次。
+
+      **不切。** 256 个 token 一步做完：$2 + 258/16 = 18.125$ 毫秒，prefill 最快，A、C 的这一次间隔也是 18.125 毫秒。
+
+      **真实系统里怎么定。** Sarathi-Serve（2403.02310 v3 §4.3）说预算由两件事决定：相邻 token 间隔的 SLO 要小的预算，chunked prefill 的开销（GPU 利用率低、每一块都要重读前面的 KV）要大的预算。Sarathi-Serve 用一次 profiling（论文用的是推理模拟器 Vidur）找出不违反 SLO 的最大 token 数；§5.1 在严格和宽松的 SLO 下用 512 和 2048（`LLaMA2-70B` 宽松时用 1536，为了减轻流水线气泡）。还要照顾矩阵乘的分块：§4.3 说某些情况下 chunk 取 257 比取 256 的 prefill 时间多 32%，所以预算要取分块大小的整数倍。
+  - id: batching-invariance
+    type: 概念
+    q: 同一个 prompt、temperature 设成 0，发给同一个推理服务两次，输出可能不一样。原因是什么，和 continuous batching 有什么关系？怎样做到每次一样，代价是什么？
+    a: |
+      **不只是「并发加浮点」。** 常见的解释是浮点加法不满足结合律，GPU 上的线程谁先算完不确定，所以结果不确定。Thinking Machines Lab 2025 年的博客（Horace He 等）说这不是全部：LLM 的前向里通常一次原子加也没有，同样的输入、同样的 batch 跑两次，结果逐位相同。
+
+      **真正的原因是缺少 batch 不变性。** 多数 kernel 按输入的形状选并行和归约的方式：batch 小时矩阵乘沿归约维度切开（split-K），RMSNorm 把一行拆给几个线程块再合并，decode 的 attention 沿 KV 切段再合并（split-KV）。归约的顺序变了，浮点结果就差一点。一个请求和多少别的请求一起算，由服务器当时的负载决定；continuous batching 每一步都重新组 batch，同一个请求每一步遇到的 batch 大小都可能不同。博客的说法是，几乎所有推理服务不确定的主要原因，是负载（因而 batch 大小）在变。LLM-42（2601.17768）的说法一致：动态 batching 加上随 batch 大小改变归约顺序的 kernel。batch 的总大小不变时，排第几通常不影响结果，2601.17768 把这叫 position-invariant；2601.17768 列的常见算子里，例外是环形的 AllReduce。
+
+      **chunked prefill 和 prefix caching 也可能改变结果。** 同一个 token 的 attention，可能在一次完整的 prefill 里算，也可能在 chunked prefill 的某一块里算、前面的 K、V 从 cache 里读；attention kernel 把 cache 里的 K、V 和这一步新算的分开归约时（博客举的例子是 vLLM 的 Triton attention kernel），两种算法的归约顺序不同。博客说归约顺序不能依赖这个请求这一步处理了多少个 token：先把新的 K、V 写进 cache 和页表，再算 attention；split-KV 固定每一段的长度，不固定段数（split-KV 见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页）。
+
+      **有多大。** 博客用 `Qwen3-235B-A22B-Instruct-2507`、temperature 0、同一个 prompt 采样 1000 次、每次 1000 个 token：得到 80 种不同的结果，最多的一种出现 78 次；前 102 个 token 全都一样，第 103 个开始分叉。换成 batch 不变的 kernel 以后 1000 次完全一样。
+
+      **代价。** 博客在一张 GPU（没写型号）上用 `Qwen3-8B` 跑 1000 个请求（输出 90 到 110 个 token）：vLLM 默认 26 秒，未优化的确定性版本 55 秒，改进 attention kernel 以后 42 秒；博客说慢下来的大部分是因为 vLLM 里 FlexAttention 的集成还没怎么优化。LLM-42 在 `Llama-3.1-8B-Instruct`、H100 PCIe 上测到，按这个模型前馈层下投影的形状，batch 不变的矩阵乘 kernel（博客作者的 Triton 实现，不用 split-K）最高 194 TFLOPs/s，cuBLAS 最高 527；博客说自己的 batch 不变矩阵乘只比 cuBLAS 慢约 20%，正文没写这个数的形状和 GPU。同一台机器上，SGLang 0.5.3rc0 打开确定性模式以后，离线吞吐在 8 种负载（每种 4096 个请求）上降 24%（输入 2048、输出 512）到 36%（ShareGPT）。LLM-42 平时照常走快的非确定路径，再用固定形状的验证把生成的 token 重放一遍，一致的才交给用户，不一致的回滚。摘要说开销只和要求确定性的流量成正比；论文的局限一节又说，原型里的验证会给所有请求加延迟，哪怕只有一部分请求要求确定性。另一个局限是 prefill 和 decode 用不同的归约方式，同一个请求的多轮之间、不同请求之间都不能共用 prefix cache。
+
+      **为什么 RL 要关心。** RL 训练用推理引擎采样、训练端重算概率；两边用的 kernel 和归约顺序本来就不同，推理端为了吞吐又不用 batch 不变的 kernel、结果随 batch 变，同一个输入两边算出的概率不同。这对训练的影响和修正见「训推不一致与修正」那一页。
+
+      **追问：不改 kernel 能不能确定？** 2026 年的 2608.14376（CoRun）的摘要说，batch 不变的 kernel 限制了分块和拆分归约，延迟高出 2 倍多、吞吐最多降 74%；CoRun 利用多数 kernel 对位置不变的性质，单独做 prefill、decode 用固定形状的 batch（用 CUDA graph 跑），摘要说在 Qwen、DeepSeek 等模型上吞吐比 batch 不变的做法高 15% 到 324%，TTFT 和 TPOT 平均降 51.8% 和 48.6%，没写 GPU。2026 年的 2611.06977（BlockLock）保留共用的批量 prefill，只固定被保护的那个请求看到的 batch 形状，有两种模式；摘要说在同样的工作量下，其中的 BlockLock-Rows 延迟比 vLLM 的 batch 不变模式降 53.5% 到 55.0%、吞吐高 115.2% 到 122.2%（测了五个稠密模型和 A6000、A100、H100 三种单卡，摘要没写这个范围对应哪个设置）。
+  - id: batching-conflict
+    type: 开放
+    q: 线上服务既要 TTFT 低，又要相邻 token 的间隔稳定，两个要求冲突时，你怎么调 continuous batching？
+    a: |
+      **冲突在哪。** TTFT 想让新请求的 prefill 尽快做完，最好整段一步做完；相邻 token 的间隔想让每一步都短，最好别让长 prefill 插进来。Sarathi-Serve（2403.02310）把调度分成两类：prefill 优先（Orca、vLLM，有显存就先跑新请求的 prefill，论文说这样后面 decode 的 batch 更大、吞吐更高，新请求的 prefill 也不用等；代价是正在 decode 的请求会卡住，论文叫 generation stall）和 decode 优先（FasterTransformer 一类请求级的 batch，不卡，但 batch 小、吞吐低，新请求等得久）。
+
+      **看什么指标。** 间隔要看分位数，不能只看平均：TPOT（每个输出 token 的时间）是一个请求里的平均，偶尔一次很长的间隔会被摊薄。Sarathi-Serve 的 SLO 定在 P99 的相邻 token 间隔上，TTFT 看中位数。
+
+      **能调的旋钮。**
+
+      - **token 预算（chunk 大小）**：最直接。预算小，每一步短、间隔稳，但长 prompt 的 TTFT 变长、chunk 的开销变大；预算大则反过来。Sarathi-Serve 按 SLO 用一次 profiling 选，严格和宽松的 SLO 下分别用 512 和 2048（`LLaMA2-70B` 宽松时用 1536）。vLLM 的文档（2026 年 12 月修订的版本）说，vLLM V1 能开 chunked prefill 时默认打开，先放所有 decode，再用 `max_num_batched_tokens` 剩下的预算放 prefill，放不下的自动切块；这个值取小一些（文档举的是 2048）相邻 token 的间隔更好，取大一些 TTFT 更好，要吞吐时建议大于 8192（尤其是大 GPU 上的小模型）。
+      - **最大 batch**：batch 大，吞吐高，但每一步读的 KV 多、步长变长（见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页）。Sarathi-Serve §3.2 说 Orca 建议用更小的 batch 压住延迟的尖峰，但这会伤吞吐。
+      - **准入和排序**：排队太长时限制新请求进来，或者按离 SLO 还剩多少时间排先后。
+      - **分开部署**：把 prefill 和 decode 放到不同的 GPU 上，两边互不干扰；代价是要把 KV 传过去，两边的卡数还要配比。
+
+      **我会怎么做。** 先按业务定两个 SLO（聊天看 P99 的间隔，代码补全更看 TTFT），用压测找出预算和最大 batch 的组合：间隔不超标的前提下取最大的预算，吞吐最高。prompt 普遍很长、两个 SLO 都很紧时，再考虑分开部署。
+
+      **追问：chunk 大小能不能每一步自己定？** 2026 年的 2609.07883 的摘要说固定的 chunk 大小两头不讨好：块小，每一块都付启动的开销；块大，间隔出现尖峰。这篇的方法 SLOWeave 每一步选预计能在最早的 decode 截止时间之前做完的最大 chunk，在单调的步长模型上做对数时间的搜索；在 25 毫秒的 TPOT 目标下，goodput（摘要没写这篇怎么定义；DistServe 的定义见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页）比最好的固定 chunk 基线高 39%（混合请求）和 38%（长上下文），10 毫秒的目标下是 3.3 倍和 2.4 倍；摘要没写模型和 GPU，也没说这些数来自模拟器还是 GPU 上的运行。2026 年的 2612.08824 先测出一个 batch 的时间怎样随 prefill 和 decode 的配比变，再用线性规划求吞吐最高的配比，据此设计调度策略；摘要说吞吐比基线调度最多高 50%，没写基线是哪一种，也没写模型和 GPU。
+related:
+  - prefill-decode
+  - train-inference-mismatch
+papers:
+  - { title: "Orca: A Distributed Serving System for Transformer-Based Generative Models", url: "https://www.usenix.org/conference/osdi22/presentation/yu", year: 2022 }
+  - { title: "SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills", arxiv: "2308.16369", year: 2023 }
+  - { title: "Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve", arxiv: "2403.02310", year: 2024 }
+  - { title: "Defeating Nondeterminism in LLM Inference", url: "https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/", year: 2025 }
+  - { title: "LLM-42: Enabling Determinism in LLM Inference with Verified Speculation", arxiv: "2601.17768", year: 2026 }
+  - { title: "CoRun: Padding is Simple and Efficient for Deterministic LLM Inference", arxiv: "2608.14376", year: 2026 }
+  - { title: "Deadline-Aware Adaptive Prefill Chunking for Efficient Large Language Model Serving", arxiv: "2609.07883", year: 2026 }
+  - { title: "BlockLock: Reproducible LLM Inference with Fixed Batch Geometry", arxiv: "2611.06977", year: 2026 }
+  - { title: "Throughput optimal batching of tokens for LLM Inference", arxiv: "2612.08824", year: 2026 }
+  - { title: "Optimization and Tuning (vLLM documentation)", url: "https://docs.vllm.ai/en/latest/configuration/optimization.html", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import BatchTimelinePanel from '@/components/viz/BatchTimelinePanel';
+
+## 直觉
+
+生成一个回答要跑很多步，每一步每个请求往前走一个 token；各个请求的 prompt 长短不同，要生成多少个 token 也不同，事先不知道。把请求凑成 batch 一起算，是为了让读一遍权重摊到更多的 token 上（batch 不大时 decode 为什么受读权重的限制，见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页）。问题是怎么凑。
+
+请求级的静态 batch 像一辆中途不停靠的班车：发车以后要等所有人都到站才回来，先到站的人下不了车，路上招手的人上不来。迭代级调度把调度的单位从「一个请求」换成「一步」：每跑完一步就看一眼，谁做完了就让他走，有空位就让排队的人上来。
+
+<mark>迭代级调度（continuous batching）让 batch 每一步都尽量满着；新请求的长 prompt 整段放进来时，这一步变得很长，正在 decode 的请求被卡住。chunked prefill 把 prompt 切成块、和 decode 一起放，每一步的 token 数有上限，间隔稳定，代价是长 prompt 的首 token 晚一点。</mark>
+
+## 图示
+
+<Compare
+  label="同样 4 个请求在一张最多同时跑 3 个请求的 GPU 上，按静态 batch、迭代级调度、chunked prefill 三种做法调度的时间线，每个请求的 TTFT 和相邻两个 token 的最大间隔"
+  legend={[
+    { tone: 'accent', label: 'prefill（块）和输出的 token（点）' },
+    { tone: 'muted', label: '排队（虚线）、做完了还占着位置（虚线框）' },
+    { tone: 'warn', label: '每个请求最长的一段间隔' },
+  ]}
+  legendNote="每个面板：4 行是 4 个请求，横轴是时间（毫秒），竖的细线是每一步的边界；下面是每个请求的 TTFT（首 token 延迟）和相邻两个 token 的最大间隔（毫秒）"
+  corner="做法"
+  columns={[
+    { label: '新请求何时加入', key: true, hl: 'join' },
+    { label: 'prefill 怎么放', hl: 'chunk' },
+    { label: 'token 间隔', hl: 'gap' },
+    { label: '代价' },
+  ]}
+  rows={[
+    { name: '静态 batch', cells: ['整批做完以后', '整批一起，一步做完', '稳，但要先排队', '做完的占着位置'] },
+    { name: '迭代级调度', cells: ['有空位的下一步', '整段放进一步', '被整段 prefill 拉长', '长 prompt 卡住别人'] },
+    { name: 'chunked prefill', cells: ['有空位的下一步', '按预算切成块', '有上限', '首 token 晚一点'] },
+  ]}
+  mobile="stack"
+>
+  <ComparePanel name="静态 batch" note="整批进、整批出">
+    <BatchTimelinePanel kind="static" />
+  </ComparePanel>
+  <ComparePanel name="迭代级调度" note="空位下一步就收">
+    <BatchTimelinePanel kind="iteration" />
+  </ComparePanel>
+  <ComparePanel name="chunked prefill" note="预算 96 个 token">
+    <BatchTimelinePanel kind="chunked" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到排队的虚线、prefill 的块或最长间隔的线上（手机上点一下），三个面板里同一种东西、读数里对应的一列、维度表里对应的一列和「手撕」里对应的一行一起高亮。
+
+示意：一张 GPU 最多同时跑 3 个请求；A、B、C 一开始就在（prompt 64、32、48 个 token，输出 7、3、9 个），D 在 8 毫秒到达（prompt 256 个，输出 5 个），输出的个数含 prefill 产出的第一个 token。每一步的时间按假设的 $2 + n/16$ 毫秒算（$n$ 是这一步处理的 token 数），不对应哪一款 GPU，也不算 attention 读 KV 随上下文变长；显存上限只用最多同时跑 3 个请求代替，静态 batch 里做完还占着位置的请求不再算进每一步的 token 数；请求和预算都取得很小（Sarathi-Serve 评测用的预算在 512 到 2048 之间）。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**一步的时间。** 本页的图假设一步的时间只看这一步处理了多少个 token：
+
+$$
+t_{\text{step}} = c_0 + c_1\, n
+$$
+
+$c_0$ 是每一步的固定开销，$c_1$ 是每个 token 的开销；图里 $c_0 = 2$ 毫秒、$c_1 = 1/16$ 毫秒，都是假设的。小 batch 的 decode 受读权重的限制，一步主要是 $c_0$；prefill 受算力限制，主要是 $c_1 n$。真实的步长还和每个请求的上下文长度有关（attention 要读 KV），这里不算。
+
+**做完的时间只差在步数上。** 每个请求的 prompt 都要算一遍，每个输出 token（第一个除外）都要 decode 一次，所以三种做法处理的 token 一样多，图里所有步的 $n$ 加起来是 $n_{\text{tot}} = 400 + 20 = 420$ 个。GPU 一直没有空着的时候，做完的时间是
+
+$$
+T = S\, c_0 + n_{\text{tot}}\, c_1
+$$
+
+$S$ 是步数。静态 batch 14 步、迭代级调度 9 步、chunked prefill 10 步，所以是 54.25、44.25、46.25 毫秒。静态 batch 慢在 B 做完以后 B 的位置一直占着，D 要等到 28 毫秒整批结束才开始，D 的 5 步排在 A、B、C 的 9 步后面，不能和 A、C 的 decode 放进同一步（$9 + 5 = 14$）；chunked prefill 比迭代级调度多一步，多付一次 $c_0$。
+
+**间隔的上界。** 一个正在 decode 的请求，相邻两个 token 的间隔就是中间那一步的时间。迭代级调度里，一个 $P$ 个 token 的 prompt 和 $m$ 个 decode 放进同一步：
+
+$$
+g = c_0 + c_1 (P + m)
+$$
+
+图里 $P = 256$、$m = 2$，$g = 18.125$ 毫秒，prompt 越长卡得越久。chunked prefill 每一步最多 $b$ 个 token：
+
+$$
+g \le c_0 + c_1\, b
+$$
+
+$b = 96$ 时不超过 8 毫秒，和 prompt 多长无关。
+
+**代价：重读前面的 KV。** prompt 切成 $N$ 块、每块 $c$ 个 token 时，第 $j$ 块的 attention 要读前面 $(j - 1)c$ 个 token 的 K、V。这些 K、V 在前面几块做完时已经写进 KV cache，后面每一块都要从显存里再读一遍，一共
+
+$$
+R = \sum_{j=1}^{N} (j - 1)\, c = \frac{c\, N (N - 1)}{2}
+$$
+
+个 token 的 K、V，约 $P^2 / (2c)$：块越小，重读得越多。第 1 块的 K、V 被后面的块读 $N - 1$ 次（2403.02310 v3 §4.3 的数法）。浮点运算不变：因果 mask 下每个 query 要看的 key 和整段 prefill 时一样。Sarathi-Serve v3 §4.3 说这会多出从显存读的量，但即使块很小，prefill 的 attention 仍然受算力限制，额外的开销不大，来自启动 kernel 这类固定开销；§5.4.1 在 `Yi-34B`（两张 A100，张量并行）上测到 chunk 512 时 prefill 最多慢约 25%，2048 时几乎没有开销。更早的 Sarathi（2308.16369）每一步只放一个 prefill 块、其余位置放 decode（decode-maximal batching，设计目的是提高吞吐、减轻流水线并行的气泡，延迟的 SLO 是 Sarathi-Serve 才加进来的）；§5.4 在 `LLaMA-13B`、一张 A6000 上（序列 1K 到 3K）测到 chunk 256 和 512 时 prefill 的损失分别在 20% 和 10% 以内，chunk 64 时 prefill 的总时间约是原来的 5 倍。
+
+<Callout type="warn">
+迭代级调度不等于 chunked prefill。Orca 的混合 batch 已经能把新请求的 prompt 和别人的 decode 放进同一步，但 prompt 是整段放进去的，长 prompt 的那一步照样很长；Sarathi-Serve 说 Orca 的混合 batch 也会卡住 decode。反过来，只切块、不和 decode 放进同一步也不够：Sarathi-Serve v3 的消融（表 4，`Yi-34B`、两张 A100、预算 1024、128 个请求）里，只切块时 TTFT 最长，只混合不切块时 P99 间隔最长，两样一起用时 P99 间隔在两个数据集上都最短，TTFT 比只切块短、比只混合长。chunked prefill 也不是白来的：prefill 拖成几步，每一块都要重读前面的 KV、多付一次每一步的固定开销，块太小时 prefill 明显变慢；块长还要取矩阵乘分块大小的整数倍，Sarathi-Serve 说某些情况下 chunk 从 256 改成 257，prefill 多花 32% 的时间。
+</Callout>
+
+## 手撕
+
+纯 Python 的离散时间调度模拟器，和本页的图是同一个算法：一张 GPU、最多同时跑 `slots` 个请求，每一步的时间按 $c_0 + c_1 n$ 算。测试检查三种做法的 TTFT、最大间隔和步数和图里一样，静态 batch 一批开跑以后有空位也不收人，chunked prefill 每一步不超过预算、prefill 没做完不出 token，每个 token 只算一次，预算越大 D 的 TTFT 不增、A 的最大间隔越长，预算放得下整段 prompt 时和迭代级调度一样。
+
+<AnnotatedCode src="inference/continuous_batching.py" region="main" />

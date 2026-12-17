@@ -58,7 +58,7 @@ questions:
       **受什么影响。**
 
       - TTFT：提示越长，prefill 的计算越多（线性层和 $T$ 成正比，attention 和 $T^2$ 成正比）；前面排队的请求、同一批里别的 prefill 也会让 TTFT 变长；DistServe 的图 2 里，往 prefill 里加 decode 也会拖长 prefill，GPU 已经满载时更明显。
-      - TPOT：decode 一步的时间。batch 越大、batch 里的上下文越长，每一步要读的 KV 越多；一个长 prefill 插进正在 decode 的 batch，这一步就被拖长。DistServe 的 13B 模型实验里，往一批 decode 请求里加一个 prefill，TTFT 和 TPOT 都明显变长，prefill 越长越明显。
+      - TPOT：decode 一步的时间。batch 越大、batch 里的上下文越长，每一步要读的 KV 越多；一个长 prefill 插进正在 decode 的 batch，这一步就被拖长（迭代级调度为什么会把长 prefill 和 decode 放进同一步、chunked prefill 怎么给这一步的长度设上限，见「Continuous batching：迭代级调度与 chunked prefill」那一页）。DistServe 的 13B 模型实验里，往一批 decode 请求里加一个 prefill，TTFT 和 TPOT 都明显变长，prefill 越长越明显。
       - 吞吐和 TPOT 是一对取舍：batch 变大，读权重被更多请求分摊，吞吐上升；但每一步也变长（尤其是 KV 读得多时），TPOT 变差。goodput 把两头都卡住：吞吐再高，超出 SLO 的请求也不算。
       - 场景决定 SLO 怎么定：DistServe 说聊天机器人的 TPOT 只要快过人的阅读速度（每分钟 250 个词）就够了；DistServe 的评测给聊天、代码补全、摘要三种负载各定了一组 TTFT 和 TPOT 的 SLO。
 
@@ -121,6 +121,7 @@ questions:
 related:
   - flash-attention
   - paged-attention
+  - continuous-batching
 papers:
   - { title: "SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills", arxiv: "2308.16369", year: 2023 }
   - { title: "Efficient Memory Management for Large Language Model Serving with PagedAttention", arxiv: "2309.06180", year: 2023 }
