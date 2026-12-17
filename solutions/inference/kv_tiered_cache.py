@@ -44,7 +44,6 @@ class TieredCache:
         for t in self.tiers:
             t.pop(key, None)  # 同一个前缀只留一份
         self.tiers[tier][key] = tokens
-        self.tiers[tier].move_to_end(key)
         while sum(self.tiers[tier].values()) > self.capacities[tier]:
             old, n = self.tiers[tier].popitem(last=False)
             # 💡 挤出来的前缀不丢，挪到下一层；最后一层也满了才真正丢掉
