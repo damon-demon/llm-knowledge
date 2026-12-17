@@ -925,3 +925,18 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .dlx__read b { color: var(--accent); }
 .dlx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .dlx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- LoopDepthPanel（looped-transformers 的 Compare 面板：标准 8 层、循环块 × 3、MoR 逐 token 深度） ---------- */
+.cmp:has(.lpx) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.lpx) .cmp__arrow { display: none; }
+.lpx .viz-svg { max-width: 220px; margin: 6px auto 8px; }
+.viz-svg .lpx__head text, .viz-svg .lpx__rowlabel, .viz-svg .lpx__pass text { font-size: 8.5px; fill: var(--text-2); }
+.lpx__pass path { fill: none; stroke: var(--text-2); stroke-width: 1; }
+.lpx__cell--layer, .lpx__cell--pre, .lpx__cell--post { fill: var(--viz-latent); fill-opacity: 0.45; }
+.lpx__cell--shared { fill: var(--accent); fill-opacity: 0.85; }
+.lpx__cell--exit { fill: var(--surface); stroke: var(--viz-muted); stroke-width: 0.6; stroke-dasharray: 2 1.5; }
+.lpx__head[data-hl-on] text { fill: var(--accent); font-weight: 700; }
+.lpx__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.lpx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.lpx__read b { color: var(--accent); }
+.lpx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
