@@ -955,3 +955,32 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .pdx__read b.pdx__over { color: var(--warn-text); }
 .pdx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .pdx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- FlashAttentionStepper（flash-attention 的「图示」：标准实现、分块、rescale、causal 跳块、两种循环顺序、split-KV） ---------- */
+.fax .viz-svg { max-width: 460px; margin-inline: auto; }
+.viz-svg .fax__head, .viz-svg .fax__label { font-size: 9px; fill: var(--text-2); }
+.viz-svg .fax__title { font-size: 9.5px; font-weight: 600; fill: var(--text); }
+.fax__cell rect { fill: color-mix(in srgb, var(--accent) 16%, var(--surface)); stroke: var(--accent); stroke-width: 1; }
+.viz-svg .fax__cell text { font-size: 8.5px; fill: var(--text); }
+/* 整个写进 HBM 的 S、P */
+.fax__cell--hbm rect { fill: var(--warn-bg); stroke: var(--warn-text); }
+.fax__cell--idle rect { fill: var(--surface-2); stroke: var(--viz-muted); stroke-opacity: 0.5; }
+.fax__cell--todo rect { fill: var(--surface); stroke-dasharray: 2 2; }
+.fax__cell--tile rect, .fax__cell--max rect { fill: var(--accent); }
+.viz-svg .fax__cell--tile text, .viz-svg .fax__cell--max text { fill: var(--on-accent); font-weight: 700; }
+.fax__cell--mask rect { fill: var(--surface-2); stroke: var(--viz-muted); stroke-dasharray: 2 2; }
+.fax__skip rect { fill: var(--surface); stroke: var(--viz-muted); stroke-dasharray: 3 2; }
+.viz-svg .fax__skip text { font-size: 9px; fill: var(--text-2); }
+.fax__mc rect { fill: var(--surface); stroke: var(--accent); stroke-width: 1; }
+.viz-svg .fax__mc text { font-size: 8.5px; fill: var(--text); }
+.fax__mini--fa2 .fax__mc rect { fill: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+.fax__brace { fill: none; stroke: var(--text-2); stroke-width: 1; }
+.fax__merge line { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .fax__lse { font-size: 8.5px; fill: var(--accent); font-weight: 700; }
+.fax__box { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.viz-svg .fax__boxtext { font-size: 9px; fill: var(--text); }
+.fax__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.fax__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.fax__read b { color: var(--accent); }
+.fax__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.fax__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
