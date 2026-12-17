@@ -127,7 +127,7 @@ export function cdDistortion(): { masked: [number, number]; conditioned: [number
 
 export const fmt3 = (x: number): string => x.toFixed(3);
 
-/** 几何（viewBox 320 × 176）：上面是自动机，8 个状态排成一行，下面一行是已经解码的 token 跨过哪几个状态；中间是 10 个 token；最下面第 ②、⑤ 步画概率的柱，第 ③ 步画索引 */
+/** 几何（viewBox 320 × 176）：上面是自动机，8 个状态排成一行，下面一行是已经解码的 token 跨过哪几个状态；中间是 10 个 token；最下面第 ②、⑤ 步画概率的柱，第 ①、③、④ 步画索引 */
 export const CD = { W: 320, H: 176, SX0: 22, SX: 39, SY: 30, R: 8, SPAN_Y: 42, SPAN_H: 11, CHIP_X0: 18, CHIP: 30, CHIP_W: 28, CHIP_Y: 62, CHIP_H: 15, BAR_Y0: 164, BAR_H: 72, BAR: 8, GRID_Y0: 86, GRID: 10 } as const;
 export const cdSx = (s: number): number => CD.SX0 + CD.SX * s;
 export const cdChipX = (t: number): number => CD.CHIP_X0 + CD.CHIP * t;

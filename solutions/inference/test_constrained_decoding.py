@@ -84,7 +84,7 @@ def test_the_mask_renormalises_the_legal_tokens_in_their_old_ratio():
 
 
 def test_masking_step_by_step_is_not_conditioning_on_a_grammatical_output():
-    # 图的第 ⑤ 步：状态 5 模型给 " 0.6、1 0.3、17 0.1；写了 1 以后 } 0.5，写了 17 以后 0.9，其余的给了不合法的 token
+    # 图的第 ⑤ 步：状态 5 模型给 " 0.6、1 0.3、17 0.1；写了 1 以后 } 0.5，写了 17 以后 0.9，其余的给了不合法的 token（数字合法，模型给 0）；写完 } 以后两边给结束符的概率一样
     index = build_token_index(VOCAB, EOS)
     p5 = [0, 0, 0, 0.6, 0, 0, 0.3, 0.1, 0, 0]
     close = {6: 0.5, 7: 0.9}

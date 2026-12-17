@@ -1192,7 +1192,7 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .sdx__line { fill: none; stroke: var(--text); stroke-width: 1.5; }
 .sdx__dot { fill: var(--text); }
 .sdx__dot--on { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
-.sdx__best { fill: none; stroke: var(--warn-text); stroke-width: 1.8; }
+.sdx__best { fill: transparent; stroke: var(--warn-text); stroke-width: 1.8; } /* 透明的填充：圈里也指得上 */
 /* 折线外面的透明命中层，指针落得上去 */
 .viz-svg .sdx__hit, .viz-svg [data-hl-on] .sdx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
 .sdx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
