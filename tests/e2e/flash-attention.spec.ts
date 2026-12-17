@@ -185,8 +185,8 @@ test('the glossary sends HBM and SRAM here; attention-basics and prefill-decode 
     await expect(page.locator(id), id).toHaveCount(1);
     await expect(page.locator(`${id} .gl-pop__link`), id).toHaveCount(0); // 当前页就是详解
   }
-  await expect(page.locator('#related a')).toHaveCount(2);
-  for (const other of ['prefill-decode', 'paged-attention']) await expect(page.locator(`#related a[href$="inference/${other}/"]`), other).toHaveCount(1);
+  await expect(page.locator('#related a')).toHaveCount(3);
+  for (const other of ['prefill-decode', 'paged-attention', 'activation-fp8-fp4']) await expect(page.locator(`#related a[href$="inference/${other}/"]`), other).toHaveCount(1);
   for (const other of ['transformer/attention-basics', 'inference/prefill-decode']) {
     await page.goto(`${other}/`);
     await expect(page.locator('.article'), other).toContainText(TITLE);

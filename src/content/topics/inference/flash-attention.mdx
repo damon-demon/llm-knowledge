@@ -62,7 +62,7 @@ questions:
 
       - **warp specialization。** 一部分 warp 专门用 `TMA` 搬数据，其余的做矩阵乘，两者异步重叠。
       - **softmax 和矩阵乘错开。** 两组 warp 交替（pingpong），一组做 softmax 时另一组做矩阵乘；论文举的例子是 head 维度 128、序列 8192 的 FP16 前向，从 570 升到 620 到 640 TFLOPs/s。同一组 warp 里也跨迭代把 softmax 和矩阵乘错开。
-      - **FP8。** Q、K、V 按块各自量化，Q、K 先乘一个随机正交矩阵（随机 ±1 的对角阵乘 Hadamard 矩阵），把离群值摊平。
+      - **FP8。** Q、K、V 按块各自量化，Q、K 先乘一个随机正交矩阵（随机 ±1 的对角阵乘 Hadamard 矩阵），把离群值摊平。FP8 格式本身和别的低精度做法见「激活量化与低精度格式：SmoothQuant、FP8、FP4 与 KV 量化」那一页。
 
       论文说在 H100 上的 attention 单项测试里（序列 512 到 16K，总 token 数固定为 16K，head 维度 64、128、256），FP16 前向比 FlashAttention-2 快 1.5 到 2.0 倍（反向 1.5 到 1.75 倍），最高 740 TFLOPs/s（75%）；FP8 接近 1.2 PFLOPs/s。在注入了离群值的合成输入上，FP8 的均方根误差降到按整个张量缩放的 FP8 标准实现的 1/2.6；表 3 里去掉按块量化误差几乎不变，去掉正交变换就回到基线的误差。
 
@@ -146,6 +146,7 @@ questions:
 related:
   - prefill-decode
   - paged-attention
+  - activation-fp8-fp4
 papers:
   - { title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness", arxiv: "2205.14135", year: 2022 }
   - { title: "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning", arxiv: "2307.08691", year: 2023 }

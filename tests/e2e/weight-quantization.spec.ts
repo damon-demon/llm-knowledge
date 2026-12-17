@@ -166,9 +166,10 @@ test('the figure fits, the labels fit their slots, and the sliders line up', asy
   for (const r of sameColumn) expect(Math.abs(r.left - rows[0].left)).toBeLessThan(1);
 });
 
-test('prefill-decode points here in its derivation', async ({ page }) => {
+test('prefill-decode points here in its derivation; activation-fp8-fp4 is related both ways', async ({ page }) => {
   await page.goto(URL);
-  await expect(page.locator('#related a')).toHaveCount(0);
+  await expect(page.locator('#related a')).toHaveCount(1);
+  await expect(page.locator('#related a[href$="inference/activation-fp8-fp4/"]')).toHaveCount(1);
   await page.goto('inference/prefill-decode/');
   await expect(page.locator('.article')).toContainText(`「${TITLE}」那一页`);
 });
