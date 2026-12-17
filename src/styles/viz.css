@@ -881,3 +881,20 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .viz-explorable:has(.hyx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- SparseMaskPanel（sparse-attention 的 Compare 面板：NSA、MoBA、DSA 各让每个 query 读哪些 key） ---------- */
+/* 三个面板是三种方法，不是演变关系：这张图不画箭头，三个面板等宽 */
+.cmp:has(.spx) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.spx) .cmp__arrow { display: none; }
+.spx .viz-svg { max-width: 220px; margin: 6px auto 8px; }
+/* 每个 key 自己的打分：颜色的浓淡（fill-opacity 属性）就是打分，这里不能再写 fill-opacity */
+.spx__key { fill: var(--text-2); }
+.spx__cell--block, .spx__cell--token { fill: var(--accent); fill-opacity: 0.85; }
+.spx__cell--win { fill: var(--ok); fill-opacity: 0.85; }
+.spx__cell--cmp { fill: var(--viz-latent); fill-opacity: 0.45; }
+.spx__cell--skip { fill: var(--surface-2); stroke: var(--viz-muted); stroke-width: 0.4; }
+.spx__cell--future { fill: none; stroke: var(--viz-muted); stroke-width: 0.4; stroke-dasharray: 1.5 1.5; stroke-opacity: 0.6; }
+.spx__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.spx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.spx__read b { color: var(--accent); }
+.spx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
