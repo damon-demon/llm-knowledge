@@ -173,7 +173,7 @@ function Readouts({ step }: { step: number }) {
         <p className="cdx__row" data-hl="jump">
           {'只有一条路的一段 '}
           <b data-v="forced">{cdForced(0).text}</b>
-          {' 直接拼上，调了 '}
+          {' 直接拼上，选它调了 '}
           <b data-v="calls">0</b>
           {` 次模型（逐个解码要 ${tokIds.length} 次）`}
         </p>

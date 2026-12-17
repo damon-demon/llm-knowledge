@@ -82,7 +82,7 @@ test('the stepper walks the toy grammar: the legal tokens, the mask, three calls
   await expect(fig.locator('.cdx__span--jump text')).toHaveText('{"n":');
   await expect(fig.locator('.cdx__span--tok')).toHaveCount(0);
   await readouts(fig, { forced: '{"n":', calls: '0', retok: '{" n ":' });
-  await expect(fig.locator('.cdx__row[data-hl="jump"]')).toHaveText('只有一条路的一段 {"n": 直接拼上，调了 0 次模型（逐个解码要 3 次）');
+  await expect(fig.locator('.cdx__row[data-hl="jump"]')).toHaveText('只有一条路的一段 {"n": 直接拼上，选它调了 0 次模型（逐个解码要 3 次）');
 
   await next.click();
   await expect(fig.locator('.cdx__masked rect')).toHaveCount(2);
