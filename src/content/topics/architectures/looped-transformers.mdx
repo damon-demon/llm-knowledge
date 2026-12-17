@@ -1,0 +1,240 @@
+---
+title: 循环 Transformer：参数共享的深度与 Mixture-of-Recursions
+module: architectures
+order: 10
+summary: 标准 Transformer 的每一层都有自己的参数。循环 Transformer 把同一组层在深度方向反复用：Universal Transformer 让所有层共享参数，前段、循环块、后段的写法在循环块两头留几层独立的层。参数少了，计算没有跟着少：循环块走 r 遍，每个 token 就要串行地算 r 遍，每一遍各存一份 KV 时，KV cache 也和不循环的深模型一样多。Mixture-of-Recursions 在每一遍之前用 router 挑出继续走的 token，提前退出的 token 不再计算，也不再为这些 token 存 KV。比较循环和不循环的模型，要先分清是参数相同还是计算相同
+keyPoints:
+  - 跨层共享：Universal Transformer（1807.03819）的自注意力和转移函数在所有层共享，固定步数时就是参数绑定的多层 Transformer，另加 `ACT` 让每个位置自己决定什么时候停；`ALBERT`（1909.11942）默认共享全部层的参数。共享省的是参数，不是计算：等效深度相同时，每个 token 要过的层数一样多
+  - 前段–循环块–后段：前段 $l_P$ 层、循环块 $l_R$ 层走 $r$ 遍、后段 $l_C$ 层时，独立的参数是 $l_P + l_R + l_C$ 层，等效深度是 $l_P + r\,l_R + l_C$ 层。Relaxed Recursive Transformers（2410.20672）从预训练好的模型初始化循环块，再给每一遍各加一组 LoRA，放松共享的约束
+  - MoR（2507.10524）：每一遍之前 router 给 token 打分，按容量只留下一部分 token 继续走循环块，expert choice 时只在上一遍留下的 token 里挑，退出的 token 状态不变。最多走 $N_r$ 遍、只为走到这一遍的 token 存 KV、容量按 $N_r/N_r, \dots, 1/N_r$ 排时，循环块的 KV 约是原来的 $(N_r+1)/2N_r$
+  - 代价：每一遍各存一份 KV 时，KV 和等效深度一样多（Ouro 走 4 遍就要 4 份）；遍与遍要串行地算。Ouro（2510.25741）试过解码时只留最后一遍的 KV（prefill 仍要每一遍各一份）；`MELT`（2605.07721）让每层只留一份跨遍共享的 KV，最近 50 个 token 另留每一遍的
+  - 比较口径：参数相同时，循环模型每个 token 多花了计算；计算相同时，循环模型的参数更少。Ouro（2510.25741）1.4B、2.6B（走 4 遍）在多数基准上和 4B、8B 的标准模型相当，这组比较参数不同（Ouro 约是对方的 1/3），每个 token 的计算却和对方相当甚至更多；MoR（2507.10524）在同样的训练 FLOPs 下，验证 loss 在 360M 以上的规模常常好过普通 Transformer（尤其是在低、中等的算力预算下），135M 不如，v3 附录在 1.7B 上补的 few-shot 对照里普通 Transformer 略好
+stats:
+  - { value: "43.1 对 42.3", label: "360M 的规模、同样的训练 FLOPs 下，MoR（走 2 遍、expert choice）和普通 Transformer 的 few-shot 平均准确率，MoR 的非嵌入参数只有 167M，普通 Transformer 是 315M，同样的 FLOPs 下 MoR 多训了 token（27B 对 20B，2507.10524）" }
+  - { value: "7.7T", label: "Ouro 1.4B 和 2.6B 预训练用的 token 数（2510.25741），整个层栈走 4 遍，最初的 3T token 走的是 8 遍" }
+  - { value: "23.71 GB 对 5.96 GB", label: "生成 32k 个 token 时，Ouro-1.4B-Thinking 每一遍各存一份 KV 和改成每层一份跨遍共享的 KV（另留最近 50 个 token 每一遍的）以后的 KV 显存（2605.07721 v3，一张 H100）" }
+questions:
+  - id: loop-why
+    type: 概念
+    q: 把同一组层在深度方向反复用（参数共享的深度）为什么可能有用？代价是什么？
+    a: |
+      **为什么可能有用：**
+
+      - **同一个变换做很多遍**：Universal Transformer（1807.03819）不在序列上循环，而是在深度方向一遍遍修改每个位置的表示；自注意力和转移函数在所有层共享，固定步数时就是参数绑定的多层 Transformer。很多推理是「同一步做很多遍」：Ouro（2510.25741）的定理 1（非形式的）说，存在一个一层、一个 head 的循环 Transformer，走 $O(1 + \log_2 D)$ 遍就能回答图上的可达性问题，$D$ 是最长的最短路径。这是表达能力的构造（宽度 $2n$、full attention、阈值算子，$n$ 是图的顶点数）；论文说这个构造不覆盖语言模型实际用的因果 attention 和归一化，本身也解释不了实验里的性能差距。
+      - **参数效率**：同样的参数换来更深的计算。`ALBERT`（1909.11942）附录里，参数一样多的 3 层模型明显好过 1 层，但收益递减，48 层似乎略有下降（平均 81.8，24 层是 82.1）。Ouro 1.4B、2.6B 在多数基准上和 4B、8B 的标准 Transformer 相当，论文说参数效率高 2 到 3 倍（比较的两边参数不同、每个 token 的计算也不同，见 `loop-matching`）。
+      - **知识运用，而不是知识容量**：Ouro 在合成任务上训练 1M 到 40M 参数的小模型，循环和不循环的都约存 2 bit/参数的知识；循环模型在要组合事实、多跳推理的任务上更好。论文正文把这当作推测（conjecture），证据来自合成任务上的小模型，不是 Ouro 本身。
+      - **按需分配计算**：难的 token 多走几遍、简单的少走，例如 Universal Transformer 的 `ACT`、本页的 MoR、Ouro 的退出门。
+
+      **代价：**
+
+      - **计算和延迟没有省**：等效深度相同时，每个 token 的 FLOPs 和要串行经过的层数都和标准模型一样；参数相同时，走 $r$ 遍就是约 $r$ 倍的计算。每一遍都要等上一遍算完。
+      - **KV**：每一遍各存一份 KV 时，KV 和等效深度一样多。Ouro 说这样存的话，走 4 遍的模型要 4 份 KV。
+      - **共享本身有代价**：`ALBERT` 共享全部参数后平均分降了 1.5（嵌入维度 128）和 2.5（嵌入维度 768），主要来自 FFN 的共享。`ALBERT-large`（18M）的平均分 82.4，不如 `BERT-large`（334M）的 85.2；18M 对 334M 同时来自共享和嵌入分解，只共享的 base 模型是 31M 对 108M。
+      - **训练和外推**：Ouro 最初走 8 遍时出现 loss 尖峰和梯度振荡，改成 4 遍；论文说循环模型要比参数相同的 Transformer 用更小的学习率。
+
+      **追问：推理时多走几遍，能换来更好的结果吗？** 要看训练时遍数怎么定。Ouro 最后定下按 4 遍训练（最初的 3T token 走的是 8 遍），推理时性能大体在 4 遍附近最好，再往后下降（表 10，1.4B 的 MMLU：4 遍 67.45，8 遍 64.49；Thinking 模型 1.4B 在 4 或 5 遍、2.6B 在 3 或 4 遍最好）；论文里安全性的指标是个例外，超过 4 遍后仍在变好。2502.05171 训练时每次随机抽遍数，测试时多走几遍就是深度方向的推理算力，设置和结果见「Latent reasoning：连续思维与循环深度」那一页。循环深度模型的一种并行采样器（2510.14961）见「Diffusion 语言模型：masked diffusion、LLaDA 与 block diffusion」那一页的 `dlm-vs-ar`。
+
+      **追问：循环模型的残差怎么设计？** 2026 年的 2611.05234（`ARLoop`）把循环模型的残差换成沿深度的 attention（基于 Attention Residuals）：每一层的输入按 attention 从之前各层的输出里有选择地聚合，而不是全加进同一条残差流。摘要说循环模型不需要完整的残差历史，遍数较多时，滑动窗口的深度 attention 和看全部历史一样好或更好；在 140M、370M 和 1 到 5 遍的对照里一直好过已有的循环残差设计；1.2B 的模型只用 0.5T token、走 3 遍，在评测的所有任务上超过 `Huginn-3.5B`，和 `Qwen3.5-2B` 等同尺寸的不循环模型有竞争力。Attention Residuals 见「残差连接的扩展：HC / mHC / AttnRes」那一页。
+  - id: loop-compare
+    type: 对比
+    q: 对照本页「图示」一节，三个面板各有几个独立的层、每个 token 过几层、一共算几次层、存几份 KV、每个 token 的深度一不一样？循环面板的参数少了一半，为什么计算和 KV 没有跟着少？MoR 省下的是什么？
+    a: |
+      图里 6 个 token，等效深度都是 8 层；一个 token 过一层算一次层计算，存一份 K、V。
+
+      - **标准**：8 个独立的层，每个 token 过 8 层，层计算 $6 \times 8 = 48$ 次，KV 48 份。
+      - **循环**：前段 1 层、2 层的循环块走 3 遍、后段 1 层。独立的层只有 $1 + 2 + 1 = 4$ 个，等效深度仍是 $1 + 3 \times 2 + 1 = 8$ 层。每个 token 照样过 8 层，层计算 48 次；循环块每一遍各存一份 KV，也是 48 份。省下的只是权重：同一组权重用了 3 遍。
+      - **MoR**：同样 4 个独立的层。每一遍之前 router 给 token 打分，第 1、2、3 遍分别留下打分最高的 6、4、2 个（expert choice），并且只在上一遍留下的 token 里挑：第 3 遍 token 5 打分最高，但 token 5 第 2 遍已经退出，不能回来。6 个 token 分别走 3、1、2、3、2、1 遍，过 8、4、6、8、6、4 层，层计算 36 次；只为走到这一遍的 token 存 KV，一共 36 份。
+      - **MoR 省下的是计算和 KV**，参数和循环面板一样。只看循环块：KV 从 $2 \times 3 \times 6 = 36$ 份降到 $2 \times (6 + 4 + 2) = 24$ 份，是原来的 $2/3$，正好是 2507.10524 表 2 的 $(N_r + 1)/2N_r$（$N_r = 3$，容量按 $3/3$、$2/3$、$1/3$ 排）。退出的 token 也不参加后面几遍的 attention：第 3 遍的 attention 只在 2 个 token 之间算。
+
+      图里的打分是一张固定的表，和 token 的内容无关；真实的 router 每一遍都按当前的隐状态打分。
+
+      **追问：MoR 和 Mixture-of-Depths 有什么不同？** Mixture-of-Depths（2404.02258）也用 expert choice 的 top-k：每个 block 只让容量以内的 token 进 attention 和 MLP，其余 token 走残差、跳过这个 block；论文里最好的设置是容量 12.5%、每隔一个 block 路由一次。Mixture-of-Depths 的各层参数不共享，跳过的是不同的层；MoR 是在共享的循环块上决定每个 token 再走几遍。两者都把 router 的打分乘在 block 的输出上，router 才有梯度，也都要处理 top-k 不是因果的问题（见 `loop-mor`）。MoE 的 expert choice 见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页。
+  - id: loop-mor
+    type: 概念
+    q: MoR 的 router 怎么决定每个 token 走几遍？expert choice 和 token choice 有什么不同，top-k 不是因果的问题怎么解决？走了不同遍数的 token，KV 怎么存？
+    a: |
+      **共享哪些层。** MoR（2507.10524）比较了 Cycle、Sequence 和两种 Middle 变体，用的是 Middle-Cycle：第一层和最后一层不共享，中间的层按 Cycle 循环（本页图里前段、后段各 1 层就是这个意思）。
+
+      **expert choice。** 每一遍算作一个 expert，各自挑 top-k 个 token。第 $r$ 遍的打分是 $g^r_t = \sigma(\theta_r^\top H^r_t)$，被挑中的 token 更新成 $g^r_t\, f(H^r_t; \Phi') + H^r_t$，没被挑中的不变。只有第 $r$ 遍被挑中的 token 才能在第 $r + 1$ 遍再被挑（层级筛选），容量按 $N_r/N_r, \dots, 1/N_r$ 递减，效果像提前退出。容量是固定的，每一遍算多少事先知道。
+
+      **token choice。** 第一遍之前，router 给每个 token 在 $N_r$ 个深度里选一个（top-1），这个 token 就连走那么多遍。没有信息泄漏，但和 MoE 一样要负载均衡：论文说即使加了显式的均衡损失，将近一半的训练步里各个深度的负载仍不均衡。论文的主要结果里 expert choice 更好。
+
+      **top-k 不是因果的。** expert choice 的 top-k 是在整段序列上比较的：一个 token 能不能留下，取决于后面 token 的打分，自回归生成时还不知道。2507.10524 试了两种办法：给主 router 加一个二元交叉熵的辅助损失，把被选中的打分推向 1、其余推向 0，推理时只看这个 token 自己的打分就能判断（论文选这个，选中和没选中的打分分得很开）；或者另训一个只在推理时用的小 router 预测「会不会被选中」，梯度不传回主模型。Mixture-of-Depths（2404.02258）用的也是这两种办法，论文说辅助损失对语言建模目标的影响约 0.2% 到 0.3%。
+
+      **KV 怎么存**（2507.10524 表 2，只算循环块，普通 Transformer 记为 1）：
+
+      - **只为走到这一遍的 token 存**（recursion-wise caching）：第 $r$ 遍只缓存这一遍被选中的 token 的 K、V，attention 也只在这些 token 之间算。容量按上面那样排时，KV 显存和读写都约是 $(N_r + 1)/2N_r$，每层 attention 的 FLOPs 是 $(k/N_{\text{ctx}})^2$。
+      - **只存第一遍的，以后复用**（recursive sharing）：所有 token 都走第一遍，只缓存第一遍的 K、V，后面每一遍都拿来用。KV 显存降到 $1/N_r$，但每一遍的 query 都要读完整的 K、V，读写没有减少，attention FLOPs 只降到 $k/N_{\text{ctx}}$。论文 §4.3 说，训练 token 数固定的对照里（360M、10B token），expert choice 配上这种存法掉点相当多，token choice 却可能从中受益（论文认为共享的 KV 能给 token choice 不太准的路由补上上下文）；表 3 训练 FLOPs 相同的对照里，走 3 遍时 few-shot 平均是 41.9 对 42.6，正文说只是略降。
+
+      **结果。** 360M 的规模、同样的训练 FLOPs（$16.5 \times 10^{18}$）下，expert choice、走 2 遍的 MoR 只有 167M 非嵌入参数，few-shot 平均 43.1；普通 Transformer 315M、42.3。论文把这归因于同样的 FLOPs 能训更多的 token（27B 对 20B）。同一张表里不带 router、所有 token 固定走 2 遍的循环模型（也是 167M、20B token）few-shot 平均也有 42.6，验证 loss 却比普通 Transformer 差，MoR 的验证 loss 比两者都低。isoFLOP 的比较（走 3 遍，看验证 loss）里 135M 不如普通 Transformer，360M 以上常常更好，尤其是在低、中等的算力预算下；v3 附录 C.1 在 1.7B 上补的 few-shot 对照里普通 Transformer 略好（48.9 对 48.4），作者说这可能和两种模型最优的训练 token 数不同有关，也可能说明 MoR 现在的设计不适合扩大规模。
+
+      吞吐最多高 2.06 倍，是走 4 遍的 MoR 在最大 batch 下的数（360M 的规模，没算更新 KV 的时间）；这个版本的 few-shot 平均是 41.6，低于普通 Transformer。
+
+      **追问：循环模型的 KV 还能怎么省？**
+
+      - **Ouro 试过的做法**：解码时只留最后一遍的 KV。2510.25741 表 14（1.4B）里，每一遍各存一份时 GSM8K 78.92、MATH-500 82.40；只留最后一遍是 78.85 和 80.40，KV 是原来的 1/4；只留第一遍掉到 18.73 和 8.43。prefill 时每一遍仍要各存一份，复用会让 GSM8K 掉 10 分以上。`MELT`（2605.07721）在 32k token 的长推理上试了不训练的跨遍共享，AIME、MATH-500 等基准上都是 0 分，和 Ouro 的结果对不上；`MELT` 推测部分原因是 Ouro 用的是 few-shot CoT 的评测。
+      - **`MELT` 的做法**：每层只留一份跨遍共享的 KV，每一遍用一个可学习的门更新这个 token 的隐状态，K、V 由隐状态投影出来；最近 50 个 token 另留每一遍的 KV。token 之间因此有了先后依赖，逐个 token 训练太慢，`MELT` 改用分块训练（墙钟时间比同样配置下的 Ouro 蒸馏约慢 10 倍），并从 Ouro 蒸馏。v3 在一张 H100 上生成 32k token：KV 显存 5.96 GB，`Ouro-1.4B-Thinking` 是 23.71 GB；数学平均 61.5 对 62.3；batch 1 的解码从 13.5 降到 8.5 token/s。
+
+      **追问：KV 能不能压得更狠？** 2026 年的 2611.39694（`TALA`，v2）让所有层、所有遍共享一个由 token 嵌入导出的基础 latent，每一层每一遍只从当前隐状态导出一个紧凑的阶段 latent，两者经层专属的投影相加得到 K、V。摘要说 KV 压缩 12 倍时仍好过普通的循环 Transformer。同一篇 v2 加了 1.2B、100B token 的预训练：和 KV 预算相同、用 MLA 的循环 Transformer 比，达到同样的训练 loss 所需的 FLOPs 低 46.7%。
+  - id: loop-cost
+    type: 计算
+    q: 一个循环模型前段 2 层、循环块 4 层、后段 2 层，循环块走 $r = 4$ 遍，$d = 2048$，每层参数按 $12d^2$ 算（不计嵌入）。独立参数多少？等效深度几层？前向每个 token 约多少 FLOPs？每层每个 token 存 K、V 各 $d$ 个数（MHA、BF16），每一遍各存一份时每个 token 的 KV 多大、32K 个 token 一共多大？只留最后一遍的呢？和等效深度相同、参数相同的标准模型比呢？换成 MoR、容量按 $4/4, 3/4, 2/4, 1/4$ 排呢？
+    a: |
+      - **独立参数**：$2 + 4 + 2 = 8$ 层，$8 \times 12 \times 2048^2 \approx 4.0 \times 10^8$，约 0.40B。
+      - **等效深度**：$2 + 4 \times 4 + 2 = 20$ 层。
+      - **前向 FLOPs**：每个权重对一个 token 每用一次是 2 FLOPs（「参数量与 FLOPs（6ND）」那一页），循环块的权重用了 4 次，所以按每个 token 经过的层算：$2 \times 20 \times 12 \times 2048^2 \approx 2.0 \times 10^9$（不算 attention 的打分）。
+      - **KV**：每层每个 token $2 \times 2048 \times 2 = 8192$ 字节，也就是 8 KiB。每一遍各存一份时，每个 token 过 20 层，存 $20 \times 8 = 160$ KiB；32K 是 $2^{15}$ 个 token：
+
+      $$
+      2^{15} \times 160\,\mathrm{KiB} = 5\,\mathrm{GiB}
+      $$
+
+      只留最后一遍（Ouro 只在解码时试过这种存法，prefill 仍要每一遍各一份；前段、后段照常）：$2 + 4 + 2 = 8$ 层，每个 token 64 KiB，32K 个 token 是 2 GiB。
+
+      - **和标准模型比**：等效深度相同的 20 层标准模型约 1.0B 参数，是循环模型的 2.5 倍；FLOPs、串行的层数和 KV 都和每一遍各存一份的循环模型一样。参数相同的 8 层标准模型：FLOPs 是 $2 \times 8 \times 12 \times 2048^2 \approx 8.1 \times 10^8$，KV 每个 token 64 KiB，解码时每个 token 串行经过 8 层；循环模型的计算和串行深度都是 8 层标准模型的 2.5 倍。
+      - **MoR**：容量按 $4/4, 3/4, 2/4, 1/4$ 排时，一个 token 平均走 $1 + 0.75 + 0.5 + 0.25 = 2.5$ 遍，平均过 $2 + 4 \times 2.5 + 2 = 14$ 层，FLOPs 约 $2 \times 14 \times 12 \times 2048^2 \approx 1.4 \times 10^9$（不算 router）。只为走到这一遍的 token 存 KV：每个 token 平均 $14 \times 8 = 112$ KiB；循环块那部分是 $10/16 = 5/8$，正是 $(N_r + 1)/2N_r$（$N_r = 4$）。只存第一遍、以后复用：循环块只存 4 层，每个 token 一共 64 KiB，但每一遍都要把这些 K、V 读一遍。
+
+      **追问：能不能让每个 token 的成本固定，让串行的深度随序列变长？** 2026 年的 2610.07591（Recurrent Looped Transformer，v2）把层分成并行的因果编码器和递归的解码器：每个 token 的解码器合并编码器的输出和上一个 token 解码器的最终状态，计算路径随序列变长，每个 token 的成本不变。摘要报告的是 6 个合成的算法任务（8 层的 5 种切法对 8 层的 Transformer，3 个随机种子）：最多在 40 bit 上训练，两种切法把奇偶校验推广到 256 bit、每个种子都是 100%，Transformer 停在随机水平；去掉反馈，奇偶校验和基于交换的 $S_5$ 置换追踪在每种切法下都掉到随机水平。这是沿序列方向的循环，和本页沿深度方向的循环不同。
+  - id: loop-matching
+    type: 开放
+    q: 「循环一遍值不值一层」？为什么参数匹配和算力匹配的比较常常得出不同的结论？你会怎样设计一个公平的比较？
+    a: |
+      **两种口径。** 参数匹配：循环模型和标准模型参数一样多，循环模型每个 token 多算了约 $r$ 倍。算力匹配：两边的计算一样（每个 token 的 FLOPs，或者训练的总 FLOPs），循环模型的独立参数不如标准模型多。前者问「同样的参数，多算几遍值不值」，后者问「同样的计算，换成共享的参数值不值」。
+
+      **参数匹配的结果：**
+
+      - **Ouro**（2510.25741）：真正参数相同的对照在合成任务的小模型上。参数相同时循环不增加能存下的知识（都约 2 bit/参数），但在要组合知识的 Mano 任务（合成的模运算表达式）上，循环模型总是好过参数相同的不循环模型，和 FLOPs 相同的 12 层不循环模型比也常常更好。正文的主结果是 1.4B（24 层）、2.6B（48 层）都走 4 遍，在多数基准上和 4B、8B 的标准 Transformer 相当（论文说参数效率高 2 到 3 倍）；这组比较的参数并不相同（Ouro 约是对方的 1/3），走 4 遍时每个 token 的计算约是同参数标准模型的 4 倍，约相当于 5.6B、10.4B 参数的标准模型，比对方的 4B、8B 还多，训练 token 数也不一样。摘要写的是可比最多 12B 的模型：表 8 里 2.6B 在 MMLU、`BBH`、GSM8K、MATH-500 上高过 `Gemma3 12B`，在 `ARC-C`、HellaSwag、Winogrande 上低。`MELT`（2605.07721）的附录说，按 Ouro 论文写的配置没能完全复现 Ouro 报告的结果，在 `MELT` 的评测设置下 `Ouro-2.6B-Thinking` 也没有超过 `Qwen3-4B`；不过在 `MELT` 的实验里，`Ouro-1.4B-Thinking` 仍好过参数量相近的不循环模型。
+      - **Relaxed Recursive Transformers**（2410.20672）：`Gemma 2B` 的 18 层压成一个 9 层的循环块、走 2 遍（非嵌入参数 0.99B，用 Stepwise 从原来的层里隔层取来初始化），续训 15B token 后超过同尺寸的 `TinyLlama 1.1B` 和 `Pythia 1B`（`Pythia 1B` 训了 300B token，论文用的 `TinyLlama 1.1B` 是只训了 105B token 的早期 checkpoint）。和原版 `Gemma 2B` 打平（58.4 对 58.6）的是每一遍加了秩 512 的 LoRA 的放松版本，参数更多，续训用了 60B token 和蒸馏。
+      - **Universal Transformer**（1807.03819）：`WMT14` 英德翻译上比参数相同的 Transformer base 高 0.9 `BLEU`（28.9 对 28.0），这个结果没有用 `ACT`（论文没有给带 `ACT` 的翻译结果）。
+
+      **算力匹配的结果：** MoR（2507.10524）在同样的训练 FLOPs 下，验证 loss 在 360M 以上常常好过普通 Transformer（尤其是在低、中等的算力预算下），135M 不如，1.7B 的 few-shot 补充实验里普通 Transformer 略好；收益的一部分来自同样的 FLOPs 训了更多 token。
+
+      2502.17416 的摘要给了算力匹配的另一组结果：$l_R$ 层的块走 $r$ 遍（每个 token 的计算和 $r\,l_R$ 层的不循环模型一样，独立参数只有 $l_R$ 层），在加法、$p$-hop induction 等合成推理题上接近 $r\,l_R$ 层的不循环模型，明显好过 $l_R$ 层的；语言建模时在很多下游推理任务上能和 $r\,l_R$ 层的模型竞争，甚至更好。
+
+      **为什么结论不同。** 参数匹配时循环模型多花了计算，赢了也可能只是因为算得多；算力匹配时循环模型少了参数，输了也可能只是因为参数少。两种比较回答的是两个问题。另外循环的代价不只是 FLOPs：每一遍各存一份 KV 时，KV 也按等效深度算，串行的延迟也按等效深度算。
+
+      **怎样比较才公平：** 同时报告参数、每 token 的 FLOPs、KV 和延迟，至少给出参数匹配和算力匹配两组；训练 token 数要对齐（MoR 的收益部分来自更多 token）；看下游，不只看验证 loss；推理时的遍数和训练时一致（外推会变差，见 `loop-why`）。
+
+      **追问：严格匹配 FLOPs、参数和 KV 以后，循环还有收益吗？** 2026 年的 2609.01343（`SMELT`，v3）在 MoE 上做：把中间一半的层循环两遍，同时让每 token 的 FLOPs、非嵌入总参数和 KV cache 都和不循环的基线接近（摘要的说法是 closely matching）。扩到 4 个规模、最多 54B 非嵌入参数，分别拟合 Chinchilla 式的 scaling law：在算力最优的前沿上省下 6.8% 到 18.0% 的训练 FLOPs；下游的收益比验证 loss 预示的更大，代码上最大。作者的机制分析说第二遍减弱了 attention sink、把注意力移到和内容相关的 token 上，并说这「可能」是收益的来源。2026 年的 2606.04438（`LoopMoE`，v2）用同时依赖遍数序号和 token 隐状态的调制（`IterAdaLN`）打破共享权重的对称性，在总参数、每 token 的 FLOPs 和激活子层的比例都相同的条件下和普通 MoE 比：9 个下游基准的平均提升从 3B 的 1 分多增加到 9B 的约 3 分，摘要说这是迭代的稀疏计算的收益「可能」随规模变强的初步证据。
+
+      **追问：有没有对这类比较的系统综述？** 2026 年 preprints.org 上的一篇综述（Looped Language Models: A Survey and Meta-Analysis of Recurrent-Depth Transformers，不是 arXiv）从 7,323 篇候选里筛出 557 篇核心论文，把 822 条经过核实的实证结论按比较口径分类。摘要说，关于「一遍循环值不值一层」的多数表面矛盾，来自把参数匹配和算力匹配的结果放在一起比；综述的解读是一遍循环不如一组新的参数，所以参数是瓶颈时循环有帮助，在固定算力下用循环替代参数则有害。
+related: [latent-reasoning, diffusion-lm]
+papers:
+  - { title: "Universal Transformers", arxiv: "1807.03819", year: 2018 }
+  - { title: "ALBERT: A Lite BERT for Self-supervised Learning of Language Representations", arxiv: "1909.11942", year: 2019 }
+  - { title: "Mixture-of-Depths: Dynamically allocating compute in transformer-based language models", arxiv: "2404.02258", year: 2024 }
+  - { title: "Relaxed Recursive Transformers: Effective Parameter Sharing with Layer-wise LoRA", arxiv: "2410.20672", year: 2024 }
+  - { title: "Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach", arxiv: "2502.05171", year: 2025 }
+  - { title: "Reasoning with Latent Thoughts: On the Power of Looped Transformers", arxiv: "2502.17416", year: 2025 }
+  - { title: "Mixture-of-Recursions: Learning Dynamic Recursive Depths for Adaptive Token-Level Computation", arxiv: "2507.10524", year: 2025 }
+  - { title: "Efficient Parallel Samplers for Recurrent-Depth Models and Their Connection to Diffusion Language Models", arxiv: "2510.14961", year: 2025 }
+  - { title: "Scaling Latent Reasoning via Looped Language Models", arxiv: "2510.25741", year: 2025 }
+  - { title: "Memory-Efficient Looped Transformer: Decoupling Compute from Memory in Looped Language Models", arxiv: "2605.07721", year: 2026 }
+  - { title: "LoopMoE: Unifying Iterative Computation with Mixture-of-Experts for Language Modeling", arxiv: "2606.04438", year: 2026 }
+  - { title: "SMELT: Scaling Laws for Compute-Matched MoE Looped Transformers", arxiv: "2609.01343", year: 2026 }
+  - { title: "Recurrent Looped Transformer", arxiv: "2610.07591", year: 2026 }
+  - { title: "ARLoop: Fully-Open Pre-trained Looped Transformers with Attention Residuals", arxiv: "2611.05234", year: 2026 }
+  - { title: "Breaking the KV Cache Bottleneck in Looped Transformers with Shared Token Latents", arxiv: "2611.39694", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import LoopDepthPanel from '@/components/viz/LoopDepthPanel';
+
+## 直觉
+
+标准 Transformer 的 $L$ 层各有各的参数。循环 Transformer 只造一组层（循环块），让每个位置的表示在深度方向一遍遍经过这组层：参数按一组算，计算按走的遍数算。这样可能更省参数、更擅长「同一步做很多遍」的推理，还可以让不同的 token 走不同的遍数。代价是计算、串行的延迟和（通常的）KV cache 都没有因为参数少了而变少。
+
+<mark>循环 Transformer 让同一组层走 $r$ 遍：独立的参数按一组算，等效深度、计算和每一遍各存一份时的 KV 按 $r$ 遍算；Mixture-of-Recursions 让 router 决定每个 token 走几遍，退出的 token 不再计算、不再存 KV。</mark>
+
+## 图示
+
+<Compare
+  label="6 个 token 走过同样的等效深度 8 层：标准 8 层、循环块走 3 遍、MoR 逐个 token 决定走几遍，各有几个独立的层、每个 token 过几层、KV 存几份"
+  legend={[
+    { tone: 'latent', label: '独立的层' },
+    { tone: 'accent', label: '循环块（每一遍都用同一组权重）' },
+    { tone: 'muted', label: '退出以后跳过的遍（MoR）' },
+  ]}
+  legendNote="每个面板：列是 token，行是从上往下走的层；最上面一行是每个 token 过几层，右边的括号是循环块的第几遍"
+  corner="结构"
+  columns={[
+    { label: '独立参数', key: true },
+    { label: '等效深度' },
+    { label: '每 token 计算' },
+    { label: 'KV', hl: 'kv' },
+    { label: '是否自适应' },
+  ]}
+  rows={[
+    { name: '标准', cells: ['$L$ 层', '$L$ 层', '$L$ 层', '每层一份', '否'] },
+    { name: '循环', cells: ['$l_P + l_R + l_C$ 层', '$l_P + r\\,l_R + l_C$ 层', '同等效深度', '每一遍各一份', '否，$r$ 固定'] },
+    { name: 'MoR', cells: ['同循环', '每个 token 不同', '按各自的遍数', '只存走到这一遍的', '是，router 决定'] },
+  ]}
+  mobile="stack"
+>
+  <ComparePanel name="标准" note="8 个不同的层">
+    <LoopDepthPanel kind="dense" />
+  </ComparePanel>
+  <ComparePanel name="循环" note="2 层的块走 3 遍">
+    <LoopDepthPanel kind="loop" />
+  </ComparePanel>
+  <ComparePanel name="MoR" note="每遍留下 6、4、2 个">
+    <LoopDepthPanel kind="mor" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到格子或下面的读数上（手机上点一下），同一种东西和「手撕」里算它的一行一起高亮；「KV 存几份」那一行还连着维度表的 KV 一列。
+
+示意：打分是随手取的一张表，和 token 的内容无关；层数、遍数和容量都取得很小。一个 token 每过一层算一次层计算、存一份 K、V；循环面板按每一遍各存一份 KV 算（Ouro 的默认做法），MoR 只为走到这一遍的 token 存（2507.10524 的 recursion-wise caching）。前段、后段各 1 层，对应 MoR 的 Middle-Cycle：第一层和最后一层不共享。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**跨层共享。** Universal Transformer（1807.03819）在深度方向一遍遍修改每个位置的表示：第 $t$ 步先加上位置和步数的嵌入 $P^t$，再过同一组自注意力和转移函数（按任务是全连接网络或可分离卷积）。简写成
+
+$$
+H^t = \operatorname{Block}\big(H^{t-1} + P^t\big),\quad t = 1, \dots, T
+$$
+
+论文说固定步数时，这就是所有层参数绑定的多层 Transformer。`ACT` 让每个位置各自预测一个停止概率，累计超过阈值就停，停下的位置状态原样往后复制，直到所有位置都停或者到了最大步数；bAbI 上需要 3 条事实的任务平均走 3.8 步，只需要 1 条的 2.3 步。论文还说，在内存足够、步数随输入长度增长的假设下，Universal Transformer 是计算通用的，这一点不依赖 `ACT`。`ALBERT`（1909.11942）默认共享全部层的参数（attention 和 FFN 都共享）。
+
+**前段、循环块、后段。** 记三段的层为 $P$、$R$、$C$（各 $l_P$、$l_R$、$l_C$ 层），循环块走 $r$ 遍：
+
+$$
+h_0 = P(x),\quad h_i = R(h_{i-1}),\quad y = C(h_r)
+$$
+
+独立的参数是 $l_P + l_R + l_C$ 层，等效深度是 $l_P + r\,l_R + l_C$ 层。前段、循环块、后段的叫法来自 2502.05171，这篇每一遍还把前段的输出重新喂给循环块（见「Latent reasoning：连续思维与循环深度」那一页）；Ouro 不分前段、后段，把整个层栈循环；MoR 的 Middle-Cycle 让第一层和最后一层独立。
+
+Relaxed Recursive Transformers（2410.20672）从预训练好的模型改造：`Gemma 2B` 的 18 层压成一个 9 层的循环块（只存 9 层的权重），前向把这 9 层走 2 遍（论文用的 Cycle 策略）。共享层有三种初始化：Stepwise（隔几层取一层，保留第一层和最后一层）、Average（绑在一起的层取平均）、Lower（直接用前几层）；严格共享时 Stepwise 最好，放松的版本 Average 最好。放松的办法是给每一遍的每个共享层各加一个 LoRA，用原始权重和共享权重之差的截断奇异值分解来初始化：秩为 0 就是严格的循环，满秩就能完全恢复原模型。论文还提出 Continuous Depth-wise Batching：不同的样本可以同时处在循环块的不同遍，提前退出的样本空出的位置马上补上；论文用 oracle 退出和模拟估计，吞吐有可能高 2 到 3 倍（最好 2.66 倍），不是实测的端到端加速。
+
+**MoR 的一遍。** 2507.10524 式 2.1：
+
+$$
+H^{r+1}_t = \begin{cases} g^r_t\, f(H^r_t; \Phi') + H^r_t, & t \text{ 被选中} \\ H^r_t, & \text{否则} \end{cases}
+$$
+
+$t$ 是 token 的位置，$r$ 是第几遍，$f$ 是共享的循环块，$g^r_t$ 是 router 的打分（sigmoid 以后）。expert choice 时，第 $r$ 遍在上一遍留下的 token 里取打分最高的 $k_r$ 个，容量按 $N_r/N_r, \dots, 1/N_r$ 排；KV 的两种存法见「面试追问」一节的 `loop-mor`。
+
+**Ouro 的预训练。** 2510.25741：1.4B 是 24 层，2.6B 是 48 层（从 1.4B 复制层扩上来），都是 MHA，循环 4 遍。一共 7.7T token；最初的 3T 走 8 遍，出现 loss 尖峰和梯度振荡以后改成 4 遍。每一遍的最后有一个退出门 $\lambda_t = \sigma(\mathrm{Linear}(h^{(t)}))$，第 $t$ 遍退出的概率是 $p(t \mid x) = \lambda_t \prod_{j < t}(1 - \lambda_j)$，最后一遍拿剩下的概率。第一阶段退出门和语言模型一起训，目标是按退出概率加权的损失减去熵正则：
+
+$$
+\mathcal{L} = \sum_{t=1}^{T_{\max}} p(t \mid x)\, \ell^{(t)} - \beta\, H\big(p(\cdot \mid x)\big)
+$$
+
+没有熵正则时，退出分布会塌到最后一遍上。先验取均匀分布时，这个目标相当于 $\beta$ 加权的负证据下界，和 PonderNet 的变分做法有关；$\beta$ 从 0.1 降到 0.05。第二阶段冻住语言模型、只训退出门：再走一遍、损失下降得不再明显，就该退出。推理时累计的退出概率超过阈值 $q$ 就停。`MELT`（2605.07721）的附录说，Ouro 公开的代码即使触发退出也会把每一遍都算完（门只决定用哪一遍的 logits），默认的阈值实际上关掉了提前退出；`MELT` 的作者推测原因是后面的 token 要用最后一遍的 KV。
+
+<Callout type="warn">
+参数共享省的是存权重的显存（和训练时的通信），不省计算：等效深度相同时，循环模型每个 token 的 FLOPs 和串行的层数都和标准模型一样，每一遍各存一份 KV 时 KV 也一样多。听到「1.4B 的循环模型比得上 4B」时，先问比较的是参数相同还是计算相同。
+</Callout>
+
+## 手撕
+
+下面用 PyTorch 写 MoR 一段序列的前向（expert choice、层级筛选），前段、循环块、后段和 router 都由参数传进来。测试检查：所有 token 每一遍都留下时，等于手动展开的循环；和本页图里的玩具用同一张打分表，挑出同样的深度（3、1、2、3、2、1），退出的 token 不能回来；退出的 token 状态不再变；循环块只看见留下的 token、按原来的顺序排好，送进去的 token 总数等于各个 token 的深度之和；router 的打分乘在循环块的输出上；容量变大时报错。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="architectures/looped_transformers.py" region="main" />

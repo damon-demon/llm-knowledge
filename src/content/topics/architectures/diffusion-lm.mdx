@@ -87,7 +87,7 @@ questions:
 
       **追问：diffusion 语言模型能和线性 attention 结合吗？** 2026 年的 2611.24636（`Clover-35B-A3B-Preview`）是一个 35B 总参、3B 激活的 MoE diffusion 语言模型，支持思考模式。它把 Gated DeltaNet 改造成适合 block diffusion 的形式：已经生成的上下文存在循环记忆里，当前块内用双向的 softmax attention，从历史记忆读出的结果和当前块的 token 在同一个 softmax 里竞争。摘要说 `Clover` 在评测的 7 个 agent 指标上领先报告里的基线（`SWE-bench Verified` 73.6、Terminal-Bench 2.1 51.7）；在内部的 agent 负载上，一张 `GB300`、BF16、batch 1 时报告的生成速度是 680 token/s。Gated DeltaNet 见「Delta rule 家族：DeltaNet、Gated DeltaNet 与 KDA」那一页。
 
-      **追问：循环深度的模型和 diffusion 语言模型有什么关系？** 2510.14961 给循环深度的 Transformer 设计了一个 diffusion forcing 式的采样器：不等一个位置的循环收敛，就先从中间状态解出草稿、往后推进一个位置，下一次前向同时细化前面几个位置的草稿。模型照旧是因果的，信息仍然从左往右传，FLOPs 并没有降下来，只是更好地用上了 GPU 的并行。在 3.5B 的 `Huginn-0125` 上不用调参，batch 1、`A100-40GB` 上比固定 32 次循环的自回归采样快 4.4 到 4.8 倍（GSM8K、MATH-500、HumanEval、`MBPP`），HumanEval 的准确率低 2.44 个百分点。摘要说这类模型可以自然地看成很强的连续（但仍是因果的）diffusion 语言模型，结论一节是用问句提出的。`Huginn-0125` 见「Latent reasoning：连续思维与循环深度」那一页。
+      **追问：循环深度的模型和 diffusion 语言模型有什么关系？** 2510.14961 给循环深度的 Transformer 设计了一个 diffusion forcing 式的采样器：不等一个位置的循环收敛，就先从中间状态解出草稿、往后推进一个位置，下一次前向同时细化前面几个位置的草稿。模型照旧是因果的，信息仍然从左往右传，FLOPs 并没有降下来，只是更好地用上了 GPU 的并行。在 3.5B 的 `Huginn-0125` 上不用调参，batch 1、`A100-40GB` 上比固定 32 次循环的自回归采样快 4.4 到 4.8 倍（GSM8K、MATH-500、HumanEval、`MBPP`），HumanEval 的准确率低 2.44 个百分点。摘要说这类模型可以自然地看成很强的连续（但仍是因果的）diffusion 语言模型，结论一节是用问句提出的。`Huginn-0125` 见「Latent reasoning：连续思维与循环深度」那一页，循环 Transformer 本身见「循环 Transformer：参数共享的深度与 Mixture-of-Recursions」那一页。
   - id: dlm-impl
     type: 手撕
     q: 用 PyTorch 写 masked diffusion 的前向过程（遮住 token）、训练损失和低置信度重遮的采样器（可选 block 模式），并说明怎样测试。
@@ -109,7 +109,7 @@ questions:
       - **采样**：每一轮一次前向，置信度取预测 token 的概率（softmax 的最大值）；已经揭开的位置置信度设成 $-\infty$，不再参加竞争；第 $k$ 轮留下置信度最高的 $\lfloor Lk/N \rfloor - \lfloor L(k-1)/N \rfloor$ 个，其余位置这一轮的预测丢掉。LLaDA 算法 5 第 14 行的条件（Lowest-$n_{\mathrm{un}}$）和第 15 行的注释照字面读都是「置信度最低的 $n_{\mathrm{un}}$ 个位置重新遮住」，和第 12 行的注释（$s$ 时揭开的是 $n_{\mathrm{un}}$ 个）、正文都对不上（v1 和 v3 一样）；按正文实现：重新遮住置信度最低的 $L - n_{\mathrm{un}}$ 个，也就是留下置信度最高的 $n_{\mathrm{un}}$ 个，以前揭开的置信度记为 1，总在其中。
       - **block 模式**：只把当前块为止的序列喂给模型，只在当前块里选；块长要整除回答长度，步数要整除块数。
       - **测试**：$t = 1$ 时全部遮住，$t = 0$ 时都不遮；遮住的比例接近 $t$；改没遮住位置的 logits，损失不变；同一组被遮住的位置，$t$ 减半损失加倍；每轮揭开的个数加起来正好是 $L$（$L = 10$、$N = 4$ 是 2、3、2、3）；知道原文的模型能恢复原文；和本页图里的玩具用同一张置信度表，揭开同样的位置；揭开的 token 以后不变；block 模式每次喂进去的长度是提示加 4、4、8、8，第 1 块揭开以后不变。
-related: []
+related: [looped-transformers]
 papers:
   - { title: "Structured Denoising Diffusion Models in Discrete State-Spaces", arxiv: "2107.03006", year: 2021 }
   - { title: "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution", arxiv: "2310.16834", year: 2023 }

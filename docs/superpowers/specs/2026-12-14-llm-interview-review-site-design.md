@@ -40,7 +40,7 @@
 | | 3 | `transformer` | Transformer 架构 | attention 推导（√d）、causal mask、MHA/MQA/GQA/MLA、gated attention、QK-norm、Pre-LN/Post-LN/Sandwich/Peri-LN、LayerNorm vs RMSNorm、DyT、GLU FFN、残差流、weight tying、参数量与 FLOPs（6ND） |
 | | 4 | `position-encoding` | 位置编码 | sinusoidal、learned、RoPE、partial RoPE、ALiBi、NoPE、交错 NoPE（iRoPE）；PI/NTK/YaRN 外推 |
 | | 5 | `tokenization` | Tokenization | BPE、WordPiece、Unigram、byte-level、SuperBPE、词表大小权衡、数字/多语言问题、BLT |
-| 模型与训练 | 6 | `architectures` | 新架构 / 替代架构 | MoE（路由、负载均衡、aux-loss-free、shared expert、fine-grained）、线性 attention、Mamba 1/2、RWKV、Gated DeltaNet、Kimi Linear、混合架构（Jamba；线性层与 attention 层配比）、NSA/DSA、diffusion LM |
+| 模型与训练 | 6 | `architectures` | 新架构 / 替代架构 | MoE（路由、负载均衡、aux-loss-free、shared expert、fine-grained）、线性 attention、Mamba 1/2、RWKV、Gated DeltaNet、Kimi Linear、混合架构（Jamba；线性层与 attention 层配比）、NSA/DSA、diffusion LM、循环 Transformer（Universal Transformer、MoR、Ouro） |
 | | 7 | `pretraining` | 预训练 | Kaplan vs Chinchilla scaling law、数据受限 scaling（多 epoch 重复）、数据流水线（MinHash 去重、质量过滤、配比 law）、合成数据、预训练蒸馏、annealing/mid-training、稳定性（loss spike、z-loss）、multi-token prediction |
 | | 8 | `distributed` | 分布式训练 / Infra | DP/DDP、ZeRO-1/2/3、FSDP、TP（Megatron）、PP（1F1B、DualPipe）、SP/CP（Ring Attention）、EP 与 DeepEP、通信原语、通信计算重叠、activation checkpointing、FP8/FP4 训练、显存估算、MFU、容错 |
 | | 9 | `hardware` | GPU 与硬件 | SM/HBM/SRAM、Tensor Core、roofline、算术强度、CUDA 编程模型（warp/block）、kernel fusion、Triton、NVLink/InfiniBand、TPU（systolic array） |

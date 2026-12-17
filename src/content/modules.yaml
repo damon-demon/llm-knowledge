@@ -32,7 +32,7 @@
   name: 新架构 / 替代架构
   group: models
   order: 6
-  description: MoE、线性 attention、状态空间模型、混合架构、稀疏 attention 与 diffusion 语言模型。
+  description: MoE、线性 attention、状态空间模型、混合架构、稀疏 attention、diffusion 语言模型与循环 Transformer。
   highlights: [MoE, Mamba, Gated DeltaNet]
 - id: pretraining
   name: 预训练
