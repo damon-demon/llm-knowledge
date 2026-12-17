@@ -499,6 +499,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '把序列层的隐状态换成一个小模型（比如线性模型或两层 MLP），每读到一个 token 就用自监督损失对它做一步梯度下降，所以在测试时也在训练。',
       topic: 'deltanet-family',
     },
+    {
+      term: 'SWA',
+      full: 'Sliding Window Attention',
+      zh: '滑动窗口注意力',
+      desc: '每个 token 只和最近的 W 个 token 做 attention，解码时每层只存这 W 个 token 的 KV，显存有上限；常和看全部上下文的 global attention 层交替，比如 Gemma 3。',
+      topic: 'hybrid-architectures',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

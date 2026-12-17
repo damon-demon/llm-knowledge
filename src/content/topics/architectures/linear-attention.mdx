@@ -84,7 +84,7 @@ questions:
       - **用状态大小换召回**：Based（2402.18668）用二阶泰勒展开的特征映射，配上很小的滑动窗口 attention（论文 v2 正文：约 20% 线性 attention 层、20% 滑动窗口 attention 层、60% gated convolution 层），通过窗口大小和特征维度调状态大小，在召回和吞吐之间取舍；摘要说 1.3B 的模型生成 1024 个 token 时吞吐是 FlashAttention-2 的 24 倍。
       - **读两遍**：`JRT`（2407.05483）把上下文在提示里重复一遍，recurrent 模型看过问题以后还能再读一次上下文，决定该记什么；摘要说在 16 个 recurrent 模型、6 个上下文学习任务上平均提高 11.0 ± 1.3 分。
       - **改写入规则**：线性 attention 只会叠加；先读出旧值、按误差改写的 delta rule 可以覆盖同一个 key 的旧值，见「Delta rule 家族：DeltaNet、Gated DeltaNet 与 KDA」那一页。
-      - **和少量 full attention 混合**：大部分层用线性 attention 层，留几层 full attention 负责精确召回。
+      - **和少量 full attention 混合**：大部分层用线性 attention 层，留几层 full attention 负责精确召回，配比怎么选见「混合架构：线性层与 attention 层怎么配比」那一页。
 
       2501.12352 给了一个统一的看法：线性 attention、状态空间模型、fast-weight programmer、在线学习器乃至 softmax attention，都是「测试时回归」的特例，状态是在线拟合「key → value」映射的结果，区别在三个选择：回归的权重、回归器的函数类、测试时的优化算法。换一个回归目标或优化器，就得到不同的层。按这个看法，线性 attention 相当于在最小二乘的记忆 $V^\top K (K^\top K)^{-1}$ 里把 $K^\top K$ 近似成单位阵（得到的正是 $S = \sum_j v_j k_j^\top$）：只有 key 不多于 $d$ 个、而且两两正交、长度为 1 时，线性 attention 才是最优的线性记忆，否则忽略了 key 之间的相关性，召回变差；论文还推出输出归一化的作用是近似补回这个逆矩阵带来的自归一化。
 
@@ -109,7 +109,7 @@ questions:
       - **衰减 mask**：$D_{ij} = \gamma^{i-j}$（$j \le i$），用 `torch.where` 选，不要乘布尔 mask：$j > i$ 时指数是负的，$\gamma$ 很小时会溢出成 inf，inf 乘 0 得 NaN。
       - **chunkwise**：块里第 $i$ 个（从 1 数起）query 读前一块的状态时乘上 $\gamma^i$，块内部分直接调用并行形式；块尾更新状态时，块里第 $j$ 个 token 的写入乘上 $\gamma^{n-j}$，$n$ 是这一块的长度（最后一块可以不满，$n < C$）。
       - **测试**：三种形式 `assert_close`（$\gamma = 1$、0.9、0.5）；块长不整除长度；不带衰减时等于逐项求和的定义；带衰减时每个旧 token 乘上 $\gamma^{i-j}$；改未来的 token 不影响过去的输出；$\gamma$ 很小、序列很长时 mask 里没有 NaN。
-related: [mamba-ssm, deltanet-family]
+related: [mamba-ssm, deltanet-family, hybrid-architectures]
 papers:
   - { title: "Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention", arxiv: "2006.16236", year: 2020 }
   - { title: "RWKV: Reinventing RNNs for the Transformer Era", arxiv: "2305.13048", year: 2023 }

@@ -128,7 +128,7 @@ questions:
       - **门在写入之前**：先把状态乘上门，再做 delta rule，新写的值不衰减。
       - **chunkwise**：块里的 $W$、$U$ 满足 $(I + M) W = \operatorname{diag}(\beta) K$、$(I + M) U = \operatorname{diag}(\beta) V$，$M$ 是 $\operatorname{diag}(\beta) K K^\top$ 的严格下三角部分；块内的输出是 $Q S_0^\top + \operatorname{tril}(Q K^\top)(U - W S_0^\top)$，这里的 tril 包含对角线。
       - **测试**：单位 key、$\beta = 1$ 时精确覆盖，正交方向不变；delta rule 等于回归损失上的一步梯度下降（用自动求导核对）；闭式的 Householder 写法和 KDA 论文的转置写法；门为 1 时退化成 DeltaNet，通道门都相同时退化成 Gated DeltaNet，$\beta = 0$ 时只剩衰减；本页图里的四个状态；chunkwise 形式和逐步递推一致（块长不整除长度也行）；改未来的 token 不影响过去的输出。
-related: [linear-attention, mamba-ssm]
+related: [linear-attention, mamba-ssm, hybrid-architectures]
 papers:
   - { title: "Linear Transformers Are Secretly Fast Weight Programmers", arxiv: "2102.11174", year: 2021 }
   - { title: "Parallelizing Linear Transformers with the Delta Rule over Sequence Length", arxiv: "2406.06484", year: 2024 }
@@ -237,7 +237,7 @@ $$
 S_t = S_{t-1} \operatorname{Diag}(\alpha_t)(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top
 $$
 
-门作用在写入之前，所以本页图里新写的 $v_1'$ 不衰减。KDA 的 chunkwise 算法把这个转移看成一种受约束的 `DPLR`（对角加低秩）矩阵（2510.26692 §6.2）。
+门作用在写入之前，所以本页图里新写的 $v_1'$ 不衰减。KDA 的 chunkwise 算法把这个转移看成一种受约束的 `DPLR`（对角加低秩）矩阵（2510.26692 §6.2）。Kimi Linear 怎样把 KDA 层和 MLA 层按 3 : 1 混合，见「混合架构：线性层与 attention 层怎么配比」那一页。
 
 <Callout type="warn">
 几篇论文的状态是转置的：DeltaNet、Gated DeltaNet 和本页一样把 $S$ 写成 $d_v \times d_k$、读出 $S q$；Kimi Linear 和 Gated DeltaNet-2 写成 $d_k \times d_v$、读出 $S^\top q$，门写在左边，KDA 就是 $S_t = (I - \beta_t k_t k_t^\top) \operatorname{Diag}(\alpha_t) S_{t-1} + \beta_t k_t v_t^\top$。读论文时先看清状态的形状。本页的代码只写递推本身，没有短卷积、输出门和归一化；Gated DeltaNet 附录的消融（2412.06464，400M 参数、15B FineWeb-Edu token）里，短卷积和输出门对效果都很关键，输出前的归一化只带来很小的提升，$q$、$k$ 的 L2 归一化不可少。

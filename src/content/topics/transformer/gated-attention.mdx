@@ -73,7 +73,7 @@ questions:
       输出门的实际效果，几篇工作说得不完全一样：
 
       - 原论文（2505.06708）：sink 大幅减弱，长上下文外推更好；
-      - 2608.12149：在线性 attention（或状态空间层）与 full attention 交替的混合模型里，massive activation 有固定的组织形态，12 个公开 checkpoint（1.2B 到 397B）里都能看到；作者自己预训练的 Gated DeltaNet 混合模型（最大 1.3B）显示，full attention 的输出门能显著压低 massive activation 的幅度，但压不掉这种组织结构；只删掉每个 full attention 输入里最大的 4 个坐标，平均下游准确率就相对下降 21.9% 到 63.6%；
+      - 2608.12149：在线性 attention（或状态空间层）与 full attention 交替的混合模型里，massive activation 有固定的组织形态，12 个公开 checkpoint（1.2B 到 397B）里都能看到；作者自己预训练的 Gated DeltaNet 混合模型（最大 1.3B）显示，full attention 的输出门能显著压低 massive activation 的幅度，但压不掉这种组织结构；只删掉每个 full attention 输入里最大的 4 个坐标，平均下游准确率就相对下降 21.9% 到 63.6%（混合架构本身见「混合架构：线性层与 attention 层怎么配比」那一页）；
       - 2609.08574：小模型上门没有复现去 sink 的效果，sink 的质量、massive activation 和位置偏差各自独立变化。
 
       比较稳妥的说法：门给了 head 一个「不输出」的出口，所以不再需要 sink；massive activation 被大幅削弱但没有消失；效果和规模、训练设置有关。
@@ -110,7 +110,7 @@ questions:
       4. **causal 不受影响**：门只用当前位置的 $x_t$。
 
       本页「手撕」一节的 NumPy 实现和测试覆盖了这几点。
-related: [attention-basics, qk-norm, glu-ffn]
+related: [attention-basics, qk-norm, glu-ffn, hybrid-architectures]
 papers:
   - { title: "Vision Transformers Need Registers", arxiv: "2309.16588", year: 2023 }
   - { title: "Efficient Streaming Language Models with Attention Sinks", arxiv: "2309.17453", year: 2023 }

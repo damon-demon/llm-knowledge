@@ -1,0 +1,165 @@
+---
+title: 混合架构：线性层与 attention 层怎么配比
+module: architectures
+order: 7
+summary: '本页的线性层指 token 混合的计算量随长度线性增长的层，比如线性 attention、Mamba 和 delta rule 这一类。这些层解码时只存一个固定大小的状态，长上下文时省显存，但精确召回不如 full attention。混合架构把两种层交替堆叠，每几层线性层配一层 full attention：线性 : full 是 r : 1 时，只有 1/(r+1) 的层存随长度增长的 KV cache。2507.06457 在两个规模上训练了 72 个模型，比较 6 种线性层和几种配比，语言建模基本不随配比变，召回随 full attention 层变多而上升，作者推荐线性 : full 在 3 : 1 到 6 : 1 之间。另一类是滑动窗口 attention 和 global attention 交替，比如 Gemma 3 的 5 : 1。混合模型也可以从已有的 Transformer 转换过来'
+keyPoints:
+  - '为什么混合：线性层（线性 attention、Mamba、delta rule 这一类）解码时每层只存一个固定大小的状态；full attention 层的 KV cache 随上下文长度 $T$ 增长，但能精确召回。线性 : full 是 $r : 1$ 时只有 $1/(r+1)$ 的层存 KV，KV cache 是全 full attention 的 $1/(r+1)$，3 : 1 时是 1/4（假设每层的 KV 一样大，线性层的状态另算）'
+  - '配比（2507.06457）：在 340M 参数、20B token 和 1.3B 参数、100B token 上各训练 36 个模型（上下文 4096 个 token），6 种线性层，线性 : full 为 24 : 1、12 : 1、6 : 1、3 : 1 和纯线性。单独最好的线性层在混合里不一定最好；语言建模基本不随配比变，召回随 full attention 层变多而上升、在 3 : 1 左右饱和。作者推荐 `HGRN-2` 或 Gated DeltaNet 这样的线性层、每 3 到 6 层线性层配 1 层 full attention'
+  - '代表模型：Jamba（2403.19887）attention : Mamba 是 1 : 7，52B 总参、12B 激活；MiniMax-01（2501.08313）每 7 层 lightning attention 配 1 层 softmax attention，456B 总参、45.9B 激活；Nemotron-H（2504.03624）的 8B 和 56B 模型约 8% 的层是 attention；Kimi Linear（2510.26692）KDA : MLA 是 3 : 1，48B 总参、3B 激活；据 2605.08738，Qwen3-Next 的 48 层是 36 层 Gated DeltaNet 和 12 层带输出门的 full attention'
+  - '局部 + 全局：Gemma 3（2503.19786）每 5 层局部 attention（滑动窗口 1024 个 token）配 1 层 global attention，为的是降低长上下文的 KV cache；上下文 128K（1B 模型是 32K）。2509.24552 在滑动窗口 attention 和 xLSTM 的混合上（1.4B 参数、150B token，长上下文用 `RULER` 的大海捞针任务测）发现，训练时的窗口更大反而伤长上下文表现，滑动窗口和 full attention 交替的模型也是这样；训练时随机换窗口（1.4B 时每个 batch 以 0.5 的概率把窗口从 2048 换成 128），短上下文任务和固定 2048 的窗口相当（7B 时略好），长上下文召回和固定 128 的窗口相当或更好'
+  - '理论和转换：2602.01763 证明，$L-1$ 层 full attention、每层后面各跟 $2^{3L^2}$ 层线性 attention 的混合做不到 $L$ 步的序列函数复合（头数、head 维度和精度的乘积不超过提示长度的一个很小的幂时）；$L+1$ 层 full attention 就够，是论文引用的 Chen 等人 2025 年的结果。2512.20569 用 KL 引导选出保留哪些 full attention 层，2601.22156 只用 2.3B token 就把 `Qwen3` 系列转成了混合模型'
+stats:
+  - { value: "3 : 1 → 75%", label: "线性层和 full attention 层 3 : 1、每层的 KV 一样大时，KV cache 比全 full attention 省下的比例：只有 1/4 的层存 KV（线性层的状态另算）" }
+  - { value: "72", label: "2507.06457 为比较 6 种线性层和几种配比训练的模型数：340M 参数、20B token 和 1.3B 参数、100B token 各 36 个" }
+  - { value: "5 : 1", label: "Gemma 3（2503.19786）局部 attention 层和 global attention 层的配比，局部层的滑动窗口是 1024 个 token" }
+questions:
+  - id: hyb-arch-why
+    type: 概念
+    q: 为什么要把线性层和 full attention 层混合？举几个代表模型，说说它们怎么配比。
+    a: |
+      **各管什么。** 线性层（线性 attention、Mamba、delta rule 这一类）把前文压进一个固定大小的状态：解码时每一步的计算和显存都和上下文长度无关，但状态装不下所有细节，要精确地找回很久以前的某个 token 就难（见「线性 attention：从核化到 RNN 形式」那一页）。full attention 留着每个 token 的 K、V，召回精确，但 KV cache 和长度成正比，prefill 的计算和长度的平方成正比。混合架构用大部分线性层省显存和算力，留少量 full attention 层负责精确召回。
+
+      **代表模型。**
+
+      - **Jamba（2403.19887 v2）**：Transformer 层和 Mamba 层交错，attention : Mamba 是 1 : 7，每隔一层用 MoE（16 个 expert，每个 token 用 2 个）。52B 总参、12B 激活，用 int8 权重时单张 80GB GPU 放得下；摘要说最长 256K token 的上下文上结果都很好。论文说这个架构的目标之一是让 KV cache 只有普通 Transformer 的 1/8，正好是 1 : 7 时只有 1/8 的层存 KV；表 1 按 256K 上下文、16 bit 算，KV cache 是 4GB，`Mixtral` 是 32GB。Jamba-1.5（2408.12570）的 Large 也是 1 : 7，398B 总参、94B 激活。
+      - **MiniMax-01（2501.08313）**：每 7 层 lightning attention（一种线性 attention）后面接 1 层 softmax attention，共 80 层；32 个 expert，456B 总参、45.9B 激活。摘要说训练时上下文最长到 1M token，推理时能以可承受的代价外推到 4M。
+      - **Nemotron-H（2504.03624 v4）**：attention 层约占全部层的 8%，均匀地分散开：8B 模型 52 层里 4 层，56B 模型 118 层里 10 层，其余是数量相当的 FFN 层和 Mamba-2 层。摘要说准确率和同规模的开源 Transformer 相当或更好，推理速度最多是它们的 3 倍；3 倍是 8B 和 `Llama-3.1-8B` 比，输入 65536 个 token、生成 1024 个 token。
+      - **Kimi Linear（2510.26692 v2）**：3 层 KDA 配 1 层 MLA，所有 MLA 层都不加位置编码（`NoPE`），位置信息交给 KDA 层；48B 总参、3B 激活。摘要说 KV cache 用量最多降低 75%，1M 上下文时解码吞吐最多到 6 倍。正文的 6.3 倍是 1M 上下文时和全 MLA 比每个输出 token 的耗时，靠的是省下的显存能放更大的 batch，论文称之为理论上的解码加速；batch 为 1 时，1M 上下文的解码快 2.3 倍。KDA 本身见「Delta rule 家族：DeltaNet、Gated DeltaNet 与 KDA」那一页。
+      - **Qwen3-Next**：2605.08738（作者大多来自 Qwen 团队）研究怎样剪枝、蒸馏 Qwen3-Next 的 80B 模型，§4.1 写了这个模型的结构：48 层，36 层 Gated DeltaNet、12 层带输出门的 full attention，也是 3 : 1；full attention 层是 16 个 query head、2 个 KV head、head 维度 256。输出门见「Gated attention 与 attention sink」那一页。
+
+      full attention 层占的比例从 1/4（Kimi Linear、Qwen3-Next）到约 8%（Nemotron-H）不等。
+
+      **追问：Mamba 混合模型做到了多大？** 2026 年的 2606.15007（`Nemotron 3 Ultra`）是 550B 总参、55B 激活的 MoE 混合 Mamba-Attention 模型，在 20T token 上预训练，再把上下文扩到 1M；摘要说推理吞吐最多是当前公开的最好的 LLM 的约 6 倍，准确率相当。
+  - id: hyb-arch-ratio
+    type: 概念
+    q: 线性层和 full attention 层的配比怎么选？有哪些理论上的结论？
+    a: |
+      **系统的比较（2507.06457 v2）。** 作者在 340M 参数（20B token）和 1.3B 参数（100B token）两个规模上各训练 36 个模型，覆盖 6 种线性层（`HGRN`、RetNet、`GLA`、`HGRN-2`、DeltaNet、Gated DeltaNet）和线性 : full 为 24 : 1、12 : 1、6 : 1、3 : 1 与纯线性这几种配置。结论：
+
+      - **单独最好不等于混合最好**：340M 时单独用 Gated DeltaNet 的零样本平均准确率最高，混合以后，6 : 1 的 `HGRN-2` 比单独的 Gated DeltaNet 和 Transformer 基线都高 1.2 个百分点；1.3B 时两者混合以后相当。
+      - **召回靠 full attention**：语言建模基本不随配比变；召回随 full attention 层变多稳步上升，在 3 : 1 左右饱和。衰减固定的 RetNet 加了 full attention 层召回也接近 0。
+      - **推荐**：论文强调选择性的门、分层的递推和受控的遗忘是混合模型好用的关键，推荐 `HGRN-2` 或 Gated DeltaNet、每 3 到 6 层线性层配 1 层 full attention；在 1.3B 的设置里召回接近 Transformer，KV cache 降到原来的 1/4 到 1/7。
+      - **限定**：论文说 §4.3 对哪些架构性质决定混合效果的分析只能是观察性的，消融留给以后做；结论只在不超过 1.3B 参数、4096 个 token 的上下文上验证过，更大的规模和 128K 的上下文上是否成立还没有回答。
+
+      **各家自己的消融。** Jamba（2403.19887 v2）在 1.3B 参数、250B token 上比较 attention : Mamba 为 1 : 3 和 1 : 7，几乎没有差别，选了更省算力的 1 : 7。Kimi Linear（2510.26692 v2）在 16 层的小模型上、同样的 FLOPs 预算下比较 KDA : MLA 为 0 : 1、1 : 1、3 : 1、7 : 1、15 : 1：3 : 1 的训练和验证困惑度都最低，7 : 1 的训练困惑度差不多、验证困惑度明显更差，1 : 1 的验证困惑度相近、推理开销更大。Gemma 3（2503.19786）的局部 : 全局到 7 : 1，对困惑度的影响也很小。这几组消融看的都是损失或困惑度；2507.06457 指出按损失选配比主要反映短文本的建模，可能忽略召回，而这篇论文的实验里配比主要影响的正是召回。
+
+      **理论。**
+
+      - **2602.01763**：$L$ 步的序列函数复合是一种必须在一次前向里完成的多步推理任务。定理 1.1 证明的是下界：$L-1$ 层 full attention、每层后面各跟 $2^{3L^2}$ 层线性 attention 的混合做不到，条件是头数、head 维度和精度的乘积不超过提示长度的一个很小的幂（指数是 $2^{-4L-2}$）。另一头不是这篇证明的：论文引用 Chen 等人 2025 年的结果，$L+1$ 层 full attention 在这个乘积只是提示长度对数的多项式时就能做，$L$ 层 full attention 则要这个乘积达到提示长度的多项式。论文说理论适用于所有能写成递推的线性层，举的例子有 Mamba 和 DeltaNet；也说这个任务是理论性的，结论在实际中意味着什么还要实践验证。
+      - **2605.16640**：合成任务是给一串比特和一个查询位置，输出这一位和整串比特的 parity 的异或。parity 要边读边记，查询的那一位要在查询出现以后精确地取；论文说前者 Gated DeltaNet 在常数精度下就能做，后者 attention 借助位置编码能做。假设精度是常数（定理 4.2）：一层 Gated DeltaNet 加两层 gated attention 的混合（Qwen3-Next 那一类，模型维度是输入长度的对数量级）一次前向就能解出、不用 scratchpad，摘要写成只需常数长度的 scratchpad，相当于 $O(1)$ 步思维链；纯 gated attention 至少要多项式长的 scratchpad；纯 Gated DeltaNet 的状态比特数比输入长度增长得慢时，给多长的 scratchpad 都做不到（摘要说没有类似的解法）。
+
+      两篇都只针对特定的合成任务：2602.01763 说明 full attention 层太少时，加很多线性层也补不上；2605.16640 说明混合模型可以比两种纯模型都强。两篇都没有给出实际该用多少层。
+
+      **追问：3 : 1 以后 full attention 层还能怎样省？** 2026 年的 2608.30320 介绍的 `Qwen3.8-Flash-Next` 是 125B 总参、6B 激活的 MoE（另有 51B 参数的 n-gram 嵌入表放在加速器之外）。token 混合用 Gated DeltaNet 和 global attention 的层间混合，每 4 层里 1 层 full attention；继续预训练时，这些 full attention 层换成了稀疏 attention（`QSA`）。稀疏 attention 本身不在本页展开。
+
+      **追问：混合模型的 massive activation 为什么集中在 full attention 层前面？** 2026 年的 2608.12149（v4）在 5 种线性 attention 架构、6 种混合配置上发现两种形态：紧挨在 full attention 层前面的尖峰，和穿过中间线性层的平台；v4 还说这种组织在 12 个 1.2B 到 397B 参数的公开 checkpoint 里反复出现，线性 attention 和状态空间两类混合都有（v1 的摘要只说在 1.2B 到 397B 的代表性开源混合模型里也成立，没有给个数）。full attention 越密，两种形态连得越紧，越接近普通 Transformer 的 massive activation。至于为什么，作者认为尖峰来自一个局部的「写入、充当 sink、再抵消」过程，平台则和抵消来得晚相符（摘要说的 systematic-outlier 机制）。full attention 层输出门的那一面见「Gated attention 与 attention sink」那一页。
+  - id: hyb-arch-kv
+    type: 计算
+    q: '24 层的模型，每层 8 个 KV head、head 维度 128、BF16、batch 1。（1）全 full attention、上下文 128K 时 KV cache 多大？（2）线性层和 full attention 层 3 : 1，线性层每层的状态是 16 个 $128 \times 128$ 的 FP32 矩阵：KV cache 和状态各多大，KV cache 省下多少？（3）把线性层换成窗口 4K 的 SWA 层呢？上下文到 1M 时三种设置又各是多少？'
+    a: |
+      （1）每层每个 token 存 K、V 各 $8 \times 128$ 个数，BF16 每个 2 字节，一共 $2 \times 8 \times 128 \times 2 = 4096$ 字节，也就是 4 KiB。128K 是 $2^{17}$ 个 token：
+
+      $$
+      24 \times 2^{17} \times 4\,\mathrm{KiB} = 12\,\mathrm{GiB}
+      $$
+
+      （2）每 4 层里最后一层是 full attention，24 层里有 6 层：KV cache 是 $6 \times 2^{17} \times 4\,\mathrm{KiB} = 3\,\mathrm{GiB}$，全 full attention 的 1/4，省下 75%。线性层 18 层，每层的状态 $16 \times 128 \times 128 \times 4$ 字节，也就是 1 MiB，一共 18 MiB，和上下文长度无关。
+
+      （3）SWA 层只存最近 4K（$2^{12}$）个 token 的 KV，每层 $2^{12} \times 4\,\mathrm{KiB} = 16\,\mathrm{MiB}$，18 层 288 MiB。KV cache 是 3 GiB 加 288 MiB，约 3.28 GiB：
+
+      $$
+      1 - \frac{6 + 18/32}{24} \approx 72.7\%
+      $$
+
+      上下文到 1M（$2^{20}$）时，全 full attention 是 96 GiB；线性混合的 KV cache 是 24 GiB，省下的还是 75%，状态还是 18 MiB；SWA 混合是 24 GiB 加 288 MiB，约 24.28 GiB，省下约 74.7%。反过来，上下文不超过 4K 时，SWA 层和 full attention 层存的一样多，SWA 混合一点也不省。
+
+      本页「图示」一节的读数就是这几个数。实际模型的 full attention 层可能用 MLA，线性层的状态大小也各不相同，要按各自的形状算。
+  - id: hyb-arch-compare
+    type: 对比
+    q: '对照本页「图示」一节，配比都是 3 : 1：上下文 4K 时，线性混合和 SWA 混合的 KV cache 各省下多少？上下文拖到 1M 呢？差别从哪来？'
+    a: |
+      - **4K**：线性混合的 6 层 full attention 一共 96 MiB，全 full attention 是 384 MiB，省下 75.0%，另外 18 层线性层的状态是 18 MiB；SWA 混合的 KV cache 是 384 MiB，省下 0.0%：窗口 4K 盖住了整个上下文，SWA 层和 full attention 层存的一样多。
+      - **1M**：线性混合是 24.00 GiB，省下 75.0%，状态还是 18 MiB；SWA 混合是 24.28 GiB，省下 74.7%，条里绿色的那一段（288 MiB）几乎看不见。
+
+      **差别从哪来。** 两种混合的 full attention 层一样多、存的一样多（条里主色的那一段一样长），差别全在另一种层：线性层的状态大小固定，和长度无关；SWA 层存 $\min(W, T)$ 个 token 的 KV，上下文不超过窗口时和 full attention 一样，超过以后不再增长。所以线性混合在任何长度都省下 $r/(r+1)$，SWA 混合从 0 开始，随上下文变长趋近 $r/(r+1)$。
+
+      图里只画了解码时的显存；两种混合在召回上谁好，图里看不出来。
+  - id: hyb-arch-convert
+    type: 开放
+    q: 不从头训练，怎样把一个已有的 Transformer 转成混合模型？要决定哪些事？
+    a: |
+      **要决定的事。** 换成哪种线性层，保留多少层、哪几层 full attention，线性层的参数怎么初始化，用多少数据蒸馏，位置编码怎么处理。
+
+      **保留哪几层（2512.20569）。** 最简单的做法是按固定配比均匀地留。这篇论文给每一层打分：在一个全是线性层的学生里只把这一层换回 softmax attention，短暂蒸馏，看和教师的 KL 降了多少；按分数选好层以后，再用 `RADLADS` 流程（attention 权重迁移、隐状态对齐、按 KL 的分布匹配，最后少量微调）蒸馏。摘要说这比按固定配比均匀插入线性层的启发式、以及依赖专门诊断数据集的方法都更有效。实验的教师是 `Qwen2.5-3B-Instruct` 和 `Llama-3.2-3B-Instruct`，学生的线性层是 Gated DeltaNet；论文说选层的流程只用 5B 到 6B token，对比的 `PostNAS` 要 50B。
+
+      **数据量和位置编码（2601.22156）。** 论文说以前的转换方法要用很多数据（超过 10B token），转出来的混合模型长上下文表现也差。这篇论文的 `HALO` 流程把 `Qwen3` 系列转成 `HypeNet` 架构，只用 2.3B token，不到原来预训练数据的 0.01%；摘要说效果和原来的 Transformer 相当，长上下文表现和效率更好。`HypeNet` 的位置编码 `HyPE` 在线性层用 RoPE，在 attention 层不加位置编码（`NoPE`）；论文说以往的混合模型（如 MiniMax-01）是 attention 层用 RoPE、线性层不加，正好反过来。论文认为线性层主要建模近距离的依赖，上下文超过线性层的感受野以后，长度外推只取决于不加位置编码的 attention 层。
+
+      **位置信息。** Kimi Linear 的 MLA 层也不加位置编码，论文说位置信息和近因偏好都交给 KDA 层。Jamba 在 1.3B 模型、250B token 的消融里发现混合架构可能不需要显式的位置信息，作者推测是 Mamba 层提供了隐式的位置信息。
+
+      **追问：混合模型里的线性层真的负责召回吗？** 2026 年的 2612.20573 测了 8 个蒸馏出来的 75% 混合 `Qwen3-4B`，以及预训练的 `Qwen3.5-4B` 和 `Granite-4.0-H-Micro`：把 softmax 层前缀的 KV cache 遮掉以后，所有模型单独的精确召回都降到 0，尽管 cache 完整时准确率很高。作者把这一现象归因于 75% 线性的混合模型里线性层「搭 softmax 的便车」（softmax free-riding），90% 线性的 Granite 还有耦合的路径依赖，另外还有相关 key 之间的串扰；论文为此提出了 `CW-KDN` 架构和 `FK2R` 蒸馏方法。
+
+      **追问：转换时线性层的门怎么初始化？** 2026 年的 2606.16429（`Taylor-Calibrate`）说，直接把教师的 attention 投影拷进 Gated DeltaNet 学生，并没有给出新的衰减、写入和输出门的动态，转出来的模型常常起点很差，要花很多蒸馏 token 修初始化。这篇论文用教师 attention 的统计量（由 Taylor 展开引导）设定 value 投影、记忆的时间尺度、写入门和输出门，再逐层做一小步对齐。摘要说在 4 种教师设置和 3 种保留层的策略上，零样本（刚转换、还没蒸馏）的学生都强得多，一个代表性的消融里最多好 88 倍；达到同样的恢复目标，需要的训练 token 是直接转换的 1/9.2 到 1/4.9。
+related: [linear-attention, mamba-ssm, deltanet-family, gated-attention]
+papers:
+  - { title: "Jamba: A Hybrid Transformer-Mamba Language Model", arxiv: "2403.19887", year: 2024 }
+  - { title: "Jamba-1.5: Hybrid Transformer-Mamba Models at Scale", arxiv: "2408.12570", year: 2024 }
+  - { title: "MiniMax-01: Scaling Foundation Models with Lightning Attention", arxiv: "2501.08313", year: 2025 }
+  - { title: "Gemma 3 Technical Report", arxiv: "2503.19786", year: 2025 }
+  - { title: "Nemotron-H: A Family of Accurate and Efficient Hybrid Mamba-Transformer Models", arxiv: "2504.03624", year: 2025 }
+  - { title: "A Systematic Analysis of Hybrid Linear Attention", arxiv: "2507.06457", year: 2025 }
+  - { title: "Short window attention enables long-term memorization", arxiv: "2509.24552", year: 2025 }
+  - { title: "Kimi Linear: An Expressive, Efficient Attention Architecture", arxiv: "2510.26692", year: 2025 }
+  - { title: "Distilling to Hybrid Attention Models via KL-Guided Layer Selection", arxiv: "2512.20569", year: 2025 }
+  - { title: "Hybrid Linear Attention Done Right: Efficient Distillation and Effective Architectures for Extremely Long Contexts", arxiv: "2601.22156", year: 2026 }
+  - { title: "A Provable Expressiveness Hierarchy in Hybrid Linear-Full Attention", arxiv: "2602.01763", year: 2026 }
+  - { title: "SlimQwen: Exploring the Pruning and Distillation in Large MoE Model Pre-training", arxiv: "2605.08738", year: 2026 }
+  - { title: "Provably Shorter Scratchpads in Hybrid DeltaNet-Attention Decoders", arxiv: "2605.16640", year: 2026 }
+  - { title: "Nemotron 3 Ultra: Open, Efficient Mixture-of-Experts Hybrid Mamba-Transformer Model for Agentic Reasoning", arxiv: "2606.15007", year: 2026 }
+  - { title: "Taylor-Calibrate: Principled Initialization for Hybrid Linear Attention Distillation", arxiv: "2606.16429", year: 2026 }
+  - { title: "Massive Activations in Hybrid Linear Attention Large Language Models: Pre-Attention Spikes and Inter-Spike Plateaus", arxiv: "2608.12149", year: 2026 }
+  - { title: "On the Design of Qwen3.8-Next Architecture: Evaluation, Efficiency, and Training Stability", arxiv: "2608.30320", year: 2026 }
+  - { title: "Do Linear Layers Really Remember? Disentangling Recurrent Memory from Softmax Free-Riding in Hybrid LLMs", arxiv: "2612.20573", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import HybridMemoryExplorer from '@/components/viz/HybridMemoryExplorer';
+
+## 直觉
+
+线性 attention、Mamba 和 delta rule 这一类层（本页统称线性层：token 混合的计算量随长度线性增长）把前文压进一个固定大小的状态，解码时每一步的计算和显存都和上下文长度无关；代价是状态装不下所有细节，要精确地找回很久以前的某个 token 就难。full attention 正好反过来：每个 token 的 K、V 都留着，召回精确，但 KV cache 和长度成正比。
+
+混合架构把两种层交替堆叠：大部分层是线性层，每隔几层放一层 full attention。配比决定了有多少层要存随长度增长的 KV cache：线性 : full 是 3 : 1 时只有 1/4 的层要存。另一种「局部 + 全局」的混合把线性层换成只看最近 $W$ 个 token 的滑动窗口 attention（SWA），这种层的 KV cache 以窗口为上限。
+
+<mark>线性 : full 是 $r : 1$ 时只有 $1/(r+1)$ 的层存随长度增长的 KV cache，KV cache 是全 full attention 的 $1/(r+1)$（每层的 KV 一样大时）；SWA 层的 KV 以窗口为上限，上下文不超过窗口时一点也不省。召回要靠留下的 full attention 层，2507.06457 的实验里召回在 3 : 1 左右饱和。</mark>
+
+## 图示
+
+<HybridMemoryExplorer client:visible />
+
+电脑上把鼠标移到层块、条或下面的读数上（手机上点一下），同一种层的层块、条里的一段和读数一起高亮。配比停在 3 : 1、上下文拖到 4K，再把另一种层切到 SWA 层：KV cache 和全 full attention 一样大；上下文拖到 1M，SWA 混合省下的比例接近线性混合。
+
+## 推导
+
+**配比和 KV cache。** $N$ 层的模型，线性 : full 是 $r : 1$，每 $r + 1$ 层里有一层 full attention（$N$ 是 $r + 1$ 的整数倍）。上下文是 $T$ 个 token 时，解码要存的是
+
+$$
+M = \frac{N}{r+1}\, T\, b + \frac{r N}{r+1}\, s
+$$
+
+$b$ 是一层 full attention 每个 token 的 K、V 字节数（GQA 时是 2 乘上 KV head 数、head 维度和每个数的字节数，见「MHA / MQA / GQA / MLA」那一页），$s$ 是一层线性层的状态字节数。全 full attention 是 $N T b$，第一项正好是 $N T b$ 的 $1/(r+1)$，所以 KV cache 省下 $r/(r+1)$：1 : 1 是 50%，3 : 1 是 75%，7 : 1 是 87.5%。第二项和 $T$ 无关，上下文越长，$M$ 越由第一项决定。
+
+这是假设每层的 KV 一样大时的算术。Kimi Linear 也是 3 : 1，比较的基线是同样层数、同样 head 数的全 MLA 模型：正文把摘要里的「KV cache 用量最多降低 75%」归于 3 : 1 的混合结构，说的是长序列生成时，和这里按层数算出的 75% 对得上。「最多」也和本页的公式一致：把 KDA 层固定大小的状态算进去（每个 head $128 \times 128$），上下文越长，省下的比例越接近 75%。基线的形状不同时（比如 GQA 的 Transformer），省下的比例要按两边各自的形状重算。
+
+**SWA + global。** 把线性层换成只看最近 $W$ 个 token 的 SWA 层，这一层解码时只存这些 token 的 KV：
+
+$$
+M = \frac{N}{r+1}\, T\, b + \frac{r N}{r+1} \min(W, T)\, b
+$$
+
+$T \le W$ 时 SWA 层和 full attention 层存的一样多，KV cache 一点也不省；$T > W$ 以后第二项不再增长，KV cache 省下的比例是 $r(1 - W/T)/(r+1)$，$T$ 远大于 $W$ 时趋近 $r/(r+1)$，但始终达不到同样配比的线性混合（只算 KV cache）。Gemma 3（2503.19786）是这一类：每 5 层局部 attention（滑动窗口 1024 个 token）配 1 层 global attention，第一层是局部层。摘要说这样做是为了降低长上下文时会暴涨的 KV cache 显存；§5.2 的消融说改变这个配比对困惑度影响很小（Gemma 2 用的是 1 : 1）。
+
+<Callout type="warn">
+本页的图和计算都假设每层 full attention 的 KV 一样大、每层线性层的状态也一样大。实际模型的 full attention 层可能用 GQA 或 MLA，线性层的状态大小随 head 数和维度变，混合模型往往还带 MoE；算具体模型的显存要按各自的形状算。
+</Callout>
