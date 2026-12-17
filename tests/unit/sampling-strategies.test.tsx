@@ -42,6 +42,7 @@ describe('sampling-strategies filters', () => {
     expect(kept(topPFilter(z, 0.85))).toEqual([0, 1, 2]);
     expect(kept(topPFilter([0.2, 0.5, 0.3].map(Math.log), 0.6))).toEqual([1, 2]);
     expect(kept(topPFilter([1, 1, 1, 1], 0.3))).toEqual([0, 1]);
+    expect(kept(topPFilter([1, 1, 1, 1], 0.5))).toEqual([0, 1]); // 累计和正好等于 p 时就停
     expect(topPFilter(z, 1)).toEqual(z);
     // p = 1 不截：尾巴小到加不进浮点累计和时，累计和已经等于 1，也不能截掉尾巴
     expect(kept(topPFilter([0, -50], 1))).toEqual([0, 1]);
@@ -83,6 +84,8 @@ describe('sampling-strategies on the figure', () => {
     expect(r.after).toEqual({ topk: 5, topp: 3, minp: 3 });
     expect(r.cutBy).toEqual([null, null, null, 'topp', 'topp', ...Array(7).fill('topk')]);
     expect(run(SHARP, 2, 12, 0.9, 0).after.topp).toBe(8);
+    // min-p 在 top-p 后面：top-p 0.5 留 2 个，再 min-p 0.7 两个都留；先 min-p 再 top-p 只剩 1 个
+    expect(spRun([0.4, 0.35, 0.25].map(Math.log), { T: 1, k: 3, p: 0.5, minP: 0.7 }).after.minp).toBe(2);
   });
   it('a cut token is marked by the first stage that drops it; the final distribution sums to 1', () => {
     const r = run(SHARP, 2, 9, 0.95, 0.1);

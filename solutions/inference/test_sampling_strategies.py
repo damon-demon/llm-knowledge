@@ -44,6 +44,7 @@ def test_top_p_keeps_the_smallest_head_reaching_p_including_the_crossing_token()
     assert [kept(top_p_filter(z, p)) for p in (0.45, 0.6, 0.85)] == [[0], [0, 1], [0, 1, 2]]
     assert kept(top_p_filter(np.log([0.2, 0.5, 0.3]), 0.6)) == [1, 2]
     assert kept(top_p_filter(np.zeros(4), 0.3)) == [0, 1]  # 并列的按下标
+    assert kept(top_p_filter(np.zeros(4), 0.5)) == [0, 1]  # 累计和正好等于 p 时就停
     assert top_p_filter(z, 1.0) is z
 
 
@@ -88,6 +89,8 @@ def test_top_p_after_top_k_runs_on_the_renormalised_distribution():
     q = sampling_probs(SHARP, temperature=2, top_k=9, top_p=0.95, min_p=0.1)
     assert np.flatnonzero(q).tolist() == [0, 1, 2]
     assert q.sum() == pytest.approx(1.0)
+    # min-p 在 top-p 后面：top-p 0.5 留 2 个，再 min-p 0.7 两个都留；先 min-p 再 top-p 只剩 1 个
+    assert n_kept(np.log([0.4, 0.35, 0.25]), top_p=0.5, min_p=0.7) == 2
 
 
 def test_sampled_frequencies_match_the_truncated_distribution():
