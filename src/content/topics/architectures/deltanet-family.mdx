@@ -1,0 +1,250 @@
+---
+title: Delta rule 家族：DeltaNet、Gated DeltaNet 与 KDA
+module: architectures
+order: 6
+summary: 线性 attention 只会往状态里叠加，同一个 key 写两次，新旧两个值会加在一起。delta rule 写之前先读出这个 key 处的旧值，只把误差写进去，相当于在「key → value」的回归损失上走一步梯度下降，因此能覆盖旧值。DeltaNet 把块内的连乘写成单位阵减一个低秩矩阵，可以按块并行训练；Gated DeltaNet 再加一个整体衰减的门，KDA 把门细到每个 key 通道。允许转移矩阵有负特征值以后，这类模型能做 parity 这样的状态追踪；把线性的状态换成在线训练的小网络，就是 TTT 和 Titans 这一类
+keyPoints:
+  - delta rule（2406.06484）：$S_t = S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top$，先读出 $k_t$ 处的旧值 $S_{t-1} k_t$，再把误差 $v_t - S_{t-1} k_t$ 乘上 $\beta_t$ 写回去；这个更新是损失 $\tfrac12 \|S k_t - v_t\|^2$ 上学习率为 $\beta_t$ 的一步梯度下降。$\|k_t\| = 1$、$\beta_t = 1$ 时旧值被精确换掉，和 $k_t$ 正交的方向不变。把 delta rule 引进线性 Transformer、提出 DeltaNet 的是 2102.11174，2406.06484 给出的是按块并行的训练算法
+  - 训练（2406.06484）：转移矩阵 $I - \beta_t k_t k_t^\top$ 是广义 Householder 矩阵，块内的连乘用 `WY` 表示写成单位阵减一个低秩矩阵，于是块内的大部分运算是矩阵乘（另外要解一个块长大小的下三角方程组）、块间只传状态。论文训的 1.3B 模型（100B token）在困惑度和零样本下游任务上超过 Mamba 和 `GLA`；和滑动窗口 attention 隔层交替、或者把其中两层换成 global attention 的混合模型超过了强的 Transformer 基线
+  - 门：Gated DeltaNet（2412.06464）写入前把整个状态乘上 $\alpha_t \in (0, 1)$，每个 head 一个数；摘要说门负责快速擦除记忆、delta rule 负责定点更新，1.3B、100B FineWeb-Edu token 的主实验里超过 Mamba-2 和 DeltaNet。KDA（2510.26692）把门细到每个 key 通道一个数，$S_t = S_{t-1} \operatorname{Diag}(\alpha_t)(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top$，chunkwise 算法用一种受约束的 `DPLR` 转移，论文的 kernel 测试里，序列长度在 64k 以内时 KDA 的速度接近一般 `DPLR` 的 2 倍。Gated DeltaNet-2（2605.22791）把 $\beta_t$ 拆成通道级的擦除门和写入门，两个门都等于同一个标量 $\beta_t$ 时就是 KDA
+  - 表达能力：$\|k\| = 1$、$\beta \in [0, 1]$ 时转移矩阵沿 $k$ 的特征值 $1 - \beta$ 不是负数。2411.12537 证明转移矩阵的特征值都是非负实数时，有限精度的线性 RNN 解不了 parity，把特征值的范围扩到 $[-1, 1]$（DeltaNet 是让 $\beta$ 取到 $[0, 2]$）以后，实验里 Mamba 和 DeltaNet 都能解；`RWKV-7`（2503.14456）用向量门和上下文学习率推广 delta rule，摘要说能做状态追踪、识别所有正则语言
+  - 把状态换成网络：TTT（2407.04620）的隐状态本身是一个模型，每个 token 做一步自监督学习，为了并行用 mini-batch 梯度下降（$b = 16$）；Titans（2501.00663）的长期记忆是一个 MLP，用梯度当「惊讶度」，带动量和遗忘；2501.12352 把这些和线性 attention、DeltaNet 都看成测试时回归。2505.23884 用 2K 到 1M token 的大块更新，提高硬件利用率
+stats:
+  - { value: "1.3B / 100B", label: "DeltaNet（2406.06484）、Gated DeltaNet（2412.06464）和 Gated DeltaNet-2（2605.22791）主实验的模型参数和训练 token 数" }
+  - { value: "≈2×", label: "KDA（2510.26692）的 chunkwise kernel 比一般对角加低秩转移的 kernel 快的倍数（batch 1、16 个 head，序列长度 64k 以内）" }
+  - { value: "16", label: "TTT（2407.04620）的 mini-batch 大小：一个 mini-batch 里所有 token 的梯度都在上一个 mini-batch 结束时的权重上算" }
+questions:
+  - id: delta-rule
+    type: 计算
+    q: （1）把状态 $S$（$d_v \times d_k$）看成把 key 映射到 value 的线性回归器，从损失 $\tfrac12 \|S k - v\|^2$ 推出 delta rule 的更新。（2）$S = \operatorname{diag}(2, 1)$，$k = (0.6, 0.8)$，$v = (1, 1)$，$\beta = 0.5$：算更新后的 $S'$，以及更新前后读 $k$ 和读 $u = (0.8, -0.6)$ 得到的值。（3）$\beta = 1$ 时读 $k$ 得到什么？换成线性 attention 的更新 $S + v k^\top$ 又是什么？
+    a: |
+      （1）梯度是 $\nabla_S \tfrac12 \|S k - v\|^2 = (S k - v) k^\top$。学习率 $\beta$ 走一步：
+
+      $$
+      S' = S - \beta (S k - v) k^\top
+      $$
+
+      也就是 $S' = S (I - \beta k k^\top) + \beta v k^\top$：先读出旧值 $S k$，再把误差 $v - S k$ 乘上 $\beta$、沿 $k$ 的方向写回去。
+
+      （2）$S k = (1.2, 0.8)$，$S k - v = (0.2, -0.2)$，$(S k - v) k^\top = \begin{pmatrix} 0.12 & 0.16 \\ -0.12 & -0.16 \end{pmatrix}$，乘上 0.5 再减掉：
+
+      $$
+      S' = \begin{pmatrix} 1.94 & -0.08 \\ 0.06 & 1.08 \end{pmatrix}
+      $$
+
+      - 读 $k$：更新前 $(1.2, 0.8)$，更新后 $S' k = (1.1, 0.9)$，正好是 $S k + 0.5\,(v - S k)$，从旧值往 $v$ 走了一半。
+      - 读 $u$：更新前后都是 $(1.6, -0.6)$。$S' u = S u - \beta (S k - v)(k^\top u)$，而 $k^\top u = 0$。
+
+      （3）$\beta = 1$：$S' k = S k + (v - S k) = v = (1, 1)$，旧值被整个换掉。这要求 $\|k\| = 1$，一般是 $S' k = S k + \beta \|k\|^2 (v - S k)$。线性 attention：$(S + v k^\top) k = S k + v = (2.2, 1.8)$，旧值 $(1.2, 0.8)$ 还在，新值只是加了上去。
+
+      线性 attention 的更新是内积损失 $-\langle S k, v \rangle$ 上学习率为 1 的一步：梯度 $-v k^\top$ 和 $S$ 无关，所以不管 $S$ 里存了什么都照样加。
+
+      **追问：为什么要把 $k$ 归一化？** 转移矩阵 $I - \beta k k^\top$ 和 $k$ 正交的方向特征值是 1，沿 $k$ 的特征值是 $1 - \beta \|k\|^2$。$\beta \|k\|^2 > 2$ 时这个特征值的绝对值大于 1，同一个方向反复写，状态会越来越大。DeltaNet 把 $q$、$k$ 做 L2 归一化（2406.06484 §3.3），$\beta$ 过 sigmoid 落在 $(0, 1)$（§2.2），沿 $k$ 的特征值 $1 - \beta$ 就在 $(0, 1)$ 里。
+  - id: delta-compare
+    type: 对比
+    q: 对照本页「图示」一节，四个面板都依次写了 $k_1 \to v_1$、$k_2 \to v_2$、$k_3 \to v_3$，最后再写 $k_1 \to v_1'$。读 $k_1$、$k_2$、$k_3$ 各得到什么？哪些格子不一样，为什么？
+    a: |
+      图里 key 是两两正交的单位向量，$\beta = 1$；只有最后一次写入带门：Gated DeltaNet 的 $\alpha = 0.5$，KDA 的 $\alpha = (1, 1, 0.25)$。状态 $S$ 的第 $j$ 列就是读 $k_j$ 得到的值。
+
+      - **线性 attention**：读 $k_1$ 得 $v_1 + v_1'$，读 $k_2$、$k_3$ 得 $v_2$、$v_3$。第 1 列有两个深格子：第二次写 $k_1$ 时 $v_1' k_1^\top$ 直接加上去，旧的 $v_1$ 还在。
+      - **DeltaNet**：读 $k_1$ 只得 $v_1'$。写之前先读出旧值 $S k_1 = v_1$，写进去的是误差 $v_1' - v_1$，第 1 列 $v_1$ 那一格变成 0。$k_2$、$k_3$ 和 $k_1$ 正交，那两列不受影响。
+      - **Gated DeltaNet**：读 $k_1$ 得 $v_1'$，读 $k_2$、$k_3$ 只剩 $0.5\,v_2$、$0.5\,v_3$。写之前整个状态先乘上 0.5，第 2、3 列一起变浅；第 1 列的旧值也乘上了 0.5，但随后被 delta rule 整个换掉，新写的 $v_1'$ 不衰减。
+      - **KDA**：读 $k_1$ 得 $v_1'$，读 $k_2$ 还是 $v_2$，读 $k_3$ 只剩 $0.25\,v_3$。门按 key 通道是 1、1、0.25，只有第 3 列变浅。
+
+      **差别在哪。** 线性 attention 和后三个的差别在第 1 列：只会叠加的状态擦不掉同一个 key 的旧值。DeltaNet 和两个带门的规则的差别在第 2、3 列：delta rule 只改 $k_1$ 的方向，别的 key 原样保留，要忘掉别的内容得靠门。标量门对所有 key 一样，通道门可以只忘掉某些 key 通道里的内容。
+  - id: delta-gates
+    type: 概念
+    q: Gated DeltaNet 和 KDA 的门有什么不同？Gated DeltaNet-2 又改了什么？
+    a: |
+      **Gated DeltaNet（2412.06464）。** $S_t = \alpha_t S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top$，$\alpha_t \in (0, 1)$ 由当前 token 算出，每个 head 一个数（参数化沿用 Mamba-2）。摘要说两种机制互补：门负责快速擦除记忆，delta rule 负责定点更新。论文说 $\alpha_t \to 0$ 时能迅速清空记忆，$\alpha_t \to 1$ 时就是纯 delta rule，只改特定的内容、不影响别的信息。主实验是 1.3B 参数、100B FineWeb-Edu token，摘要说在语言建模、常识推理、上下文检索、长度外推和长上下文理解上都超过 Mamba-2 和 DeltaNet。
+
+      **KDA（2510.26692）。** 把 $\alpha_t$ 换成 $d_k$ 维的向量，每个 key 通道一个衰减率：
+
+      $$
+      \begin{aligned}
+      S_t &= S_{t-1} \operatorname{Diag}(\alpha_t)(I - \beta_t k_t k_t^\top) \\
+      &\quad + \beta_t v_t k_t^\top
+      \end{aligned}
+      $$
+
+      论文说这像 `GLA` 那样每个特征维度有自己的遗忘速率，可以更细地控制记忆衰减和位置感知。效率上，转移矩阵是对角加低秩（`DPLR`）的；一般的 `DPLR` 里低秩部分的两个向量是独立的，KDA 把它们都和 $k_t$ 绑在一起（论文 §6.2：$a_t = \beta_t k_t$，$b_t = k_t \odot \alpha_t$），省掉了两步额外的分块计算和大约三次矩阵乘；论文的 kernel 测试（batch 1、16 个 head）里，序列长度在 64k 以内时 KDA 的速度接近一般 `DPLR` 的 2 倍。
+
+      效果上，2510.26692 在 48B 总参、3B 激活、1.4T token 的受控对比里，比较了参数量和训练流程都相同的三个模型：Kimi Linear（KDA 层配 MLA 层）、把 KDA 层换成 Gated DeltaNet 层的混合模型，以及全 MLA。论文总结说，预训练和 SFT 之后的评测里大体是 Kimi Linear 好于 Gated DeltaNet 混合、后者又好于全 MLA；到了 128k 的长上下文评测，Gated DeltaNet 混合落到全 MLA 后面，Kimi Linear 仍然排第一（LongBench V2 和 Frames 两项除外）。
+
+      **Gated DeltaNet-2（2605.22791）。** 在 KDA 里，一个 $\beta_t$ 同时决定擦掉多少旧值、写入多少新值。Gated DeltaNet-2 把 $\beta_t$ 拆成通道级的擦除门（$d_k$ 维）和写入门（$d_v$ 维），由各自的投影算出。两个门都等于同一个标量 $\beta_t$ 时就是 KDA，衰减也变成标量时就是 Gated DeltaNet。摘要说在 1.3B、100B FineWeb-Edu token 上，Gated DeltaNet-2 在语言建模、常识推理和检索上综合最好（对比 Mamba-2、Gated DeltaNet、KDA 和几种 Mamba-3 变体），长上下文的 `RULER` 大海捞针上优势最明显。
+
+      **追问：通道级的衰减为什么难做成矩阵乘？** 2026 年的 2612.08728 说：每个 head 一个门时（Gated DeltaNet），块内 attention 矩阵里 $q$、$k$ 的内积可以直接用 `GEMM` 算，衰减对所有通道都一样，单独乘上；KDA 每个 key 通道一个门，用 `GEMM` 就得先把衰减乘进输入，这一步可能溢出，现有实现只好把一部分逐元素算；`Kimi K3` 给每一步的衰减设了下界来规避。这篇论文的 `SDA` 让每 16 个 key 通道共用一个门，每组像 Gated DeltaNet 那样算、再求和。1.3B 模型在三个种子里训练 loss 都和 KDA 相差 0.1% 以内，35B 的混合模型（每个模型一个种子）训练 loss 和 WikiText 困惑度也接近；论文的 Blackwell kernel 在 8k 序列上前向加反向约快 3 倍（对比 Flash Linear Attention 库里 KDA 的参考 kernel）。
+
+      **追问：KDA 已经用到多大规模？** 2026 年的 2607.24653（`Kimi K3`）是 2.8T 总参、104B 激活的 MoE，摘要说这个模型建在 KDA 和 Attention Residuals 之上（Attention Residuals 见「残差连接的扩展：HC / mHC / AttnRes」那一页）；摘要没有写 KDA 层和 full attention 层的配比。
+
+      **追问：几种变体怎么选？** 2026 年的 2607.07953 用统一的递推记号比较 DeltaNet、Gated DeltaNet、KDA 和 Gated DeltaNet-2，实验以 350M 参数、15B token 为主：在这组设置里 KDA 配 Muon 的最终验证 loss 最低，纯 Gated DeltaNet 配 AdamW 的归一化训练吞吐最高，混合堆叠一般 loss 更好、吞吐更低。论文只测了训练吞吐和迭代时间，没有推理速度的基准。
+  - id: delta-state
+    type: 概念
+    q: 转移矩阵的特征值为什么影响状态追踪？DeltaProduct 和 `RWKV-7` 各做了什么？
+    a: |
+      **转移矩阵。** delta rule 每一步把状态右乘 $I - \beta_t k_t k_t^\top$。$\|k_t\| = 1$ 时这个矩阵和 $k_t$ 正交的方向特征值是 1，沿 $k_t$ 的是 $1 - \beta_t$；$\beta_t \in (0, 1)$ 时特征值都在 $[0, 1]$ 里。Mamba 的对角转移 $\exp(\Delta A)$ 也在 $(0, 1)$ 里。
+
+      **parity。** 状态追踪是跟着一串操作更新一个离散的状态，最简单的是 parity（数一串 0、1 里 1 的个数是奇是偶）：每读到一个 1，状态要翻一次号。2411.12537 的定理 1 证明，所有层、所有输入下转移矩阵的特征值都是非负实数时，有限精度的线性 RNN 解不了 parity（摘要写作「只有正特征值」）；实验里把 Mamba 和 DeltaNet 的特征值范围从 $[0, 1]$ 扩到 $[-1, 1]$（DeltaNet 是让 $\beta$ 取到 $[0, 2]$，$\beta = 2$ 时转移矩阵是一个反射，沿 $k$ 的特征值是 $-1$）以后，两者不但能解 parity，在状态追踪任务上也一致变好。论文的定理 4 还证明，每一步的转移矩阵是若干个「单位阵减外积」矩阵的乘积、每个的特征值都在 $[-1, 1]$ 里时，有限精度的线性 RNN 能识别任何正则语言（摘要写作「能学会」）。这是表达能力的结论：定理构造出了这样的参数，没有说训练一定找得到；构造最多用 $2^{|Q|}$ 层（$|Q|$ 是自动机的状态数），每一步的转移最多是 $|Q|$ 个这样的矩阵相乘，而 DeltaNet 每个 token 只乘一个。
+
+      **DeltaProduct（2502.10297）。** 接着「一步 delta rule 是一步在线梯度下降」的看法，每个 token 走 $n_h$ 步，每步用自己的 key、value 和 $\beta$。转移矩阵变成 $n_h$ 个广义 Householder 矩阵的乘积，也就是对角加秩 $n_h$ 的矩阵；$n_h = 1$ 就是 DeltaNet。
+
+      **`RWKV-7`（2503.14456）。** 摘要说它用向量门和上下文学习率推广了 delta rule，并放宽了值替换的规则；正文的递推仍是对角加秩一的转移，擦除用的 key 和写入用的 key 分开了。摘要说 `RWKV-7` 能做状态追踪、识别所有正则语言，同时训练仍可并行（正文说只要很少的常数层就能识别所有正则语言）；在标准的复杂度猜想下 Transformer 限于 $\mathsf{TC}^0$，做不到这一点。摘要还说，尽管训练 token 数远低于其他顶尖模型，2.9B 的模型在多语言任务上刷新了 3B 规模的最好成绩，英文下游任务和当时 3B 规模的最好成绩相当（论文自己的评测，对比 `Qwen2.5`、`Llama-3.2`、`SmolLM2` 等开放模型）；这个模型是从 `RWKV-6` 的 checkpoint 接着训的，算上 `RWKV-6` 阶段一共见过 5.6T token，转成 `RWKV-7` 以后训的是 World v3 语料的 3.1T。论文的脚注说，因为实验里观察到训练不稳定，预训练的大模型只放开了一部分负特征值的范围。
+
+      **追问：门和 $\beta$ 的取值范围还能怎样影响表达能力？** 2026 年的 2609.24797 说，已有工作在一步递推里组合两个 delta rule 转移来表示二维旋转，但更新的秩和计算量都比单个转移高；KDA 用一个 delta rule 变换加上通道门提供的第二个反射就能做到，前提是同时放开两种范围：门取到 $[-1, 1]$，$\beta$ 取到 $[0, 2]$（论文叫 Complex KDA）。转移仍是对角加秩一、非扩张的，状态追踪的表达能力达到 $\text{DeltaProduct}_2$，单层能追踪任何同构于 $\mathrm{SO}(3)$ 子群的有限群；语言建模上和 KDA 基线结果相近。
+  - id: delta-ttt
+    type: 开放
+    q: 把线性的状态换成一个在线训练的小网络（TTT、Titans）会怎样？好处和难处各是什么？
+    a: |
+      **统一的看法。** 本页「推导」一节说明 delta rule 是回归损失上的一步梯度下降，状态 $S$ 是一个线性的回归器。2501.12352 把线性 attention、状态空间模型、在线学习器乃至 softmax attention 都看成「测试时回归」，区别在回归的权重、回归器的函数类和测试时的优化算法。把回归器从线性的 $S$ 换成一个小网络，就是 TTT 和 Titans 这一类。
+
+      **TTT（2407.04620）。** 隐状态本身是一个模型，更新规则是一步自监督学习；因为在测试序列上也在训练，所以叫测试时训练层。`TTT-Linear` 的内层模型是线性的，`TTT-MLP` 是两层 MLP。论文在 125M 到 1.3B 参数上和 Transformer、Mamba 比较，摘要说和 Transformer 一样，`TTT-Linear`、`TTT-MLP` 看到更多 token 时困惑度能继续下降，Mamba 过了 16k 上下文就不行了；`TTT-MLP` 在显存读写上还有困难，但在长上下文上潜力更大。逐 token 的梯度下降没法并行，论文改用 mini-batch：一个 mini-batch 里所有 token 的梯度都在上一个 mini-batch 结束时的权重上算，实验都取 $b = 16$。论文的定理 1 说，内层模型是线性的、用 batch 梯度下降、学习率 1/2、初始为 0 时，TTT 的输出和线性 attention 一样。
+
+      **Titans（2501.00663）。** 长期记忆是一个 MLP，在测试时学着记住历史。论文把损失对记忆的梯度当成「惊讶度」：梯度越大，说明这个输入和以前的差得越多。更新带动量（「过去的惊讶」加上「当前的惊讶」）；遗忘是把旧记忆乘上一个由输入算出、0 到 1 之间的系数，论文说这相当于权重衰减，和现代 RNN 的门控密切相关。记忆接到 attention 上有三种方式：当作上下文（`MAC`）、当作门（`MAG`）、当作一层（`MAL`）。摘要说能扩到超过 2M 的上下文，在大海捞针任务上比基线准。
+
+      **难处：并行和硬件利用率。** 线性的状态可以精确地按块并行（本页「推导」一节）；内层是非线性网络时，后一个 token 的梯度依赖前一步更新后的权重，没法精确地写成块内的矩阵乘；TTT 的 mini-batch 让块内的梯度都在块首的权重上算，是对逐 token 更新的近似。2505.23884 指出，很多 TTT 层刻意用很小的 mini-batch（比如每 16 或 64 个 token 更新一次快权重），FLOPs 利用率往往低于 5%；这篇论文反过来用很大的块（随任务从 2K 到 1M token）更新，硬件利用率提高了几个数量级，也让非线性状态可以做到模型参数的 40%。块里的 token 被当成一个无序的集合一起更新，块内的局部依赖交给另外加上的窗口 attention。
+
+      **好处。** 回归器的函数类更大，存「key → value」映射的方式不再限于一个矩阵；代价是每一步更贵、更难并行，效果也更依赖内层的学习率、初始化这些细节。
+
+      **追问：TTT 的非线性记忆为什么难并行？** 2026 年的 2610.38255（`ParaTTT`，v2）说，非线性记忆比 Gated DeltaNet、Mamba-2 的线性记忆表达力更强，但 `TTT-MLP` 这类实现靠串行的逐块更新，比按块并行的线性递推慢好几倍，而且逐块执行只是近似逐 token 的在线递推。论文迭代地修正内层梯度轨迹的估计，每次修正是三遍按块并行的计算；精确的在线梯度下降是迭代的不动点，训练和 prefill 用有限次迭代近似，解码时做精确的逐 token 更新。摘要说 4K 上下文、两步修正时，算内层轨迹比 `TTT-MLP` 的逐块近似快 32 倍（误差相同），340M 的整个模型训练快 4.9 倍。
+
+      **追问：内层学习器的哪些设计重要？** 2026 年的 2608.07110（`Modular TTT`）把内层学习器表示成一个有向无环图，逐个消融：较小的初始学习率、weight decay 和单层非线性有帮助，均方误差和内积两种损失差不多；更深的快权重网络和归一化往往有害，因为会产生过大的激活。最好的变体在 410M 和 1.45B、100B token 上，训练 loss 和基准表现与 Gated DeltaNet 相当。
+  - id: delta-impl
+    type: 手撕
+    q: 用 PyTorch 写出线性 attention、DeltaNet、Gated DeltaNet 和 KDA 的单步更新，再写 DeltaNet 的 chunkwise 形式，并说明怎样测试。
+    a: |
+      完整代码和测试见本页「手撕」一节。关键几行：
+
+      ```python
+      S + torch.outer(v, k)                           # 线性 attention
+      S - beta * torch.outer(S @ k - v, k)            # delta rule
+      delta_step(alpha * S, k, v, beta)               # Gated DeltaNet：标量门
+      delta_step(S * alpha[None, :], k, v, beta)      # KDA：门乘在 key 那一维
+      M = torch.tril(bc[:, None] * (kc @ kc.T), -1)   # chunkwise：WY 的下三角方程组
+      ```
+
+      要点：
+
+      - **形状**：$S$ 是 $(d_v, d_k)$，读出 $S q$。KDA 的 $\alpha$ 是 $(d_k,)$，乘在 $S$ 的列上；论文的 $S$ 是 $d_k \times d_v$，门写在左边，是同一件事的转置。
+      - **门在写入之前**：先把状态乘上门，再做 delta rule，新写的值不衰减。
+      - **chunkwise**：块里的 $W$、$U$ 满足 $(I + M) W = \operatorname{diag}(\beta) K$、$(I + M) U = \operatorname{diag}(\beta) V$，$M$ 是 $\operatorname{diag}(\beta) K K^\top$ 的严格下三角部分；块内的输出是 $Q S_0^\top + \operatorname{tril}(Q K^\top)(U - W S_0^\top)$，这里的 tril 包含对角线。
+      - **测试**：单位 key、$\beta = 1$ 时精确覆盖，正交方向不变；delta rule 等于回归损失上的一步梯度下降（用自动求导核对）；闭式的 Householder 写法和 KDA 论文的转置写法；门为 1 时退化成 DeltaNet，通道门都相同时退化成 Gated DeltaNet，$\beta = 0$ 时只剩衰减；本页图里的四个状态；chunkwise 形式和逐步递推一致（块长不整除长度也行）；改未来的 token 不影响过去的输出。
+related: [linear-attention, mamba-ssm]
+papers:
+  - { title: "Linear Transformers Are Secretly Fast Weight Programmers", arxiv: "2102.11174", year: 2021 }
+  - { title: "Parallelizing Linear Transformers with the Delta Rule over Sequence Length", arxiv: "2406.06484", year: 2024 }
+  - { title: "Learning to (Learn at Test Time): RNNs with Expressive Hidden States", arxiv: "2407.04620", year: 2024 }
+  - { title: "Unlocking State-Tracking in Linear RNNs Through Negative Eigenvalues", arxiv: "2411.12537", year: 2024 }
+  - { title: "Gated Delta Networks: Improving Mamba2 with Delta Rule", arxiv: "2412.06464", year: 2024 }
+  - { title: "Titans: Learning to Memorize at Test Time", arxiv: "2501.00663", year: 2025 }
+  - { title: "Test-time regression: a unifying framework for designing sequence models with associative memory", arxiv: "2501.12352", year: 2025 }
+  - { title: "DeltaProduct: Improving State-Tracking in Linear RNNs via Householder Products", arxiv: "2502.10297", year: 2025 }
+  - { title: "RWKV-7 \"Goose\" with Expressive Dynamic State Evolution", arxiv: "2503.14456", year: 2025 }
+  - { title: "Test-Time Training Done Right", arxiv: "2505.23884", year: 2025 }
+  - { title: "Kimi Linear: An Expressive, Efficient Attention Architecture", arxiv: "2510.26692", year: 2025 }
+  - { title: "Gated DeltaNet-2: Decoupling Erase and Write in Linear Attention", arxiv: "2605.22791", year: 2026 }
+  - { title: "Linear Attention Architectures: Mechanisms, Trade-offs, and Cross-Layer Routing", arxiv: "2607.07953", year: 2026 }
+  - { title: "Kimi K3: Open Frontier Intelligence", arxiv: "2607.24653", year: 2026 }
+  - { title: "Modular TTT: Rethinking Test-Time Training as Composable Modules", arxiv: "2608.07110", year: 2026 }
+  - { title: "Complex KDA: Understanding and Enhancing the Expressivity of Kimi Delta Attention", arxiv: "2609.24797", year: 2026 }
+  - { title: "ParaTTT: Parallelizing Test-Time Training Layers with Deep Memories", arxiv: "2610.38255", year: 2026 }
+  - { title: "Solar Delta Attention: Channel-Grouped Decay Gates for Chunkwise Delta-Rule Linear Attention", arxiv: "2612.08728", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import DeltaRulePanel from '@/components/viz/DeltaRulePanel';
+
+## 直觉
+
+线性 attention（见「线性 attention：从核化到 RNN 形式」那一页）的状态是 $S = \sum_j v_j k_j^\top$：每来一个 token 就往上加一个外积。用 key 去读时，得到所有写过的 value 按 key 的相似度加权的和；同一个 key 写两次，两次的 value 加在一起，旧的那个擦不掉。$d_k$ 维的空间里两两正交的 key 最多 $d_k$ 个，写进去的关联比这多时，读出来的值会混进别的 value；2102.11174 §4.1 说，序列比 $d_k$ 长时线性 Transformer 可能就处在这种超出容量的状态。delta rule 不改变这个容量（状态还是同一个 $d_v \times d_k$ 的矩阵），改变的是能不能删掉、改写已有的关联。
+
+delta rule 的想法是写之前先读一下：这个 key 现在存的是什么，只把差的那一部分写进去。key 是单位向量、写入强度 $\beta = 1$ 时，新值正好替换旧值，和这个 key 正交的方向不受影响，这就是 DeltaNet。Gated DeltaNet 在写之前先把整个状态乘上一个门 $\alpha_t$，一下子就能忘掉很多；KDA 把这个门细到每个 key 通道一个数。
+
+<mark>delta rule 先读出 key 处的旧值、再按误差写入，相当于在「key → value」的回归损失上走一步梯度下降，所以能覆盖旧值；Gated DeltaNet 加一个整体衰减的门，KDA 把门细到每个 key 通道。</mark>
+
+## 图示
+
+<Compare
+  label="同一串写入（k₁→v₁、k₂→v₂、k₃→v₃，再写 k₁→v₁′）之后，四种写入规则留下的状态 S"
+  legend={[{ tone: 'accent', label: '状态 S 的一格，颜色越深值越大' }]}
+  legendNote="每个面板是写完以后的 S：第 j 列就是读第 j 个 key 得到的值，行标的是这个值里 v₁、v₂、v₃、v₁′ 各占多少"
+  corner="规则"
+  columns={[
+    { label: '同一个 key 再写一次', key: true, hl: 'erase' },
+    { label: '衰减', hl: 'decay' },
+    { label: '训练时的并行算法' },
+  ]}
+  rows={[
+    { name: '线性 attention', cells: ['叠加：$v_1 + v_1\'$', '无', 'chunkwise'] },
+    { name: 'DeltaNet', cells: ['覆盖：$v_1\'$', '无', 'chunkwise + `WY` 表示'] },
+    { name: 'Gated DeltaNet', cells: ['覆盖：$v_1\'$', '每个 head 一个数', 'chunkwise + `WY` 表示'] },
+    { name: 'KDA', cells: ['覆盖：$v_1\'$', '每个 key 通道一个数', 'chunkwise + `WY`，受约束的 `DPLR`'] },
+  ]}
+>
+  <ComparePanel name="线性 attention" note="只往上叠加">
+    <DeltaRulePanel kind="linear" />
+  </ComparePanel>
+  <ComparePanel name="DeltaNet" note="读出旧值，写入误差" from="先擦后写">
+    <DeltaRulePanel kind="delta" />
+  </ComparePanel>
+  <ComparePanel name="Gated DeltaNet" note="写入前整个状态乘上 0.5" from="加一个标量门">
+    <DeltaRulePanel kind="gated" />
+  </ComparePanel>
+  <ComparePanel name="KDA" note="写入前按 key 通道乘上 1、1、0.25" from="门细到每个通道">
+    <DeltaRulePanel kind="kda" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到格子或下面的读数上（手机上点一下），四个面板里同一样东西、表格里对应的一列和「手撕」里算它的一行一起高亮。
+
+示意：key、value 都是两两正交的单位向量，$\beta = 1$；只有最后一次写入带门，0.5 和 1、1、0.25 是随手取的。四个状态按各自的规则精确算出，本页「手撕」一节的测试核对同样的四个矩阵。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**delta rule 是一步梯度下降。** 把状态 $S$ 看成一个把 key 映射到 value 的线性回归器。第 $t$ 个 token 给出一对 $(k_t, v_t)$，损失是 $\tfrac12 \|S k_t - v_t\|^2$，梯度是 $(S k_t - v_t) k_t^\top$。从 $S_{t-1}$ 出发、学习率为 $\beta_t$ 走一步：
+
+$$
+S_t = S_{t-1} - \beta_t (S_{t-1} k_t - v_t) k_t^\top
+$$
+
+整理一下就是 DeltaNet（2406.06484）的递推 $S_t = S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top$，读出 $o_t = S_t q_t$。线性 attention 对应的是内积损失 $-\langle S k_t, v_t \rangle$：梯度 $-v_t k_t^\top$ 和 $S$ 无关，一步下降得到 $S_t = S_{t-1} + v_t k_t^\top$，不管 $S_{t-1}$ 里已经存了什么都照样加。2102.11174 把这种按误差写入的规则引进了线性 Transformer。
+
+**旧值换成新值。** $\|k_t\| = 1$ 时，读 $k_t$ 得到 $S_t k_t = S_{t-1} k_t + \beta_t (v_t - S_{t-1} k_t)$：$\beta_t = 1$ 时正好是 $v_t$。对和 $k_t$ 正交的 $u$，$S_t u = S_{t-1} u$，不受影响。转移矩阵 $I - \beta_t k_t k_t^\top$ 是广义 Householder 矩阵：和 $k_t$ 正交的方向特征值是 1，沿 $k_t$ 的特征值是 $1 - \beta_t \|k_t\|^2$。DeltaNet 把 $q$、$k$ 做 L2 归一化（2406.06484 §3.3），$\beta_t$ 过 sigmoid 落在 $(0, 1)$，这个特征值就在 $(0, 1)$ 里。
+
+**按块并行。** 线性 attention 的 chunkwise 形式能用，是因为块内的写入只是相加。delta rule 每一步都右乘一个 $I - \beta_i k_i k_i^\top$，块里走了 $r$ 步以后是这些矩阵的连乘。2406.06484 用 Householder 矩阵连乘的 `WY` 表示把它写成单位阵减一个低秩矩阵：
+
+$$
+\prod_{i=1}^{r} (I - \beta_i k_i k_i^\top) = I - \sum_{i \le r} w_i k_i^\top
+$$
+
+连乘按 $i$ 从 1 到 $r$ 从左往右乘，其中 $w_r = \beta_r \big( k_r - \sum_{i < r} (k_i^\top k_r)\, w_i \big)$。从块首的状态 $S_0$ 出发，块里第 $r$ 步的状态是
+
+$$
+S_r = S_0 + \sum_{i \le r} (u_i - S_0 w_i)\, k_i^\top
+$$
+
+$u_i$ 的递推和 $w_i$ 一样，只是括号里打头的 $k_r$ 换成 $v_r$：$u_r = \beta_r \big( v_r - \sum_{i < r} (k_i^\top k_r)\, u_i \big)$，内积 $k_i^\top k_r$ 不变。把 $w_i$、$u_i$ 叠成矩阵 $W$、$U$，递推就是下三角方程组 $(I + M) W = \operatorname{diag}(\beta) K$、$(I + M) U = \operatorname{diag}(\beta) V$，$M$ 是 $\operatorname{diag}(\beta) K K^\top$ 的严格下三角部分（论文 §3.2 叫 `UT` 变换，推导在附录 B.2）。这样块内的大部分运算都写成了矩阵乘，下三角方程组用前代法解；块间只传 $S_0$，训练时不用把每一步的 $d_v \times d_k$ 状态都存下来。
+
+**门。** Gated DeltaNet（2412.06464 式 10）在写入前把整个状态乘上 $\alpha_t$：$S_t = \alpha_t S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top$。KDA（2510.26692）把 $\alpha_t$ 换成每个 key 通道一个数，状态的第 $j$ 列乘上 $\alpha_{t,j}$：
+
+$$
+S_t = S_{t-1} \operatorname{Diag}(\alpha_t)(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top
+$$
+
+门作用在写入之前，所以本页图里新写的 $v_1'$ 不衰减。KDA 的 chunkwise 算法把这个转移看成一种受约束的 `DPLR`（对角加低秩）矩阵（2510.26692 §6.2）。
+
+<Callout type="warn">
+几篇论文的状态是转置的：DeltaNet、Gated DeltaNet 和本页一样把 $S$ 写成 $d_v \times d_k$、读出 $S q$；Kimi Linear 和 Gated DeltaNet-2 写成 $d_k \times d_v$、读出 $S^\top q$，门写在左边，KDA 就是 $S_t = (I - \beta_t k_t k_t^\top) \operatorname{Diag}(\alpha_t) S_{t-1} + \beta_t k_t v_t^\top$。读论文时先看清状态的形状。本页的代码只写递推本身，没有短卷积、输出门和归一化；Gated DeltaNet 附录的消融（2412.06464，400M 参数、15B FineWeb-Edu token）里，短卷积和输出门对效果都很关键，输出前的归一化只带来很小的提升，$q$、$k$ 的 L2 归一化不可少。
+</Callout>
+
+## 手撕
+
+下面用 PyTorch 写线性 attention、DeltaNet、Gated DeltaNet、KDA 的单步更新，按时间的递推，以及 DeltaNet 的 chunkwise 形式；线性 attention 的三种形式见「线性 attention：从核化到 RNN 形式」那一页的 `linear_attention.py`。测试检查：单位 key、$\beta = 1$ 时精确覆盖，正交方向不变；delta rule 等于回归损失上的一步梯度下降（用自动求导核对）；闭式的 Householder 写法和 KDA 论文的转置写法；门为 1 时退化成 DeltaNet，通道门都相同时退化成 Gated DeltaNet，$\beta = 0$ 时只剩衰减，门为 0 时只剩这一次写入；门在写入之前；本页图里的四个状态和 `delta-rule` 一题的数；$\beta = 2$ 时沿 $k$ 的特征值是 $-1$，key 不归一化时状态会发散；线性的递推和 `linear_attention.py` 一致；chunkwise 形式和逐步递推一致（块长不整除长度也行）；改未来的 token 不影响过去的输出。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="architectures/deltanet_family.py" region="main" />

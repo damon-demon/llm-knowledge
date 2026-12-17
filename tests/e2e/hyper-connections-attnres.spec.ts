@@ -55,12 +55,14 @@ test('the implementation has three steps; the two Sinkhorn lines light up the mH
   await expect(page.locator('[data-hl-on]')).toHaveCount(22);
 });
 
-test('HC and MSAR are explained on this page, KDA has no page of its own, LN points to the norm placement page', async ({ page }) => {
+test('HC and MSAR are explained on this page, KDA points to the deltanet-family page, LN points to the norm placement page', async ({ page }) => {
   await page.goto(URL);
-  for (const id of ['#gl-hc', '#gl-msar', '#gl-kda']) {
+  for (const id of ['#gl-hc', '#gl-msar']) {
     await expect(page.locator(id)).toHaveCount(1);
     await expect(page.locator(`${id} .gl-pop__link`)).toHaveCount(0);
   }
+  await expect(page.locator('#gl-kda')).toHaveCount(1);
+  await expect(page.locator('#gl-kda .gl-pop__link')).toHaveAttribute('href', /\/architectures\/deltanet-family\/$/);
   await expect(page.locator('#gl-ln .gl-pop__link')).toHaveAttribute('href', /\/transformer\/norm-placement\/$/);
 });
 

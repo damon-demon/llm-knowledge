@@ -96,7 +96,7 @@ questions:
 
       - **混合**：2406.07887 的混合模型在 56 层里放 24 层 Mamba-2、4 层 attention、28 层 MLP（43%、7%、50%），在 12 个任务上平均比 Transformer 高 2.65 分，论文预计生成时最多快 8 倍。用多少 attention、放在哪里，是混合架构要回答的问题。
       - **更大、更好用的状态**：Mamba-2 的 SSD 让状态维度可以从 16 增大到 64、128 左右而不明显变慢；Mamba-3（2603.15569）用 exponential-trapezoidal 离散化、复数状态（论文说等价于数据相关的 rotary embedding）和 `MIMO`，摘要说 1.5B、100B FineWeb-Edu token 时，下游任务的平均准确率比基线里最好的 Gated DeltaNet 高 0.6 个百分点，`MIMO` 版再高 1.2 个百分点，共 1.8 个百分点。正文的状态维度实验（440M、2 倍 Chinchilla 最优 token 数）里，状态维度减半的 Mamba-3 困惑度就比 Mamba-2 低，`MIMO` 版状态维度 64 时和状态维度 128 的 Mamba-2 相当。
-      - **改写入规则**：delta rule 按误差改写状态，而不是只叠加和衰减。
+      - **改写入规则**：delta rule 按误差改写状态，而不是只叠加和衰减，见「Delta rule 家族：DeltaNet、Gated DeltaNet 与 KDA」那一页。
 
       **追问：Mamba 是怎么做召回的？** 2026 年的 2609.07681 从机制可解释性的角度分析联想召回，认为 Mamba 隐式地学了一组哈希函数，并找出了实现这一行为的电路；据此给出「召回 scaling law」，在给定词表大小和上下文里的事实数时，预测完美召回需要的嵌入维度和状态维度。
 
@@ -120,7 +120,7 @@ questions:
       - **形状**：扫描里 $A$ 是 $(D, N)$，每个通道一个对角 SSM；$\Delta$ 是 $(T, D)$，$B$、$C$ 是 $(T, N)$。SSD 是一个 head：$P$ 个通道共用 $\Delta_t$ 和一个标量 $a$。
       - **衰减 mask**：`seg` 是 $\Delta_t a$ 的前缀和，$L_{ij} = \exp(\text{seg}_i - \text{seg}_j)$。$j > i$ 的位置先换成 $-\infty$ 再取 exp：那里的差是正数，直接取 exp 会溢出成 inf，乘上 0 得 NaN。
       - **测试**：`ZOH` 等于 $\begin{pmatrix} \Delta A & \Delta B \\ 0 & 0 \end{pmatrix}$ 的矩阵指数的第一行；$\Delta = 0$ 时 $\bar A = 1$、$\bar B = 0$，$\Delta$ 很小时 $\bar B \approx \Delta B$；$A = a I$ 时扫描和 SSD 一致；参数不随时间变时扫描等于卷积；大的 $\Delta$ 让之前的输入不再影响之后的输出，$\Delta = 0$ 的 token 怎么改都不影响输出；长序列上 SSD 没有 NaN；改未来的 token 不影响过去的输出；本页图里的 0.368、1.264、0.082。
-related: [linear-attention]
+related: [linear-attention, deltanet-family]
 papers:
   - { title: "Mamba: Linear-Time Sequence Modeling with Selective State Spaces", arxiv: "2312.00752", year: 2023 }
   - { title: "Transformers are SSMs: Generalized Models and Efficient Algorithms Through Structured State Space Duality", arxiv: "2405.21060", year: 2024 }

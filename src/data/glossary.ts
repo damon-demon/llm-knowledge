@@ -455,6 +455,7 @@ export const GLOSSARY: GlossaryData = {
       full: 'Kimi Delta Attention',
       zh: 'Kimi 的 delta 线性注意力',
       desc: 'Kimi Linear 提出的线性注意力，在 Gated DeltaNet 的基础上用了更细粒度的门控；Kimi Linear 把 KDA 层和 MLA 层按 3:1 交替。',
+      topic: 'deltanet-family',
     },
     {
       term: 'MSAR',
@@ -490,6 +491,13 @@ export const GLOSSARY: GlossaryData = {
       zh: '结构化状态空间对偶',
       desc: 'Mamba-2 提出：状态矩阵是标量乘单位阵时，SSM 的递推和一个带 1-semiseparable 衰减 mask 的线性 attention 算的是同一个输出，可以分块用矩阵乘来算。',
       topic: 'mamba-ssm',
+    },
+    {
+      term: 'TTT',
+      full: 'Test-Time Training',
+      zh: '测试时训练',
+      desc: '把序列层的隐状态换成一个小模型（比如线性模型或两层 MLP），每读到一个 token 就用自监督损失对它做一步梯度下降，所以在测试时也在训练。',
+      topic: 'deltanet-family',
     },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
