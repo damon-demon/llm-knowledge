@@ -43,6 +43,8 @@ describe('sampling-strategies filters', () => {
     expect(kept(topPFilter([0.2, 0.5, 0.3].map(Math.log), 0.6))).toEqual([1, 2]);
     expect(kept(topPFilter([1, 1, 1, 1], 0.3))).toEqual([0, 1]);
     expect(topPFilter(z, 1)).toEqual(z);
+    // p = 1 不截：尾巴小到加不进浮点累计和时，累计和已经等于 1，也不能截掉尾巴
+    expect(kept(topPFilter([0, -50], 1))).toEqual([0, 1]);
   });
   it('min-p keeps the tokens with at least min-p times the largest probability; min-p = 0 changes nothing', () => {
     const z = [0.6, 0.3, 0.07, 0.03].map(Math.log);
