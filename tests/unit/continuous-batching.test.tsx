@@ -75,6 +75,14 @@ describe('continuous-batching simulator', () => {
       }
       for (const r of reqs) expect(prefillSpans(p, r.name).reduce((a, x) => a + x[2], 0)).toBe(r.prompt);
     }
+    // 空闲的 GPU 等到请求到达才开始下一步；一步中间到达的请求从下一步开始才加入
+    const rs = [{ name: 'X', arrival: 0, prompt: 16, output: 2 }, { name: 'Y', arrival: 20, prompt: 16, output: 2 }, { name: 'Z', arrival: 21, prompt: 16, output: 2 }];
+    for (const p of CB_POLICIES) {
+      const { reqs, steps } = simulate(rs, p);
+      expect(reqs[1].admit).toBe(20);
+      expect(steps.some((s) => s.start === 20)).toBe(true);
+      expect(reqs[2].admit).toBe(p === 'static' ? reqs[1].release : 23);
+    }
   });
   it('the chunk budget trades the first token against the gaps: a larger budget never raises D’s TTFT and never shrinks A’s longest gap', () => {
     const budgets = [32, 48, 64, 96, 128, 160, 192, 256, 288];
