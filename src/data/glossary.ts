@@ -541,6 +541,20 @@ export const GLOSSARY: GlossaryData = {
       desc: '服务对延迟的目标，比如 TTFT 和 TPOT 各有一个上限；两个都满足的请求占比叫 SLO 达标率，达标率不低于目标（比如 90%）时每张 GPU 能服务的最大请求率叫 goodput。',
       topic: 'prefill-decode',
     },
+    {
+      term: 'HBM',
+      full: 'High Bandwidth Memory',
+      zh: '高带宽显存',
+      desc: 'GPU 的显存，容量大但比片上的 SRAM 慢一个数量级：A100 上是 40 到 80 GB、带宽 1.5 到 2.0 TB/s。标准 attention 把 N × N 的分数矩阵写进 HBM 再读出来，FlashAttention 不写。',
+      topic: 'flash-attention',
+    },
+    {
+      term: 'SRAM',
+      full: 'Static Random-Access Memory',
+      zh: '片上缓存',
+      desc: 'GPU 每个流式多处理器上的片上存储，快但很小：A100 每个只有 192 KB。FlashAttention 一次只把 Q、K、V 的几块读进 SRAM，算完一块分数就丢掉。',
+      topic: 'flash-attention',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

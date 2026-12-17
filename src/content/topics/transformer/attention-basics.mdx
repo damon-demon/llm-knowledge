@@ -63,7 +63,7 @@ questions:
 
       全部处理完后输出 $o / \ell$，和一次性算的结果完全相同。
 
-      FlashAttention 就是用这个递推，把 $Q$、$K$、$V$ 分块搬进 GPU 的片上缓存，不在显存里存 $T \times T$ 的权重矩阵；反向时再按块重算。它省的是显存和显存读写，浮点运算量并没有变少（反向要重算，还略多一些；causal 时跳过整块被遮住的部分另算）。
+      FlashAttention 就是用这个递推，把 $Q$、$K$、$V$ 分块搬进 GPU 的片上缓存，不在显存里存 $T \times T$ 的权重矩阵；反向时再按块重算。它省的是显存和显存读写，浮点运算量并没有变少（反向要重算，还略多一些；causal 时跳过整块被遮住的部分另算）。分块、反向和 split-KV 见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。
   - id: attn-basics-complexity
     type: 计算
     q: 隐藏维度 $d = 4096$、32 个 head、序列长度 $T = 32768$ 时，一层 attention 的计算量和朴素实现的显存各是多少？序列多长时 $T^2$ 项开始占主导？
