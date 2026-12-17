@@ -49,7 +49,7 @@ function groupBoxes(groupIdx: number): { x: number; y: number; w: number; h: num
 
 /**
  * 上面一排柱是每个输入通道的激活平均大小（输入通道 6 用主色），中间是权重的绝对值（灰色，按最大的归一），
- * 下面是量化误差 |W − Ŵ|（警示色，WQ_ERR_REF 以上最深），框是共用一个 scale 的范围。
+ * 下面是量化误差 |W − Ŵ|（警示色，WQ_ERR_REF 以上颜色最浓），框是共用一个 scale 的范围。
  * 联动 key：awq（激活的柱、AWQ 那一行读数）、round（误差热力图、均方误差那一行）、scale（分组的框、scale 个数那一行）、
  * bits（有效比特数那一行）、out（输出误差那一行）、gptq（GPTQ 那一行读数）。分组的框不接指针（画在误差格子上面，会挡住 round），靠读数那一行点亮。
  */
@@ -79,7 +79,7 @@ export function WeightQuantPlot({ bits, group, method }: Props) {
         </text>
         <Heatmap values={absW} x={WQ.X0} y={WQ.W_Y} cell={WQ.CELL} gap={WQ.GAP} tone="muted" />
         <text className="wqx__title" x={WQ.X0} y={WQ.E_TITLE_Y}>
-          {`量化误差 |W − Ŵ|，${WQ_ERR_REF} 以上最深`}
+          {`量化误差 |W − Ŵ|，${WQ_ERR_REF} 以上颜色最浓`}
         </text>
         <g className="wqx__err" data-hl="round">
           <Heatmap values={errV} x={WQ.X0} y={WQ.E_Y} cell={WQ.CELL} gap={WQ.GAP} tone="warn" />
@@ -153,7 +153,7 @@ export default function WeightQuantExplorer() {
         <>
           <WeightQuantPlot bits={bits} group={group} method={method} />
           <p className="wqx__note">
-            {`上面一排是 64 个玩具 token 在每个输入通道上的激活平均大小，输入通道 6 大约是别的通道的 10 倍（主色）；中间是权重的绝对值，输入通道 21 那一列放大了 4 倍；下面是量化误差，${WQ_ERR_REF} 以上画成最深，框是共用一个 scale 的范围。三种方法都是对称量化，scale 取组里绝对值最大的那个除以 2^(b−1) − 1。GPTQ 用这批激活算 H = 2XᵀX、按列补偿误差；AWQ 给每个输入通道乘 mean|x|^α，α 在 0 到 0.95 里按 0.05 搜，取输出误差最小的。输出误差也在这批激活上算，GPTQ 和 AWQ 校准用的就是它，所以图只说明两种方法各改了什么，不代表真实模型上谁更好。示意：权重和激活按公式生成，误差按规则精确算出。`}
+            {`上面一排是 64 个玩具 token 在每个输入通道上的激活平均大小，输入通道 6 大约是别的通道的 10 倍（主色）；中间是权重的绝对值，输入通道 21 那一列放大了 4 倍；下面是量化误差，${WQ_ERR_REF} 以上颜色最浓，框是共用一个 scale 的范围。三种方法都是对称量化，scale 取组里绝对值最大的那个除以 2^(b−1) − 1。GPTQ 用这批激活算 H = 2XᵀX、按列补偿误差；AWQ 给每个输入通道乘 mean|x|^α，α 在 0 到 0.95 里按 0.05 搜，取输出误差最小的。输出误差也在这批激活上算，GPTQ 和 AWQ 校准用的就是它，所以图只说明两种方法各改了什么，不代表真实模型上谁更好。示意：权重和激活按公式生成，误差按规则精确算出。`}
           </p>
         </>
       )}

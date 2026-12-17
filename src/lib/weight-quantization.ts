@@ -227,7 +227,7 @@ export function wqRun(bits: number, groupIdx: number, methodIdx: number): WqResu
   return { w: W0, wHat, err, mse, out: outputError(W0, wHat, X0), bits, group, effBits: effectiveBits(bits, group), nScales: (WQ_R * WQ_C) / group, method, alpha, sBig };
 }
 
-/** 误差画成颜色时的上限：|W − Ŵ| 到 WQ_ERR_REF 就是最深 */
+/** 误差画成颜色时的上限：|W − Ŵ| 到 WQ_ERR_REF 就是颜色最浓 */
 export const WQ_ERR_REF = 0.25;
 
 /** 几何（viewBox 360 × 272）：上面一排是每个输入通道的激活大小，中间是 |W|，下面是 |W − Ŵ|，每格 9、间隔 1 */

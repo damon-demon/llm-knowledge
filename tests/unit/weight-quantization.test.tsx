@@ -147,6 +147,8 @@ describe('WeightQuantPlot', () => {
     expect(count(html, /class="wqx__bar wqx__bar--big"/g)).toBe(1);
     expect(count(html, /class="wqx__group"/g)).toBe(8);
     expect(html).toContain('RTN：每个权重直接四舍五入');
+    expect(html).toContain('0.25 以上颜色最浓');
+    expect(html).not.toContain('最深');
     expect(html).not.toContain('data-hl="gptq"');
     expect(html).not.toContain('<!-- -->');
   });
