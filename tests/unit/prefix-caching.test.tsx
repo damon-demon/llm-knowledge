@@ -42,6 +42,16 @@ describe('prefix-caching data', () => {
     c.request(['e', 'f']);
     expect(c.evicted.map((n) => n.tokens.join(''))).toEqual(['ab']);
     expect(() => c.request(['g', 'h', 'i'])).toThrow();
+    // 按最后一次使用算，不按创建先后：ab 先建但刚又用过，删的是 cd
+    const d = new RadixCache(4);
+    d.request(['a', 'b']);
+    d.request(['c', 'd']);
+    d.release(['a', 'b']);
+    d.release(['c', 'd']);
+    d.request(['a', 'b']);
+    d.release(['a', 'b']);
+    d.request(['e', 'f']);
+    expect(d.evicted.map((n) => n.tokens.join(''))).toEqual(['cd']);
   });
   it('a hybrid model can only use the prefix up to the last stored state', () => {
     expect([0, 3, 4, 6, 7, 8, 9].map((h) => usablePrefix(h, 4))).toEqual([0, 0, 4, 4, 4, 8, 8]);

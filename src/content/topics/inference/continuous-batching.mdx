@@ -7,8 +7,8 @@ keyPoints:
   - '请求级的静态 batch 有两个问题（Orca，2022，§3）：先做完的请求要等整批结束才能返回，还继续占着计算；新到的请求要等当前这一批全部做完才开始。迭代级调度让引擎每次只跑一个 iteration（模型的全部层跑一遍），每一步都重新选这一步跑哪些请求'
   - 'Orca 的 selective batching：线性层、LayerNorm 这些不区分请求的算子，把这一步所有请求的 token 摊平成 $[\sum L, H]$ 的矩阵一起算（$L$ 是一个请求这一步的 token 数，$H$ 是隐藏维度），attention 按请求拆开各算各的，所以新请求的整段 prompt 能和别的请求的 decode 放进同一步。Orca 在请求第一次被调度时按这个请求的 `max_tokens`（最多有多少个 token，含 prompt）预留 KV 的槽'
   - 'generation stall：一个长 prompt 整段放进来的那一步很长，正在 decode 的请求这两个 token 之间隔得很久。Sarathi-Serve（2403.02310）说 Orca 的混合 batch 照样会这样；Sarathi-Serve 描述的 vLLM 一步只跑全是 prefill 或全是 decode 的 batch，有显存就先跑新请求的 prefill'
-  - 'chunked prefill 加 stall-free batching（Sarathi-Serve）：每一步先放所有正在 decode 的请求，再放没做完的 prefill，最后用新请求的 prefill 块把 token 预算填满。预算按 P99 的相邻 token 间隔的 SLO（服务等级目标）用一次 profiling 选，论文在严格的 SLO 下用 512、宽松的用 2048（LLaMA2-70B 宽松时用 1536）。2403.02310 v3 的摘要说，在尾延迟的约束下，Mistral-7B 在一张 A100 上的服务容量（满足 SLO 时能承受的最大请求率）是 vLLM 的 2.6 倍，Yi-34B 在两张 A100 上最多 3.7 倍'
-  - '预算的取舍：预算越小，每一步越短、间隔越稳，但 prefill 被切得越碎，GPU 利用率低，每一块的 attention 还要重读前面几块的 KV；2403.02310 v3 在 Yi-34B（两张 A100，张量并行）上测到 chunk 512 时 prefill 最多慢约 25%，chunk 2048 时几乎没有开销'
+  - 'chunked prefill 加 stall-free batching（Sarathi-Serve）：每一步先放所有正在 decode 的请求，再放没做完的 prefill，最后用新请求的 prefill 块把 token 预算填满。预算按 P99 的相邻 token 间隔的 SLO（服务等级目标）用一次 profiling 选，论文在严格的 SLO 下用 512、宽松的用 2048（`LLaMA2-70B` 宽松时用 1536）。2403.02310 v3 的摘要说，在尾延迟的约束下，`Mistral-7B` 在一张 A100 上的服务容量（满足 SLO 时能承受的最大请求率）是 vLLM 的 2.6 倍，`Yi-34B` 在两张 A100 上最多 3.7 倍'
+  - '预算的取舍：预算越小，每一步越短、间隔越稳，但 prefill 被切得越碎，GPU 利用率低，每一块的 attention 还要重读前面几块的 KV；2403.02310 v3 在 `Yi-34B`（两张 A100，张量并行）上测到 chunk 512 时 prefill 最多慢约 25%，chunk 2048 时几乎没有开销'
 stats:
   - { value: "36.9 倍", label: "Orca 在 GPT-3 175B（16 张 A100-40GB，合成负载）上，端到端延迟除以生成 token 数以后的中位数同为 190 毫秒时，吞吐相对 FasterTransformer 的倍数" }
   - { value: "512 / 2048", label: "Sarathi-Serve 在严格和宽松的 SLO 下用的 token 预算，也就是每一步最多处理的 token 数（宽松时只有 LLaMA2-70B 用 1536）" }
@@ -25,7 +25,7 @@ questions:
 
       训练没有这个问题：teacher forcing 一次前向就处理完整个 batch。
 
-      **迭代级调度。** 调度器每次只让引擎跑一个 iteration（模型的全部层跑一遍，每个请求往前走一个 token），拿到结果就重新决定下一步跑哪些请求：做完的请求马上返回、离开 batch，新请求在下一步就能加入。Orca 自己的说法是 iteration-level scheduling；continuous batching 是后来的系统和文章常用的叫法。
+      **迭代级调度。** 调度器每次只让引擎跑一个 iteration（模型的全部层跑一遍，每个请求往前走一个 token），拿到结果就重新决定下一步跑哪些请求：做完的请求马上返回、离开 batch，有空位时新请求在下一步就能加入。Orca 自己的说法是 iteration-level scheduling；continuous batching 是后来的系统和文章常用的叫法。
 
       **长度、阶段都不同怎么放进同一步（selective batching）。** 同一步里有的请求在 prefill（Orca 叫 initiation phase，一次处理整段 prompt），有的在 decode（increment phase，每步 1 个 token），长度也都不同，拼不成一个规整的三维张量。Orca 的做法是线性层、LayerNorm、残差相加这些不区分请求的算子，把这一步所有请求的 token 摊平成一个 $[\sum L, H]$ 的矩阵一起算（$L$ 是一个请求这一步的 token 数，$H$ 是隐藏维度）；attention 要区分请求，就按请求拆开各算各的，算完再拼回去。Orca 观察到 attention 不合批对效率影响很小（§6.1 里和 FasterTransformer 差得不多），理由是 attention 没有参数，合批省不了读权重（batch 不大时读权重为什么是 decode 的大头，见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页）。
 
@@ -68,7 +68,7 @@ questions:
 
       **有多大。** 博客用 `Qwen3-235B-A22B-Instruct-2507`、temperature 0、同一个 prompt 采样 1000 次、每次 1000 个 token：得到 80 种不同的结果，最多的一种出现 78 次；前 102 个 token 全都一样，第 103 个开始分叉。换成 batch 不变的 kernel 以后 1000 次完全一样。
 
-      **代价。** 博客在一张 GPU（没写型号）上用 `Qwen3-8B` 跑 1000 个请求（输出 90 到 110 个 token）：vLLM 默认 26 秒，未优化的确定性版本 55 秒，改进 attention kernel 以后 42 秒；博客说慢下来的大部分是因为 vLLM 里 FlexAttention 的集成还没怎么优化。LLM-42 在 `Llama-3.1-8B-Instruct`、H100 PCIe 上测到，按这个模型前馈层下投影的形状，batch 不变的矩阵乘 kernel（博客作者的 Triton 实现，不用 split-K）最高 194 TFLOPs/s，cuBLAS 最高 527；博客说自己的 batch 不变矩阵乘只比 cuBLAS 慢约 20%，正文没写这个数的形状和 GPU。同一台机器上，SGLang 0.5.3rc0 打开确定性模式以后，离线吞吐在 8 种负载（每种 4096 个请求）上降 24%（输入 2048、输出 512）到 36%（ShareGPT）。LLM-42 平时照常走快的非确定路径，再用固定形状的验证把生成的 token 重放一遍，一致的才交给用户，不一致的回滚。摘要说开销只和要求确定性的流量成正比；论文的局限一节又说，原型里的验证会给所有请求加延迟，哪怕只有一部分请求要求确定性。另一个局限是 prefill 和 decode 用不同的归约方式，同一个请求的多轮之间、不同请求之间都不能共用 prefix cache。
+      **代价。** 博客在一张 GPU（没写型号）上用 `Qwen3-8B` 跑 1000 个请求（输出 90 到 110 个 token）：vLLM 默认 26 秒，未优化的确定性版本 55 秒，改进 attention kernel 以后 42 秒；博客说慢下来的大部分是因为 vLLM 里 FlexAttention 的集成还没怎么优化。LLM-42 在 `Llama-3.1-8B-Instruct`、H100 PCIe 上测到，按这个模型前馈层下投影的形状，batch 不变的矩阵乘 kernel（博客作者的 Triton 实现，不用 split-K）最高 194 TFLOPs/s，cuBLAS 最高 527；博客说自己的 batch 不变矩阵乘只比 cuBLAS 慢约 20%，正文没写这个数的形状和 GPU。LLM-42 在同一台机器上还测到，SGLang 0.5.3rc0 打开确定性模式以后，离线吞吐在 8 种负载（每种 4096 个请求）上降 24%（输入 2048、输出 512）到 36%（ShareGPT）。LLM-42 平时照常走快的非确定路径，再用固定形状的验证把生成的 token 重放一遍，一致的才交给用户，不一致的回滚。摘要说开销只和要求确定性的流量成正比；论文的局限一节又说，原型里的验证会给所有请求加延迟，哪怕只有一部分请求要求确定性。另一个局限是 prefill 和 decode 用不同的归约方式，同一个请求的多轮之间、不同请求之间都不能共用 prefix cache。
 
       **为什么 RL 要关心。** RL 训练用推理引擎采样、训练端重算概率；两边用的 kernel 和归约顺序本来就不同，推理端为了吞吐又不用 batch 不变的 kernel、结果随 batch 变，同一个输入两边算出的概率不同。这对训练的影响和修正见「训推不一致与修正」那一页。
 

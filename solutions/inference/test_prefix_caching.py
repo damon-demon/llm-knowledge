@@ -47,6 +47,16 @@ def test_evicts_the_least_recently_used_unlocked_leaf():
     assert [" ".join(x.tokens) for x in c.nodes()] == ["c d", "e f"]
     with pytest.raises(MemoryError):
         c.request(list("ghi"))
+    # 按最后一次使用算，不按创建先后：ab 先建但刚又用过，删的是 cd
+    d = RadixCache(4)
+    d.request(list("ab"))
+    d.request(list("cd"))
+    d.release(list("ab"))
+    d.release(list("cd"))
+    d.request(list("ab"))
+    d.release(list("ab"))
+    d.request(list("ef"))
+    assert [" ".join(x.tokens) for x in d.nodes()] == ["a b", "e f"]
 
 
 def test_usable_prefix_on_a_hybrid_model():

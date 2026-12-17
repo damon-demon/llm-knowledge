@@ -60,6 +60,15 @@ def test_every_step_costs_2_plus_tokens_over_16_and_every_token_is_processed_onc
     assert [len(r["out"]) for r in reqs] == [r["output"] for r in REQUESTS]
     # 输入的请求没有被改
     assert all(set(r) == {"name", "arrival", "prompt", "output"} for r in REQUESTS)
+    # 空闲的 GPU 等到请求到达才开始下一步；一步中间到达的请求从下一步开始才加入
+    late = [dict(name="X", arrival=0, prompt=16, output=2), dict(name="Y", arrival=20, prompt=16, output=2), dict(name="Z", arrival=21, prompt=16, output=2)]
+    lreqs, lsteps = simulate(late, policy)
+    assert lreqs[1]["admit"] == 20
+    assert any(s[0] == 20 for s in lsteps)
+    assert lreqs[2]["admit"] == (lreqs[1]["release"] if policy == "static" else 23)
+    # 换一组时间常数，每一步的时间跟着变
+    _, other = run(policy, c0=1.0, c1=0.125)
+    assert all(e - s == 1 + n / 8 for s, e, n in other)
 
 
 def test_a_larger_budget_trades_shorter_ttft_for_longer_gaps():

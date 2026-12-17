@@ -74,6 +74,8 @@ describe('continuous-batching simulator', () => {
         expect(new Set(s.work.map((w) => w.name)).size).toBe(s.work.length);
       }
       for (const r of reqs) expect(prefillSpans(p, r.name).reduce((a, x) => a + x[2], 0)).toBe(r.prompt);
+      // 换一组时间常数，每一步的时间跟着变
+      expect(simulate(CB_REQUESTS, p, { c0: 1, c1: 0.125 }).steps.every((s) => s.end - s.start === 1 + s.tokens / 8)).toBe(true);
     }
     // 空闲的 GPU 等到请求到达才开始下一步；一步中间到达的请求从下一步开始才加入
     const rs = [{ name: 'X', arrival: 0, prompt: 16, output: 2 }, { name: 'Y', arrival: 20, prompt: 16, output: 2 }, { name: 'Z', arrival: 21, prompt: 16, output: 2 }];
