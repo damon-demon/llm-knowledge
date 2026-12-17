@@ -163,11 +163,11 @@ test('the panels sit side by side on desktop and stack on mobile, with no arrows
   await expectFiguresFit(page);
 });
 
-test('the glossary sends PD here; prefill-decode, continuous-batching and kv-tiered-cache point here', async ({ page }) => {
+test('the glossary sends PD here; prefill-decode, continuous-batching, kv-tiered-cache and moe-inference point here', async ({ page }) => {
   await page.goto(URL);
   await expect(page.locator('#gl-pd')).toHaveCount(1);
   await expect(page.locator('#gl-pd .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['inference/prefill-decode', 'inference/continuous-batching', 'inference/kv-tiered-cache'];
+  const others = ['inference/prefill-decode', 'inference/continuous-batching', 'inference/kv-tiered-cache', 'inference/moe-inference'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);

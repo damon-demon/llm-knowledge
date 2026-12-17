@@ -654,6 +654,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '每 16 个 FP4 值共用一个 FP8（4 位指数、3 位尾数）的 scale，整个张量再乘一个 FP32 的 scale，平均每个值 4.5 bit，比 MXFP4 准。Blackwell 的 Tensor Core 支持。',
       topic: 'activation-fp8-fp4',
     },
+    {
+      term: 'EP',
+      full: 'Expert Parallelism',
+      zh: '专家并行',
+      desc: '把一层 MoE 的 expert 分到多张卡上，每张卡只放其中几个；每个 MoE 层前后各做一次 all-to-all，把 token 送到它选的 expert 所在的卡，再把结果收回来。',
+      topic: 'moe-inference',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

@@ -1,0 +1,219 @@
+---
+title: MoE 推理：大规模专家并行、负载均衡与 attention–FFN 分离
+module: inference
+order: 14
+summary: 'decode 时每个 token 只经过 k 个 expert，一步进来 B 个 token 时每个 expert 平均只分到 Bk/E 个，expert 的矩阵乘受显存带宽限制。大规模专家并行把 expert 分到几十上百张卡上，汇集很多个 attention 实例的 token，让每个 expert 分到更多 token，每张卡也只放几个 expert、腾出显存给 KV cache；代价是每层两次 all-to-all，卡越多越难均衡，推理时按统计的负载复制热门 expert。attention 与 FFN 分离把两种模块放到不同的 GPU 上各自扩展，比大规模专家并行好不好要看硬件和模型。显存放不下时还可以把 expert 放在主机内存里按需拷贝'
+keyPoints:
+  - '为什么强度低：一层有 $E$ 个 expert、每个 token 选 $k$ 个、这一步一共进来 $B$ 个 token，均匀路由时每个 expert 平均分到 $Bk/E$ 个。$n$ 个 token 乘一个 BF16 的 expert 矩阵，每读 1 字节权重做 $n$ 次运算，强度约为 $n$（本页的推导）。`DeepSeek-V3` 的 $E = 256$、$k = 8$，$B = 64$ 时每个 expert 平均只有 2 个 token；它的报告说 decode 时每个 expert 的 batch 通常在 256 个 token 以内，瓶颈是访存（2412.19437 §3.4.2）'
+  - '大规模专家并行（EP）：attention 复制成很多个数据并行的实例，各自管自己那批请求的 KV cache；每个 MoE 层前后各做一次 all-to-all，把所有实例的 token 送到 expert 所在的卡、再收回来，$B$ 是所有实例加起来的 token 数。`DeepSeek-V3` 在 H800 集群上先分开 prefill 和 decode，prefill 的最小单元是 4 个节点 32 张卡、32 路专家并行，decode 是 40 个节点 320 张卡、320 路专家并行，每张卡只放一个 expert，另外 64 张卡放冗余 expert 和共享 expert（§3.4）'
+  - '推理时的负载均衡：报告说训练时按 batch 做的均衡，推理时可能因为换了领域而不均衡，要靠 §3.4 的冗余 expert（2412.19437 §4.5.3），`DeepSeek-V3` 按线上统计的负载周期性地（例如每 10 分钟）选出热门 expert 复制，prefill 每张卡放 8 个原来的加 1 个冗余的，只在节点内重排、不增加跨节点的 all-to-all。开源的 `EPLB` 按给定的负载决定复制谁、怎么装到卡上，装卡时每个副本按平均分算负载，每层的物理 expert 数一样、是卡数的整数倍；2603.28768 说现有的复制方案常常复制过多，副本占的显存可能挤掉 KV cache、让吞吐下降（它的 `EPLB` 基线每层给每张卡一个副本）'
+  - 'attention 与 FFN 分离：decode 时 attention 要读每个请求自己的 KV cache（MHA、GQA 时受显存带宽限制），FFN 的权重是所有 token 共用的。MegaScale-Infer（2504.02263）在每一层把两者放到不同的 GPU 上，attention 用数据并行复制、expert 用专家并行，各自扩展，用 3 个或更多 micro-batch 的乒乓流水线把通信也藏起来。它的重点是 decode，`Scaled-MoE`（317B）上每张卡的 decode 吞吐最多是 TensorRT-LLM 的 1.90 倍（80 GB 的 Ampere GPU、BF16、生产的请求、token 间隔不超过 150 毫秒）；v4 还报了算上 prefill 的端到端吞吐，同构部署时最多是对手的 1.18 倍'
+  - '分离不一定更好：2602.09721 用解析模型算出（不是实测），在 H800 这类普通集群上增加 FFN 节点，硬件算力利用率被跨节点带宽卡住，按节点为单位扩展也更怕负载不均，多数配置下不如大规模专家并行；带宽充足的超节点、粗粒度的 expert、稀疏度低的模型才更可能受益。2605.28302 在 128 张 B200 上按模型估算（也不是实测），吞吐上多数情况是单节点 8 张卡的副本最好，延迟上分离都最好。显存放不下全部 expert 时把它们放在主机内存、按需拷到 GPU，用预测、缓存和低精度的副本减轻拷贝（2410.17954、2411.01433）'
+stats:
+  - { value: "2 个", label: "E = 256、每个 token 选 8 个、这一步 64 个 token 时，每个 expert 平均分到的 token（Bk/E）" }
+  - { value: "320 张卡", label: "DeepSeek-V3 decode 的最小部署单元：40 个节点，MoE 用 320 路专家并行，每张卡放一个 expert（H800，技术报告 3.4.2 节）" }
+  - { value: "1.14 倍", label: "按层、按收益在显存预算内复制 expert（2603.28768）相对 DeepSeek 开源的负载均衡器（每层给每张卡一个副本）的平均 goodput，最多 1.2 倍。8 个节点 64 张 A100、DeepSeek-R1 和 Kimi-K2（BF16）、SGLang v0.4.8、输入 4096 输出 256" }
+questions:
+  - id: moe-inf-calc
+    type: 计算
+    q: 一层 MoE 有 256 个 routed expert，每个 token 选 8 个，hidden 维度 $d = 7168$，每个 expert 是 SwiGLU、中间维度 $f = 2048$，权重和激活都是 BF16。decode 的一步一共有 64 个 token 进这一层（专家并行组里所有 attention 实例加起来），均匀路由时每个 expert 平均分到几个 token，expert 矩阵乘的算术强度约多少？要过本页假设的 GPU 的拐点 150，一步要多少个 token？专家并行 8 张卡时，每个 token 每层的 all-to-all 是多少字节？一个 expert 的权重多大，8 张卡和 320 张卡时每张卡要放多少？
+    a: |
+      **每个 expert 的 token。** 每个 token 选 8 个，一共 $64 \times 8 = 512$ 次分配，平均分到 256 个 expert，每个 $512/256 = 2$ 个。这是平均：一步只有 64 个 token 时，有的 expert 一个都没分到，被选中的约 $256\,(1 - (31/32)^{64}) \approx 222$ 个，平均各分到 $512/222 \approx 2.3$ 个，本页的图默认就是这个设置。
+
+      **算术强度。** 一个 expert 的一个矩阵是 $d \times f$，$n$ 个 token 乘它要 $2ndf$ 次运算，读 $2df$ 字节的权重，强度是 $n$；SwiGLU 的三个矩阵都一样（$6ndf / 6df$）。所以强度约 2.3，离拐点 150 很远，这一步 expert 的时间几乎都在读权重。激活的读写 $2n(d + f)$ 字节，$n$ 小时可以不计。
+
+      **过拐点要多少 token。** 每个 expert 要分到约 150 个，$B \ge 150 \times 256 / 8 = 4800$。一个 attention 实例的 batch 受它的 KV cache 显存限制，单靠一个实例很难凑到这么多，所以要把很多个实例的 token 汇到同一组 expert 上，这就是大规模专家并行。`DeepSeek-V3` 的报告说它 decode 时每个 expert 的 batch 通常在 256 个 token 以内，瓶颈是访存（2412.19437 §3.4.2）。
+
+      **all-to-all。** dispatch 把每个 token 的激活（$d$ 个 BF16，14,336 字节）送给它的 8 个 expert，combine 再把 8 份结果送回来，一共 $2 \times 8 \times 14{,}336 = 229{,}376$ 字节；8 张卡时平均 $7/8$ 落在别的卡上，200,704 字节，即 196 KiB，一步 64 个 token 是 12.25 MiB（图的读数取三位有效数字，写 12.3）。这是上界：实现里一个 token 送到同一张卡（或同一个节点）的几个 expert 时只送一份；`DeepSeek-V3` 训练时让每个 token 最多送到 4 个节点（§3.2.2），dispatch 用 FP8、combine 用 BF16（§3.3.3），推理时的精度报告没写。
+
+      **权重和显存。** 一个 expert 有 $3df = 44{,}040{,}192$ 个参数，BF16 约 88 MB。8 张卡时每张卡每层放 32 个，约 2.8 GB，58 个 MoE 层就是约 163 GB，一张 80 GB 的卡放不下；320 张卡、每张卡每层一个时约 5.1 GB（按 BF16 推算的；`DeepSeek-V3` 共 61 层，前 3 层是稠密的 FFN，§4.2）。每张卡放的 expert 越少，留给 KV cache 的显存越多，每个 attention 实例的 batch 也能更大。
+  - id: moe-inf-wide-ep
+    type: 概念
+    q: 大规模专家并行是怎么做的？它解决什么问题，代价是什么？以 `DeepSeek-V3` 的部署为例。
+    a: |
+      **做法。** decode 时一个 attention 实例的 batch 受它的 KV cache 显存限制，一步进来的 token 有限。大规模专家并行（业界叫 `wide EP`）把 attention 复制成很多个数据并行的实例，每个实例管自己那批请求；expert 分散到很多张卡上，每张卡只放几个。每个 MoE 层前后各做一次 all-to-all：dispatch 把所有实例的 token 送到它们选中的 expert 所在的卡，combine 再把结果送回去。每个 expert 收到的是所有实例的 token，$Bk/E$ 里的 $B$ 是所有实例加起来的数；2602.09721 的说法是把多个数据并行域的 batch 汇成一个专家并行的 batch（§1）。每张卡放的 expert 少了，权重占的显存也少，KV cache 能放得更多。
+
+      **`DeepSeek-V3` 的部署（2412.19437 §3.4，H800 集群，节点内 NVLink、节点间 InfiniBand）。** 先把 prefill 和 decode 分开（见「PD 分离：prefill 与 decode 分到不同的 GPU」那一页），两边各自定并行方式。
+
+      - **prefill。** 最小单元 4 个节点 32 张卡。attention 用 4 路张量并行加序列并行、8 路数据并行，张量并行只开 4 路，通信开销不大；MoE 用 32 路专家并行，报告说这样能保证每个 expert 处理的 batch 足够大。all-to-all 和训练时一样，先经 InfiniBand 跨节点，再在节点内经 NVLink 转发。
+      - **decode。** 最小单元 40 个节点 320 张卡。attention 用 4 路张量并行加序列并行、80 路数据并行，MoE 用 320 路专家并行，每张卡只放一个 expert，另外 64 张卡放冗余 expert 和共享 expert（报告没说两者各占几张）。dispatch 和 combine 直接点对点地走 InfiniBand，为了延迟低。decode 时把共享 expert 当成一个总会被选中的 routed expert，每个 token 选 9 个。
+      - 训练时是 64 路专家并行、跨 8 个节点（§3.2），和推理时的 32 路、320 路不是一回事。
+
+      **代价。**
+
+      - **通信。** 每层两次 all-to-all，都在 decode 的关键路径上。卡越多，一个 token 的激活越多地落在别的卡上（图里 8 张卡 196 KiB、64 张卡 221 KiB），而且要跨节点。`DeepSeek-V3` 用两个计算量相近的 micro-batch 交错：prefill 里一个的 attention 和 MoE 与另一个的 dispatch、combine 重叠，这是部署了的；decode 里让一个的 attention 和另一个的 dispatch、MoE、combine 重叠，报告写的是「还在探索」（§3.4.2）。
+      - **负载不均。** 这一层要等最忙的卡。每张卡只放几个 expert 时，热门和冷门的 expert 很难在同一张卡上互相抵消：图里偏斜路由时，8 张卡（每张 32 个 expert）最忙的是平均的 1.62 倍，64 张卡（每张 4 个）是 8.17 倍。2603.28768（§3.2）在 `Kimi-K2` 上也观察到卡越多越不均衡：从 6 个节点加到 12 个节点，每张卡的 expert 从 8 个降到 4 个，冷热 expert 互相抵消的机会变少。attention 一侧也不均：各实例的序列长度不同，同样的 batch 用时也不同，而所有实例每层都要同步（2602.09721 叫它数据并行的不均衡，MegaScale-Infer 的 v4 §8 也讲了这个现象）。
+      - **部署单元大。** 报告在局限里自己说，推荐的部署单元比较大，对小团队可能是负担（§6）。
+
+      **追问：卡数能随负载伸缩吗？** 2026 年的 FastEEP（2610.18451，只看了摘要）开头就说，大规模专家并行已经是 MoE 生产部署的标准配置。它要解决的是扩缩容：加减整个服务实例不够灵活，往往要在一个实例里改专家并行组的大小。摘要说它的扩缩容比现有的基于 vLLM 的做法快 4.5 到 11.7 倍，比的是改配置的速度，不是服务的吞吐；摘要没写模型和 GPU。
+  - id: moe-inf-replicate
+    type: 手撕
+    q: 推理时怎样按负载复制热门 expert？用纯 Python 写 `replicate_hot_experts(loads, num_gpus, slots_per_gpu)`，输入每个 expert 统计到的 token 数、卡数和每张卡的槽位，输出每张卡的负载和每张卡替各个 expert 算多少 token。怎样保证复制以后最忙的卡不会更忙？`EPLB` 是怎么做的，复制多了为什么反而变慢？怎样测试？
+    a: |
+      **做法（本页「手撕」一节的代码）。** 记 $S$ 为每张卡的槽位数。
+
+      1. 先按编号连续地放：卡 $g$ 放第 $gE/G$ 到 $(g+1)E/G - 1$ 个 expert，每张卡还空 $S - E/G$ 个槽。`share[g][e]` 记卡 $g$ 替 expert $e$ 算多少 token。
+      2. 每一步找最忙的卡，从它上面最热的 expert 起（份额已经是 0 的跳过），找还有空槽、还没有这个 expert、比最忙的卡闲的卡，取其中最闲的一张，在那里放一个副本。
+      3. 挪过去 $y = \min(x, (L_s - L_t)/2)$ 个 token，$x$ 是这个 expert 在最忙的卡 $s$ 上的份额，$L_s$、$L_t$ 是两张卡的负载。总数不变。
+      4. 最忙的卡上的 expert 都没处放（别的卡没有空槽，或者有空槽的卡上已经有它、或者不比最忙的卡闲）时停下。每一步用掉一个槽，最多走 $GS - E$ 步。
+
+      **为什么最忙的卡不会更忙。** 每一步只从最忙的卡挪到一张比它闲的卡，挪的量不超过差距的一半：$L_s - y \ge L_t + y$，两张卡都不超过原来的 $L_s$，别的卡不变，所以每一步以后最大值都不增。这是按统计的 token 数说的，不是时间，见下面「容易错的地方」。
+
+      **`EPLB` 怎么做（DeepSeek 开源的负载均衡器，看了 `README` 和 `eplb.py`）。** 负载是输入，怎么估计不在这个仓库的范围里，`README` 说常见的做法是历史统计的滑动平均。它先定每个 expert 几个副本：每次给「每个副本分到的负载」最大的 expert 加一个，让副本的最大负载尽量小；每个 expert 的负载平均分给它的副本。再把副本从重到轻装到卡上，每个放进还有空位的、最轻的卡，每张卡的个数一样。每层的物理 expert 数（原来的加副本）是同一个数，要是卡数的整数倍；每次重新算都从头复制、从头装卡，不看上一次怎么放的。节点数能整除 expert 的组数时先按组分到节点、再在节点内复制和装卡（`README` 说专家并行规模较小的 prefill 可以用），否则全局地复制和装卡（规模较大的 decode 可以用）。
+
+      **只补副本、又平均分的反例。** 卡 0 放 expert A（10 个 token），卡 1 放 B（9.5 个）和一个空槽，只给 A 在卡 1 上补一个副本、别的不动。平均分时卡 0 是 5、卡 1 是 $9.5 + 5 = 14.5$，比原来最忙的 10 还忙；按上面的规则只挪 0.25，两张卡都是 9.75。不平均地分要 dispatch 按比例送 token；MegaScale-Infer 的放置（§6）就把一个 expert 的 token 按比例分给它的副本，目标是让各个 expert 节点（每个 1 到 8 张卡）代价的最大值最小。这个反例说的不是 `EPLB`，它不往空槽里补，每次都从头复制、从头装卡：同样的负载、每张卡 2 个槽时，它给 A、B 各两个副本（每个 5 和 4.75），两张卡也都是 9.75。`EPLB` 是启发式，不保证最优；从头装卡要在卡之间搬权重，本页的做法只往空槽里补，代价是 dispatch 要按比例送。
+
+      **复制多了为什么变慢。** 副本占显存。2603.28768（`CRAFT`，以 v2 为准，标题和 v1 不同）里的 `EPLB` 基线每层给每张卡一个副本，层数多的大模型上这很占显存：KV cache 的容量降了 19%、75%、24%（`DeepSeek-R1` 8 个节点、`Kimi-K2` 6 个节点和 12 个节点），能同时跑的请求随之下降，`Kimi-K2` 6 个节点时 `EPLB` 的 goodput 比不复制还低（§5.3）。`CRAFT` 按层估计复制的收益，在显存预算内用动态规划分配每层的副本数，相对 `EPLB` 的 goodput 平均 1.14 倍、最多 1.2 倍（8 个节点 64 张 A100-80GB，`DeepSeek-R1` 和 `Kimi-K2`，BF16，SGLang v0.4.8，输入 4096、输出 256；goodput 是排队变长以前能持续的最大吞吐）。8 个节点时相对 `EPLB` 的收益来自省下的显存，`CRAFT` 的副本数只有 `EPLB` 的 1/7.25（`DeepSeek-R1`）和 1/7.5（`Kimi-K2`），KV cache 和 batch 都能更大（§5.2）。相对不复制，两者在饱和以前的同一请求率下把 TTFT 降得差不多（`CRAFT` 平均 29%、最多 58%，`EPLB` 平均 30%、最多 59%），负载不均主要伤在 prefill。decode 的 token 间隔在各种设置下都稳定（附录 C），因为 decode 时 batch 和 token 都不多，MoE 的不均衡影响变小，attention 占的时间更多。
+
+      **容易错的地方。**
+
+      - 副本要放到最闲的、有空槽的、还没有这个 expert 的卡上；同一张卡放两个同样的副本没有用。
+      - 最热的 expert 在别的卡上都有副本、没处放时，要接着看这张卡上的下一个 expert，不要直接停下（下面手算的例子第 4 步就是这样）。
+      - token 数不等于时间：decode 时每个 expert 的 token 没过拐点的话，expert 的矩阵乘受显存带宽限制，副本要在新的卡上再读一遍整个 expert 的权重，原来那张卡也照样要读。MegaScale-Infer 的代价函数（§6）也不直接用 token 数，每个 expert 的代价取算它的 token 的代价和冷门 expert 的最低代价中较大的那个，再按分给各个 expert 节点的比例摊开。
+      - 副本放到别的节点会增加跨节点的通信：`DeepSeek-V3` 只在节点内重排（§3.4.1），`EPLB` 的分层策略也只在节点内复制。
+
+      **怎么测。**
+
+      - 均匀路由时每个 expert 正好 $Bk/E$。
+      - 复制前后总 token 数不变，每个 expert 在各卡上的份额加起来等于它的负载，每张卡的 expert 数不超过槽位。
+      - 随机的负载、卡数和槽位下，最忙的卡不超过按编号连续放时最忙的卡。
+      - 手算的例子：负载 $(8, 1, 1, 1, 1, 1, 1, 2)$、4 张卡、每张 3 个槽。按编号放是 $(9, 2, 2, 3)$；卡 0 上的 expert 0 先分 3.5 给卡 1、1.75 给卡 2，卡 1 再从它分到的 3.5 里分 1.25 给卡 3；第 4 步卡 1 上的 expert 0 没处放了，改把 expert 2 的 0.25 分给卡 0；最后是 $(4, 4, 3.75, 4.25)$，不是最优的 $(4, 4, 4, 4)$，贪心只保证不变差。
+      - 上面的反例：按这里的规则两张卡都是 9.75，平均分是 14.5。
+      - 并列时取编号小的卡和 expert。
+
+      **追问：负载会变，副本要跟着变吗？** `DeepSeek-V3` 按统计周期性地重选；它还在探索动态冗余，每张卡放更多的 expert（例如 16 个）、每一步只激活 9 个，在每层的 all-to-all 之前现算全局最优的路由（§3.4.1）。MegaScale-Infer 观察到 decode 时 expert 的负载在 batch 之间比较稳定、prefill 时波动更大，所以 decode 用静态或定期的均衡、prefill 调得更勤（v4 §8，一层、一小段时间里的四个 batch）。2026 年的 2612.06435（只看了摘要，标题是「Exploiting Learned Routing Patterns for Efficient Mixture-of-Experts Inference」）的 ExpertScaler 用指数滑动平均跟踪每层的负载，在显存预算内复制持续热门的 expert，把 token 送到本地的副本。它的路由是把每层的 router 直接作用在 token 的 embedding 上得到的，不是真的跑过整个模型。一个 `NVSwitch` 节点里 `Mixtral-8x7B` 只是轻度偏斜，完整的策略最多只去掉 4.9% 的跨卡 dispatch；两个 8 张 H100 的节点上、副本按 profiling 选好以后固定，真实文本上 `DeepSeek-V3` 的跨节点传输降了 48% 到 72%，10 个 routed expert 层叠起来最多快 1.16 倍（相对 `GPUDirect-TCPXO` 传输）和 1.89 倍（相对 `TCP` 传输）；副本每张卡占 10 到 11 GB，85 到 187 个 batch 就能收回拷贝的成本。
+  - id: moe-inf-compare
+    type: 对比
+    q: 对照本页「图示」一节，$E = 256$、$k = 8$，比较两种部署：8 张卡、每张卡上的 attention 一步 64 个 token（这一步一共 512 个），和 64 张卡、同样每张 64 个（一共 4096 个）。均匀和偏斜路由下，每个 expert 的 token、算术强度、每张卡的 expert 数、最忙的卡和 all-to-all 各是多少？再比较大规模专家并行和 attention 与 FFN 分离，各自怎样让 expert 分到更多 token，代价是什么，什么时候哪种好？
+    a: |
+      **图上的数（示意）。** batch 512、8 张卡、均匀路由：每个 expert 16 个 token，256 个都被选中，强度 16，每张卡 32 个 expert，最忙的卡就是平均，每个 token 每层跨卡 196 KiB，这一步 98 MiB。batch 4096、64 张卡：每个 expert 128 个，强度 128，仍然受显存带宽限制（拐点 150），每张卡 4 个 expert，221 KiB、882 MiB。卡多了 8 倍，进来的 token 也多了 8 倍，每个 expert 的 batch 和强度都是原来的 8 倍，每张卡每层要读的 expert 权重却从 32 个降到 4 个。
+
+      **切到偏斜。** 最热的 expert 的概率截到 1，每个 token 都选它：512 个 token 时它分到 512 个，4096 个时分到 4096 个；过了拐点的 expert 分别有 4 个和 37 个（图里主色的柱）。强度（被选中的 expert 平均的 token）几乎不变，16.2 和 128。最忙的卡差别很大：8 张卡时是平均的 1.62 倍，64 张卡时 8.17 倍。每张卡 32 个 expert 时热门和冷门的落在同一张卡上互相抵消，每张卡 4 个时最热的那个 expert 几乎占满一张卡的负载。所以卡越多越需要冗余 expert。
+
+      **图没有算的。** 图只算 token 数，不算时间：没有 attention 和通信的时间，all-to-all 按 token 平均地分在各卡上算，也没有按卡或按节点合并发送；expert 按编号连续地放，不复制。
+
+      **attention 与 FFN 分离（MegaScale-Infer，2504.02263，以 v4 为准）。** 思路同样是把很多 attention 的 token 汇到 expert 上，但 attention 和 expert 放在不同的 GPU 上：attention 节点用数据并行复制，存 KV cache；expert 节点每个放一个 expert，节点内用张量并行。两边的资源需求不同：decode 时 attention 要读每个请求自己的 KV cache（论文假设 GQA），batch 再大也省不了这部分读取；expert 的权重所有 token 共用，token 一多就受算力限制。分开以后两边可以各自选卡的数量和型号，比如 attention 用 H20、expert 用 `L40S`（论文给 attention 挑单位价格的显存带宽和容量高的卡）。为了把 attention 和 expert 之间的通信也藏起来，至少要 3 个 micro-batch 乒乓地在两边流转（§4.1），`DeepSeek-V3` 那种两个 micro-batch 的重叠不够；论文也说这样不降低单个 micro-batch 的延迟。通信变成 M 个发送方对 N 个接收方，不再是对称的 all-to-all，它为此写了专门的通信库。
+
+      **它的数（重点是 decode）。** 评测时把 prefill 和 decode 在时间上分开，decode 的吞吐只算 decode 的迭代。每张卡的 decode 吞吐最多是 TensorRT-LLM 的 1.90 倍、vLLM 的 7.11 倍，都在 `Scaled-MoE` 上（317B，论文说它和 `Mixtral 8x22B`、`DBRX` 结构相近、expert 更多），对手在两个节点上跑、主要靠张量并行（TensorRT-LLM 的 expert 层也支持专家并行）；80 GB 的 Ampere GPU、BF16、生产的请求（输入和输出的中位数 571 和 159 个 token）、token 间隔不超过 150 毫秒。v4 加了带 prefill 的端到端结果：同构部署时 prefill 主要受算力限制、这一段没有提升，端到端每张卡的吞吐最多是对手的 1.18 倍。H20 加 `L40S` 的异构部署，单位成本的 decode 吞吐最多是 H20 上 TensorRT-LLM 的 1.86 倍（引言前面的一段写的是 1.7 倍，同一节的贡献列表写 1.86 倍）。它的对手不是大规模专家并行。
+
+      **和大规模专家并行比（2602.09721、2605.28302）。** 2602.09721 是解析的（只实测了分组的矩阵乘）：在 H800 这类不是超节点的集群上，FFN 节点数达到每个 token 选的 expert 数以后，每张卡能收到的 token 被跨节点带宽封顶，再加 FFN 节点硬件算力利用率也不升（它叫「dead zone」）；它算出这时分离在矩阵乘阶段的硬件算力利用率理论上限只有 33.1%（这已经假设算子执行时的利用率是 100%），而按 DeepSeek 公开的数据估计大规模专家并行约 60%。分离按节点为单位扩展，数据并行和专家并行的不均衡都更难补，多数配置下比大规模专家并行吃亏。带宽充足的超节点（`GB200`、`GB300`）、粗粒度的 expert（`Step3` 的 expert 维度 5120 对 `DeepSeek-V3` 的 2048）、稀疏度低的模型才更可能受益。2605.28302 在 128 张 B200 上按模型估算（不是实测）：吞吐上多数情况是 16 个单节点 8 张卡的副本最好（分块 prefill、节点内专家并行），其余几种负载上是分离的部署最好。`Qwen3-235B` 的对话和 `DeepSeek-V3.2` 的代码负载上是 PD 分离，`Nemotron-3-Super` 的代码负载上是 PD 分离再叠加 attention 与 FFN 分离（吞吐是不分离的两倍），单独的 attention 与 FFN 分离只在 `GPT-OSS-120B` 的对话负载上吞吐最好；延迟上 attention 与 FFN 分离在每个设置里都最好。它搜索的副本从 2 张卡到 128 张卡都有（每个副本里可以用专家并行），跨节点的大规模专家并行在搜索范围里，但没有作为单独的基线报出来。
+
+      **怎么选。** 大规模专家并行靠很多个 attention 实例凑 batch，attention 和 expert 在同一张卡上，代价是 all-to-all 和不均衡；分离让两边各自选规模和卡型，代价是按节点凑整、要更多 micro-batch 和专门的通信，两边的时间还要配平。在普通集群、细粒度 expert 的模型上，上面的分析和估算多半站在大规模专家并行一边；看重延迟、上下文很长（不分离时一张卡的显存放不下）、用异构硬件或超节点时，分离更有机会。
+
+      **追问：在 `GB200 NVL72` 这种机柜级的 NVLink 上呢？** 2026 年的 `FastAFD`（2611.07149，只看了摘要）说，以前的结果用的是别的硬件、更窄的共置基线或解析模型，而生产引擎在这类系统上用的是大规模专家并行。它在 `GB200 NVL72` 上让一个 micro-batch 的 MoE 和另一个的 attention 重叠，和调到最好的 vLLM 大规模专家并行比，`Qwen3` 上吞吐最多是它的 1.17 倍、`Qwen3.5` 上 1.16 倍，`MiniMax-M2.5` 上持平（摘要没写模型大小、卡数和延迟要求）。它的解析模型只用共置时的 profile 就能把吞吐预测到 3% 以内，把加速拆成 batch 增益（attention 的卡不放 expert 权重，batch 更大）、重叠增益和分离代价（分给 expert 的卡）；投机解码对 expert 较轻的模型最有利，再多 8%。
+  - id: moe-inf-offload
+    type: 开放
+    q: 显存放不下全部 expert 时（比如一张消费级显卡跑 `Mixtral-8x7B`），可以把 expert 放在主机内存里按需拷到 GPU。瓶颈在哪里？有哪些办法减轻拷贝，各自的代价是什么？
+    a: |
+      **瓶颈是拷贝。** `HOBBIT`（2411.01433）的测量：`Mixtral-8x7B` 的一层经 PCIe 4.0（32 GB/s）从主机内存拷到 GPU 约 80 毫秒，在 `RTX 4090` 上算这一层只要约 3 毫秒；expert 卸载以后，拷贝占一层总时间的约 85.5%（`RTX 4090`）和 94.5%（`Jetson AGX Orin`）。batch 1 时 decode 一步只算一个 token，拷进来的 expert 很快又要换掉。
+
+      **几种办法。**
+
+      - **缓存热门的 expert。** GPU 上留一部分 expert，按 LRU 之类的规则换；命中率取决于路由的局部性。
+      - **预测、预取。** 提前猜后面几层要用哪些 expert，让计算和拷贝重叠。ExpertFlow（2410.17954，以 v2 为准，标题和 v1 不同）用一个 7.21 MB 的 T5 式小模型一次预测所有 MoE 层的路由（不改模型自己的路由，猜错了运行时纠正），再把路由相近的 token 在相邻两个 batch 之间重新分组，让每个 batch 用到的 expert 更集中。它在一张 A40（48 GB）上测：「最多快 10 倍」是 `Switch-128`（128 个 expert 的 Switch Transformer）在缓存最小的设置（缓存大小取 4，论文没写单位）、batch 32 时相对 `SE-MoE` 的 9.99 倍；在 `Mixtral-8x7B`、`Qwen1.5` 和 `DeepSeek-MoE` 上，相对按 LRU 缓存的 Cache-MoE 最多是 1.99 倍、2.12 倍和 1.94 倍（论文没写权重的精度和序列长度）。`HOBBIT` 用当前层的门输入和后面几层的门预测下一层的 expert，`Mixtral-8x7B` 上下一层排第一的 expert 平均猜中 96%（各层平均）；但单独用预取时 decode 几乎不加速（`RTX 4090`、16 位的 `Mixtral-8x7B` 上 1.01 倍，`Phi-MoE` 还略慢），因为拷贝一旦开始就不能打断，猜错的代价是一次完整的拷贝。
+      - **低精度的副本、跳过不重要的 expert。** `HOBBIT` 在缓存不命中、门权重又不大时拷一份低精度的 expert（16 位的模型换成 4 位整数，8 位的换成 2 位），门权重很小的直接跳过：`Mixtral-8x7B` 上 67% 的选择用高精度、30% 用低精度、3% 跳过。两个数据集上准确率下降不超过 1 个百分点（论文写作 1%，例如 GSM8K 从 0.52 到 0.51）。摘要的「最多 9.93 倍」其实是 `Phi-MoE` 在 `Jetson AGX Orin` 上（8 位整数的模型、2 位的替代、batch 1）相对 MoE-Infinity 的平均 decode 加速，`Mixtral-8x7B` 在同一设置下是 3.64 倍；`RTX 4090`（16 位加 4 位）上相对 MoE-Infinity 是 2.30 倍和 3.92 倍。代价是输出不再和原模型完全一样。
+
+      **怎么取舍。** 拷贝的带宽是硬约束，一步要拷的 expert 越多越慢。batch 一大，被选中的 expert 就多（本页的图里 batch 64 时 256 个 expert 有约 222 个被选中），预测和缓存能省的就有限；上面两篇测的都是一张卡，`HOBBIT` 是 batch 1。
+
+      **追问：缓存满了换掉哪一个？** 2026 年的 2611.15842（只看了摘要）在真的做 CPU 到 GPU 拷贝的测试里（`OLMoE-1B-7B`、`L40S`）发现，让 router 在几个 token 里尽量用同一组 expert、因而比 LRU 缓存解码得快的那些策略，下一个 token 的 loss 都至少升 0.067 nats。不改路由、只改换出的规则更好：换掉下一次使用最远的那个（Belady 式），拷贝次数是 LRU 的 1/2.1、质量不降，离理论上最省的拷贝次数只差 3.5%。这要知道未来的请求：看后面 16 个 token 的需求能拿到 96% 的减幅，只看过去的计数只有 27%。
+
+      **追问：投机解码碰上 MoE 呢？** 一次验证一棵草稿树时，各个节点选的 expert 的并集都可能要算，真正被接受的只是其中一小部分节点。2026 年的 AcceptMoE（2608.02989，以 v2 为准）在验证一侧按 router 的分数和离线估计的「会被接受」的概率挑 expert，自动定每个验证块用几个；这改变了模型的分布，不是无损的。12 组模型和任务上，全部 expert 都在显存里时平均准确率 90.63%，自然路由的 `EAGLE-3` 投机解码是 90.90%；SGLang、batch 1 时吞吐是后者的 1.290 倍，卸载 expert 时 2.06 倍（摘要没写模型和 GPU）。2026 年的 `RIVET`（2612.01990）的摘要说它不训练、无损：草稿走一条稀疏的路径（跳过一些 FFN 层、每层按 router 的统计定 expert 的个数、按分数挑 expert），再由完整的模型按标准的接受规则验证，相对不投机的 MoE 解码最多快 1.55 倍（摘要没写模型、硬件和 batch）。两篇都只看了摘要。
+
+      **追问：能不能干脆剪掉一些 expert？** 2026 年的 2609.04453（只看了摘要）说，路由「过度分散」时（它和训练时激进的负载均衡有关，token 几乎均匀地分给各个 expert），router 的概率不再能当 expert 重要性的信号，见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页的追问。
+related: [moe-basics, moe-load-balancing, pd-disaggregation]
+papers:
+  - { title: "ExpertFlow: Efficient Mixture-of-Experts Inference via Predictive Expert Caching and Token Scheduling", arxiv: "2410.17954", year: 2024 }
+  - { title: "HOBBIT: A Mixed Precision Expert Offloading System for Fast MoE Inference", arxiv: "2411.01433", year: 2024 }
+  - { title: "DeepSeek-V3 Technical Report", arxiv: "2412.19437", year: 2024 }
+  - { title: "MegaScale-Infer: Serving Mixture-of-Experts at Scale with Disaggregated Expert Parallelism", arxiv: "2504.02263", year: 2025 }
+  - { title: "Revealing the Challenges of Attention-FFN Disaggregation for Modern MoE Models and Hardware Systems", arxiv: "2602.09721", year: 2026 }
+  - { title: "CRAFT: Fine-Grained Cost-Aware Expert Replication For Efficient Mixture-of-Experts Serving", arxiv: "2603.28768", year: 2026 }
+  - { title: "How Far Can Disaggregation Go? A Design-Space Exploration of Attention-FFN Disaggregation for Efficient MoE LLM Serving", arxiv: "2605.28302", year: 2026 }
+  - { title: "AcceptMoE: Commitment-Weighted Self-Sizing Verifier Expert Sets for Efficient MoE Speculative Decoding", arxiv: "2608.02989", year: 2026 }
+  - { title: "When Load-Balancing Goes Too Far: Expert Pruning in Over-Dispersed Mixture-of-Experts Models", arxiv: "2609.04453", year: 2026 }
+  - { title: "FastEEP: Fast Intra-Instance Elastic Scaling for Expert-Parallel MoE Serving", arxiv: "2610.18451", year: 2026 }
+  - { title: "FastAFD: When Does Attention-FFN Disaggregation Pay on Rack-Scale NVLink?", arxiv: "2611.07149", year: 2026 }
+  - { title: "Fewer Expert Transfers Without Changing Routing: Expert Eviction for MoE Offloading", arxiv: "2611.15842", year: 2026 }
+  - { title: "RIVET: Router-Informed, Verifier-Guided Expert Tailoring for MoE Self-Speculative Decoding", arxiv: "2612.01990", year: 2026 }
+  - { title: "Exploiting Learned Routing Patterns for Efficient Mixture-of-Experts Inference", arxiv: "2612.06435", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import MoeInferenceExplorer from '@/components/viz/MoeInferenceExplorer';
+
+## 直觉
+
+MoE 每个 token 只经过 $k$ 个 expert，算得省；推理时的麻烦也出在这里。decode 的一步里，进来的 $B$ 个 token 各选 $k$ 个，分到 $E$ 个 expert 上，每个 expert 平均只有 $Bk/E$ 个 token。`DeepSeek-V3` 有 256 个 expert、每个 token 选 8 个，一步 64 个 token 时每个 expert 只分到 2 个：为了乘两个向量，要把这个 expert 的整个权重从显存读一遍，时间几乎都花在读权重上。
+
+想让每个 expert 分到更多 token，就要让更多 token 同时进这一层。大规模专家并行（EP，Expert Parallelism）把 attention 复制成很多个实例，expert 分散到很多张卡上，每层用 all-to-all 把所有实例的 token 汇到 expert 那里；每张卡只放几个 expert，省下的显存给 KV cache。代价是通信和卡与卡之间的负载不均，推理时要复制热门的 expert 来补。另一条路是把 attention 和 FFN 放到不同的 GPU 上各自扩展。
+
+<mark>MoE 的 decode 一步里每个 expert 平均只分到 $Bk/E$ 个 token，expert 的矩阵乘受显存带宽限制。大规模专家并行汇集很多个 attention 实例的 token，让 $B$ 变大、每张卡放的 expert 变少；代价是每层两次 all-to-all，卡越多负载越难均衡，要靠冗余 expert。attention 与 FFN 分离是另一种汇集的办法，在普通集群上不一定更好。</mark>
+
+## 图示
+
+<MoeInferenceExplorer client:visible />
+
+五个滑块是 expert 数 $E$、每个 token 选的 $k$、这一步进这一层的 token 数（专家并行组里所有 attention 实例加起来）、专家并行的卡数和路由。上面每根柱是一个 expert 分到的 token（对数轴，主色的已经过了拐点），下面每根柱是一张卡上的 token。读数是每个 expert 平均分到的和被选中的 expert 分到的 token、算术强度（被选中的 expert 平均的）和它在拐点的哪一边、每张卡的 expert 数和最忙的卡、all-to-all 的字节数。路由按期望算，偏斜的那种是玩具的 Zipf 分布，数都是示意。电脑上把鼠标移到柱、虚线或读数上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+## 推导
+
+**记号。** 一层 MoE 有 $E$ 个 routed expert，每个 token 选 $k$ 个；这一步一共有 $B$ 个 token 进这一层，$B$ 是专家并行组里所有 attention 实例加起来的数。每个 expert 的矩阵是 $d \times f$（SwiGLU 有三个），权重是 BF16。expert $e$ 被一个 token 选中的概率记作 $q_e$，$\sum_e q_e = k$，每个 $q_e \le 1$。专家并行用 $G$ 张卡。
+
+**每个 expert 的 token 和算术强度。** expert $e$ 平均分到 $n_e = Bq_e$ 个 token，均匀路由时都是
+
+$$
+n = \frac{Bk}{E}
+$$
+
+$n$ 个 token 乘一个 $d \times f$ 的矩阵要 $2ndf$ 次运算，读 $2df$ 字节的权重；激活的读写 $2n(d + f)$ 字节，$n$ 小时可以不计：
+
+$$
+\frac{2ndf}{2df} = n
+$$
+
+所以 expert 矩阵乘的算术强度就是它分到的 token 数（权重是 FP8 时是 $2n$）。要过拐点，每个 expert 要分到拐点那么多个 token。本页的图用「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页假设的 GPU，拐点 150，$B \ge 150E/k$，$E = 256$、$k = 8$ 时是 4800。MegaScale-Infer 在 A100 上算过同样的账（2504.02263 §2.3）：312 TFLOPs/s 除以 2 TB/s，至少要 156 个 token，而 batch 156 时，8 个 expert 选 2 个的模型每个 expert 只分到 39 个。
+
+**被选中的 expert。** $B$ 小时很多 expert 一个 token 都没分到，要读权重的只有被选中的那些。各个 token 独立地选时，expert $e$ 至少被选中一次的概率是 $1 - (1 - q_e)^B$：
+
+$$
+E_{act} = \sum_e \bigl(1 - (1 - q_e)^B\bigr)
+$$
+
+这一层读的权重正比于 $E_{act}$，被选中的 expert 平均分到 $Bk/E_{act}$ 个 token，这是图里的「算术强度」。$B = 1$ 时 $E_{act} = k$，强度是 1；$B$ 很大时 $E_{act}$ 趋于 $E$。
+
+**专家并行和 all-to-all。** $G$ 张卡各放 $E/G$ 个 expert（图里按编号连续地放）。每个 MoE 层，dispatch 把每个 token 的激活送给它的 $k$ 个 expert，combine 再把 $k$ 份结果送回来，每份 $d$ 个 BF16。expert 均匀地分在各卡上时，平均 $(G - 1)/G$ 份在别的卡上，每个 token 每层跨卡的字节数是
+
+$$
+2 \cdot k \cdot 2d \cdot \frac{G - 1}{G}
+$$
+
+$k = 8$、$d = 7168$、$G = 8$ 时是 196 KiB。这是上界：一个 token 送到同一张卡（或同一个节点）的几个 expert 时，实现可以只送一份，dispatch 也可以用 FP8。
+
+**负载不均。** 卡 $g$ 上的 token $L_g$ 是它那几个 expert 的 $n_e$ 之和，平均是 $Bk/G$，这一层要等最忙的卡：
+
+$$
+\frac{\max_g L_g}{Bk/G}
+$$
+
+$q_e$ 偏斜时，每张卡上的 expert 越少，这个比值越大：图里偏斜路由下 8 张卡是 1.62，64 张卡是 8.17。
+
+**冗余 expert。** 每张卡多留几个槽，给热门的 expert 加副本，把它的 token 分一部分给副本。本页的代码每一步从最忙的卡 $s$ 上挑一个 expert（它在这张卡上的份额是 $x$），在一张还有空槽、还没有它的、最闲的卡 $t$ 上加副本，挪过去
+
+$$
+y = \min\Bigl(x,\ \frac{L_s - L_t}{2}\Bigr)
+$$
+
+个 token。$L_s - y \ge L_t + y$，两张卡都不超过原来的 $L_s$，最忙的卡不会更忙。只往空槽里补一个副本、又把负载平均分给两个副本时，没有这个保证（反例见面试题里手撕的那一道）。`EPLB` 不这样一步步地补，它每次按给定的负载重新定所有 expert 的副本数、重新装卡，装卡时每个副本按平均分算负载；它是启发式，`README` 和代码都没有说它保证最忙的卡不变忙。
+
+<Callout type="warn">
+图里的数只是 token 数，不是时间。decode 时每个 expert 的 token 没过拐点的话，expert 的矩阵乘受显存带宽限制，一个副本要在另一张卡上再读一遍整个 expert 的权重，原来那张卡也照样要读；副本还占显存、挤掉 KV cache（2603.28768 §5.3），放到别的节点还会增加跨节点的通信。偏斜路由是玩具的分布，真实的负载要按线上统计，换了领域还会变。
+</Callout>
+
+## 手撕
+
+纯 Python：`select_probs` 是每个 expert 被选中的概率（均匀或偏斜，超过 1 的截到 1），`tokens_per_expert`、`active_experts`、`intensity` 算每个 expert 的 token、被选中的 expert 和算术强度，`gpu_loads`、`imbalance` 算每张卡的负载和最忙的卡，`a2a_bytes_per_token` 算 all-to-all 的字节，`replicate_hot_experts` 按负载给热门 expert 加副本；前六个和本页的图是同一套规则。测试检查均匀路由时每个 expert 正好 $Bk/E$、偏斜的概率加起来是 $k$ 且都不超过 1、batch 1 时正好 $k$ 个 expert 被选中、卡比 expert 多时只用到 $E$ 张、all-to-all 的字节数；复制以后总 token 数不变、每张卡不超过槽位、最忙的卡不比按编号连续地放时更忙，手算的例子、平均分的反例、并列时取编号小的，以及图里的读数。
+
+<AnnotatedCode src="inference/moe_inference.py" region="main" />

@@ -104,7 +104,7 @@ questions:
       - **aux-loss-free**：按 $s + b$ 选，门权重从原始的 $s$ 里取；更新只看负载和平均之差的符号。
       - **统计范围**：按 micro-batch 时每块各算一次再平均；按整个 batch 时 $f$ 在所有 token 上一起数。
       - **测试**：均匀时是 1、塌缩时是 $N$；top-2 按 $kT$ 次分配算；对概率的梯度是 $N f_i / T$；z-loss 的值、logits 都加 5 以后变大；两项加权的总和；偏置改变选择、不改门权重；更新的方向；本页图里的玩具例子 3 次更新均衡；只有 1 个 micro-batch 时两种统计一样；第 6 步的 1.341 对 1.000。
-related: [moe-basics, moe-fine-grained-shared]
+related: [moe-basics, moe-fine-grained-shared, moe-inference]
 papers:
   - { title: "Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer", arxiv: "1701.06538", year: 2017 }
   - { title: "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity", arxiv: "2101.03961", year: 2021 }
