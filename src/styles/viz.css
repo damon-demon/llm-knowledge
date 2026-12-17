@@ -898,3 +898,30 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .spx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .spx__read b { color: var(--accent); }
 .spx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- RemaskStepper（diffusion-lm 的「图示」：全 [MASK]、同时预测、低置信度重遮、4 轮揭开、block diffusion） ---------- */
+.dlx .viz-svg { max-width: 560px; margin-inline: auto; }
+.viz-svg .dlx__prompt { font-size: 10px; fill: var(--text-2); }
+.viz-svg .dlx__idx text, .viz-svg .dlx__blk text { font-size: 8.5px; fill: var(--text-2); }
+.dlx__blk path { fill: none; stroke: var(--text-2); stroke-width: 1; }
+.viz-svg .dlx__label { font-size: 8.5px; fill: var(--text-2); }
+.dlx__cell rect { fill: var(--surface); stroke: var(--accent); stroke-width: 1; }
+.viz-svg .dlx__cell text { font-size: 11px; fill: var(--text); }
+.dlx__cell--mask rect { fill: var(--surface-2); stroke: var(--viz-muted); stroke-dasharray: 2 2; }
+.viz-svg .dlx__cell--mask text { font-size: 9px; fill: var(--text-2); }
+.dlx__cell--top rect { stroke-width: 2; }
+.viz-svg .dlx__cell--top text { fill: var(--accent); font-weight: 700; }
+.dlx__cell--wrong rect { stroke: var(--warn-text); stroke-dasharray: 3 2; }
+.viz-svg .dlx__cell--wrong text { fill: var(--warn-text); font-weight: 700; }
+.dlx__cell--new rect { fill: var(--accent); }
+.viz-svg .dlx__cell--new text { fill: var(--on-accent); font-weight: 700; }
+.dlx__cell--done rect { fill: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+.dlx__cell--none rect { fill: none; stroke: var(--viz-muted); stroke-dasharray: 2 2; stroke-opacity: 0.6; }
+.viz-svg .dlx__cell .dlx__conf { font-size: 8.5px; font-weight: 400; fill: var(--text-2); }
+.viz-svg .dlx__cell--top .dlx__conf { font-weight: 700; fill: var(--accent); }
+.viz-svg .dlx__cell--wrong .dlx__conf { font-weight: 700; fill: var(--warn-text); }
+.dlx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.dlx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.dlx__read b { color: var(--accent); }
+.dlx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.dlx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
