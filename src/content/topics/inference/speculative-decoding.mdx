@@ -46,7 +46,7 @@ questions:
 
       - **SpecDec（2203.16487 v6 §3.2）的 Spec-Verification。** 草稿 token 只要在目标模型的前 3 名里、对数似然离第一名不超过 1.0 就接受。这两个阈值是 §4.3.2 在开发集上选的。输出和目标模型的 greedy 结果不一样，草稿一次写 25 个 token 时，和目标模型输出的相对 `BLEU` 是 86.52（表 6，目标自己记 100，表里没写数据集）。论文 §1 仍然说「lossless」，摘要的说法是生成质量和 beam search 相当，指的是质量没掉，不是分布不变。
       - **Leviathan 等附录 A.5 的 lenience。** 比较之前把 $q(x)$ 乘上一个系数 $l \in [0, 1]$，接受率变高，代价是只保证每个 token 写出的概率不超过 $p(x)/l$，下限没有保证，可能伤多样性；论文其余的实验都用最严格的版本。
-      - **候选树也可以无损。** SpecInfer（2305.09781）一次验证一棵候选树。采样时逐个试一个节点的子节点，每被拒一次就把目标的分布换成残差再试下一个；证明要求每个子节点各自从一个草稿模型的分布独立采出，验证时用的 $q$ 也就是采它的那个分布（多步投机采样，证明在 v2 的附录 A）。
+      - **候选树也可以无损。** SpecInfer（2305.09781）一次验证一棵候选树。采样时逐个试一个节点的子节点，每被拒一次就把目标的分布换成残差再试下一个；证明要求每个子节点各自从一个草稿模型的分布独立采出，验证时用的 $q$ 也就是采它的那个分布（多步投机采样，证明在 v2 的附录 A）。Medusa 的头和 EAGLE-2 起的 EAGLE 代码按草稿的前几名挑子节点，不是采出来的，采样时要把每个候选当 one-hot 的 $q$ 来验证（接受概率就是目标给它的概率）；它们怎样造这棵树、怎样用树形 mask 一次验证，见「Medusa、EAGLE 与 MTP：自带的草稿头」那一页。
 
       **追问：一个位置上的接受率最高能到多少？** $\beta = \sum_x \min(p(x), q(x)) = 1 - \mathrm{TV}(p, q)$，$\mathrm{TV}$ 是总变差距离。只用一个草稿、又要求输出严格服从 $p$ 时，「输出等于草稿」的概率最大也就是 $1 - \mathrm{TV}(p, q)$（概率论里的耦合不等式，不是这两篇论文的话），所以这个规则在单个位置上已经是最好的。整段上却不是：Block Verification（2403.10444）把一整段草稿放在一起决定接受多少，期望写出的 token 数在所有保持目标分布的验证规则里最多、不比逐个验证少，同样无损；`PaLM-2-S` 配 `PaLM-2-XXS`、$\gamma = 8$、温度 1、batch 1 时，8 个数据集上墙钟时间比逐个验证快 5% 到 8%（表 1，这一节没写硬件），温度 0 时两者一样。
   - id: spec-dec-calc
@@ -131,6 +131,7 @@ related:
   - prefill-decode
   - sampling-strategies
   - constrained-decoding
+  - medusa-eagle-mtp
 papers:
   - { title: "Speculative Decoding: Exploiting Speculative Execution for Accelerating Seq2seq Generation", arxiv: "2203.16487", year: 2022 }
   - { title: "Fast Inference from Transformers via Speculative Decoding", arxiv: "2211.17192", year: 2022 }

@@ -109,7 +109,7 @@ questions:
       - **采样**：每一轮一次前向，置信度取预测 token 的概率（softmax 的最大值）；已经揭开的位置置信度设成 $-\infty$，不再参加竞争；第 $k$ 轮留下置信度最高的 $\lfloor Lk/N \rfloor - \lfloor L(k-1)/N \rfloor$ 个，其余位置这一轮的预测丢掉。LLaDA 算法 5 第 14 行的条件（Lowest-$n_{\mathrm{un}}$）和第 15 行的注释照字面读都是「置信度最低的 $n_{\mathrm{un}}$ 个位置重新遮住」，和第 12 行的注释（$s$ 时揭开的是 $n_{\mathrm{un}}$ 个）、正文都对不上（v1 和 v3 一样）；按正文实现：重新遮住置信度最低的 $L - n_{\mathrm{un}}$ 个，也就是留下置信度最高的 $n_{\mathrm{un}}$ 个，以前揭开的置信度记为 1，总在其中。
       - **block 模式**：只把当前块为止的序列喂给模型，只在当前块里选；块长要整除回答长度，步数要整除块数。
       - **测试**：$t = 1$ 时全部遮住，$t = 0$ 时都不遮；遮住的比例接近 $t$；改没遮住位置的 logits，损失不变；同一组被遮住的位置，$t$ 减半损失加倍；每轮揭开的个数加起来正好是 $L$（$L = 10$、$N = 4$ 是 2、3、2、3）；知道原文的模型能恢复原文；和本页图里的玩具用同一张置信度表，揭开同样的位置；揭开的 token 以后不变；block 模式每次喂进去的长度是提示加 4、4、8、8，第 1 块揭开以后不变。
-related: [looped-transformers]
+related: [looped-transformers, medusa-eagle-mtp]
 papers:
   - { title: "Structured Denoising Diffusion Models in Discrete State-Spaces", arxiv: "2107.03006", year: 2021 }
   - { title: "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution", arxiv: "2310.16834", year: 2023 }
@@ -178,7 +178,7 @@ $$
 \log p_\theta(x) = \sum_{b=1}^{B} \log p_\theta\big(x^b \mid x^{<b}\big)
 $$
 
-一个 Transformer 服务所有的块，attention 用块级因果的 mask：第 $b$ 块的 token 看第 1 到第 $b$ 块。生成时一块一块地来，前面块的 K、V 像自回归那样缓存；块内可以并行地揭开，生成的长度也不再受训练长度限制。$L' = 1$ 时训练目标在期望上等于自回归的负对数似然，$L' = L$ 就是普通的 masked diffusion。训练时每一块都要过两遍模型，一遍是加噪的块（算损失），一遍是干净的块（给后面的块当上下文）；论文把两者拼成一个长 $2L$ 的输入、配一个专门的 attention mask，一次前向算完，比分两遍快 20% 到 25%。结果（110M 参数）：OpenWebText 上训 524B token，块长 4、8、16 的困惑度上界是 20.73、21.68、22.27，普通的 masked diffusion 是 22.98，自回归是 17.54。论文说这是 diffusion 模型里最好的结果，离自回归还有距离。
+一个 Transformer 服务所有的块，attention 用块级因果的 mask：第 $b$ 块的 token 看第 1 到第 $b$ 块。生成时一块一块地来，前面块的 K、V 像自回归那样缓存；块内可以并行地揭开，生成的长度也不再受训练长度限制。$L' = 1$ 时训练目标在期望上等于自回归的负对数似然，$L' = L$ 就是普通的 masked diffusion。训练时每一块都要过两遍模型，一遍是加噪的块（算损失），一遍是干净的块（给后面的块当上下文）；论文把两者拼成一个长 $2L$ 的输入、配一个专门的 attention mask，一次前向算完，比分两遍快 20% 到 25%。结果（110M 参数）：OpenWebText 上训 524B token，块长 4、8、16 的困惑度上界是 20.73、21.68、22.27，普通的 masked diffusion 是 22.98，自回归是 17.54。论文说这是 diffusion 模型里最好的结果，离自回归还有距离。block diffusion 也被用作投机解码的草稿模型，一次前向给出一整块草稿，见「Medusa、EAGLE 与 MTP：自带的草稿头」那一页。
 
 <Callout type="warn">
 「重遮」只把这一轮刚预测出来、还没揭开的位置放回 `[MASK]`；已经揭开的 token 以后不再改（LLaDA 算法 4、5，2503.09573 附录 C.5 也是这样）。所以 masked diffusion 揭开以后改不了错，第 1 轮就揭开的 token 只能靠置信度把关。能反复修改同一个位置的是 uniform-state 的离散扩散（本页「面试追问」一节的 `dlm-objective`）。

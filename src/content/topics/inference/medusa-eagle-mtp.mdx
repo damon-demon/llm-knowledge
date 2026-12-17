@@ -1,0 +1,208 @@
+---
+title: Medusa、EAGLE 与 MTP：自带的草稿头
+module: inference
+order: 11
+summary: '投机解码的草稿不一定来自另一个模型。Medusa 在目标模型最后的隐状态上加几个头，每个头猜一个更远的位置，各头的前几名组合成一棵候选树，用树形 attention mask 一次验证；EAGLE 用一层 decoder 在特征层自回归，再把已经采出的 token 一起输进去，EAGLE-2 按草稿的置信度长出动态的树，EAGLE-3 改成直接预测 token、融合多层特征；MTP 是预训练时就一起训的多 token 预测模块，推理时可以丢掉，也可以拿来当草稿。草稿读目标模型的隐状态，便宜又猜得准；能否无损取决于主干有没有改，以及验证规则和草稿的取法是否配套'
+keyPoints:
+  - 'Medusa（2401.10774）：第 $k$ 个头是一层带残差的前馈层加自己的输出矩阵，读目标模型位置 $t$ 的隐状态，预测位置 $t+k+1$（原来的输出头预测 $t+1$）。头和头之间互不相读，各头的前几名两两组合成候选树，路径数是各头取的个数之积'
+  - '树形 attention：把树的所有节点排成一段放进目标模型的一次前向，mask 让每个节点只看前缀、树根和自己的祖先，位置编码按深度给；按目标模型的结果从树根往下走，接受最长的一条路径，再加上目标模型自己写的一个'
+  - 'EAGLE（2401.15077）：草稿是目标模型的嵌入层和输出头（冻结）加一个全连接层和一层 decoder，在特征（输出头前面的隐状态）上自回归；输入里加上已经采出的、往后错一位的 token，消除采样带来的不确定。EAGLE-2（2406.16858）按草稿的置信度扩展、重排，长出随上下文变的树；EAGLE-3（2503.01840）去掉特征预测，训练时模拟多步草稿（training-time test），融合低、中、高三层特征'
+  - 'MTP：Gloeckle 等（2404.19737）在共享主干上接 $n$ 个独立的头，同时预测后 $n$ 个 token；`DeepSeek-V3`（2412.19437）用 $D$ 个串行的模块，第 $k$ 个读上一深度的隐状态和真实 token 的嵌入，保留因果链，$D = 1$。训练时为了让主干更好，推理时可以丢掉，也可以当投机解码的草稿'
+  - '能否无损看验证规则，而且规则要和草稿的取法配套：精确的拒绝采样（树上逐个子节点做；子节点从草稿分布采出时按这个分布算，按前几名挑出时把候选当 one-hot，接受概率就是目标模型给它的概率）和温度 0 时按 greedy 比对都不改变目标模型的输出分布（温度 0 时写出的就是逐个 greedy 解码的结果）；Medusa 的典型接受（目标模型给候选的概率够高就收下、第一个 token 用 greedy）不保持分布，Medusa-2 和主干一起微调，相对原模型也不再无损'
+stats:
+  - { value: "2.18 倍 / 2.83 倍", label: "Medusa-1 / Medusa-2 在 Vicuna-7B 上相对 Hugging Face 默认实现的加速（2401.10774 v3 §3.1，多轮对话评测集，batch 1，论文没写 GPU 和温度）" }
+  - { value: "3.01 倍 / 6.47 倍", label: "EAGLE 在 LLaMA2-Chat 70B 的多轮对话评测上、EAGLE-3 在 Vicuna 13B 的 HumanEval 上相对逐个解码的加速（2401.15077 v3、2503.01840 v3，温度 0，batch 1，论文没写 GPU）" }
+  - { value: "85%–90%", label: "DeepSeek-V3 的 MTP 模块猜第二个 token 的接受率，每秒生成的 token 数因此是原来的 1.8 倍（2412.19437 §5.4.3，没写硬件、batch、温度和对照）" }
+questions:
+  - id: draft-heads-medusa
+    type: 概念
+    q: Medusa 的头是什么结构、各自预测哪个位置？候选树和树形 attention mask 怎么构造？Medusa-1、Medusa-2 和典型接受各自无损吗？
+    a: |
+      **头。** 目标模型最后一层在位置 $t$ 的隐状态 $h_t$ 上加 $K$ 个头。第 $k$ 个头是一层带残差的前馈层，再接自己的输出矩阵（$d \times V$，初始化成原输出头的一份拷贝；前馈层的权重初始化为 0，所以一开始每个头都等于原输出头），预测位置 $t+k+1$；原来的输出头照旧预测 $t+1$（2401.10774 §2.1.1）。论文训练 5 个头。
+
+      **头和头互不相读。** 每个头只读 $h_t$，第 $k$ 个头不知道前面的头选了哪个 token，也不读位置 $t+1$ 上目标模型写出的 token。所以越往后越难猜，论文也说 $k$ 越大预测越不确定。Hydra（2402.05109）让每个头除了隐状态，还读候选里前面那些 token 的嵌入（序列相关的头），Hydra++ 在 `Vicuna-33B` 上比 Medusa 快 1.31 倍、在 `Vicuna-7B` 上比逐个解码快 2.70 倍（`MT-Bench`、batch 1、greedy 验证、单张 A100）。
+
+      **候选树。** 第 $k$ 个头取前 $s_k$ 名，各层的候选两两组合：第 1 层 $s_1$ 个节点，第 2 层每个节点下面 $s_2$ 个，……，路径数是 $\prod_k s_k$。本页的图里两个头各取前 2 名，6 个节点、4 条路径。全部组合太多，论文在校准数据上估计各头第几名的准确率（假设相互独立），按它贪心地一个一个加节点，选出一棵稀疏树；附录 C 画的是 `Vicuna-7B` 的 Medusa-2 用的一棵，64 个节点、深 4 层（训了 5 个头，这棵树只用到 4 个）。
+
+      **树形 attention。** 把树的所有节点排成一段，和树根一起放进目标模型的一次前向，不用把每条路径各放一行 batch。mask 让每个节点只看前缀、树根和自己的祖先，同一层的兄弟、别的枝都看不见；位置编码按节点的深度给。目标模型一次算出每个节点后面的分布，再从树根往下验证，接受最长的一条路径。节点越多计算越多，论文图 4 里候选数多到一定程度，速度明显下降，所以树的大小是个权衡。
+
+      **无损吗。**
+
+      - **Medusa-1**：主干冻结，只训头（`Vicuna-7B` 用一张 A100 训 5 小时）。论文摘要说它无损，§1 说可以沿用投机解码的拒绝采样、得到和原模型同分布的输出。可 Medusa 的候选是各头的前几名，不是采出来的，采样时要把每个候选当 one-hot 来验证才严格同分布（见本页「推导」一节），论文没写树上具体怎么做；公开代码（`FasterDecoding/Medusa` 主分支）温度大于 0 时默认用典型接受，没有实现拒绝采样。
+      - **典型接受**：目标模型给候选的概率高于 $\min(\epsilon, \delta \exp(-H))$（$H$ 是目标模型这一步的熵）就收下，第一个 token 总用 greedy（§2.3.1）。它换来更高的接受率，论文附录 A.2 也说不追求和原模型的分布一致，所以不是无损的。
+      - **Medusa-2**：头和主干一起微调（LoRA 或 QLoRA，损失里保留原来的语言模型损失），头猜得更准，`Vicuna-7B`、13B 上都是 2.83 倍（Medusa-1 是 2.18 倍和 2.33 倍，都相对 Hugging Face 的默认实现，`MT-Bench`）；主干变了，相对原模型就不是无损的，论文报告质量基本不变。
+
+      论文没说加速的表是用哪种接受规则测的，实验主要在 batch 1 上做，GPU 和温度也没写。论文的加速等于每步写出的 token 数除以每步时间的倍数（附录 B.1）：`Vicuna-7B` 的 Medusa-2 每步平均写出 3.47 个 token、每步时间是原来的 1.22 倍（表 1），$3.47 / 1.22 \approx 2.84$，表里写的是 2.83 倍。
+  - id: draft-heads-eagle
+    type: 概念
+    q: EAGLE 的草稿为什么在特征层自回归，又为什么要把往后错一位的 token 也输进去？EAGLE-2 的动态草稿树、EAGLE-3 的 training-time test 各解决什么问题？
+    a: |
+      **草稿长什么样。** EAGLE（2401.15077）说的特征是目标模型输出头前面的那个隐状态（论文叫 second-to-top-layer，不是倒数第二个 decoder 层）。草稿由三块组成，嵌入层和输出头直接用目标模型的、不训练，中间的自回归头是一个全连接层（把 $2d$ 维压回 $d$ 维）加一层 decoder。可训的参数在 7B 的目标上是 0.24B，70B 上是 0.99B。
+
+      **为什么在特征层。** 论文的看法是特征序列比 token 序列更有规律，在特征上自回归更直接，猜下一个特征再用目标模型的输出头得到 token。图 4 的消融（`Vicuna 7B`、`MT-Bench`、温度 0，相对逐个解码）：草稿改用特征，加速从 1.5 倍到 1.9 倍。
+
+      **为什么要错一位的 token。** 采样时，同一个特征 $f_t$ 后面写出的 token 是随机的，写的 token 不同，下一个特征也不同；只看特征序列猜不出下一个特征该是哪一个，论文叫它特征的不确定性。把已经采出的 token（比特征往后错一位）也输进去，草稿就知道走的是哪一枝：同一个消融里加速从 1.9 倍到 2.8 倍。训练用特征的回归损失加 0.1 倍的 token 交叉熵，特征上加均匀噪声；70B 的草稿用 4 张 A100（40G）训 1 到 2 天。
+
+      **无损。** 验证用精确的投机采样，草稿树上每个节点逐个子节点做拒绝采样、被拒就把分布换成残差（§3.3、附录 A.2，和 SpecInfer 一样），论文说温度 0 和采样时输出分布不变都有理论保证（§1）。附录 A.1 写的是温度 0 时子节点取草稿概率最高的几个、采样时从草稿分布采几个，算法 1 的接受概率用的就是采出这个子节点的草稿分布；EAGLE-2 起的公开代码不论温度都取前几名，验证时把候选当 one-hot（`evaluate_posterior` 里 `qx = 1.0`），这样同样无损（见本页「推导」一节）。摘要说 `LLaMA2-Chat 70B` 上相对逐个解码 2.7 到 3.5 倍，和表 1 的 HumanEval、GSM8K、Alpaca 三个任务在温度 0 和 1 下的范围（2.65 到 3.52 倍）对得上（`MT-Bench` 上温度 0 的 3.01 倍在图 1），batch 1，论文没写这些表的 GPU。
+
+      **EAGLE-2（2406.16858）：动态草稿树。** EAGLE 的树形状是固定的；可是同一个位置的接受率随上下文变化很大，而草稿的置信度很接近接受率（`Vicuna 7B` 在 Alpaca 上，置信度低于 0.05 的 token 接受率约 0.04，高于 0.95 的约 0.98）。于是每层按路径上置信度的乘积（整条路径被接受的概率的近似）挑前几个节点往下扩展，扩展完再按这个值重排、留下前 $m$ 个节点去验证（7B 时 60 个、深 6 层）。论文说草稿模型和验证阶段都不改、不用训练，也不放松接受条件，所以仍然无损。动态树的节点是按值挑出的前几名，不是采出来的；公开代码在采样时把候选当 one-hot 来验证，这正是这种挑法要用的规则（EAGLE 第一版的代码按采出子节点的草稿概率验证，EAGLE-2 的提交里改成了 `qx = 1.0`）。摘要说相对逐个解码 3.05 到 4.26 倍，对应表 1 里 7B、13B 的目标在 `MT-Bench` 上温度 0 和 1 的范围，六个任务合起来是 2.5 到 5 倍；摘要说比 EAGLE 快 20% 到 40%；按表 1 算，温度 0 时各格在 19% 到 40% 之间，温度 1 时 EAGLE-2 领先得更多（25% 到 64%），这是推算；论文没写 GPU 和 batch。
+
+      **EAGLE-3（2503.01840）：training-time test。** 论文观察到给 EAGLE 加训练数据提升有限，并把原因归到特征预测：最终要的是 token，要求先猜准特征是额外的约束。去掉特征损失、直接预测 token 以后，第一个草稿的接受率明显提高；但第二步的输入是草稿自己第一步的输出，离训练时见过的真实特征很远，第二个草稿的接受率很低。training-time test 就是训练时也把草稿自己的输出喂回去，模拟测试时的多步草稿。特征损失去掉以后，输入也不必是顶层特征，EAGLE-3 把低、中、高三层的特征拼起来、经全连接层压回 $d$ 维（具体哪几层论文没写）。论文说训练数据加多，加速成比例地提高（图 1，`LLaMA-Instruct 3.1 8B`），以前的做法没有这样的趋势。相对逐个解码最多 6.47 倍（`Vicuna 13B`、HumanEval、温度 0、batch 1），论文说比 EAGLE-2 快 20% 到 40%（摘要说约 1.4 倍）；草稿树沿用 EAGLE-2 的动态树。SGLang 团队在一张 H100、`LLaMA-Instruct 3.1 8B`、SGLang v0.4.4 上测（链长 3、不用树、`MT-Bench`）：batch 64 时吞吐仍是不投机的 1.38 倍，EAGLE 在 batch 24 时已经比不投机慢（0.93 倍）。
+  - id: draft-heads-mtp
+    type: 开放
+    q: MTP 的训练目标怎样变成推理时的草稿？Gloeckle 等的多 token 预测和 DeepSeek-V3 的 MTP 模块有什么不同？拿它当草稿，什么时候划算？
+    a: |
+      **训练目标。** 普通的语言模型每个位置只预测下一个 token；多 token 预测让每个位置再预测后面几个，损失加在一起。它首先是个训练目标，推理时预测更远位置的那部分正好能当草稿，验证照投机解码的规则做。
+
+      **Gloeckle 等（2404.19737）：并行的头。** 共享的主干后面接 $n$ 个独立的头（各是一层 Transformer），再共用一个输出矩阵；第 $k$ 个头预测位置 $t+k$（第 1 个头就是下一个 token 的头），只读主干的隐状态，头之间互不依赖，和 Medusa 一样是并行的。为了参数量可比，加 $n - 1$ 层头就从主干里去掉 $n - 1$ 层。推理默认只用下一个 token 的头，其余的头可以做 greedy 的自投机：7B、预测 4 个 token、在 1T 代码 token 上训练的模型，代码上相对逐个解码 3.0 倍（每次前向平均写出 3.5 个 token）；在 500B 个文本 token 上训练的 7B 模型，文本上约 2.7 倍；在 batch 42 下测（论文没写 GPU），论文说加速在不同 batch 下基本不变。另一个结论是小模型用这个目标反而变差，13B 上 HumanEval 和 `MBPP` 的 pass@1 相对提高 12% 和 17%。
+
+      **DeepSeek-V3（2412.19437 §2.2）：串行的模块。** $D$ 个模块，第 $k$ 个由共用的嵌入层、共用的输出头、一个 Transformer 块和一个 $d \times 2d$ 的投影矩阵组成。它的输入是上一深度在位置 $t$ 的隐状态和位置 $t+k$ 的真实 token 的嵌入（各自归一化后拼起来），预测位置 $t+k+1$，和 Medusa 的第 $k$ 个头预测的位置一样。论文说它保留了每个深度的完整因果链，原则和 EAGLE 相似，只是目的是改善训练。$D = 1$，损失权重前 10T 个 token 是 0.3、之后是 0.1。推理时可以直接丢掉模块，主干照常工作；也可以拿来做投机解码，§5.4.3 说第二个 token 的接受率在不同话题上是 85% 到 90%，每秒生成的 token 数是原来的 1.8 倍，没写硬件、batch、温度和对照，也没写验证用哪种规则（§5.4.3 引的是 Leviathan 等（2211.17192）和 Xia 等 2023 年的两篇，后一篇就是「投机解码：draft–verify 与无损的拒绝采样」那一页说的 SpecDec，它的接受规则不是无损的）。按每轮 1 个草稿算，接受率 $\alpha$ 时每轮平均写出 $1 + \alpha \approx 1.85$ 到 $1.9$ 个 token，扣掉模块自己的时间，和 1.8 倍对得上（这是推算，论文没写）。
+
+      **什么时候划算。**
+
+      - **模块已经在模型里。** 不用另外训草稿，也不用对齐分词和分布；主干和模块一起训，猜得准。
+      - **深度少时上限低。** $D = 1$ 时每轮最多写 2 个 token；想写得更长，要么训更多深度（每个深度一个模块、串行跑），要么把同一个模块反复用（模块训练时只学过一个深度，这样用时后面的位置猜得准不准没有保证）。
+      - **batch 大时。** 验证多算的位置不再免费（见「投机解码：draft–verify 与无损的拒绝采样」那一页），草稿越长越要按负载取舍。
+
+      **追问：MTP 之后，线上系统怎样用并行草稿？** 2026 年的 DSpark（2607.05147，只看了摘要）指出并行草稿一次前向出一长段，但 token 之间没有依赖，接受率沿着这一段衰减得很快；它在并行的主干上接一个轻量的串行模块，并按估计的「前缀还没被拒」的概率给每个请求定验证多长。部署在 `DeepSeek-V4` 的线上服务里，吞吐相同时，每个用户的生成速度比原来的 `MTP-1` 高 60% 到 85%。
+
+      **追问：长上下文时草稿还便宜吗？** 2026 年的 Windowed-MTP（2607.21535，单作者，只看了摘要）指出，混合模型里只有 9% 到 25% 的层是全注意力，原生的全注意力 MTP 头每个草稿步却要读全部 KV，长上下文时一个草稿层读的量能和整个目标模型相当，难、接受率低的负载上，草稿走得深的原生 MTP 甚至比不投机还慢。只给草稿加滑动窗口和 attention sink（验证仍看全文，分布不变）：两类混合模型的三个模型、1M 上下文、一张卡、SGLang 上，每个 decode 步比原生 MTP 快 1.28 到 1.44 倍；接受率相同时 TPOT 按同样的比例改善。
+  - id: draft-heads-compare
+    type: 对比
+    q: 对照本页「图示」一节，独立草稿模型、Medusa、EAGLE、MTP 的草稿各读什么，一轮里要串行跑几次，给出几条候选路径？额外参数、要不要另外训练、能否无损又各是怎样？
+    a: |
+      图里四种做法都在给位置 $t+2$、$t+3$ 出草稿，目标模型上一轮已经在位置 $t+1$ 写出了「很」。
+
+      - **独立草稿模型**：另一个小模型，只读 token，不读目标模型的隐状态。读「很」写出「好」，再读「好」写出「，」，串行跑 2 次，1 条路径。额外参数是一整个小模型，要另外训或用现成的同族小模型（分词要和目标模型一致），还要给它自己存一份 KV cache。
+      - **Medusa**：两个头都只读目标模型位置 $t$ 的隐状态，不读「很」，头和头之间也互不相读，1 次全出；每个头取前 2 名，组合成 4 条路径、6 个节点的树。额外参数是每个头一层前馈层加一个输出矩阵；Medusa-1 只训头。
+      - **EAGLE**：草稿层读隐状态和「很」，猜出下一个特征，经目标模型的输出头得到「好」；同一个草稿层再读这个特征和「好」，得到「，」。串行跑 2 次，1 条路径（真实的 EAGLE 也用树，图里只画一条链）。额外参数是一个全连接层加一层 decoder，目标冻结后单独训。
+      - **MTP**：模块 1 读主干的隐状态和「很」，模块 2 读模块 1 的隐状态和「好」，结构和 EAGLE 几乎一样，差在每个深度一个模块、和主干在预训练时一起训，而且只用 token 的交叉熵训练，不像 EAGLE 那样还回归下一个特征。串行跑 2 次，1 条路径（DeepSeek-V3 只有 1 个深度，图里画了 2 个）。
+
+      **能否无损。** 四种都能做到，条件是目标模型本身不改、验证用精确的拒绝采样（温度 0 时按 greedy 比对），而且拒绝采样里的草稿分布要和草稿的取法对得上：子节点从草稿分布采出时就用这个分布，按前几名挑出时要把候选当 one-hot，接受概率就是目标模型给它的概率（见本页「推导」一节）。Medusa 的头和 EAGLE-2 起的 EAGLE 公开代码都按前几名挑，EAGLE 的代码在采样时就按 one-hot 验证；按前几名挑却拿草稿的 softmax 去算，输出就不再服从目标模型的分布。Medusa 的典型接受、Medusa-2 的联合微调是 Medusa 论文另外的选择，换来速度，代价是不再无损；DeepSeek-V3 的报告没写 MTP 当草稿时用哪种验证规则。
+
+      **读隐状态的代价。** 读目标模型隐状态的草稿（后三种）便宜又猜得准，但和目标模型绑在一起，换一个目标模型就要重训；独立的小模型只要分词一致，就能换着用。代表加速见维度表和图注，各项的模型、硬件和评测都不同，只能看量级，不能直接比大小。
+
+      **追问：一次前向出一整块草稿，代价是什么？** 块状的 diffusion 草稿（如 DFlash）一次前向给出一整块，块里每个位置的分布只看块前面的上下文和块首那个已经写出的 token，彼此没有依赖，和 Medusa 的头一样。2026 年的 XPress（2608.02438，只看了摘要）指出这样采出的草稿每个 token 单看都可能，连起来在目标模型看来却不太可能，可能因此早早被拒、限制接受长度；2026 年的 DForkTree（2611.12356，只看了摘要）发现草稿树一离开草稿自己的 greedy 路径，草稿的 top-1 准确率就从 89% 掉到 18%，原因是它的条件还是旧的前缀。
+  - id: draft-heads-code
+    type: 手撕
+    q: 用 NumPy 写 Medusa 的候选树：各头的前几名组合成树、树形 attention mask，以及按目标模型的 greedy 结果验证这棵树，返回这一轮写出的 token。怎么测？
+    a: |
+      **实现（本页「手撕」一节的代码）。**
+
+      1. `candidate_tree(sizes)`：一层一层地给当前层的每个节点接 `sizes[d]` 个孩子，节点按层编号，返回每个节点的父节点，树根记为 $-1$。
+      2. `tree_attention_mask(parents)`：节点 $i$ 从自己沿父节点走到树根，路上的每个节点都设成看得见。
+      3. `verify_tree_greedy(tree_tokens, parents, target_argmax)`：`target_argmax[0]` 是目标模型在树根后面的 greedy 结果，`target_argmax[i + 1]` 是在节点 $i$ 后面的，一次带 mask 的前向全部算出；从树根起，先写下目标模型的结果，再看孩子里有没有和它一样的，有就走下去，没有就停。
+
+      **容易错的地方。**
+
+      - 编号和父节点错位：孩子要接在当前层的每个节点下面，并且先记下自己的编号再追加。
+      - mask 只设了自己、没沿父节点往上走，或者写成了转置（祖先看见后代）。
+      - `target_argmax` 错开一位：节点 $i$ 后面的结果在第 $i + 1$ 个。
+      - 停下时忘了写目标模型自己的那个 token，或者不管匹不匹配都走第一个孩子。
+      - 位置编码（这段代码里没有）要按深度给，不能按排开以后的下标。
+
+      **怎么测。**
+
+      - **编号。** `candidate_tree([2, 2])` 是 `[-1, -1, 0, 0, 1, 1]`，和本页图的 `candidateTree` 一样；路径数等于各层候选数之积。
+      - **mask。** 链状的树就是因果 mask（下三角）；每个节点看得见的恰好是自己和祖先，例如两个头各取前 2 名时节点 2 看不见兄弟 3 和另一枝。
+      - **验证。** 用前缀作种子的玩具目标模型，随机的树（兄弟节点的 token 互不相同）验证 300 次，写出的 token 和目标模型逐个 greedy 解码的结果相同，长度是最长匹配路径加 1；一个候选都没对时只写出目标模型的 1 个 token；一条全对的链全部接受再多 1 个；对的是第二名时也能沿它走下去。
+related:
+  - speculative-decoding
+  - diffusion-lm
+papers:
+  - { title: "Fast Inference from Transformers via Speculative Decoding", arxiv: "2211.17192", year: 2022 }
+  - { title: "Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads", arxiv: "2401.10774", year: 2024 }
+  - { title: "EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty", arxiv: "2401.15077", year: 2024 }
+  - { title: "Hydra: Sequentially-Dependent Draft Heads for Medusa Decoding", arxiv: "2402.05109", year: 2024 }
+  - { title: "Better & Faster Large Language Models via Multi-token Prediction", arxiv: "2404.19737", year: 2024 }
+  - { title: "EAGLE-2: Faster Inference of Language Models with Dynamic Draft Trees", arxiv: "2406.16858", year: 2024 }
+  - { title: "DeepSeek-V3 Technical Report", arxiv: "2412.19437", year: 2024 }
+  - { title: "EAGLE-3: Scaling up Inference Acceleration of Large Language Models via Training-Time Test", arxiv: "2503.01840", year: 2025 }
+  - { title: "DFlash: Block Diffusion for Flash Speculative Decoding", arxiv: "2602.06036", year: 2026 }
+  - { title: "Accelerating Speculative Decoding with Block Diffusion Draft Trees", arxiv: "2604.12989", year: 2026 }
+  - { title: "DSpark: Confidence-Scheduled Speculative Decoding with Semi-Autoregressive Generation", arxiv: "2607.05147", year: 2026 }
+  - { title: "Windowed-MTP: Removing the Full-Context Draft-KV Tax at Million-Token Context", arxiv: "2607.21535", year: 2026 }
+  - { title: "XPress: Parallel Refinement for Diffusion Drafters in Speculative Decoding", arxiv: "2608.02438", year: 2026 }
+  - { title: "DForkTree: Accelerating Speculative Decoding with Fork-Aware Block Diffusion Draft Trees", arxiv: "2611.12356", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import DraftHeadsPanel from '@/components/viz/DraftHeadsPanel';
+
+## 直觉
+
+投机解码要一个便宜的草稿先往后猜几个 token，目标模型一次前向验证（见「投机解码：draft–verify 与无损的拒绝采样」那一页）。草稿最直接的来源是另一个小模型，可它要另外训练和部署，分词和分布要和目标模型对得上，还要占显存、存自己的 KV cache。
+
+目标模型自己最后的隐状态里已经有不少关于后面几个 token 的信息。在它上面加几个轻量的头或一层小网络，草稿只有一两层，比目标模型的一次前向便宜得多，也猜得更准。分歧在于草稿 token 之间有没有依赖：Medusa 的每个头各猜一个位置、互不相读，靠候选树多押几种组合；EAGLE（Extrapolation Algorithm for Greater Language-model Efficiency）和 DeepSeek-V3 的 MTP（Multi-Token Prediction，多 token 预测）让后一个位置读前一个位置的结果，一步一步往下猜。
+
+<mark>草稿头读目标模型的隐状态，只有一两层，跑一次比目标模型的一次前向便宜得多。Medusa 的头并行地猜、候选组合成树，用树形 attention mask 一次验证；EAGLE 和 MTP 在隐状态上自回归。能否无损看主干改没改，以及验证规则和草稿的取法配不配套（按前几名挑出的候选要当 one-hot 来验证，接受概率就是目标模型给它的概率）。</mark>
+
+## 图示
+
+<Compare
+  label="独立草稿模型、Medusa、EAGLE、MTP 给同样两个位置出草稿：各读什么、草稿之间有没有依赖、一轮里串行跑几次、给出几条候选路径"
+  legend={[
+    { tone: 'accent', label: '目标模型上一轮写出的 token（实心）和草稿（虚线框）' },
+    { tone: 'latent', label: '草稿要跑的框' },
+  ]}
+  legendNote="三列是位置 t+1、t+2、t+3；主色的箭头是后一个位置读前一个位置的草稿"
+  corner="做法"
+  columns={[
+    { label: '额外参数', hl: 'draft' },
+    { label: '训练' },
+    { label: '草稿自回归', key: true, hl: 'chain' },
+    { label: '无损' },
+    { label: '代表加速' },
+  ]}
+  rows={[
+    { name: '独立草稿模型', cells: ['整个小模型', '另训或用现成的', '是', '能', '3.4 倍'] },
+    { name: 'Medusa', cells: ['每头一层加输出矩阵', '只训头', '否', 'Medusa-1 能', '2.18 倍'] },
+    { name: 'EAGLE', cells: ['一层 decoder', '只训草稿层', '是，在特征上', '能', '3.01 倍'] },
+    { name: 'MTP', cells: ['每个深度一个块', '随预训练一起训', '是，深度之间', '能', '1.8 倍'] },
+  ]}
+  mobile="stack"
+>
+  <ComparePanel name="独立草稿模型" note="另一个小模型，从嵌入层到输出头都是自己的">
+    <DraftHeadsPanel kind="draft" />
+  </ComparePanel>
+  <ComparePanel name="Medusa" note="每个头一层前馈层加自己的输出矩阵，各取前 2 名">
+    <DraftHeadsPanel kind="medusa" />
+  </ComparePanel>
+  <ComparePanel name="EAGLE" note="同一个草稿层跑两次，嵌入层和输出头用目标模型的">
+    <DraftHeadsPanel kind="eagle" />
+  </ComparePanel>
+  <ComparePanel name="MTP" note="DeepSeek-V3 的模块，嵌入层和输出头与主干共用">
+    <DraftHeadsPanel kind="mtp" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到草稿的框、送进草稿的箭头、主色的箭头、Medusa 候选之间的连线或下面的读数上（手机上点一下），四个面板里同一种东西、读数、维度表里对应的一列和「手撕」里对应的一行（有的话）一起高亮。
+
+示意：前缀写到位置 $t$，目标模型上一轮在位置 $t+1$ 写出了「很」，四种做法给位置 $t+2$、$t+3$ 出草稿，token 是随手取的。EAGLE 和 Medusa 实际都用候选树，图里 EAGLE 只画一条链；DeepSeek-V3 的 MTP 只有 1 个深度，图里画了 2 个。「无损」一列的「能」都指做法本身做得到：目标模型本身不改，验证用精确的拒绝采样（温度 0 时按 greedy 比对），采样时按前几名挑出的候选当 one-hot 来验证（见本页「推导」一节）。「能」也不说明各项的代表加速是在无损的验证下测的，Medusa 论文没说加速用的是哪种接受规则，DeepSeek-V3 的报告也没写 MTP 当草稿时的验证规则。代表加速里前三项都相对逐个解码、batch 1：独立草稿模型取 2211.17192 表 2 的 `T5-XXL`（11B）配 `T5-small`，英德翻译、温度 0、一个 `TPU-v4`（逐个解码用的是 `T5X` 的实现）；Medusa-1 取 2401.10774 v3 §3.1 的 `Vicuna-7B`（逐个解码用的是 Hugging Face 的默认实现，论文没写温度）；EAGLE 取 2401.15077 v3 图 1 的 `LLaMA2-Chat 70B`、温度 0；这两项都是 `MT-Bench`，论文没写 GPU。MTP 取 DeepSeek-V3（2412.19437 §5.4.3）说的每秒生成的 token 数 1.8 倍，报告没写硬件、batch、温度和对照。各项的模型、硬件和评测都不同，只能看量级。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**树形 attention mask。** 候选树的节点排成一段（按层编号，父节点总在孩子前面），节点 $i$ 能看见节点 $j$ 当且仅当 $j$ 是 $i$ 自己或 $i$ 的祖先；前缀在 KV cache 里，树根（上一轮目标模型写出的 token）和树的节点一起放进这一次前向，每个节点都看得见这两者。链状的树（每层 1 个）就是普通的因果 mask。位置编码按深度给，所以同一层的兄弟用同一个位置。目标模型一次前向算出每个节点后面的分布：
+
+- **温度 0**：从树根起，看孩子里有没有和目标模型的 greedy 结果一样的，有就走下去，没有就停，再写下目标模型在停下处的结果。同一个头的前几名互不相同，所以每一步最多一个孩子匹配，写出的和逐个 greedy 解码一样。
+- **采样**：在每个节点上逐个子节点做拒绝采样，被拒一次就把目标的分布换成残差再试下一个，全部被拒就从残差采。记目标模型在这个节点后面的分布为 $p$；拒绝采样里的草稿分布 $q$ 必须是这个子节点实际被取出时的分布，所以草稿怎么来决定了 $q$ 怎么取。SpecInfer 的证明假设子节点从草稿分布采出，EAGLE 论文（附录 A.1、A.2）在采样时也这样采，$q$ 就用这个分布，残差是 $\max(0, p - q)$ 归一化（EAGLE 第一版的代码不放回地采，后面的子节点用去掉前面兄弟以后再归一化的草稿分布）。Medusa 的头取各自的前几名，EAGLE-2、EAGLE-3 的公开代码也按草稿的前几名挑子节点，挑法是确定的，$q$ 就是候选 $x$ 上的 one-hot，接受概率是 $p(x)$，被拒就把 $p(x)$ 置 0 再归一化（EAGLE 代码的 `evaluate_posterior` 里写的是 `qx = 1.0`）。两种做法写出的 token 都和直接从目标模型采样同分布。按前几名挑、却拿草稿的 softmax 当 $q$ 就不行：$p = (0.5, 0.3, 0.2)$、$q = (0.2, 0.5, 0.3)$ 时固定取 $q$ 的前 2 名、按 $q$ 验证，写出的分布是 $(0.4, 0.6, 0)$，把这两个候选当 one-hot 验证则是 $(0.5, 0.3, 0.2)$。
+
+**一次出一整块。** DFlash（2602.06036）用一个 5 层的 block diffusion 模型当草稿，把目标模型几层的隐状态注入草稿每一层的 K、V，一次前向给出一整块（块长 16）的草稿；块内的位置互相看得见，但每个位置给的是各自的边缘分布，不随块内别的位置取什么而变。在 `Qwen3-4B`、`Qwen3-8B` 上，MATH-500、温度 0 时最多约 6.1 倍，各任务平均温度 0 时 4.9 倍、温度 1 时 4.1 倍（关闭思考模式、最多生成 2048 个 token，H200，Hugging Face Transformers，相对逐个解码，batch 没写）。DDTree（2604.12989）在这些逐位置的分布上用一个堆按「整条前缀的概率」挑出给定节点数下最好的草稿树，用只看祖先的 mask 一次验证；它证明的最优是对「各位置独立」这个替代目标而言的，不是对真实的接受率。diffusion 语言模型本身见「Diffusion 语言模型：masked diffusion、LLaDA 与 block diffusion」那一页。
+
+<Callout type="warn">
+草稿怎么来本身不决定是否无损，但验证规则要和它配套：子节点从草稿分布采出时按这个分布做拒绝采样，按前几名挑出时把候选当 one-hot（接受概率是目标模型给它的概率），按前几名挑却拿草稿的 softmax 去算就不再无损。精确的拒绝采样（树上逐个子节点做）写出的 token 和直接从目标模型采样同分布，温度 0 时按 greedy 比对写出的和逐个 greedy 解码一样；Medusa 的典型接受不保持分布，Medusa-2 这类和主干一起微调的做法改了目标模型本身。论文报的加速大多是 batch 1，且 GPU 常常没写；batch 大时验证多算的位置不再免费。
+</Callout>
+
+## 手撕
+
+NumPy：`candidate_tree` 把各头的前几名组合成树、按层编号（和本页图里的 `candidateTree` 同一个规则），`tree_attention_mask` 让每个节点只看自己和祖先，`verify_tree_greedy` 按目标模型的 greedy 结果从树根往下走、接受最长的一条路径。测试检查链状的树就是因果 mask、每个节点恰好看见自己的祖先，以及验证写出的 token 和逐个 greedy 解码一样。
+
+<AnnotatedCode src="inference/medusa_eagle_mtp.py" region="main" />

@@ -178,9 +178,9 @@ test('the figure fits, the labels fit their slots, and the sliders line up', asy
   for (const r of sameColumn) expect(Math.abs(r.left - rows[0].left)).toBeLessThan(1);
 });
 
-test('prefill-decode, sampling-strategies and constrained-decoding point here and back', async ({ page }) => {
+test('prefill-decode, sampling-strategies, constrained-decoding and medusa-eagle-mtp point here and back', async ({ page }) => {
   await page.goto(URL);
-  const others = ['inference/prefill-decode', 'inference/sampling-strategies', 'inference/constrained-decoding'];
+  const others = ['inference/prefill-decode', 'inference/sampling-strategies', 'inference/constrained-decoding', 'inference/medusa-eagle-mtp'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);

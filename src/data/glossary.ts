@@ -583,6 +583,20 @@ export const GLOSSARY: GlossaryData = {
       desc: '用花括号、方括号、键值对、字符串、数字、true / false 和 null 写成的文本数据格式，结构化输出最常见的目标。JSON Schema 再规定有哪些键、每个值是什么类型；constrained decoding 按它在每一步把不合格式的 token 去掉。',
       topic: 'constrained-decoding',
     },
+    {
+      term: 'MTP',
+      full: 'Multi-Token Prediction',
+      zh: '多 token 预测',
+      desc: '训练时每个位置除了下一个 token，再预测后面几个 token。DeepSeek-V3 用串行的 MTP 模块，推理时可以丢掉，也可以拿来当投机解码的草稿。',
+      topic: 'medusa-eagle-mtp',
+    },
+    {
+      term: 'EAGLE',
+      full: 'Extrapolation Algorithm for Greater Language-model Efficiency',
+      zh: 'EAGLE 草稿头',
+      desc: '投机解码的一种草稿：用目标模型的嵌入层和输出头，加一层 decoder 在输出头前面的隐状态上自回归。EAGLE-2 让草稿树随置信度长，EAGLE-3 改成直接预测 token。',
+      topic: 'medusa-eagle-mtp',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
