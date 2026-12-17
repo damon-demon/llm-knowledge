@@ -826,3 +826,19 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .fgx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .fgx__read b { color: var(--accent); }
 .fgx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- LinAttnPanel（linear-attention 的 Compare 面板：softmax、并行、recurrent、chunkwise 怎么算每一对） ---------- */
+/* 四个面板算的是同一组因果的对，彼此不是演变关系：这张图不画箭头，四个面板等宽 */
+.cmp:has(.lna) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.lna) .cmp__arrow { display: none; }
+.lna .viz-svg { margin: 6px 0 8px; }
+.lna__cell--pair { fill: var(--accent); fill-opacity: 0.8; }
+.lna__cell--state { fill: var(--viz-latent); fill-opacity: 0.8; }
+.lna__cell--masked { fill: var(--surface-2); stroke: var(--viz-muted); stroke-width: 0.5; stroke-dasharray: 2 2; }
+.lna__chip { fill: var(--surface); stroke: var(--accent); stroke-width: 1.2; }
+.lna__s .viz-block__rect { fill: var(--surface); stroke: var(--viz-latent); stroke-width: 1.5; }
+.viz-svg .lna__s .viz-block__label { font-size: 9px; font-weight: 700; }
+.lna__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.lna__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.lna__read b { color: var(--accent); }
+.lna__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
