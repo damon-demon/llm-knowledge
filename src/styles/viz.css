@@ -852,3 +852,13 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .ssx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .ssx__mode { margin: 4px 0 0; padding: 0 4px; font-size: 0.8rem; line-height: 1.6; color: var(--text); }
 .ssx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- DeltaRulePanel（deltanet-family 的 Compare 面板：同一个覆盖写玩具，四种写入规则留下的状态 S） ---------- */
+/* 格子的深浅（fill-opacity 属性）就是值，这里不能再写 fill-opacity，否则会盖过属性 */
+.dnx .viz-svg { max-width: 150px; margin: 6px auto 8px; }
+.dnx__cell { fill: var(--accent); stroke: var(--viz-muted); stroke-width: 0.5; stroke-opacity: 0.6; }
+.viz-svg .dnx__label { font-size: 9px; fill: var(--text-2); }
+.dnx__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.dnx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.dnx__read b { color: var(--accent); }
+.dnx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
