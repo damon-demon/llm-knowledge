@@ -862,3 +862,22 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .dnx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .dnx__read b { color: var(--accent); }
 .dnx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- HybridMemoryExplorer（hybrid-architectures 的可调图：层的配比、上下文长度和解码时的 KV cache） ---------- */
+.hyx .viz-svg { max-width: 460px; margin: 4px auto 8px; }
+.viz-svg .hyx__label { font-size: 9px; fill: var(--text-2); }
+.hyx__layer--full, .hyx__seg--full { fill: var(--accent); }
+.hyx__layer--linear { fill: var(--viz-latent); }
+.hyx__layer--swa, .hyx__seg--swa { fill: var(--ok); }
+.hyx__base { fill: var(--viz-muted); fill-opacity: 0.5; }
+.hyx__track { fill: var(--surface-2); stroke: var(--viz-muted); stroke-width: 0.5; }
+.hyx__read { margin: 0; font-size: 0.8rem; line-height: 1.7; }
+.hyx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.hyx__read b { color: var(--accent); }
+.hyx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.hyx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 滑块的取值（如「没有 full」「SWA 层」）比默认的 4.5em 宽 */
+.viz-explorable:has(.hyx) .viz-slider { grid-template-columns: auto minmax(0, 1fr) 6em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.hyx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
