@@ -1,0 +1,220 @@
+---
+title: 线性 attention：从核化到 RNN 形式
+module: architectures
+order: 4
+summary: softmax attention 训练时每两个 token 之间都要算一个打分，解码时每一步都要读前面全部的 k、v。线性 attention 把 softmax 换成特征映射的内积，利用结合律把前面的 token 压成一个 d × d 的状态，于是同一个模型有三种等价的算法：并行形式适合训练，recurrent 形式解码时每一步的计算和显存都和长度无关，chunkwise 形式块内并行、块间传状态。代价是固定大小的状态存不下所有键值对，精确召回比 softmax attention 差
+keyPoints:
+  - 核化（2006.16236）：把 $\exp(q^\top k)$ 换成 $\phi(q)^\top \phi(k)$，$\phi(x) = \operatorname{elu}(x) + 1$；先算 $\sum_j v_j \phi(k_j)^\top$（$d \times d$），一层的计算从 $O(T^2 d)$ 变成 $O(T d^2)$，因果的情况可以写成 RNN，论文标题就叫「Transformers are RNNs」。原式还除以 $\phi(q_i)^\top \sum_j \phi(k_j)$，RetNet、`GLA` 去掉了这个分母
+  - 三种形式算的是同一个输出：recurrent 形式 $S_t = S_{t-1} + v_t k_t^\top$、$o_t = S_t q_t$；并行形式 $(Q K^\top \odot M) V$，$M$ 是因果 mask；chunkwise 形式块内用并行形式、块间只传 $S$。训练用并行或 chunkwise，解码用 recurrent
+  - 衰减：RetNet（2307.08621）用 $S_t = \gamma S_{t-1} + v_t k_t^\top$，每个 head 一个固定的 $\gamma$，论文给了并行、recurrent、chunkwise recurrent 三种表示；`GLA`（2312.06635）把 $\gamma$ 换成由输入算出、每个 key 维度一个的门，并用 chunkwise 形式写了硬件高效的 FlashLinearAttention
+  - 还有一类状态是向量的：`RWKV`（2305.13048）的 `WKV` 是对过去的 value 按通道指数衰减的加权平均，衰减率每个通道一个、学到以后不随输入变；写成 recurrent 形式时每个通道只存分子、分母两个数，不是 $d \times d$ 的矩阵。论文把这种并行训练、RNN 式推理的模型做到 14B 参数
+  - 召回差：所有历史都压在 $d \times d$ 的状态里，key 多于 $d$ 个时不可能两两正交，叠加写入会互相干扰。Zoology（2312.04927）在 Pile 上训 10B token 的 70M 到 360M 的模型里发现，gated convolution 类模型和 attention 的平均质量差距有 82% 能用联想召回解释；Based（2402.18668）在召回和吞吐之间取舍，`JRT`（2407.05483）把上下文读两遍
+stats:
+  - { value: "O(T²d) → O(Td²)", label: "训练时一层的计算：softmax attention 对按前缀和算的线性 attention（T 是长度，d 是 head 的维度；带因果 mask 的并行形式仍要算 T × T 个打分）" }
+  - { value: "d × d", label: "线性 attention 解码时每个 head 存的状态，和长度无关" }
+  - { value: "82%", label: "Zoology（2312.04927）：在 Pile 上训 10B token 的 70M 到 360M 的模型里，gated convolution 类模型和 attention 的平均质量差距能用联想召回解释的部分" }
+questions:
+  - id: linattn-kernel
+    type: 概念
+    q: 线性 attention 是怎样把 attention 的复杂度从长度的平方降到线性的？代价是什么？
+    a: |
+      softmax attention 的第 $i$ 个输出是
+
+      $$
+      o_i = \frac{\sum_{j \le i} \exp(q_i^\top k_j)\, v_j}{\sum_{j \le i} \exp(q_i^\top k_j)}
+      $$
+
+      （省略了缩放 $1/\sqrt{d}$。）$\exp(q_i^\top k_j)$ 写不成有限维的「只和 $q_i$ 有关的向量」与「只和 $k_j$ 有关的向量」的内积（2006.16236：指数核对应的特征映射是无穷维的，精确的线性化做不到），所以每一对 $(i, j)$ 的打分都要单独算，训练时是 $T \times T$ 个。
+
+      **核化。** 2006.16236 把 $\exp(q^\top k)$ 换成特征映射的内积 $\phi(q)^\top \phi(k)$，用的是 $\phi(x) = \operatorname{elu}(x) + 1$（每一维都是正数，相似度也是正的）。这样求和里只剩 $\phi(q_i)$ 一个和 $i$ 有关的因子，可以提到求和外面：
+
+      - 分子是 $\big(\sum_{j \le i} v_j \phi(k_j)^\top\big) \phi(q_i)$，括号里是一个 $d \times d$ 的矩阵，对 $i$ 做前缀和就行，不用再看每一对；
+      - 分母是 $\phi(q_i)^\top \sum_{j \le i} \phi(k_j)$，同样是前缀和。
+
+      一层的计算从 $O(T^2 d)$ 变成 $O(T d^2)$；因果的情况下，前缀和就是一个按 token 更新的状态，模型变成一个 RNN，论文的标题就叫「Transformers are RNNs」。摘要说在很长序列的自回归预测上最多快 4000 倍。
+
+      **代价：**
+
+      - 不再是 softmax：$\operatorname{elu}(x) + 1$ 这类低维特征映射给出的 $\phi(q)^\top \phi(k)$，通常不像 $\exp$ 那样能把权重集中到少数几个 token 上；
+      - 所有历史压进一个 $d \times d$ 的状态，能精确记住的键值对有限，召回比 softmax attention 差（见本页「面试追问」一节的 `linattn-recall`）；
+      - 长度不比 $d$ 大多少时，$T d^2$ 并不比 $T^2 d$ 省。
+
+      RetNet（2307.08621）没有这个分母：并行形式里把每一行打分除以 $\max(|\sum_j R_{ij}|, 1)$（$R$ 是乘上衰减 mask 的打分）只为数值稳定，每个 head 的输出要过 GroupNorm，这个缩放不改变结果；`GLA`（2312.06635）引用 RetNet 的经验，说 $\phi$ 取恒等映射、不带分母实际效果就很好，在输出上另加每个 head 的归一化和 Swish 输出门。Based（2402.18668）的线性 attention 保留了分母。本页的公式和代码都不带分母，并把 $\phi$ 作用过的 $q$、$k$ 直接记作 $q$、$k$。
+
+      **追问：`GLA` 的门是什么样的？** RetNet 每个 head 的衰减 $\gamma$ 是固定的常数。`GLA` 的门 $\alpha_t$ 由当前输入算出，每个 key 维度一个，按本页的记号是 $S_t = S_{t-1} \operatorname{Diag}(\alpha_t) + v_t k_t^\top$。论文的主要实验是 340M、1.3B 参数，训练 15B、100B token；摘要说 FlashLinearAttention 作为单独的一层，即使在 1K 这样的短序列上也比 FlashAttention-2 快，在 2K 长度上训练的模型能用到 20K 以上，困惑度没有明显变差。
+  - id: linattn-cost
+    type: 计算
+    q: 一个 head 的维度 $d = 128$，上下文已有 $T = 32{,}768$ 个 token。解码下一个 token 时，softmax attention 和（不带分母的）线性 attention 这个 head 各要存多少个数、做多少次乘加？上下文多长时两者存的一样多？
+    a: |
+      - **softmax attention**：KV cache 存 $2Td = 2 \times 32{,}768 \times 128 = 8{,}388{,}608$ 个数。新 token 的 $q$ 和每个 $k$ 做内积是 $Td$ 次乘加，按权重加权求和 $v$ 又是 $Td$ 次，一共约 $2Td \approx 8.4\text{M}$ 次，随长度线性增长。
+      - **线性 attention**：只存状态 $S$，$d^2 = 16{,}384$ 个数。更新 $S \leftarrow S + v k^\top$ 是 $d^2$ 次乘加，读出 $S q$ 又是 $d^2$ 次，一共 $2d^2 = 32{,}768$ 次，和长度无关。
+      - 存的数之比是 $2Td / d^2 = 2T/d = 512$，乘加之比是 $2Td / 2d^2 = T/d = 256$。$2Td = d^2$ 时 $T = d/2 = 64$：上下文超过 64 个 token，线性 attention 存的就更少；乘加要 $T > d = 128$ 时才更少。
+
+      这里只算了一个 head、一层。带衰减时更新多 $d^2$ 次乘法（$S \leftarrow \gamma S + v k^\top$），数量级不变；特征映射把 $q$、$k$ 的维度扩大时（Based 的泰勒展开就是这样），状态跟着变大。训练时的账不同：并行形式要算 $T \times T$ 的打分，chunkwise 形式块长为 $C$ 时约 $O(T C d + T d^2)$，见本页「推导」一节。
+  - id: linattn-compare
+    type: 对比
+    q: 对照本页「图示」一节，比较四个面板：训练时各显式算了哪些对、哪些对经过状态 $S$，解码时各要存什么？后三个面板的输出为什么完全一样，召回能力却和第一个不同？
+    a: |
+      四个面板画的都是 8 个 token 的因果 attention，看得见的都是 $j \le i$ 的 36 对：
+
+      - **softmax attention**：36 对都显式算出打分，再按行做 softmax；解码时要存前面全部 8 组 k、v，存的东西随长度增长。
+      - **并行形式**：同样 36 对显式算出 $q_i^\top k_j$，乘上因果 mask，不做 softmax；适合训练，解码时改用 recurrent 形式。
+      - **recurrent 形式**：一对都不显式算，每个 token 把 $v_t k_t^\top$ 写进同一个 $S$，36 对都经过 $S$；训练时要串行走 8 步，解码时只存一个 $d \times d$ 的 $S$。
+      - **chunkwise 形式**（块长 4）：块内 $2 \times 10 = 20$ 对显式算，块间的 16 对经过前一块留下的 $S$；串行的只有 2 块。
+
+      后三个面板是同一个函数 $o_i = \sum_{j \le i} (q_i^\top k_j) v_j$ 的三种算法：$(q_i^\top k_j)\, v_j = (v_j k_j^\top)\, q_i$（矩阵乘法的结合律），再用乘法对加法的分配律把对 $j$ 的求和挪到乘 $q_i$ 之前，所以先算 $q_i^\top k_j$ 再加权求和（并行形式），还是先把 $v_j k_j^\top$ 加起来再乘 $q_i$（recurrent 形式），结果一样，只是算的顺序和能不能并行不同。本页的手撕代码用 `torch.testing.assert_close` 检查三者一致。
+
+      softmax attention 是另一个函数：$\exp(q_i^\top k_j)$ 写不成有限维特征的内积，没法先对 $j$ 求和，所以每一对都要显式算，代价是存全部 k、v；好处也在这里，任何一个旧的 k、v 都原样留着，新 token 想取哪个就能精确地取出来。线性 attention 的三种形式把所有历史叠进一个 $d \times d$ 的 $S$，key 一多就互相干扰，取不准。
+  - id: linattn-recall
+    type: 开放
+    q: 线性 attention 的召回为什么比 softmax attention 差？有哪些补救办法？
+    a: |
+      **原因：状态是固定大小的。** 写入 $n$ 对以后 $S = \sum_j v_j k_j^\top$，用某个旧的 key $k_i$ 去读：
+
+      $$
+      S k_i = (k_i^\top k_i)\, v_i + \sum_{j \ne i} (k_j^\top k_i)\, v_j
+      $$
+
+      第二项是串扰。key 两两正交时串扰为 0，但 $d$ 维里最多只有 $d$ 个两两正交的向量，key 多于 $d$ 个时一定互相干扰；而且同一个 key 写两次时，两次的 value 会加在一起，旧值擦不掉。softmax attention 把每个 k、v 原样存着，没有这个上限。
+
+      **证据。** Zoology（2312.04927）在 Pile 上训了 17 个 70M 到 1.4B 的模型，gated convolution 类模型（H3、Hyena、`RWKV`）比 attention 差最多 2.1 个困惑度。在 70M 到 360M、训 10B token 的那几组里，联想召回（前文出现过的「键 → 值」再被问到）只占 6.4% 的 token，却解释了平均 82% 的差距；70M 的 attention 模型在联想召回的 token 上，困惑度就比训了 50B token 的 1.4B Hyena 低约 1 个点（2.41 对 3.43）。论文据此设计了多查询的联想召回合成任务 `MQAR`。
+
+      **补救：**
+
+      - **用状态大小换召回**：Based（2402.18668）用二阶泰勒展开的特征映射，配上很小的滑动窗口 attention（论文 v2 正文：约 20% 线性 attention 层、20% 滑动窗口 attention 层、60% gated convolution 层），通过窗口大小和特征维度调状态大小，在召回和吞吐之间取舍；摘要说 1.3B 的模型生成 1024 个 token 时吞吐是 FlashAttention-2 的 24 倍。
+      - **读两遍**：`JRT`（2407.05483）把上下文在提示里重复一遍，recurrent 模型看过问题以后还能再读一次上下文，决定该记什么；摘要说在 16 个 recurrent 模型、6 个上下文学习任务上平均提高 11.0 ± 1.3 分。
+      - **改写入规则**：线性 attention 只会叠加；先读出旧值、按误差改写的 delta rule 可以覆盖同一个 key 的旧值。
+      - **和少量 full attention 混合**：大部分层用线性 attention 层，留几层 full attention 负责精确召回。
+
+      2501.12352 给了一个统一的看法：线性 attention、状态空间模型、fast-weight programmer、在线学习器乃至 softmax attention，都是「测试时回归」的特例，状态是在线拟合「key → value」映射的结果，区别在三个选择：回归的权重、回归器的函数类、测试时的优化算法。换一个回归目标或优化器，就得到不同的层。按这个看法，线性 attention 相当于在最小二乘的记忆 $V^\top K (K^\top K)^{-1}$ 里把 $K^\top K$ 近似成单位阵（得到的正是 $S = \sum_j v_j k_j^\top$）：只有 key 不多于 $d$ 个、而且两两正交、长度为 1 时，线性 attention 才是最优的线性记忆，否则忽略了 key 之间的相关性，召回变差；论文还推出输出归一化的作用是近似补回这个逆矩阵带来的自归一化。
+
+      **追问：召回差是容量不够，还是没训出来？** 2026 年的 2611.32969 在合成任务上发现，可召回的条目数随状态大小的 scaling 在测试的几种线性 attention 架构之间相似，规模够大时单层也能学会跨长距离检索上千个关联；但标准的语言模型训练不能可靠地教会线性模型从上下文复制，而可比的 softmax 模型能学会。作者在训练时加强召回的监督，试了两种做法：上下文内的句子重复、按上下文敏感度重新加权损失；摘要说两种做法都能提高召回密集的基准、拉近长距离召回和 softmax 基线的差距，不改架构、token 预算和步数，代价是通用的语言建模略差。作者据此认为线性 attention 有不小的召回容量，只是归纳偏置和语言模型训练的要求，让这种能力没有专门的激励就很难练出来。
+
+      **追问：短卷积有什么用？** 2026 年的 2609.16183（作者注明是初步结果的预印本）在固定状态预算的合成多查询召回任务上，沿三个单一旋钮拆解：短的因果卷积、转移矩阵的结构（rank-1 的 delta rule 对对角）、衰减。摘要说卷积的作用最大，在同样的训练下两类模型里都是约 +0.5 的召回；拿不带卷积的单元和带卷积的 Mamba 比，测到的其实是缺了卷积，而不是递推本身。
+  - id: linattn-impl
+    type: 手撕
+    q: 用 PyTorch 写出线性 attention 的并行形式、recurrent 形式和 chunkwise 形式（带可选的标量衰减 $\gamma$），并说明怎样测试三者等价。
+    a: |
+      完整代码和测试见本页「手撕」一节。关键几行：
+
+      ```python
+      scores = (q @ k.T) * decay_mask(T, gamma, q.dtype)       # 并行形式
+      S = gamma * S + torch.outer(v[t], k[t])                   # recurrent 形式
+      inter = (qc @ S.T) * (gamma ** pos)[:, None]              # chunkwise：前一块的状态
+      S = gamma ** n * S + (vc * (gamma ** (n - pos))[:, None]).T @ kc
+      ```
+
+      要点：
+
+      - **衰减 mask**：$D_{ij} = \gamma^{i-j}$（$j \le i$），用 `torch.where` 选，不要乘布尔 mask：$j > i$ 时指数是负的，$\gamma$ 很小时会溢出成 inf，inf 乘 0 得 NaN。
+      - **chunkwise**：块里第 $i$ 个（从 1 数起）query 读前一块的状态时乘上 $\gamma^i$，块内部分直接调用并行形式；块尾更新状态时，块里第 $j$ 个 token 的写入乘上 $\gamma^{n-j}$。最后一块可以不满。
+      - **测试**：三种形式 `assert_close`（$\gamma = 1$、0.9、0.5）；块长不整除长度；不带衰减时等于逐项求和的定义；带衰减时每个旧 token 乘上 $\gamma^{t-j}$；改未来的 token 不影响过去的输出；$\gamma$ 很小、序列很长时 mask 里没有 NaN。
+related: []
+papers:
+  - { title: "Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention", arxiv: "2006.16236", year: 2020 }
+  - { title: "RWKV: Reinventing RNNs for the Transformer Era", arxiv: "2305.13048", year: 2023 }
+  - { title: "Retentive Network: A Successor to Transformer for Large Language Models", arxiv: "2307.08621", year: 2023 }
+  - { title: "Zoology: Measuring and Improving Recall in Efficient Language Models", arxiv: "2312.04927", year: 2023 }
+  - { title: "Gated Linear Attention Transformers with Hardware-Efficient Training", arxiv: "2312.06635", year: 2023 }
+  - { title: "Simple linear attention language models balance the recall-throughput tradeoff", arxiv: "2402.18668", year: 2024 }
+  - { title: "Just read twice: closing the recall gap for recurrent language models", arxiv: "2407.05483", year: 2024 }
+  - { title: "Test-time regression: a unifying framework for designing sequence models with associative memory", arxiv: "2501.12352", year: 2025 }
+  - { title: "Anatomy of Associative Recall in Fixed-State Recurrences: A Matched-State Decomposition, an Interference Wall, and a Curriculum That Breaks It", arxiv: "2609.16183", year: 2026 }
+  - { title: "Eliciting the Recall Capacity of Linear Attention", arxiv: "2611.32969", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import LinAttnPanel from '@/components/viz/LinAttnPanel';
+
+## 直觉
+
+softmax attention（见「SDPA 与 causal mask」那一页）让每个 token 和前面所有 token 两两打分：训练时一层要算 $T \times T$ 个打分，解码时每生成一个 token 都要读一遍前面全部的 k、v，KV cache 随长度一直涨。
+
+线性 attention 把 $\exp(q^\top k)$ 换成特征映射的内积。打分拆成了只和 $q$ 有关的向量与只和 $k$ 有关的向量的内积，矩阵乘法的结合律就能用上（2006.16236 原式的归一化分母也能这样先加起来）：先把前面每个 token 的 $v_j k_j^\top$ 加成一个 $d \times d$ 的矩阵 $S$，新 token 拿自己的 $q$ 乘一下就是输出。$S$ 可以一个 token 一个 token 地更新，模型就成了 RNN：解码时只存 $S$，每一步的计算和显存都和长度无关。训练时又可以把 $T \times T$ 的打分一次算完，或者分块算。
+
+<mark>线性 attention 的并行、recurrent、chunkwise 三种形式算的是同一个输出：并行形式适合训练，recurrent 形式适合解码，chunkwise 形式在两者之间折中；共同的代价是所有历史都压进一个 $d \times d$ 的状态。</mark>
+
+## 图示
+
+<Compare
+  label="8 个 token 的因果 attention：四种算法各显式算哪些对、哪些对经过状态 S，解码时存什么"
+  legend={[
+    { tone: 'accent', label: '显式算出打分的一对' },
+    { tone: 'latent', label: '经过状态 S 的一对' },
+    { tone: 'muted', label: '看不见（j > i）' },
+  ]}
+  legendNote="每个面板的格子：行是 query，列是 key；下面一行是解码时存的东西"
+  corner="形式"
+  columns={[
+    { label: '训练时怎么算' },
+    { label: '每生成一个 token' },
+    { label: '解码时的显存' },
+    { label: '精确召回', key: true },
+  ]}
+  rows={[
+    { name: 'softmax', cells: ['约 $T^2/2$ 对，并行', '$O(td)$', '随 $t$ 增长', '能'] },
+    { name: '并行形式', cells: ['约 $T^2/2$ 对，并行', '不用来解码', '不用来解码', '受限于状态'] },
+    { name: 'recurrent 形式', cells: ['串行 $T$ 步', '$O(d^2)$', '$d \\times d$', '受限于状态'] },
+    { name: 'chunkwise 形式', cells: ['块内并行，串行 $T/C$ 块', '$O(d^2)$', '$d \\times d$', '受限于状态'] },
+  ]}
+>
+  <ComparePanel name="softmax" note="按行 softmax，存全部 k、v">
+    <LinAttnPanel kind="softmax" />
+  </ComparePanel>
+  <ComparePanel name="并行形式" note="乘上因果 mask，不做 softmax">
+    <LinAttnPanel kind="parallel" />
+  </ComparePanel>
+  <ComparePanel name="recurrent 形式" note="每个 token 写进同一个 S">
+    <LinAttnPanel kind="recurrent" />
+  </ComparePanel>
+  <ComparePanel name="chunkwise 形式" note="块内并行，块间传 S">
+    <LinAttnPanel kind="chunk" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到格子、状态 S 或下面的读数上（手机上点一下），四个面板里同一种东西和「手撕」里算它的一行一起高亮。
+
+示意：格子只表示每一对怎么算，不表示打分的大小；chunkwise 形式的块长是 4。后三个面板算的是同一个输出（本页「推导」一节）；表格里 $T$ 是训练时的序列长度，$t$ 是解码时前面已有的 token 数（含提示），$d$ 是 head 的维度，$C$ 是块长。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**并行形式等于 recurrent 形式。** 不带分母、$\phi$ 已经作用在 $q$、$k$ 上时，第 $i$ 个输出是
+
+$$
+o_i = \sum_{j \le i} (q_i^\top k_j)\, v_j = \Big( \sum_{j \le i} v_j k_j^\top \Big) q_i = S_i q_i
+$$
+
+括号里就是 recurrent 形式的状态：$S_i = S_{i-1} + v_i k_i^\top$。把所有 $i$ 写成矩阵，左边是 $(Q K^\top \odot M) V$，$M$ 是下三角全 1 的因果 mask：先算 $T \times T$ 的打分，可以一次并行算完；右边一个 token 一步，每步 $O(d^2)$。
+
+**衰减。** RetNet（2307.08621）给状态加一个每个 head 固定的衰减 $\gamma$：$S_i = \gamma S_{i-1} + v_i k_i^\top$。展开以后第 $j$ 个 token 的写入在第 $i$ 步时衰减了 $i - j$ 次：
+
+$$
+o_i = \sum_{j \le i} \gamma^{\,i-j} (q_i^\top k_j)\, v_j
+$$
+
+并行形式里的 $M$ 换成 $D_{ij} = \gamma^{\,i-j}$（$j \le i$，其余为 0）。`GLA`（2312.06635）把 $\gamma$ 换成随输入变化、每个 key 维度一个的门：$S_i = S_{i-1} \operatorname{Diag}(\alpha_i) + v_i k_i^\top$。`RWKV`（2305.13048）的 `WKV` 也是按通道指数衰减，再除以同样衰减的权重之和，当前 token 另有一个加成。
+
+**chunkwise 形式。** 把序列切成长为 $C$ 的块。前一块结束时的状态是 $S_s$，块里的第 $i$ 个 token（$s < i \le s + C$）：
+
+$$
+o_i = \underbrace{\gamma^{\,i-s} S_s q_i}_{\text{块间}} + \underbrace{\sum_{s < j \le i} \gamma^{\,i-j} (q_i^\top k_j)\, v_j}_{\text{块内}}
+$$
+
+块内一项就是块上的并行形式；块间一项只用到前一块留下的 $S_s$。块尾更新状态：$S_{s+C} = \gamma^C S_s + \sum_{s < j \le s + C} \gamma^{\,s+C-j} v_j k_j^\top$。块内的打分每块 $C^2$ 个，一共约 $T C d$ 次乘加；块间每个 token 读一次 $d \times d$ 的状态，块尾再把整块写进状态，各约 $T d^2$；只有 $T / C$ 块要串行。合起来是 2312.06635 给的 $O(TCd + Td^2)$，$T > d$ 时低于 $O(T^2 d)$。$C$ 取 64 这一类数时，块内是矩阵乘，适合 GPU；FlashLinearAttention（2312.06635）就是按这个思路写的 kernel。recurrent 形式的总计算量最少，但 2312.06635 §3.2 指出逐 token 的更新是逐元素运算，用不上 tensor core，实际并不快；朴素地训练 recurrent 形式还要把每一步的 $S$ 都存下来反传，2006.16236 把梯度也写成前缀和，不用存每一步的 $S$。
+
+<Callout type="warn">
+本页的公式和代码都不带分母（RetNet、`GLA` 的写法），没有输出的归一化和门。2006.16236 的原式还除以 $\phi(q_i)^\top \sum_{j \le i} \phi(k_j)$；`GLA` 去掉分母以后，在输出上加了每个 head 的归一化和 Swish 输出门。三种形式在数学上相等，浮点下计算顺序不同，结果只差舍入误差。
+</Callout>
+
+## 手撕
+
+下面用 PyTorch 写线性 attention 的三种形式，带可选的标量衰减 $\gamma$；softmax attention 见「SDPA 与 causal mask」那一页的 `sdpa`。测试检查：衰减 mask 的值，$\gamma$ 很小、序列很长时没有 NaN；三种形式在 $\gamma = 1$、0.9、0.5 时一致；块长不整除长度；不带衰减时等于逐项求和的定义；带衰减时每个旧 token 乘上 $\gamma^{t-j}$；改未来的 token 不影响过去的输出；$\operatorname{elu}(x) + 1$ 每一维都是正数。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="architectures/linear_attention.py" region="main" />
