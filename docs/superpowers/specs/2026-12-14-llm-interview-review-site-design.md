@@ -10,7 +10,7 @@
 
 为 LLM Research Scientist 面试做**快速知识复习**的静态网站。
 
-- **全面**：覆盖通才型 RS 面试的全部领域（22 个模块，约 220 个知识点，约 900–1200 道面试题）。
+- **全面**：覆盖通才型 RS 面试的全部领域（23 个模块，约 220 个知识点，约 900–1200 道面试题）。
 - **可深入**：先看速览，点进去看详解（推导、图示、手撕代码、面试追问、论文出处）。
 - **图形优先**：每个知识点至少 1 张图；重点知识点配交互图或分步动画；对比类内容并排展示。
 - **双端可用**：电脑和手机都能用。卡片层手机优先，交互图以电脑体验为主、手机可用。
@@ -29,7 +29,7 @@
 3. **核对**：核对 arXiv 编号、关键数字和出处。
 4. **用户审阅**：用户审阅通过后，把 `reviewed` 改为 `true`，并更新 `updated` 日期。
 
-## 3. 内容范围：22 个模块
+## 3. 内容范围：23 个模块
 
 模块 ID 用于目录名和 URL。知识点清单以 2026 年年中为基准；之后的新进展由第二阶段每批开工前的"前沿扫描"补充（见 2.1）。
 
@@ -41,7 +41,7 @@
 | | 4 | `position-encoding` | 位置编码 | sinusoidal、learned、RoPE、partial RoPE、ALiBi、NoPE、交错 NoPE（iRoPE）；PI/NTK/YaRN 外推 |
 | | 5 | `tokenization` | Tokenization | BPE、WordPiece、Unigram、byte-level、SuperBPE、词表大小权衡、数字/多语言问题、BLT |
 | 模型与训练 | 6 | `architectures` | 新架构 / 替代架构 | MoE（路由、负载均衡、aux-loss-free、shared expert、fine-grained）、线性 attention、Mamba 1/2、RWKV、Gated DeltaNet、Kimi Linear、混合架构（Jamba；线性层与 attention 层配比）、NSA/DSA、diffusion LM、循环 Transformer（Universal Transformer、MoR、Ouro） |
-| | 7 | `pretraining` | 预训练 | Kaplan vs Chinchilla scaling law、数据受限 scaling（多 epoch 重复）、数据流水线（MinHash 去重、质量过滤、配比 law）、合成数据、预训练蒸馏、annealing/mid-training、稳定性（loss spike、z-loss）、multi-token prediction |
+| | 7 | `pretraining` | 预训练 | Kaplan vs Chinchilla scaling law、数据受限 scaling（多 epoch 重复）、数据流水线（MinHash 去重、质量过滤、配比 law）、合成数据、预训练蒸馏、mid-training（两个知识点：mid-training 与退火；面向推理和 RL 的 mid-training，2026-12-17 用户决定）、稳定性（loss spike、z-loss）、multi-token prediction |
 | | 8 | `distributed` | 分布式训练 / Infra | DP/DDP、ZeRO-1/2/3、FSDP、TP（Megatron）、PP（1F1B、DualPipe）、SP/CP（Ring Attention）、EP 与 DeepEP、通信原语、通信计算重叠、activation checkpointing、FP8/FP4 训练、显存估算、MFU、容错 |
 | | 9 | `hardware` | GPU 与硬件 | SM/HBM/SRAM、Tensor Core、roofline、算术强度、CUDA 编程模型（warp/block）、kernel fusion、Triton、NVLink/InfiniBand、TPU（systolic array） |
 | 后训练 | 10 | `rl-basics` | RL 基础 | MDP、Bellman 方程、policy gradient 定理、REINFORCE 与 baseline、actor-critic、TD 与 Q-learning、重要性采样、on-policy vs off-policy。作为 11–14 模块的前置 |
@@ -57,6 +57,7 @@
 | | 20 | `interpretability-safety` | 可解释性与安全 | induction head、superposition、SAE、attribution graph、logit lens、steering vector、知识编辑（ROME/MEMIT）、幻觉成因、sycophancy、emergent misalignment、alignment faking、jailbreak、prompt injection |
 | | 21 | `coding` | 手撕代码 | 以实现为主体的题：MLP 反向传播、mini autograd、BPE、top-k/top-p 采样、beam search、k-means、logistic regression 等。依附于某个概念的实现（attention、RoPE、LoRA、DPO loss…）写在该概念知识点的 `04 // implementation` 章节里；本模块页同时汇总列出所有含手撕章节的知识点 |
 | | 22 | `papers` | 论文与模型 | 三块：① **代表模型拆解**，每个主流开源模型的关键设计（DeepSeek-V3/R1/V3.2、Qwen3/Qwen3-Next、Kimi K2、Llama 4、gpt-oss、GLM、MiniMax 等）；② **前沿开放问题**，应对"你怎么看 X 的未来"（数据墙、合成数据退化、RL scaling、持续学习、长程 agent 等）；③ **论文时间线**，Transformer → 至今，每篇一句话贡献 |
+| | 23 | `system-design` | 系统设计 | 2026-12-17 用户决定新增，所有模块之后最后做。每页一个设计案例：需求 → 粗略估算 → 架构 → 瓶颈与取舍 → 追问，配一个可调的容量估算器；题目以开放题和计算题为主。例：给定 QPS 和延迟目标的推理服务、在 N 张卡上训练 70B 或 MoE 模型、RL 后训练系统、RAG / agent 系统、评估平台 |
 
 ## 4. 信息架构与页面
 
@@ -68,7 +69,7 @@
 
 ### 4.2 首页：知识地图（分组卡片墙）
 
-- 按 5 个分组展示 22 个模块卡片。每张卡显示：模块名、知识点数、题目数、2–3 个代表知识点 chip。
+- 按 5 个分组展示 23 个模块卡片（`system-design` 的卡片在最后一批加入）。每张卡显示：模块名、知识点数、题目数、2–3 个代表知识点 chip。
 - 还没有内容的模块显示为"待补充"状态（变灰，不可点击）。
 - 电脑端每行 4 列；手机端单列。
 
@@ -113,7 +114,7 @@
 
 ### 5.1 目录与文件
 
-- `src/content/modules.yaml`：22 个模块的 `id`、`name`、`group`、`order`、`description`。
+- `src/content/modules.yaml`：23 个模块（`system-design` 最后一批加入）的 `id`、`name`、`group`、`order`、`description`。
 - `src/content/topics/<module>/<topic>.mdx`：一个知识点一个文件，文件名即 topic slug（全站唯一）。
 - **粒度约定**：一组通常放在一起比较的方法合成一个知识点（例如 `attention-variants` 覆盖 MHA/MQA/GQA/MLA，`zero-fsdp` 覆盖 ZeRO 1/2/3 与 FSDP，`ppo-dpo-grpo` 覆盖三种对齐算法）；单独成立的概念各自一个知识点（例如 `rope`、`kv-cache`）。
 
