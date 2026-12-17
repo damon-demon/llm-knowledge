@@ -1114,3 +1114,33 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 
 /* 读数里的数和单位不分开折行 */
 .kvt__row b { white-space: nowrap; }
+
+/* ---------- SamplingExplorer（sampling-strategies 的「图示」：12 个 token 的玩具 logits，温度、top-k、top-p、min-p 之后留下哪些） ---------- */
+.smp .viz-svg { max-width: 560px; margin-inline: auto; }
+.smp__grid { stroke: var(--border); stroke-width: 1; }
+.smp__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .smp__tick { font-size: 8.5px; fill: var(--text-2); }
+/* 左边灰色的柱：只除以温度的概率；右边主色的柱：截断、重新归一化以后的概率 */
+.smp__temp rect { fill: color-mix(in srgb, var(--viz-muted) 55%, transparent); }
+.smp__final rect { fill: var(--accent); }
+.viz-svg .smp__tok { font-size: 9px; fill: var(--text); }
+.viz-svg .smp__tok--cut { fill: var(--text-2); }
+.viz-svg .smp__mark { font-size: 7.5px; font-weight: 600; fill: var(--text-2); }
+/* 截断线：top-k 竖的虚线、top-p 竖的实线、min-p 警示色的横线 */
+.smp__line { stroke-width: 1.5; }
+.smp__k .smp__line { stroke: var(--text); stroke-dasharray: 3 2; }
+.smp__p .smp__line { stroke: var(--text); }
+.smp__m .smp__line { stroke: var(--warn-text); stroke-dasharray: 4 2; }
+/* 细线外面的透明命中层，指针落得上去 */
+.viz-svg .smp__hit, .viz-svg [data-hl-on] .smp__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.smp__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.smp__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.smp__read b { color: var(--accent); }
+.smp__cell { padding: 0 2px; border-radius: 4px; white-space: nowrap; }
+.smp__row[data-hl-on], .smp__cell[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.smp__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 「预设」滑块的取值是一段文字，比默认的 4.5em 宽 */
+.viz-explorable:has(.smp) .viz-slider { grid-template-columns: auto minmax(0, 1fr) 10em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.smp) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
