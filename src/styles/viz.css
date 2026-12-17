@@ -1237,3 +1237,27 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .cmp:has(.dhx) .cmp__panels { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- WeightQuantExplorer（weight-quantization 的「图示」：比特数、scale 的分组和方法，量化误差落在哪、权重误差和输出误差） ---------- */
+.wqx .viz-svg { max-width: 620px; margin-inline: auto; }
+.viz-svg .wqx__title, .viz-svg .wqx__col, .viz-svg .wqx__axis { font-size: 8.5px; fill: var(--text-2); }
+.viz-svg .wqx__col--on { fill: var(--accent); font-weight: 700; }
+/* 激活的柱：灰色，激活大的输入通道 6 用主色 */
+.wqx__bar { fill: var(--viz-muted); }
+.wqx__bar--big { fill: var(--accent); }
+.wqx__base { stroke: var(--border); stroke-width: 1; }
+/* 误差格子点亮时描边细一点，免得盖住颜色 */
+.viz-svg .wqx__err[data-hl-on] .viz-heat__cell { stroke-width: 1px; }
+/* 共用一个 scale 的框：画在误差格子上面，不接指针（否则挡住误差热力图），靠读数那一行点亮 */
+.wqx__groups, .wqx__group { pointer-events: none; }
+.wqx__group { fill: none; stroke: var(--text); stroke-width: 0.8; }
+.wqx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.wqx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.wqx__read b { color: var(--accent); }
+.wqx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.wqx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 三个滑块的名字一栏固定 6.5em（最长的「scale 的分组」约 5.6em），值一栏 7em（最长的「每个输出通道」6em），三条滑条的左端对齐 */
+.viz-explorable:has(.wqx) .viz-slider { grid-template-columns: 6.5em minmax(0, 1fr) 7em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.wqx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
