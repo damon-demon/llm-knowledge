@@ -124,7 +124,7 @@ test('the glossary sends SWA here, and the three linear pages and gated-attentio
   await page.goto(URL);
   await expect(page.locator('#gl-swa')).toHaveCount(1);
   await expect(page.locator('#gl-swa .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['architectures/linear-attention', 'architectures/mamba-ssm', 'architectures/deltanet-family', 'transformer/gated-attention'];
+  const others = ['architectures/linear-attention', 'architectures/mamba-ssm', 'architectures/deltanet-family', 'transformer/gated-attention', 'architectures/sparse-attention'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);

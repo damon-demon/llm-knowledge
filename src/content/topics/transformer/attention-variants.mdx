@@ -73,7 +73,7 @@ questions:
       在精确算术下和显式的 QK RMSNorm 完全等价，MLA 的 latent 解码路径不变。作者在 400M 参数、最多 100B token 的训练里报告：训练 loss 和下游准确率都好于 QK clipping（QK-Clip 这类做法）；H800 上的解码延迟到 256k 上下文时增加不到 2%。
 
       追问：这只是 400M 规模的结果，大模型上 QK-Clip 和 QK-Normed MLA 谁更好还没有定论。
-related: [rope, attention-basics, qk-norm, params-flops]
+related: [rope, attention-basics, qk-norm, params-flops, sparse-attention]
 papers:
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
   - { title: "Fast Transformer Decoding: One Write-Head is All You Need", arxiv: "1911.02150", year: 2019 }

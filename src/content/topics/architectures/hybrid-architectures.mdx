@@ -100,7 +100,7 @@ questions:
       **追问：混合模型里的线性层真的负责召回吗？** 2026 年的 2612.20573 测了 8 个蒸馏出来的 75% 混合 `Qwen3-4B`，以及预训练的 `Qwen3.5-4B` 和 `Granite-4.0-H-Micro`：把 softmax 层前缀的 KV cache 遮掉以后，所有模型单独的精确召回都降到 0，尽管 cache 完整时准确率很高。作者把这一现象归因于 75% 线性的混合模型里线性层「搭 softmax 的便车」（softmax free-riding），90% 线性的 Granite 还有耦合的路径依赖，另外还有相关 key 之间的串扰；论文为此提出了 `CW-KDN` 架构和 `FK2R` 蒸馏方法。
 
       **追问：转换时线性层的门怎么初始化？** 2026 年的 2606.16429（`Taylor-Calibrate`）说，直接把教师的 attention 投影拷进 Gated DeltaNet 学生，并没有给出新的衰减、写入和输出门的动态，转出来的模型常常起点很差，要花很多蒸馏 token 修初始化。这篇论文用教师 attention 的统计量（由 Taylor 展开引导）设定 value 投影、记忆的时间尺度、写入门和输出门，再逐层做一小步对齐。摘要说在 4 种教师设置和 3 种保留层的策略上，零样本（刚转换、还没蒸馏）的学生都强得多，一个代表性的消融里最多好 88 倍；达到同样的恢复目标，需要的训练 token 是直接转换的 1/9.2 到 1/4.9。
-related: [linear-attention, mamba-ssm, deltanet-family, gated-attention]
+related: [linear-attention, mamba-ssm, deltanet-family, gated-attention, sparse-attention]
 papers:
   - { title: "Jamba: A Hybrid Transformer-Mamba Language Model", arxiv: "2403.19887", year: 2024 }
   - { title: "Jamba-1.5: Hybrid Transformer-Mamba Models at Scale", arxiv: "2408.12570", year: 2024 }

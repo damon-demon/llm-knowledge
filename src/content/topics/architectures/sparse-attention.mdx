@@ -1,0 +1,225 @@
+---
+title: 可训练稀疏 attention：NSA、MoBA 与 DSA
+module: architectures
+order: 8
+summary: 长上下文时，full attention 每生成一个 token 都要读前面全部的 KV，prefill 的计算随长度平方增长。可训练稀疏 attention 让每个 query 只逐个读挑出来的一部分 key，而且从训练时就这样读：NSA 用压缩、选块、滑动窗口三个分支，MoBA 按 query 和块内 key 均值的内积选块，DSA 用一个轻量的 indexer 给每个历史 token 打分、选打分最高的一批 token。三者省的是计算和每一步的读取，KV cache 仍然全部保留；挑之前要先打分，DSA 的 indexer 仍要扫描全部前缀
+keyPoints:
+  - 训练时就稀疏和推理时才稀疏：NSA（2502.11089）认为不少推理时才稀疏的方法只在 prefill 或只在解码时稀疏，有的和 GQA 这类共享 KV 的结构不配；在训练好的 full attention 模型上事后稀疏，会让模型偏离预训练时的优化轨迹。可训练的稀疏 attention 在预训练（NSA、MoBA）或继续训练（DSA）时就用稀疏的读法
+  - NSA 的三个分支（2502.11089）各有自己的 K、V，用 sigmoid 门加权相加：压缩分支把每个长 32、步长 16 的块用 MLP 压成一个 key；选择分支按压缩分支的 attention 打分选 16 个长 64 的块（含固定的 1 个开头块和 2 个本地块），同一个 GQA 组的 head 共享选中的块；滑动窗口读最近 512 个 token
+  - MoBA（2502.13189）把 MoE 的路由用到 attention 上：块的打分是 $q$ 和块内 key 均值的内积，选 top-k 块；当前块必选、算在 $k$ 里，块内用因果 mask，未来的块不选；不加参数，可以和 full attention 按层或分阶段混用，摘要说已用于 Kimi 的长上下文服务
+  - DSA（DeepSeek-V3.2，2512.02556）：lightning indexer 给第 $t$ 个 query 和前面的第 $s$ 个 token 打分 $I_{t,s} = \sum_j w^I_{t,j} \operatorname{ReLU}(q^I_{t,j} \cdot k^I_s)$（$j$ 是 indexer 的头），每个 query 选打分最高的 2048 个 token；建在 MLA 的 MQA 模式上，从上下文已扩到 128K 的 V3.1-Terminus 继续训练：先冻住主模型、只训 indexer 对齐稠密 attention 的分布，再换上 top-k 选择、两者同时训（indexer 的输入从计算图断开，只从 KL 损失学）
+  - 省的是计算和读取，不省 KV：选中的 key 每一步都在变，全部 KV 都要留着；打分器本身也看全部前缀，DSA 的 indexer 仍是 $O(L^2)$（$L$ 是序列长度）。块级（NSA、MoBA）访存连续，但块的摘要会稀释块里单个关键的 token，2511.11571 在一个统计模型里推出选块的信噪比正比于 $\sqrt{d_h / B}$（$d_h$ 是 head 的维度，$B$ 是块长）；token 级（DSA）更细，访存不连续
+stats:
+  - { value: "5632 / 65536", label: "NSA 在 64k 上下文时解码一步读的等效 token 数对 full attention，论文按读取量估计的加速是 11.6 倍（2502.11089 表 4）" }
+  - { value: "2048", label: "DSA 每个 query token 选的 key-value 个数（DeepSeek-V3.2）" }
+  - { value: "81.25%", label: "MoBA 在 8K 长度、块长 512、选 3 块时最后一个 token 的稀疏度（1 − 3 × 512 / 8192）" }
+questions:
+  - id: sparse-attn-native
+    type: 概念
+    q: 「推理时才稀疏」和「训练时就稀疏」的 attention 有什么区别？NSA 为什么认为前者省不了多少，也不容易做好？
+    a: |
+      推理时才稀疏（training-free）指模型用 full attention 训练好，推理时按某个规则只读一部分 KV，比如 Quest 按块里 key 逐维的最大、最小值估计块的打分，`H2O` 按累积的 attention 打分丢掉 token。NSA（2502.11089）§2 把这类方法的问题分成两类：
+
+      - **省不了多少（§2.1）**：
+        - 只在一个阶段稀疏：`H2O` 这一类只在解码时稀疏，prefill 还要先做算 attention map、建索引这样的预处理；MInference 这一类只管 prefill。
+        - 和共享 KV 的结构不配：GQA 里同一组的几个 query head 共用一份 KV，Quest 这样每个 head 各选各的，一组要从显存读的是这一组所有 head 选中部分的并集，计算省了，读取量仍然较高。
+      - **不容易做好（§2.2）**：
+        - 事后稀疏会让模型偏离预训练时的优化轨迹。论文引用的结果是 top 20% 的 attention 只覆盖 70% 的 attention 总分，预训练模型里 retrieval head 这样的结构推理时容易被剪掉。
+        - 想把选择也训练起来又有障碍：k-means 聚类、SimHash 这些离散操作不可微；按 token 选的方法反向传播时要读大量不连续的 KV，用不上 FlashAttention 这样的 kernel。
+
+      训练时就稀疏（native / trainable）指在预训练（NSA、MoBA）或继续训练（DSA）时就用稀疏 attention：参数在训练中适应稀疏的读法，选择的规则从一开始就按训练和推理都能高效实现来设计（NSA 按块选、同一组的 head 共享选择）。NSA 摘要说，用 NSA 预训练的模型在通用基准、长上下文任务和指令推理上持平或超过 full attention 模型（论文的实验是 27B 总参、3B 激活的 GQA 加 MoE 模型）。
+
+      **追问：NSA 为什么不给选择单独加一个损失？** NSA §6.1 在 3B 的模型上试过两种替代：用辅助损失训练的选择器（另加 query 和每块的代表 key，用 KL 散度监督块的重要性）和 Quest 那样不加参数的选择（还试了训练开头先用 1000 步 full attention、再换成这种选择），loss 都比 NSA 差。NSA 选块用的打分是压缩分支 attention 的副产品，不加参数、也不加损失。DSA 后来正是用 KL 散度让 indexer 对齐稠密 attention 的分布（本页「推导」一节）。
+
+      **追问：块选择在 GQA 下按什么粒度做？** NSA 把一个 GQA 组里所有 query head 的打分加起来，整组共享一组选中的块；MoBA 每个 head 各选各的；DSA 建在 MLA 的 MQA 模式上，一个 token 的所有 query head 共享一组 token。2026 年的 2606.13392（`MSA`，v2）同样建在 GQA 上：一个轻量的 Index Branch 给 KV 块打分，每个 GQA 组各自选 top-k 块，Main Branch 只在选中的块上做精确的块稀疏 attention。摘要说在一个 109B 参数、原生多模态训练的模型上和 GQA 持平，1M 上下文时每个 token 的 attention 计算降到 1/28.4；配合自己设计的 kernel，在 H800 上 prefill 快 14.2 倍、解码快 7.6 倍（摘要没有写这两个数是在多长的上下文上测的）。
+  - id: sparse-attn-nsa
+    type: 计算
+    q: NSA 的配置是压缩块长 $l = 32$、步长 $d = 16$，选择块长 $l' = 64$、选 $n = 16$ 块，滑动窗口 $w = 512$。上下文里已有 $L = 65{,}536$ 个 token 时，解码一步每个分支最多读多少个 token？和 full attention 比呢？8k 的上下文呢？
+    a: |
+      论文 §5.2：解码一步最多读 $\lfloor (L - l)/d \rfloor$ 个压缩 token、$n l'$ 个选中的 token 和 $w$ 个邻近的 token。
+
+      - 压缩分支：$\lfloor (65{,}536 - 32)/16 \rfloor = 4094$ 个压缩 token。
+      - 选择分支：$n l' = 16 \times 64 = 1024$ 个 token（16 块里含固定的 1 个开头块和 2 个本地块）。
+      - 滑动窗口：$w = 512$ 个 token。
+
+      一共 $4094 + 1024 + 512 = 5630$，论文表 4 写 5632（读取量按等效的 token 数计）；full attention 要读 65,536 个，$65{,}536 / 5632 \approx 11.6$。8k 时是 $\lfloor 8160/16 \rfloor + 1024 + 512 = 2046$，表 4 写 2048，$8192 / 2048 = 4$。上下文越长越省：选择和窗口两项是常数，只有压缩分支随长度增长，约为长度的 1/16。
+
+      这两个倍数是论文按读取量估计的「Expected Speedup」：解码的算术强度低、受显存带宽限制，表 4 的说明是期望的加速大约和读取量成线性关系；§5.2 的正文把这个数说成延迟的降低，但论文没有给出实测的解码延迟。实测的是 kernel：8 卡 A100 上，和同样用 Triton 写的 FlashAttention-2 比，64k 时前向快 9.0 倍、反向快 6.0 倍。
+
+      读得少，存的并不少：选择分支随时可能选到任何一块，KV cache 里仍然要存全部 65,536 个 token 的 K、V（本页「面试追问」一节的 `sparse-attn-savings`）。三个分支各有自己的 K、V，按这个设计推算，滑动窗口分支只要留最近的 $w$ 个，压缩分支留压缩以后的约 $L/16$ 个，要存全部 token 的是选择分支（论文没有单独讨论 KV cache 的大小）。
+
+      **追问：DSA 之后 DeepSeek 又怎样压缩 attention？** 2026 年的 2606.19348（DeepSeek-V4 的预览版）介绍了两个 MoE 模型：DeepSeek-V4-Pro 是 1.6T 总参、49B 激活，DeepSeek-V4-Flash 是 284B 总参、13B 激活，都支持 1M 上下文，预训练用了 32T 以上的 token。attention 是 `CSA`（Compressed Sparse Attention）和 `HCA`（Heavily Compressed Attention）的混合。摘要说 1M 上下文时，V4-Pro 每个 token 推理的 FLOPs 是 DeepSeek-V3.2 的 27%，KV cache 是 10%；摘要没有说 `CSA`、`HCA` 和 DSA 的 indexer 是什么关系；`MISA`（2605.07363）的引言说，`CSA` 的核心是在压缩了 4 倍的块级 KV 上用 DSA。
+  - id: sparse-attn-compare
+    type: 对比
+    q: 对照本页「图示」一节，比较 NSA、MoBA、DSA 三个面板：每个 query 逐个读哪些 key，为了挑要先打多少分，KV 存多少？为什么最后几行里 MoBA 漏掉了打分最高的 key 9，DSA 却选中了它？
+    a: |
+      三个面板是同一个玩具：16 个 token 的因果 attention，块长 4，一共 4 块，key 从 0 数起。打分是每个 key 自己的打分（最上面一行，key 0 是开头的 token，key 9 是一个孤立的高分 token）加上一点「越近越相关」。完整的因果 attention 要读 136 对。
+
+      - **NSA**：每行先用滑动窗口读最近 4 个 token（绿色，一共 58 对），选择分支再读当前块和按块打分另选的 1 块（前面有块时），窗口没盖住的那部分画成主色（36 对），逐个读 94 对；其余完整的块只经过压缩分支的摘要粗读（紫色）。为了选块，压缩分支给每个完整的块算一个摘要的打分，16 行一共 28 个。
+      - **MoBA**：每行读 2 块，当前块（块内按因果，只读到自己）和按块打分选出的 1 块，块里的 key 全读，一共 88 对。当前块必选、不用打分，只给当前块之前的块打分，一共 24 个。
+      - **DSA**：indexer 给每行看得见的每个 token 都打分，16 行一共 136 对，和完整的 attention 一样多，只是每个打分便宜得多；每行读打分最高的 4 个 token，58 对。
+      - **KV**：三个面板都存全部 16 个 token。每行选中的块、token 都不一样，后面的 query 还可能选到前面没选的，哪个都不能扔。
+
+      key 9 在第 2 块（key 8 到 11）里，这一块别的三个 key 打分都很低，块的平均在第 12 行是 0.355（key 11 离得近，打分高一点），第 13 到 15 行是 0.275；第 1 块（key 4 到 7）四个 key 都中等，平均 0.37。第 12 到 15 行的当前块是第 3 块，只能再选 1 块，按平均选中的是第 1 块，key 9 所在的块落选，MoBA 这 4 行都读不到 key 9。DSA 按 token 打分，这 4 行都选中了 key 9。NSA 在这里同样选第 1 块，只有第 12 行靠滑动窗口读到 key 9（窗口是 key 9 到 12），第 13 到 15 行只能经过第 2 块的摘要粗读。
+
+      块级选择访存连续、适合硬件，代价就是块的摘要会稀释块里单个关键的 token；token 级选择更细，但每一步读的 KV 不连续。
+  - id: sparse-attn-savings
+    type: 开放
+    q: 可训练稀疏 attention 省的是什么、不省什么？上下文再长下去，新的瓶颈在哪里？
+    a: |
+      **省的：计算和读取。** DeepSeek-V3.2 说 DSA 把主模型核心 attention 的复杂度从 $O(L^2)$ 降到 $O(Lk)$，$k \ll L$ 是每个 query 选中的 token 数（取 2048）。解码每一步要从显存读的 KV 也随之减小；解码受显存带宽限制，读取量降下来就快（NSA 按读取量估计 64k 时快 11.6 倍，见本页「面试追问」一节的 `sparse-attn-nsa`）。DeepSeek-V3.2 的图 3 按 H800 上实际部署的服务估算每百万 token 的成本（每 GPU 小时 2 美元）：从图上读，到 128K 的位置，prefill 从 V3.1-Terminus 的约 0.66 美元降到约 0.19 美元，解码从约 2.1 美元降到约 0.25 美元；位置只有几 K 时 V3.2 并不更便宜，而且 V3.2 的成本仍随位置缓慢上升。
+
+      **不省的：KV cache 的存储。** 每个 query 选中的块或 token 都不一样，后面的 query 随时可能选到前面没选的，全部 KV 都得留在显存里。`NOSA`（2510.13602）的引言就说，可训练的稀疏 attention 不减小 KV cache，因为任何一个 KV 都可能被某个 query 读到，所以在显存的限制下也放不下更大的 batch。`NOSA` 的做法是训练时就保证相邻两步解码选中的 token 大部分相同：把预算分成按 query 选的和不依赖 query 的两部分：不依赖 query 的那部分丢掉的块以后不会再选回来，相邻两步重合的比例不低于这部分占预算的比例；论文的设置里这部分（连同 attention sink 和滑动窗口）占 3/4，所以重合不低于 75%。这样大部分 KV 可以放在 CPU 内存里，每一步只换入一小部分新选中的块。v3 报告 8B 模型在 96K 输入时解码吞吐最多是 full attention 的 5.04 倍（一张 A800，经 PCIe 4.0 和 CPU 交换），这个数来自 GPU 上同样大的 KV 显存能放下 16 倍的 batch，不是单条序列变快。
+
+      **挑之前要先打分。** 打分器自己也要看全部前缀：DSA 的 indexer 仍然是 $O(L^2)$，论文说 indexer 的计算比 V3.1-Terminus 的 MLA 少得多（头少、可以用 FP8 实现）。`HISA`（2603.28458，v5）在一张 A100 上量了 kernel 的时间（1024 个 query、选 2048 个 token）：Sparse MLA 一直约 1.6 ms，indexer 在 64K 上下文时到 5.6 ms，`HISA` 据此认为 DSA 的主要瓶颈在 indexer，不在稀疏 attention 本身。NSA 的压缩分支每一步读约 $L/16$ 个压缩 token，也随长度增长。上下文越长，这一项占的比例越大。
+
+      - `HISA`（2603.28458，v5）先给块的池化表示打分、筛掉不相关的块，再只在留下的候选块里用原来的 indexer 按 token 精选，不用训练。`HISA` 近似而不是精确复现 DSA 的选择：在部署用的配置下（块长 128、粗筛留 64 块），每 10 层一组的平均 IoU 在 92.58% 到 94.94% 之间；按 query 的位置分组，从 2K 到 4K 的 96.91% 一路降到评测里最长的 18.4K 到 18.8K 的 78.66%，论文认为前缀越长、候选块越多，粗筛越容易和 DSA 选的块不一致。v5 报告在 DeepSeek-V3.2 上（8 张 H200、128K 输入、512 个输出 token）吞吐是官方 DSA 实现的 1.65 倍。
+      - `MISA`（2605.07363）把 indexer 的头当成一池 expert，按 query 路由，只算其中几个头：DeepSeek-V3.2 的 indexer 有 64 个头，`MISA` 只用 8 个，不训练，LongBench 的平均分和稠密的 DSA indexer 相差不到 0.5。
+
+      **挑的粒度。** 块级选择（NSA、MoBA）访存连续，适合 GPU；代价是块的摘要会稀释块里单个关键的 token（本页图里的 key 9）。2511.11571 把 MoBA 的选块看成信噪比问题：块的打分用块内 key 的平均，按论文的统计模型，信噪比正比于 $\sqrt{d_h / B}$（$d_h$ 是 head 的维度，$B$ 是块长），所以建议用更小的块，并在 key 上加一个短的因果卷积，让相关的 token 在块里聚到一起；小块在 GPU 上本来跑不快，论文另写了 FlashMoBA kernel，小块时比 FlashAttention-2 最多快 14.7 倍。token 级选择（DSA）更细，但读的 KV 不连续。
+
+      **追问：indexer 会不会成为新的瓶颈？** 2026 年的 2611.03768 说，DSA（DeepSeek-V3.2 和 `GLM-5` 系列的 attention）每一层前面的 lightning indexer 都要给整个 cache 打分、留下打分最高的 $k = 2048$ 个 token，长上下文时解码的时间花在 indexer 的扫描上，而不是它供给的稀疏 attention。相邻层选中的 token 几乎一样，于是让一层读上一个 indexer 层的选择，indexer 就能和本层的 attention 同时算，不用重新训练、不加权重。和 IndexCache（只让一部分层保留 indexer）组合以后，保留比例同为 1/2 时，解码比单用 IndexCache 最多快 14.5%（DeepSeek-V3.2）和 9.8%（`GLM-5`）；128K 上下文、保留比例 1/4 时，解码吞吐是原模型的 1.32 倍；LongBench、`RULER` 等的准确率和 IndexCache 相差在几个百分点以内。2026 年的 2608.01662（LongCat Sparse Attention）针对同样两个代价，indexer $O(L^2)$ 的打分和不连续的访存，用了三种办法：流式感知的索引（有选择地把分散的 KV 转成适合硬件的连续布局）、跨层索引（一层的结果给相邻几层复用，配合跨层蒸馏）、分层索引（由粗到细，逐步收窄每个 query 的候选集）。摘要说从 69B 总参、3B 激活到 560B 总参、27B 激活的 scaling 实验里，在通用和长上下文基准上都和 full attention 持平。
+
+      **追问：块级选择会漏掉什么？** 2026 年的 2611.21917（v2）以「同样预算下按精确的 attention 质量选块」作参照，发现长上下文检索的损失来自选择器把关键的 token 排得太低，而不是预算不够。四个 `InfLLM-V2` 家族的 checkpoint 和 `NOSA-8B` 都在同样的 3 个「盲头」上丢掉多键检索：这些 head 本来要看关键的 token，块内 key 的平均摘要却把唯一起决定作用的那个 token 稀释了。不训练，只在这几个 head 上用 full attention，或换成一个 4-bit 的打分器（预算不变），都能补回大部分损失：`MiniCPM4.1-8B` 在 64K 上的多键检索准确率从 54.1% 升到 97.5%，和所有 head 都用 full attention 持平。摘要也说，SeerAttention-R 的门、NSA 和 DashAttention 的损失同样集中在少数几个这样的 head 上，MoBA 里这样的 head 却很多。
+
+      **追问：混合架构里的 full attention 层也能换成稀疏的吗？** 2026 年的 2608.30320 介绍的 `Qwen3.8-Flash-Next`（125B 总参、6B 激活的 MoE，另有 51B 参数的 n-gram 嵌入表放在加速器之外）每 4 层里有 1 层 full attention，继续预训练时这些层换成了 `QSA`：按 micro-block 的粒度打分，用的是一个压缩的轻量 indexer。这个模型怎样配比线性层和 full attention 层，见「混合架构：线性层与 attention 层怎么配比」那一页。
+  - id: sparse-attn-impl
+    type: 手撕
+    q: 用 PyTorch 写块级 top-k（MoBA 的做法：当前块必选、未来的块不选）和 token 级 top-k（DSA 的做法）两种选择，都返回 bool mask，再按 mask 做 softmax attention，并说明怎样测试。
+    a: |
+      完整代码和测试见本页「手撕」一节。关键几行：
+
+      ```python
+      s = torch.where(b[None, :] < cur[:, None], block_scores, -math.inf)  # 只有当前块之前的块参加竞争
+      s = torch.where(b[None, :] == cur[:, None], math.inf, s)              # 当前块必选，算在 k 里
+      top = s.topk(min(k, nb), dim=1).indices
+      scores = torch.where(mask, scores, -math.inf)                         # 没选中的不进 softmax
+      ```
+
+      要点：
+
+      - **块级**：先算每个 query 所在的块；未来的块打分设成 $-\infty$，当前块设成 $+\infty$，保证选中、而且算在 $k$ 里（MoBA 论文的写法是把当前块的门直接设成 1）；前面不足 $k$ 块时 topk 会取到 $-\infty$ 的块，要去掉；选中的块里的 key 全读，最后和因果 mask 取与，当前块里只读到自己。
+      - **token 级**：看不见的位置设成 $-\infty$ 再取 topk，看得见的不足 $k$ 个时全选，同样和因果 mask 取与。
+      - **attention**：用 `torch.where` 把没选中的打分设成 $-\infty$，不要乘布尔 mask：乘 0 得到的是 0 分，softmax 以后照样有权重。
+      - **测试**：$k$ 不小于块数时等于完整的因果 attention（和「SDPA 与 causal mask」那一页 NumPy 的 `sdpa` 对照）；未来的块打分再高也不选，也不占名额；当前块总在、算在 $k$ 里；token 级每个 query 恰好选 $\min(k, i + 1)$ 个；没读的 key、value 改了不影响输出；改未来的 token 不影响过去的输出；和本页图里的玩具用同一组打分，选出同样的格子。
+related: [attention-variants, hybrid-architectures]
+papers:
+  - { title: "Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention", arxiv: "2502.11089", year: 2025 }
+  - { title: "MoBA: Mixture of Block Attention for Long-Context LLMs", arxiv: "2502.13189", year: 2025 }
+  - { title: "NOSA: Native and Offloadable Sparse Attention", arxiv: "2510.13602", year: 2025 }
+  - { title: "Optimizing Mixture of Block Attention", arxiv: "2511.11571", year: 2025 }
+  - { title: "DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models", arxiv: "2512.02556", year: 2025 }
+  - { title: "HISA: Efficient Hierarchical Indexing for Fine-Grained Sparse Attention", arxiv: "2603.28458", year: 2026 }
+  - { title: "MISA: Mixture of Indexer Sparse Attention for Long-Context LLM Inference", arxiv: "2605.07363", year: 2026 }
+  - { title: "MiniMax Sparse Attention", arxiv: "2606.13392", year: 2026 }
+  - { title: "DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence", arxiv: "2606.19348", year: 2026 }
+  - { title: "LongCat Sparse Attention: Taming the Lightning via Streaming-aware Hierarchical Cross-Layer Indexing", arxiv: "2608.01662", year: 2026 }
+  - { title: "On the Design of Qwen3.8-Next Architecture: Evaluation, Efficiency, and Training Stability", arxiv: "2608.30320", year: 2026 }
+  - { title: "Multi-layer Indexer: Overlapping Selection and Attention in DeepSeek Sparse Attention", arxiv: "2611.03768", year: 2026 }
+  - { title: "Lost in a Few Heads: Diagnosing and Repairing Block Selection in Sparse Attention", arxiv: "2611.21917", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import SparseMaskPanel from '@/components/viz/SparseMaskPanel';
+
+## 直觉
+
+full attention 里，每个 query 都要和前面所有的 key 打分：prefill 的计算随长度平方增长，解码每一步都要把前面全部的 K、V 从显存读一遍。可是对一个 query 来说，真正起作用的 key 往往只占一部分，而且相邻的 key 打分常常相近（NSA §6.2 的可视化）。稀疏 attention 让每个 query 只逐个读挑出来的一部分 key：挑哪些由一个便宜的打分决定，挑出来的照常做 softmax attention。
+
+「可训练」的意思是从训练时就这样读：模型在训练里适应稀疏的读法，而不是先训好 full attention、推理时再剪。三种做法的区别在挑的粒度和打分的办法：NSA、MoBA 按块挑，DSA 按 token 挑。
+
+<mark>可训练稀疏 attention 省的是计算和每一步从显存读的 KV，不省 KV cache 的存储；挑之前要先打分，打分器本身也要看全部前缀。</mark>
+
+## 图示
+
+<Compare
+  label="16 个 token 的因果 attention：NSA、MoBA、DSA 各让每个 query 逐个读哪些 key，为了挑要先打多少分，KV 存多少"
+  legend={[
+    { tone: 'accent', label: '选中的块或 token' },
+    { tone: 'ok', label: '滑动窗口（NSA）' },
+    { tone: 'latent', label: '只经过压缩分支的摘要（NSA）' },
+    { tone: 'muted', label: '不读' },
+  ]}
+  legendNote="每个面板的格子：行是 query，列是 key，虚线格是看不见的未来；最上面一行是每个 key 自己的打分，颜色越浓越高"
+  corner="方法"
+  columns={[
+    { label: '选择粒度', key: true },
+    { label: '打分器' },
+    { label: '训练方式' },
+    { label: 'KV cache', hl: 'kv' },
+  ]}
+  rows={[
+    { name: 'NSA', cells: ['块，另有窗口和压缩', '压缩分支的打分', '从头预训练', '全部保留'] },
+    { name: 'MoBA', cells: ['块', '块内 key 的均值', '从头或继续训练', '全部保留'] },
+    { name: 'DSA', cells: ['token', 'lightning indexer', '继续训练', '全部保留'] },
+  ]}
+  mobile="stack"
+>
+  <ComparePanel name="NSA" note="压缩、选块、滑动窗口">
+    <SparseMaskPanel kind="nsa" />
+  </ComparePanel>
+  <ComparePanel name="MoBA" note="按块均值选 2 块">
+    <SparseMaskPanel kind="moba" />
+  </ComparePanel>
+  <ComparePanel name="DSA" note="indexer 选 4 个 token">
+    <SparseMaskPanel kind="dsa" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到格子或下面的读数上（手机上点一下），同一种东西和「手撕」里算它的一行一起高亮；「KV 存 16 个 token」那一行还连着维度表的最后一列。
+
+示意：打分是随手取的，每个 key 自己的打分（最上面一行，key 0 是开头的 token，key 9 是一个孤立的高分 token）加上一点「越近越相关」；块长 4、选 2 块（含当前块）、窗口 4、选 4 个 token，都按 16 个 token 取得很小（论文里 NSA 的选择块长 64、窗口 512，DSA 选 2048 个 token）。NSA 和 MoBA 在玩具里用同一个块打分（块内打分的平均），压缩块和选择块一样长、不重叠。NSA 的压缩分支对每个完整的块都算一个摘要，图里每个格子按读得最细的那个分支上色，只经过摘要的格子才是紫色。完整的因果 attention 是 136 对。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**NSA：三个分支加门。** 第 $t$ 个 query 的输出是三个分支的加权和（2502.11089 式 5）：
+
+$$
+o_t = \sum_{c \in \mathcal{C}} g_t^c \operatorname{Attn}(q_t, \tilde K_t^c, \tilde V_t^c)
+$$
+
+$\mathcal{C} = \{\text{cmp}, \text{slc}, \text{win}\}$ 是压缩、选择、滑动窗口三个分支。每个分支有自己的 K、V，论文的说法是防止各分支之间走捷径；门 $g_t^c \in [0, 1]$ 由输入特征经过 MLP 和 sigmoid 算出，三个门各自独立，不是一个 softmax。
+
+- 压缩：把长 $l$、步长 $d$ 的块（论文通常取 $d < l$，相邻的块有重叠，减轻信息被切碎）用一个带块内位置编码的 MLP 压成一个 key，value 也一样。
+- 选择：$q_t$ 和压缩 key 做 softmax，得到每个压缩块的打分，按位置换算成每个长 $l'$ 的选择块的打分，选打分最高的 $n$ 块逐个读。GQA 里同一组的 query head 把打分加起来、共享选中的块，解码时一组只读一份。
+- 滑动窗口：读最近的 $w$ 个 token。论文认为局部的模式通常学得快、可能主导学习，让模型学不好压缩和选择两个分支；单独给一个分支，另外两个分支就不会被局部模式带偏。
+
+**MoBA：把块当成 expert。** 序列切成长 $B$ 的块，第 $i$ 块的打分是 query 和块内 key 的平均做内积（2502.13189 式 6）：
+
+$$
+s_i = \big\langle q, \operatorname{mean}(K_{\mathcal{B}_i}) \big\rangle
+$$
+
+$\mathcal{B}_i$ 是第 $i$ 块里的位置。选打分最高的 $k$ 块，选中的块里的 key 一起做一次 softmax attention（门只取 0 或 1，不加权）。两条规则保证因果：未来的块打分设成 $-\infty$、不选；query 所在的当前块总是选中（门直接设成 1），块内用因果 mask。当前块算在 $k$ 里：论文取 $k = 3$ 时，每个 query 最多读 2 个历史块和当前块；论文把当前块比作 MoE 里的共享 expert。MoBA 没有新参数，所以每一层都可以在 MoBA 和 full attention 之间切换：1.5B 参数、30B token、32K 上下文的模型先用 MoBA 训 90% 的 token、最后 10% 换成 full attention，loss 和一直用 full attention 的几乎一样；`Llama-3.1-8B` 扩到 1M 上下文的那组实验保留最后 3 层 full attention，而且评测时 MoBA 只用在 prefill，生成时换回 full attention（论文说是为了更好的表现）。论文推测 SFT 时 MoBA 有时不好，是因为 prompt 不算 loss、梯度稀疏。
+
+**DSA：先打分，再按 token 挑。** lightning indexer 给第 $t$ 个 query 和前面的第 $s$ 个 token 打分（2512.02556 式 1）：
+
+$$
+I_{t,s} = \sum_{j=1}^{H^I} w^I_{t,j} \operatorname{ReLU}\big(q^I_{t,j} \cdot k^I_s\big)
+$$
+
+$H^I$ 是 indexer 的头数（论文只说是少量的头），$q^I_{t,j}$、$w^I_{t,j}$ 由第 $t$ 个 token 算出，$k^I_s$ 由第 $s$ 个 token 算出、所有 indexer 头共用；用 ReLU 是为了吞吐，indexer 可以用 FP8 实现。每个 query 取打分最高的 $k = 2048$ 个 token，主 attention 只读这些 token 的 KV。DeepSeek-V3.2 把 DSA 建在 MLA 的 MQA 模式上：每个 latent 向量（MLA 存的 KV）被一个 token 的所有 query head 共用，一组选中的 token 就服务所有的头（MLA 见「MHA / MQA / GQA / MLA」那一页）。论文给的理由是 kernel 里每个 KV 条目要被多个 query 共用才算得快；V3.1-Terminus 训练和 prefill 用的是 MLA 的 MHA 模式，解码才用 MQA 模式（附录 A），V3.2 在短序列的 prefill 上另用一个带 mask 的 MHA 模式来模拟 DSA，短上下文时更快（§2.3）。
+
+DSA 从上下文已扩到 128K 的 DeepSeek-V3.1-Terminus 继续训练，分两个阶段：
+
+- 预热：保持稠密 attention，冻住 indexer 以外的所有参数。把主 attention 在所有头上的打分加起来、沿序列做 L1 归一化，得到目标分布 $p_{t,:}$，用 $D_{\mathrm{KL}}(p_{t,:} \,\|\, \operatorname{softmax}(I_{t,:}))$ 训练 indexer。学习率 $10^{-3}$，1000 步，每步 16 条 128K 的序列，共 2.1B token。
+- 稀疏训练：换上 top-k 选择，所有参数一起训练。indexer 的 KL 只算在选中的 token 上；indexer 的输入从计算图上断开，indexer 只从 KL 损失学，主模型只从语言模型损失学。学习率 $7.3 \times 10^{-6}$，15000 步，每步 480 条 128K 的序列，共 943.7B token。
+
+论文说 DSA 把主模型核心 attention 的复杂度从 $O(L^2)$ 降到 $O(Lk)$（$L$ 是序列长度）；indexer 仍是 $O(L^2)$，但计算比 V3.1-Terminus 的 MLA 少得多。和 V3.1-Terminus 比，论文说在短上下文和长上下文的任务上都没有观察到明显的性能下降（V3.2-Exp 的评测）。
+
+<Callout type="warn">
+本页的三种方法都把全部 KV 留在显存里：选中的块或 token 每一步都在变，以后的 query 随时可能选到现在没选的。这三种方法省的是计算和每一步的读取，不是 KV cache 的存储；`NOSA`（2510.13602）认为，选择不受约束的可训练稀疏 attention 不适合高效地把 KV 卸载到 CPU：每一步可能要从 CPU 换入大量 KV，吞吐的收益会被传输抵掉。`NOSA` 在训练时就约束相邻两步选中的 token 大部分相同，再把大部分 KV 放到 CPU 内存里。
+</Callout>
+
+## 手撕
+
+下面用 PyTorch 写块级 top-k（MoBA 的做法）和 token 级 top-k（DSA 的做法）两种选择，都返回 bool mask，再按 mask 做 softmax attention；完整的因果 attention 用「SDPA 与 causal mask」那一页的 `sdpa` 对照。测试检查：$k$ 不小于块数时等于完整的因果 attention；块级的 mask 不看未来，未来的块也不占名额；当前块总在、算在 $k$ 里；token 级每个 query 恰好选 $\min(k, i + 1)$ 个；没读的 key、value 改了不影响输出；改未来的 token 不影响过去的输出；和本页图里 MoBA、DSA 两个面板用同一组玩具打分，选出同样的格子。带琥珀色竖线的行和上面的图联动。
+
+<AnnotatedCode src="architectures/sparse_attention.py" region="main" />

@@ -506,6 +506,20 @@ export const GLOSSARY: GlossaryData = {
       desc: '每个 token 只和最近的 W 个 token 做 attention，解码时每层只存这 W 个 token 的 KV，显存有上限；常和看全部上下文的 global attention 层交替，比如 Gemma 3。',
       topic: 'hybrid-architectures',
     },
+    {
+      term: 'NSA',
+      full: 'Native Sparse Attention',
+      zh: '原生稀疏注意力',
+      desc: '可以从预训练开始就用的稀疏注意力：压缩、选块、滑动窗口三个分支各有自己的 K、V，用门加权相加；同一个 GQA 组的 head 共享选中的块。',
+      topic: 'sparse-attention',
+    },
+    {
+      term: 'DSA',
+      full: 'DeepSeek Sparse Attention',
+      zh: 'DeepSeek 稀疏注意力',
+      desc: 'DeepSeek-V3.2 的稀疏注意力：一个轻量的 lightning indexer 给每个历史 token 打分，每个 query 只读打分最高的 2048 个 token；建在 MLA 上，从稠密模型继续训练得到。',
+      topic: 'sparse-attention',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
