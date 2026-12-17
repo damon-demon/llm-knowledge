@@ -69,7 +69,7 @@ describe('LoopDepthPanel', () => {
     expect(out).toContain('第 3 遍');
     expect(out).not.toContain('data-hl="route"');
     expect(out).toContain('<b data-v="unique">4</b>');
-    expect(out).toContain('<b data-v="kv">48</b>');
+    expect(out).toContain('<p class="lpx__row" data-hl="kv">KV 存 <b data-v="kv">48</b> 份</p>');
     expect(out).not.toContain('<!-- -->');
   });
   it('MoR: router depths in the header, skipped cells after exit, fewer passes and KV entries', () => {
@@ -81,7 +81,7 @@ describe('LoopDepthPanel', () => {
     expect(out).toContain(`<rect class="lpx__cell lpx__cell--exit" data-r="3" data-t="1" x="${lpX(1)}" y="${lpY(3)}"`);
     expect(out).toContain('<p class="lpx__row" data-v="depth" data-hl="route">每个 token 过 <b>4</b> 到 <b>8</b> 层</p>');
     expect(out).toContain('<b data-v="compute">36</b>');
-    expect(out).toContain('<b data-v="kv">36</b>');
+    expect(out).toContain('<p class="lpx__row" data-hl="kv">KV 存 <b data-v="kv">36</b> 份</p>');
     expect(out).not.toContain('<!-- -->');
   });
 });

@@ -79,6 +79,7 @@ describe('SparseMaskPanel', () => {
     expect(out).toContain(`<rect class="spx__cell spx__cell--skip" data-i="15" data-j="9" x="${spX(9)}" y="${spY(15)}"`);
     expect(out).toContain('<b data-v="fine">88</b>');
     expect(out).toContain('打分 24 个块');
+    expect(out).toContain('<p class="spx__row" data-hl="kv">KV 存 <b data-v="kv">16</b> 个 token</p>');
     expect(out).not.toContain('<!-- -->');
   });
   it('DSA: single tokens, scattered, and the indexer scores every visible pair', () => {
@@ -89,6 +90,7 @@ describe('SparseMaskPanel', () => {
     expect(out).not.toContain('data-hl="block"');
     expect(out).toContain(`<rect class="spx__cell spx__cell--token" data-i="15" data-j="9" x="${spX(9)}" y="${spY(15)}"`);
     expect(out).toContain('<p class="spx__row" data-v="score">indexer 打分 136 对</p>');
+    expect(out).toContain('<p class="spx__row" data-hl="kv">KV 存 <b data-v="kv">16</b> 个 token</p>');
     expect(out).not.toContain('<!-- -->');
   });
 });

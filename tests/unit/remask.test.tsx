@@ -113,6 +113,8 @@ describe('RemaskFigure', () => {
     expect(texts(s3, 'dlx__cell dlx__cell--new')).toEqual(['0我', '7。']);
     expect(count(s3, /class="dlx__cell dlx__cell--mask"/g)).toBe(DLM_L + 6);
     expect(s3).toContain('<b data-v="done">2 / 8</b>');
+    expect(count(s3, /<g class="dlx__state dlx__state--pred" data-hl="pred">/g)).toBe(1);
+    expect(s3).toContain('<p class="dlx__row" data-hl="pred">前向 <b data-v="calls">1</b> 次');
     const s4 = renderToStaticMarkup(<RemaskFigure step={3} />);
     expect(count(s4, /<g class="dlx__new" data-hl="keep">/g)).toBe(4);
     expect(texts(s4, 'dlx__cell dlx__cell--new')).toEqual(['0我', '7。', '1们', '6园', '3天', '5公', '2明', '4去']);

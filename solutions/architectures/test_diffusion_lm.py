@@ -19,7 +19,7 @@ CONF = [
 
 
 class ToyModel:
-    """按回答里已经揭开的 token 数查置信度表：预测的 token 拿 conf 的概率，其余 15 个 token 平分剩下的；记下每次喂进来的序列"""
+    """按回答里已经揭开的 token 数查置信度表：预测的 token 拿 conf 的概率，其余 15 个 token 平分剩下的；每一行再加一个常数（softmax 看不见），所以必须过 softmax 才是概率；记下每次喂进来的序列"""
 
     def __init__(self):
         self.seen = []
@@ -34,7 +34,7 @@ class ToyModel:
             tok = WRONG if (r, p) == (0, 2) else ANSWER[p]
             probs[len(PROMPT) + p] = (1 - c) / 15
             probs[len(PROMPT) + p, tok] = c
-        return probs.log()
+        return probs.log() + torch.arange(len(x), dtype=torch.float64)[:, None]
 
 
 def oracle(x0, seed=0):

@@ -58,11 +58,11 @@ def test_every_token_kept_every_pass_is_the_plain_loop():
     w = torch.randn(D, 1, generator=torch.Generator().manual_seed(2), dtype=torch.float64)
     router = lambda h: h @ w  # noqa: E731
     block = RecordingBlock()
-    out, depth = mor_forward(prelude, block, identity, router, x, [T, T, T])
+    out, depth = mor_forward(prelude, block, torch.tanh, router, x, [T, T, T])
     h = prelude(x)
     for _ in range(3):
         h = h + torch.sigmoid(router(h)) * torch.tanh(h @ block.W)
-    torch.testing.assert_close(out, h, rtol=1e-12, atol=1e-12)
+    torch.testing.assert_close(out, torch.tanh(h), rtol=1e-12, atol=1e-12)
     assert depth.tolist() == [3] * T
 
 

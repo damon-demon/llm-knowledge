@@ -22,7 +22,7 @@ def mor_forward(prelude, block, coda, router, x, capacities):
         # ⚠️ 层级筛选：上一遍没留下的 token 打分设成 −∞，退出以后不能回来
         score = torch.where(alive, g, -math.inf)
         idx = score.topk(k).indices.sort().values  # @hl:route
-        # @step:3 只把留下的 token 按原来的顺序送进循环块；router 的打分乘在输出上，router 才有梯度
+        # @step:3 只把留下的 token 按原来的顺序送进循环块；router 的打分乘在输出上，router 才能从语言模型的损失得到梯度
         # 💡 循环块里的 attention 只在这 k 个 token 之间算，KV 也只为它们存（recursion-wise caching）
         out = h[idx] + g[idx, None] * block(h[idx])  # @hl:shared
         # @step:4 写回留下的 token；没留下的 token 状态不变，直接带到后段

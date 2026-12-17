@@ -51,7 +51,7 @@ questions:
 
       两篇都只针对特定的合成任务：2602.01763 说明 full attention 层太少时，加很多线性层也补不上；2605.16640 说明混合模型可以比两种纯模型都强。两篇都没有给出实际该用多少层。
 
-      **追问：3 : 1 以后 full attention 层还能怎样省？** 2026 年的 2608.30320 介绍的 `Qwen3.8-Flash-Next` 是 125B 总参、6B 激活的 MoE（另有 51B 参数的 n-gram 嵌入表放在加速器之外）。token 混合用 Gated DeltaNet 和 global attention 的层间混合，每 4 层里 1 层 full attention；继续预训练时，这些 full attention 层换成了稀疏 attention（`QSA`）。稀疏 attention 本身不在本页展开。
+      **追问：3 : 1 以后 full attention 层还能怎样省？** 2026 年的 2608.30320 介绍的 `Qwen3.8-Flash-Next` 是 125B 总参、6B 激活的 MoE（另有 51B 参数的 n-gram 嵌入表放在加速器之外）。token 混合用 Gated DeltaNet 和 global attention 的层间混合，每 4 层里 1 层 full attention；继续预训练时，这些 full attention 层换成了稀疏 attention（`QSA`）。稀疏 attention 本身见「可训练稀疏 attention：NSA、MoBA 与 DSA」那一页；这类方法省的是计算和每一步的读取，KV cache 仍然全部保留。
 
       **追问：混合模型的 massive activation 为什么集中在 full attention 层前面？** 2026 年的 2608.12149（v4）在 5 种线性 attention 架构、6 种混合配置上发现两种形态：紧挨在 full attention 层前面的尖峰，和穿过中间线性层的平台；v4 还说这种组织在 12 个 1.2B 到 397B 参数的公开 checkpoint 里反复出现，线性 attention 和状态空间两类混合都有（v1 的摘要只说在 1.2B 到 397B 的代表性开源混合模型里也成立，没有给个数）。full attention 越密，两种形态连得越紧，越接近普通 Transformer 的 massive activation。至于为什么，作者认为尖峰来自一个局部的「写入、充当 sink、再抵消」过程，平台则和抵消来得晚相符（摘要说的 systematic-outlier 机制）。full attention 层输出门的那一面见「Gated attention 与 attention sink」那一页。
   - id: hyb-arch-kv
