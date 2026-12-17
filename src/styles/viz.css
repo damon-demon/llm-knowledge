@@ -1261,3 +1261,32 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .viz-explorable:has(.wqx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- LowBitPanel（activation-fp8-fp4 的「图示」：同一个 token 的 32 个激活值量化成 INT8、FP8 E4M3、MXFP4、NVFP4） ---------- */
+/* 四个面板排成 2 × 2，手机上一个一列；面板之间没有演变关系，不画箭头 */
+.cmp:has(.lbp) .cmp__panels { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-columns: auto; gap: 8px; }
+.cmp:has(.lbp) .cmp__arrow { display: none; }
+.lbp .viz-svg { max-width: 380px; margin: 4px auto 6px; }
+.viz-svg .lbp__ax { font-size: 7.5px; fill: var(--text-2); }
+.lbp__grid { stroke: var(--border); stroke-width: 0.6; }
+.lbp__zero { stroke: var(--viz-muted); stroke-width: 0.8; }
+/* 原来的值是灰柱，量化后的值是主色短横；被量化成 0 的短横和误差柱用警示色 */
+.lbp__bar { fill: var(--viz-muted); }
+.viz-svg .lbp__out { font-size: 8px; font-weight: 700; fill: var(--accent); }
+.lbp__tick { stroke: var(--accent); stroke-width: 1.6; }
+.lbp__tick--zero { stroke: var(--warn); }
+.lbp__br { fill: none; stroke: var(--text-2); stroke-width: 1; }
+.viz-svg .lbp__scale text { font-size: 8px; fill: var(--text); }
+.lbp__err { fill: var(--warn); }
+/* 短横和括号细，外面套一条 8px 的透明线接指针；误差一栏整条接指针。全局的 [data-hl-on] 规则会改描边，所以带上它再写一遍 */
+.viz-svg .lbp__hit, .viz-svg [data-hl-on] .lbp__hit { fill: none; stroke: transparent; stroke-width: 8px; }
+.viz-svg .lbp__errhit, .viz-svg [data-hl-on] .lbp__errhit { fill: transparent; stroke: none; }
+/* 误差柱点亮时描边细一点，免得 FP8 那几根很矮的柱看起来变高 */
+.viz-svg .lbp__errs[data-hl-on] .lbp__err { stroke-width: 1px; }
+.lbp__read { margin: 2px 0 0; font-size: 0.75rem; line-height: 1.7; }
+.lbp__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.lbp__read b { color: var(--accent); }
+.lbp__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+@media (max-width: 600px) {
+  .cmp:has(.lbp) .cmp__panels { grid-template-columns: minmax(0, 1fr); }
+}
