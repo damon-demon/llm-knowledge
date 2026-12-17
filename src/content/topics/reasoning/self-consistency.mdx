@@ -25,7 +25,7 @@ questions:
       \hat a = \arg\max_a \sum_r P(r, a \mid x)
       $$
 
-      $N$ 条采样里答案 $a$ 出现的比例，就是对这个和的蒙特卡洛估计（严格说要按模型原本的分布采样；论文给 `PaLM` 540B 用的是温度 0.7、只在概率最高的 40 个 token 里采，估计的是调整过的分布）。不同的推理路径常常殊途同归，错误的路径则各错各的，所以正确答案更容易成为最多票。
+      $N$ 条采样里答案 $a$ 出现的比例，就是对这个和的蒙特卡洛估计（严格说要按模型原本的分布采样；论文给 `PaLM` 540B 用的是温度 0.7、只在概率最高的 40 个 token 里采，估计的是调整过的分布；温度和截断怎样改分布，见「采样策略：temperature、top-k、top-p 与 min-p」那一页）。不同的推理路径常常殊途同归，错误的路径则各错各的，所以正确答案更容易成为最多票。
 
       原论文里，`PaLM` 540B 在 GSM8K 上贪心 CoT 是 56.5%（2203.11171 自己测的；「Chain-of-Thought：为什么一步一步想有用」那一页引用的 2201.11903 是 56.9%），40 条采样投票是 74.4%（10 次运行的平均），提高了 17.9 个百分点。
 
@@ -98,7 +98,7 @@ questions:
       - **平票**：组按第一次出现的顺序排，`max` 遇到并列返回第一个，所以先出现的赢。各次采样独立同分布时，这和随机挑一个的准确率一样。
       - **加权投票**：每组的权重加起来再取最大，权重全相等时退化成多数投票。2612.23018 把 self-consistency 和 Best-of-N 看成同一个 Boltzmann 加权投票族的特例：每条的权重是 $e^{\tau s_i}$（$s_i$ 是这条的分数，$\tau \ge 0$），$\tau = 0$ 时权重全是 1，就是多数投票；$\tau \to \infty$ 时分数最高的那条说了算，就是 Best-of-N。这个 $\tau$ 和采样温度无关。
       - **`F2R` 要有上限**：答案很分散时可能一直不重复，到上限时退回多数投票。
-related: [chain-of-thought, test-time-scaling, bon-beam-mcts, parallel-thinking]
+related: [chain-of-thought, test-time-scaling, bon-beam-mcts, parallel-thinking, sampling-strategies]
 papers:
   - { title: "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models", arxiv: "2201.11903", year: 2022 }
   - { title: "Self-Consistency Improves Chain of Thought Reasoning in Language Models", arxiv: "2203.11171", year: 2022 }
