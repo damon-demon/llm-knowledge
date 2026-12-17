@@ -1,0 +1,151 @@
+---
+title: Constrained decoding 与结构化输出
+module: inference
+order: 9
+summary: '要模型的输出合乎 JSON Schema 或某个正则，只靠提示不保险。constrained decoding 在每一步把不合语法的 token 的 logit 记成负无穷再选：语法写成按字符走的自动机，解码前对每个状态算好哪些 token 读得进去，解码时只查表；只有一种写法的一段可以不问模型、直接拼上（jump-forward）。只要索引没有放错，写完的输出一定合乎语法，但每一步各自重新归一化，得到的分布不等于把模型的分布限制到合乎语法的输出上'
+keyPoints:
+  - 'mask：不合法的 token 的 logit 记成 $-\infty$ 再 softmax，合法的按原来的比例重新归一化。合法是指从当前状态起，这个 token 的字符一个一个都读得进去；一个 token 常跨好几个字符、好几个状态（如 `{"`），所以要读完整个 token，不能只看第一个字符；结束符只在接受状态合法'
+  - 'Outlines（2307.09702）解码前从自动机的每个状态起把词表走一遍，建出「状态 → 合法的 token」的索引，解码时按当前状态查表，论文说用哈希表平均 $O(1)$；不建索引，每一步都要把 $N$ 个 token（$N$ 是词表大小）各走一遍自动机。查到的集合变成 mask 加到 logits 上仍是 $O(N)$，只是一次并行的逐元素操作'
+  - '正则写不出任意深的嵌套，JSON 和代码要用上下文无关文法，状态里带一个栈（下推自动机）。XGrammar（2411.15100）把只看栈顶就能定的 token 解码前算好，只把要看整个栈的留到解码时检查：`Llama-3.1` 的词表、JSON 的文法下，后一类是约 12.8 万个里的 1134 个，不到 1%'
+  - 'jump-forward（SGLang，2312.07104 v2 §4、附录 B）：自动机里只有一条路的一段直接拼上，不用模型逐个去选，再把文字重新分词；拼上的一整段在一次前向里算完，省下的是串行的解码步数。逐个解码可能选别的切法，所以两者写出的 token 不一定一样；SGLang 自己也说压缩的自动机会扭曲概率'
+  - '逐步 mask 不等于按「输出合乎语法」条件化：每一步只看眼前哪些 token 合法，不看写下去模型还愿不愿意按语法写完。Grammar-Aligned Decoding（2405.21047）的例子里，提示要求写一个以 1 结尾的二进制串，语法只收 00000 和以 1 开头的 5 位串；不加约束的 `Mixtral-8x7B-Instruct-v0.1`（温度 1）约 90% 以 1 结尾，加了语法约束只剩 30%，因为第一步选了 0 就只能写 00000'
+stats:
+  - { value: "1134 / 约 12.8 万", label: "XGrammar：Llama-3.1 的词表、JSON 的文法下，要看整个栈才能定合不合法的 token 数；再做上下文扩展剩 120 个" }
+  - { value: "1.6 倍", label: "SGLang v2：在它的 JSON 解码测试上，压缩的自动机加 jump-forward 让吞吐变成不压缩时的 1.6 倍（论文没写这一组的模型和 GPU）" }
+  - { value: "30% / 约 90%", label: "Grammar-Aligned Decoding 的例子：要求写一个以 1 结尾的二进制串、语法只收 00000 和以 1 开头的 5 位串时，加语法约束的解码和不加约束的 Mixtral-8x7B-Instruct（温度 1）以 1 结尾的比例" }
+questions:
+  - id: constrained-mask
+    type: 概念
+    q: 要模型的输出一定合乎一个 JSON Schema 或正则，constrained decoding 每一步做什么？哪些 token 算合法？为什么要在解码前建索引？写完的输出一定合乎语法吗？
+    a: |
+      **每一步。** 模型照常算出整个词表的 logits；这一步不合法的 token 的 logit 记成 $-\infty$，再 softmax，合法的 token 按原来的比例重新归一化，然后照常 greedy 或采样（温度和截断见「采样策略：temperature、top-k、top-p 与 min-p」那一页）。XGrammar（2411.15100 v3 §2.1）就是这样描述的。mask 要在 top-k、top-p 这类截断之前做：先截断再 mask，留下的可能一个合法的都没有。
+
+      **哪些 token 合法。** 语法先写成按字符走的自动机：嵌套深度固定的 JSON Schema 可以展开成正则，正则可以变成确定有限自动机，每个状态读一个字符走到下一个状态。解码时记住当前状态；一个 token 合法，是指从当前状态起把它的字符一个一个读进去都走得通。词表里的 token 常跨好几个字符，也就跨好几个状态（本页图里的 `{"` 从状态 0 走到 2），所以要读完整个 token，不能只看第一个字符。真实的词表里还有只含半个字符的字节 token（一个汉字常占 3 个字节），XGrammar（2411.15100 v3 §3）的自动机因此按字节走。结束符只在接受状态合法。
+
+      **为什么建索引。** 每一步把十几万个 token 都走一遍太慢。Outlines（2307.09702 §3）在解码前从自动机的每个状态起把词表走一遍，建出「状态 → 合法的 token 和读完走到的状态」的索引，解码时只按当前状态查表；论文说用哈希表时查表平均 $O(1)$，不建索引则每一步都要把 $N$ 个 token（$N$ 是词表大小）各走一遍自动机；查到的集合变成 mask 加到 logits 上仍是 $O(N)$，只是一次并行的逐元素操作。索引只和语法、词表有关，同一个 schema 的请求可以共用。代价在编译：JSONSchemaBench（2501.10868 v3 表 2、表 3，`Llama-3.1-8B-Instruct`，一张 A100，各组 schema 的中位数）测到 Outlines 编译一个 schema 要 3.48 到 8.05 秒，XGrammar 0.11 到 0.30 秒，Guidance 和 llama.cpp 边解码边算，不到 0.1 秒；每个 schema 都不一样时，这笔开销省不掉。
+
+      **写完的输出一定合乎语法吗。** 还要几个条件。索引在 token 的层面要既不漏放也不多放：JSONSchemaBench（2501.10868 v3）用 JSON Schema 的官方测试集查出过各家引擎放得太宽或太严的例子。每个走得到的状态都要还能走到接受状态，否则 mask 可能把所有 token 都去掉，或者只剩下永远写不完的路；结束符只能在接受状态合法；而且要在长度上限之前写完。自动机里有环（比如数字可以一直写下去），模型一直不选结束符，就会被长度上限截断，留下一段不合语法的前缀；本页的解法遇到这种情况抛错。
+  - id: constrained-cfg
+    type: 概念
+    q: 正则够不够描述 JSON？换成上下文无关文法，每一步的 mask 难在哪？XGrammar 怎么把它做快？
+    a: |
+      **正则不够。** 有限自动机只有有限个状态，记不住任意深的嵌套：要知道写到了第几层、每层该用 `}` 还是 `]` 收尾，需要一个栈。JSON、代码这类可以任意嵌套的格式要用上下文无关文法，对应的自动机带一个栈，叫下推自动机。一个 JSON Schema 的嵌套深度固定时，可以展开成正则；schema 里有递归就不行。Outlines（2307.09702 §4）写了扩展到上下文无关文法的思路，没有给算法和测速。
+
+      **难在哪。** 一个 token 合不合法取决于整个栈，栈的内容在解码前没法穷举，所以不能像正则那样把每个状态的合法 token 全部算好。一个 token 还可能跨过文法元素的边界，读到一半就要弹栈或压栈。
+
+      **XGrammar（2411.15100 v3 §3）的做法。**
+
+      - **分两类。** 读的时候不会回到上一层规则的 token，只看栈顶就能定，解码前按栈顶的节点算好、存成缓存；会回到上一层的，要看整个栈，留到解码时跑一遍下推自动机。在 `Llama-3.1` 的词表（约 12.8 万个 token）和 JSON 的文法上，后一类只有 1134 个，不到 1%；再预先算好每条规则结束以后可能接的字符串（上下文扩展），剩 120 个。
+      - **栈的回退。** 几个可能的栈合成一棵树（持久化的栈），回退到之前的状态只要改指针。jump-forward 以后重新分词，就要回退几个 token。
+      - **和 GPU 重叠。** mask 在 CPU 上算，只依赖已经写出的 token，可以和 GPU 上的前向同时做，采样前再同步。
+
+      **速度。** 只比算 mask 的时间（`Llama-3.1-8B-Instruct` 的词表，`Ryzen 9 7950X` 加 `RTX 4090`，和 Outlines v1.0、llama.cpp b3998 等里最快的比）：JSON Schema 上每个 token 最多快 3 倍，上下文无关文法上快 100 倍以上；JSON Schema 和 JSON 的文法上，XGrammar 每个 token 都不到 40 微秒。论文还说端到端最多快 80 倍（`Llama-3.1-8B-Instruct`，一张 H100，和 vLLM v0.6.3 加 Outlines、llama.cpp 比），但图里的数对不出是哪一组。接进 `MLC-LLM` 以后，开不开 XGrammar，`Llama-3.1 8B` 的 TPOT 是 6.2 和 6.3 毫秒（论文表 2，batch 1，JSON Schema，这一组没单独写 GPU）；这要求 CPU 算 mask 比 GPU 的一次前向快。
+  - id: constrained-compare
+    type: 对比
+    q: 对照本页「图示」一节，逐个 token 解码、jump-forward 和逐步 mask 的分布各在哪一步？各调几次模型，得到什么 token、什么概率？jump-forward 什么时候和逐个解码一样？
+    a: |
+      数都是图里的玩具语法、10 个 token 的词表和编的概率算的（示意）。
+
+      - **第 ③ 步，逐个 token 解码。** 从状态 0 写到状态 5，调 3 次模型，写出 `{"`、`n`、`":`，每次在当前状态的合法 token 里取 mask 以后最大的。`{"` 走过状态 0、1、2，`":` 走过 3、4、5。
+      - **第 ④ 步，jump-forward。** 状态 0 到 5 每一步只有一条边，`{"n":` 是唯一的写法，直接拼上，不用模型去选；拼上的 5 个字符按词表取最长的合法 token，重新分词得到的也是 `{"`、`n`、`":`。这 3 个 token 留到下一次调用模型时一起送进去、在一次前向里算完，所以省下的是 3 次串行的解码，这 3 个 token 的计算并没有省掉。SGLang（2312.07104 v2 附录 B.2）把之前的文字连同拼上的一段用原来的分词器整个重新分词，因为直接切开可能改变意思。
+      - **第 ⑤ 步，分布。** 状态 5 模型给 `"` 0.6、`1` 0.3、`17` 0.1。逐步 mask 给 `1` 0.75、`17` 0.25；之后合法的是数字和 `}`，模型给数字的概率是 0，mask 以后 `}` 都是 1，两个完整的输出就是 0.75 和 0.25。按「输出合乎语法」条件化，还要乘上模型自己给 `}` 的 0.5 和 0.9（写完 `}` 以后两边给结束符的概率一样）：两个输出正比于 0.3 × 0.5 = 0.15 和 0.1 × 0.9 = 0.09，也就是 0.625 和 0.375。逐步 mask 高估了 `1`，因为 mask 不看写了 `1` 以后模型有多愿意收尾。
+
+      **jump-forward 什么时候和逐个解码一样。** 要求强制的这段字符只有一种合法的切法，而且没有合法的 token 跨过这段的头尾。按字节切的分词器里，每个字符本身也是 token，2 个字符以上的强制段几乎总有好几种切法：逐个解码可能选别的切法，jump-forward 只取分词器给的那一种，两者写出的 token 可以不同，概率也就不同。SGLang 的附录 B.3 自己也说压缩的自动机会扭曲概率。本页解法的测试里，玩具模型只看写出的文字、不看切法，所以两种解码写出同样的文字；真实的模型不是这样。
+
+      **代价和好处。** SGLang v2 §6.3 说，在它的 JSON 解码测试上，压缩的自动机让吞吐变成不压缩时的 1.6 倍（论文没写这一组的模型和 GPU）；预处理好的自动机不给一批请求共用、每个请求重做一遍的话，吞吐要再除以 2.4。
+  - id: constrained-quality
+    type: 开放
+    q: 结构化输出会不会让模型答得更差？「Let Me Speak Freely?」和 JSONSchemaBench 的结论为什么相反？线上怎么用？
+    a: |
+      **说会变差的（2408.02442 v3）。** 在 GSM8K、Last Letter 等推理任务上比三种格式要求：接口的 JSON mode（论文假设它的实现和 constrained decoding 类似，并没有控制解码器）、在提示里要求格式、先自由回答再转格式。要求越严，推理任务一般掉得越多。但 JSON mode 的下降有一部分来自键的顺序：论文检查 Last Letter 任务时发现，`GPT-3.5 Turbo` 的 JSON mode 回答 100% 把 answer 键写在 reason 键前面，等于不推理直接答。提示里放 schema 也会伤准确率，那是提示层面的事。分类任务上 JSON mode 有时反而更好，论文猜测是因为可选的答案被限制住了。v3 加的一组 `gpt-4o-mini` 真按 schema 约束输出时，和自由回答差得不多（GSM8K 91.71% 对 94.57%）。
+
+      **说不变差、略好的（JSONSchemaBench，2501.10868 v3）。** 用 `Llama-3.1-8B-Instruct`，推理的字段写在答案前面，同样三个推理任务上（表 8），论文说各家 constrained decoding 都比不加约束高，表里 llama.cpp 在 Shuffle Objects 上其实持平（都是 52.6%）；最多高约 4 个百分点（GSM8K 从 80.1% 到 Guidance 的 83.8%），论文猜测 Guidance 的优势来自它的 token healing。速度上（表 2，同一个模型的 8 位量化版、llama.cpp 作后端，一张 A100，batch 1，五组 schema），按中位数算，Guidance 跳过强制的 token，每个输出 token 的时间是不加约束的 0.40 到 0.62 倍，llama.cpp 是 1.72 到 1.95 倍，Outlines 是 1.97 到 3.01 倍。Guidance 的 TPOT 和任务质量都排第一，覆盖率在 8 组 schema 里 6 组第一，论文有几位作者来自 Microsoft，基准也放在 guidance-ai 的仓库下，读的时候要知道。
+
+      **怎么看。** 两篇的差别主要在怎么约束：键的顺序、schema 写得好不好、是不是真按 schema 约束。分布扭曲是另一个来源：逐步 mask 偏向每一步局部看起来行的路（见本页「推导」一节），Grammar-Aligned Decoding（2405.21047）的例子里（语法只收 00000 和以 1 开头的 5 位串），加了约束以后以 1 结尾的只剩 30%。更早的 2305.13971 用宽度 2 的 beam search 做语法约束，在信息抽取和成分句法分析上，得分最高的输出总是空串，作者猜测是语法和模型的似然对不上。
+
+      **线上怎么用。** 推理过程的字段放在答案前面，或者先自由写、最后再约束出结构；schema 里把每个字段写清楚；格式的正确率和内容的正确率分开评测。
+
+      **追问：小模型加了约束，问题就没了吗？** 2026 年的 2609.23742（单作者，只看了摘要）在 0.6B 到 4B 的五个模型、14 个结构化输出任务上比较不加约束、Outlines 和 XGrammar：加约束以后合乎 schema 的比例从 78.6%–92.9% 变成 100%，但内容的正确率还有差距，而且随模型大小变。类型转换的错误约束都能救回来，多步的函数调用这类理解指令的错误救不回来。摘要说，合乎 schema 是内容正确的必要条件，不是充分条件。
+
+      **追问：强制的那段能不能顺便给投机解码当草稿？** 2026 年的 Grammar-as-a-Drafter（2611.28349 v3，两位作者，只看了摘要）把文法里只有一条出边的 token 塞进投机解码的草稿，验证时不算它们的 logits、直接接受。摘要说在一个 JSON 角色卡的测试上（三种推理引擎、两种加速器，草稿用多 token 预测头、DFlash 或 n-gram），每次验证平均接受的 token 数从 1.30–2.06 升到 3.64–5.43；在 JSONSchemaBench、`BFCL v4` 和 GSM8K 的 JSON 版上（greedy 和温度 0.6），下游任务的准确率不变。文法定的是文字而不是 token，直接收下按标准切法切出的 token，和逐步 mask 的解码比，Grammar-as-a-Drafter 的输出分布会变（v1 的摘要）或可能变（v2 的摘要），所以它不是无损的。
+  - id: constrained-code
+    type: 手撕
+    q: 用纯 Python 实现玩具语法的 constrained decoding：按字符走的自动机、每个状态的合法 token 索引、mask 以后的 greedy，再加上 jump-forward。怎么测写出的输出一定合乎语法？
+    a: |
+      实现见本页「手撕」一节的 `constrained_decoding.py`，要点：
+
+      - **自动机**：`step(state, ch)` 读一个字符，走不通返回 `None`；`walk` 把一个 token 的字符逐个读完。
+      - **索引**：对每个状态、每个 token 调一次 `walk`，走得通就记下走到的状态；结束符只在接受状态合法。
+      - **mask**：不合法的记成负无穷再 softmax；用纯 Python 写，就是只对合法的 token 取 `exp`，再除以它们的和。
+      - **greedy**：每一步按当前状态查索引，取 mask 以后最大的，选到结束符就停；到了长度上限还没停就抛错，不返回不合语法的前缀。
+      - **jump-forward**：从当前状态起每一步只有一个字符可写时，把这段直接拼上，按词表取最长的合法 token 重新分词，不用模型去选；这些 token 在下一次调用模型时一起送进去。
+
+      **测试要查的。** 不经过索引，直接列出语言里数字最多 3 位的全部 1110 个串，检查每个状态下放行的 token 正好是「前缀加上它还能写成某个串」的那些；随机 logits 下 200 次解码的输出都被自动机接受；jump-forward 写出同样的文字、调用模型的次数正好减去强制那段的 token 数；只想写数字的模型撞到长度上限时抛错；图里第 ② 步和第 ⑤ 步的概率。
+related:
+  - sampling-strategies
+papers:
+  - { title: "Grammar-Constrained Decoding for Structured NLP Tasks without Finetuning", arxiv: "2305.13971", year: 2023 }
+  - { title: "Efficient Guided Generation for Large Language Models", arxiv: "2307.09702", year: 2023 }
+  - { title: "SGLang: Efficient Execution of Structured Language Model Programs", arxiv: "2312.07104", year: 2023 }
+  - { title: "Grammar-Aligned Decoding", arxiv: "2405.21047", year: 2024 }
+  - { title: "Let Me Speak Freely? A Study on the Impact of Format Restrictions on Performance of Large Language Models", arxiv: "2408.02442", year: 2024 }
+  - { title: "XGrammar: Flexible and Efficient Structured Generation Engine for Large Language Models", arxiv: "2411.15100", year: 2024 }
+  - { title: "JSONSchemaBench: A Rigorous Benchmark of Structured Outputs for Language Models", arxiv: "2501.10868", year: 2025 }
+  - { title: "Constrained Decoding Eliminates Structural Failures in Small LLMs but Reveals a Scale-Dependent Semantic Gap", arxiv: "2609.23742", year: 2026 }
+  - { title: "Grammar-as-a-Drafter: More Tokens per Speculative Decoding Step on Grammar-Constrained Structured Outputs", arxiv: "2611.28349", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import ConstrainedStepper from '@/components/viz/ConstrainedStepper';
+
+## 直觉
+
+让模型输出 JSON（JavaScript Object Notation，一种文本数据格式）、函数调用的参数或者别的固定格式，光在提示里说「请输出 JSON」并不保险：可能多一个逗号、漏一个引号，或者在 JSON 前面先寒暄一句。constrained decoding 直接管解码这一步。模型照常给出整个词表上的分布，凡是写下去就不可能合乎格式的 token，概率都清零，只在剩下的里面选。
+
+格式先写成按字符走的自动机，解码时记住它走到了哪个状态。一个 token 合不合法，就看它的字符从这个状态起能不能一个一个读进去。为了不在每一步扫一遍十几万个 token，解码前就对每个状态把整个词表走一遍，建好索引。有的地方格式只允许一种写法（比如固定的键名），连模型都不用问，直接拼上。
+
+<mark>每一步把不合语法的 token 的 logit 记成负无穷再重新归一化，只要索引没有放错，写完的输出一定合乎语法；索引让每一步只查一次表。代价在分布上：每一步各自重新归一化，不等于把模型的分布限制到合乎语法的输出上。</mark>
+
+## 图示
+
+<ConstrainedStepper client:visible />
+
+玩具语法是 `{"n":` 后接一个或多个数字再接 `}`，也就是只有一个数字字段的 JSON 对象；词表 10 个 token，模型的概率是编的。第 ① 步看解码前建好的索引和状态 0 下哪些 token 合法，第 ② 步看 mask 怎样改概率，第 ③ 步逐个 token 解码，看一个 token 怎样跨过好几个状态；第 ④ 步用 jump-forward 把唯一的写法直接拼上，第 ⑤ 步比较逐步 mask 和按「输出合乎语法」条件化得到的分布。电脑上把鼠标移到图里的框、横条或柱上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+## 推导
+
+**自动机和索引。** 语法写成确定有限自动机：状态集合 $Q$，起始状态 $q_0$，接受状态的集合 $F$，转移 $\delta(q, c)$ 读一个字符 $c$。一个 token 是一串字符 $v = c_1 c_2 \cdots c_m$，从状态 $q$ 起把它读完：
+
+$$
+\delta^*(q, v) = \delta(\cdots \delta(\delta(q, c_1), c_2) \cdots, c_m)
+$$
+
+中途有一步没有定义，$v$ 在 $q$ 下就不合法。索引 $\sigma(q)$ 是状态 $q$ 下合法的 token 和读完走到的状态，也就是所有 $\delta^*(q, v)$ 有定义的 $(v, \delta^*(q, v))$；结束符只放进 $q \in F$ 的 $\sigma(q)$。建索引要对每个状态、每个 token 走一遍，按 Outlines 的算法 3、算法 4 的循环，最多是状态数乘以词表大小再乘以 token 的平均长度（算法 3 只从读得进 token 第一个字符的状态起走，走不通就停）。论文没写这个式子，只说索引在采样之外建好，运行时间可以不计；JSONSchemaBench（2501.10868 v3 表 2，`Llama-3.1-8B-Instruct`，各组 schema 的中位数）测到 Outlines 编译一个真实的 schema 要 3.48 到 8.05 秒。
+
+**mask 和重新归一化。** 当前状态是 $q_t$，合法的 token 的集合是 $A_t$：
+
+$$
+\tilde p(v \mid x_{<t}) = \frac{p(v \mid x_{<t})\, \mathbb{1}[v \in A_t]}{\sum_{u \in A_t} p(u \mid x_{<t})}
+$$
+
+**逐步 mask 不等于条件化。** 想要的是把模型的分布限制到语法的语言 $L$ 上：$Q(x) = p(x)\, \mathbb{1}[x \in L] / p(L)$。把它拆成每一步的条件概率，要乘上「写了 $v$ 以后，模型接着写下去最终合乎语法的概率」$c(x_{<t} v)$，Grammar-Aligned Decoding（2405.21047）叫它 expected future grammaticality：
+
+$$
+Q(v \mid x_{<t}) \propto p(v \mid x_{<t})\, c(x_{<t} v)
+$$
+
+逐步 mask 相当于把所有 $c > 0$ 的都当成 1。只有在每一步、所有合法的 $v$ 的 $c$ 都相等时两者才一样，比如答案只是选一个 token、选完就结束的选择题。本页图的第 ⑤ 步里，写了 `1` 以后模型只有 0.5 的概率收尾，写了 `17` 以后有 0.9，mask 却把两者都当成 1，于是 `1` 的概率从 0.625 被抬到 0.75。Grammar-Aligned Decoding 给的 ASAp 把采过的样本里被 mask 掉的概率记下来，逐步修正 $c$ 的估计，论文证明的是采样次数趋于无穷时收敛，有限次时仍有偏差。
+
+**jump-forward。** 从状态 $q$ 起如果每一步只有一个字符可读，这一段字符串是唯一的写法，可以直接拼上，不用模型逐个去选；SGLang（2312.07104 v2 §4、附录 B）把这种只有一条出边的边连起来，叫压缩的自动机，拼上的一整段在一次前向里算完，省下的是串行的解码步数。拼上的是字符，模型要的是 token，所以要按词表重新分词，SGLang 把之前的文字连同拼上的一段一起重新分词。逐个解码可能选别的切法，也可能用一个 token 跨过这一段的边界，这两种情况下 jump-forward 写出的 token 和逐个解码不同。
+
+<Callout type="warn">
+正则写不出任意深的嵌套：JSON 和代码要用上下文无关文法，状态里带一个栈（下推自动机），一个 token 合不合法要看整个栈，没法在解码前全部算好。XGrammar（2411.15100 v3）把只看栈顶就能定的 token 解码前算好、按栈顶的节点缓存，只把要看整个栈的留到解码时检查；在 `Llama-3.1` 的词表和 JSON 的文法上，后一类不到 1%。XGrammar 还把算 mask 放在 CPU 上，和 GPU 的前向同时做。
+</Callout>
+
+## 手撕
+
+纯 Python：`step` 和 `walk` 按字符走自动机，`build_token_index` 在解码前建出每个状态的合法 token，`masked_probs` 做 mask 和重新归一化，`forced_text` 和 `retokenize` 做 jump-forward，`constrained_greedy` 把它们串起来。语法、词表和本页的图一样。测试检查索引和直接列举语言里的串得到的结果一致、随机 logits 下输出都合乎语法、jump-forward 写出同样的文字而调用模型的次数更少、撞到长度上限时抛错，以及图里的几个概率。
+
+<AnnotatedCode src="inference/constrained_decoding.py" region="main" />

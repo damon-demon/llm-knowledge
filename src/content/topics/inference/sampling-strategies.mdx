@@ -99,6 +99,7 @@ questions:
       **测试要查的。** 温度很低时等于 argmax，$k = 1$ 等于 greedy；$p = 1$、$p_{\min} = 0$ 时分布不变；top-k 的并列；top-p 留下越过 $p$ 的那个；min-p 留下的正好是 logit 比最大值低不超过 $T\ln(1/p_{\min})$ 的；先 top-k 再 top-p 比交集少；固定随机种子采 2 万次，频率和截断以后的分布差不到 0.01，截掉的一次也没采到。
 related:
   - self-consistency
+  - constrained-decoding
 papers:
   - { title: "Hierarchical Neural Story Generation", arxiv: "1805.04833", year: 2018 }
   - { title: "The Curious Case of Neural Text Degeneration", arxiv: "1904.09751", year: 2019 }
@@ -140,7 +141,7 @@ $$
 
 两个 token 的概率之比 $p_i / p_j = \exp((z_i - z_j)/T)$：$T \to 0$ 时最大的那个独占全部概率，$T \to \infty$ 时趋向均匀分布，$T$ 不改变谁大谁小。
 
-**截断和重新归一化。** 截断留下一个集合 $V$，在 $V$ 里重新归一化：
+**截断和重新归一化。** 截断留下一个集合 $V$，在 $V$ 里重新归一化（constrained decoding 的 mask 也是这样，$V$ 换成这一步合乎语法的 token，见「Constrained decoding 与结构化输出」那一页）：
 
 $$
 p'_i = \frac{p_i}{\sum_{j \in V} p_j}, \quad i \in V

@@ -576,6 +576,13 @@ export const GLOSSARY: GlossaryData = {
       desc: 'PD 分离：把 prefill 和 decode 放到不同的 GPU 上，prefill 卡做完 prompt、出第一个 token，把 KV 传给 decode 卡，decode 卡只做逐个 token 的生成。',
       topic: 'pd-disaggregation',
     },
+    {
+      term: 'JSON',
+      full: 'JavaScript Object Notation',
+      zh: 'JavaScript 对象表示法',
+      desc: '用花括号、方括号、键值对、字符串、数字、true / false 和 null 写成的文本数据格式，结构化输出最常见的目标。JSON Schema 再规定有哪些键、每个值是什么类型；constrained decoding 按它在每一步把不合格式的 token 去掉。',
+      topic: 'constrained-decoding',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

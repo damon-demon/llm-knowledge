@@ -193,9 +193,9 @@ test('the figure fits, the labels fit their slots, and the slider values stay on
   for (const h of values) expect(h).toBeLessThan(2);
 });
 
-test('self-consistency points here and back', async ({ page }) => {
+test('self-consistency and constrained-decoding point here and back', async ({ page }) => {
   await page.goto(URL);
-  const others = ['reasoning/self-consistency'];
+  const others = ['reasoning/self-consistency', 'inference/constrained-decoding'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
