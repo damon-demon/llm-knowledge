@@ -96,6 +96,8 @@ describe('low-bit toy', () => {
     expect(b.outHat).toBeCloseTo(23, 12);
     expect(b.restErr).toBeCloseTo(0.011494, 6);
     expect(b.zeros).toBe(0);
+    expect(LB_SPEC.int8.quant([127, 2.5, -2.5, 0.5]).xh).toEqual([127, 2, -2, 0]); // 恰在中间取偶数
+    expect(LB_SPEC.int8.quant([0, 0, 0]).xh.map((x) => x + 0)).toEqual([0, 0, 0]); // 全是 0 时 scale 取 1，不出 NaN
   });
   it('MXFP4: one power-of-two scale 4 for all 32, the outlier becomes 24 and 26 of the other 31 become 0', () => {
     const r = lbRun('mxfp4');

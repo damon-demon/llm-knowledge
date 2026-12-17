@@ -71,6 +71,8 @@ describe('weight-quantization toy data and rules', () => {
       }
       for (let k = 0; k < levels.length; k += group) expect(Math.max(...levels.slice(k, k + group)), `${bits} ${group} ${k}`).toBeCloseTo(qmax, 9);
     }
+    expect(quantizeRtn([[7, 2.5, -2.5, 0.5]], 4, 4)).toEqual([[7, 2, -2, 0]]); // 恰在中间取偶数
+    expect(quantizeRtn([[0, 0, 1, -0.5]], 4, 2)[0].slice(0, 2)).toEqual([0, 0]); // 全是 0 的组：scale 取 1，不出 NaN
   });
   it('effective bits: b + 16/g', () => {
     expect(effectiveBits(4, 128)).toBe(4.125);
@@ -102,6 +104,9 @@ describe('weight-quantization toy data and rules', () => {
     const a = awqSearch(w, x, 4, 32, 1);
     expect(a.alpha).toBe(0);
     expect(a.wHat).toEqual(quantizeRtn(w, 4, 32));
+    // |x| = 1 everywhere: every α gives the same error, keep the first (0)
+    const sign = Array.from({ length: 64 }, (_, t) => Array.from({ length: 32 }, (_, j) => ((t * 32 + j) % 3 === 0 ? -1 : 1)));
+    expect(awqSearch(w, sign, 4, 32).alpha).toBe(0);
   });
   it('the readouts are the same as solutions/inference/test_weight_quantization.py', () => {
     const rtn = wqRun(4, 1, 0);

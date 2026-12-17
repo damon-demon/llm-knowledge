@@ -65,6 +65,8 @@ def test_int8_error_is_at_most_half_a_step():
         assert ((quant_int8(x, dim=dim) - x).abs() <= step / 2 + 1e-12).all()
     # 每行最大的那个值正好落在 ±127 格上
     torch.testing.assert_close(quant_int8(x, dim=-1).abs().amax(dim=-1), x.abs().amax(dim=-1), rtol=1e-12, atol=0)
+    assert quant_int8(torch.tensor([[127.0, 2.5, -2.5, 0.5]], dtype=torch.float64)).tolist() == [[127, 2, -2, 0]]  # 恰在中间取偶数
+    assert quant_int8(torch.zeros(2, 4, dtype=torch.float64)).tolist() == [[0.0] * 4] * 2  # 全是 0 时 scale 取 1，不出 NaN
 
 
 def test_e4m3_rounding_and_saturation():
@@ -170,3 +172,6 @@ def test_kivi_groups_and_error_bounds():
     vstep = (v.amax(dim=-1, keepdim=True) - v.amin(dim=-1, keepdim=True)) / 3
     assert ((v_hat - v).abs() <= vstep / 2 + 1e-12).all()
     torch.testing.assert_close(v_hat.amin(dim=-1), v.amin(dim=-1), rtol=1e-12, atol=1e-12)
+    # 一组里的值都一样（范围是 0）：原样回来，不出 NaN
+    flat = torch.full((4, 3), 2.0, dtype=torch.float64)
+    assert quant_asym(flat, 2, dim=0).tolist() == flat.tolist()

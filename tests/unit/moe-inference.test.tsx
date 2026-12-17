@@ -180,6 +180,9 @@ describe('MoeInferencePlot', () => {
     expect(count(h, /class="mie__sep"/g)).toBe(0);
     expect(count(h, /class="mie__gpu"/g)).toBe(64);
     expect(count(plot(5, 8, 12, 4, 1), /class="mie__sep"/g)).toBe(15);
+    const e128 = plot(4, 8, 6, 6, 0).match(/<rect class="mie__bar"[^>]*>/)![0]; // E = 128：柱宽正好 2，不留缝
+    expect(e128).toContain('x="36"');
+    expect(e128).toContain('width="2"');
     expect([v(h, 'imb'), v(h, 'a2a'), v(h, 'step')]).toEqual(['8.17', '221', '882']);
     // 热门的 expert 过了拐点，整层的强度（被选中的 expert 平均 128 个 token）还没过
     expect(count(h, /mie__bar--hot/g)).toBe(37);

@@ -18,6 +18,7 @@ def smooth_quant_scales(x_absmax, w_absmax, alpha=0.5):
 def quant_int8(x, dim=-1):
     # @step:2 INT8 对称量化：dim=-1 时每个 token（每行）一个 scale，dim=0 时每列一个
     scale = x.abs().amax(dim=dim, keepdim=True) / 127  # @hl:scale
+    scale = torch.where(scale > 0, scale, torch.ones_like(scale))  # 全是 0 时 scale 取 1
     return torch.clamp(torch.round(x / scale), -127, 127) * scale  # @hl:int8
 
 
@@ -68,6 +69,7 @@ def quant_asym(x, bits, dim):
     # 非对称量化：沿 dim 取最小、最大值，中间等分成 2^bits − 1 格
     lo = x.amin(dim=dim, keepdim=True)
     scale = (x.amax(dim=dim, keepdim=True) - lo) / (2 ** bits - 1)
+    scale = torch.where(scale > 0, scale, torch.ones_like(scale))  # 全是同一个值时 scale 取 1
     return torch.round((x - lo) / scale) * scale + lo
 
 

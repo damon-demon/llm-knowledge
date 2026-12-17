@@ -2,7 +2,7 @@
  * weight-quantization「图示」：8 个输出通道 × 32 个输入通道的玩具权重，输入通道 21 的那一列放大 4 倍（离群的一列）；
  * 64 个 token 的玩具激活，输入通道 6 放大 8 倍（激活大的通道），通道之间有一个共同的分量（相关）。
  * 对称量化：每 group 个权重（按行展开、沿输入维度连续）共用一个 scale = 组里绝对值的最大值 / qmax，qmax = 2^(b−1) − 1，
- * 四舍五入（正好一半时取偶数，和 NumPy 的 np.round 一样）再截断到 [−qmax, qmax]。
+ * 就近舍入（正好一半时取偶数，和 NumPy 的 np.round 一样）再截断到 [−qmax, qmax]。
  * GPTQ（2210.17323 算法 1，不做 lazy batch）：H = 2XᵀX 加平均对角线 1% 的阻尼，取 H⁻¹ 的上三角 Cholesky 因子 U，
  * 按列的顺序逐列量化，这一列的误差除以 U[j][j]、按 U 的第 j 行补偿到后面的列；scale 按原始权重先定好。
  * AWQ（2306.00978）：输入通道 j 放大 s_j = mean|x_j|^α，量化 w·s 再除以 s，α 取 0, 0.05, …, 0.95 里输出误差最小的（论文还搜截断，这里不做）。
@@ -40,7 +40,7 @@ export function toyActivations(): number[][] {
   );
 }
 
-/** 四舍五入，正好一半时取偶数（np.round 的规则） */
+/** 就近舍入，正好一半时取偶数（np.round 的规则） */
 export function roundHalfEven(x: number): number {
   const f = Math.floor(x);
   const d = x - f;
@@ -54,7 +54,7 @@ export function groupScales(w: number[][], bits: number, group: number): { scale
   const qmax = 2 ** (bits - 1) - 1;
   const flat = w.flat();
   if (flat.length % group !== 0) throw new Error(`groupScales: group ${group} does not divide ${flat.length}`);
-  const g = Array.from({ length: flat.length / group }, (_, k) => Math.max(...flat.slice(k * group, (k + 1) * group).map(Math.abs)) / qmax);
+  const g = Array.from({ length: flat.length / group }, (_, k) => Math.max(...flat.slice(k * group, (k + 1) * group).map(Math.abs)) / qmax || 1);
   const cols = w[0].length;
   return { scale: w.map((row, i) => row.map((_, j) => g[Math.floor((i * cols + j) / group)])), qmax };
 }

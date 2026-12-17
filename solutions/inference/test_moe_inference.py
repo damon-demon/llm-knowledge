@@ -86,6 +86,7 @@ def check_placement(loads, gpu, share, slots):
         assert sum(s.values()) == pytest.approx(gpu[g])
     for e, x in enumerate(loads):
         assert sum(s.get(e, 0) for s in share) == pytest.approx(x)
+    assert min(v for s in share for v in s.values()) >= 0
 
 
 def test_replication_by_hand():
@@ -97,6 +98,14 @@ def test_replication_by_hand():
     assert [sorted(s) for s in share] == [[0, 1, 2], [0, 2, 3], [0, 4, 5], [0, 6, 7]]
     assert share[1][0] == 2.25 and share[0][2] == 0.25
     check_placement(loads, gpu, share, 3)
+    # 挪的是最忙的卡上的份额，不是 expert 的总负载：第 2 步卡 0 上 expert 0 的份额 1 比 expert 2 的 0.5 大，先挪 expert 0
+    gpu, share = replicate_hot_experts([1, 1, 2], 3, 3)
+    assert gpu == [1.3125, 1.3125, 1.375]
+    check_placement([1, 1, 2], gpu, share, 3)
+    # 挪的量不超过这张卡上的份额，按总负载截时卡 2 上 expert 5 的份额会变成负的
+    gpu, share = replicate_hot_experts([0, 2, 2, 8, 0, 1], 3, 4)
+    assert gpu == [4.1875, 4.3125, 4.5]
+    check_placement([0, 2, 2, 8, 0, 1], gpu, share, 4)
 
 
 def test_the_min_max_split_never_raises_the_busiest_gpu_where_an_even_split_does():

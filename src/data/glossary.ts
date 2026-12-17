@@ -607,7 +607,7 @@ export const GLOSSARY: GlossaryData = {
     },
     {
       term: 'GPTQ',
-      full: 'Accurate Post-Training Quantization for Generative Pre-trained Transformers',
+      full: 'Accurate Post-Training Quantization for Generative Pre-trained Transformers（论文标题）',
       zh: '逐列补偿误差的权重量化',
       desc: '训练后的权重量化：用一小批校准数据算 Hessian H = 2XᵀX，所有行按同一个列的顺序逐列量化，每量化一列就按 H 的逆把误差补到还没量化的列上。全称取自论文标题，名字本身没有展开。',
       topic: 'weight-quantization',

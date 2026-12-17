@@ -67,6 +67,8 @@ def test_rtn_lands_on_integers_within_qmax_and_moves_no_weight_by_more_than_half
         assert np.array_equal(q, np.round(q)) and np.abs(q).max() == qmax
         assert (np.abs(q).reshape(-1, group).max(axis=1) == qmax).all()
         assert (np.abs(w - dequantize(q, scale)) <= scale / 2 + 1e-12).all()
+    assert quantize_rtn(np.array([[7.0, 2.5, -2.5, 0.5]]), 4, 4)[0].tolist() == [[7, 2, -2, 0]]  # 恰在中间取偶数
+    assert quantize_rtn(np.array([[0.0, 0.0, 1.0, -0.5]]), 4, 2)[0].tolist() == [[0, 0, 7, -4]]  # 全是 0 的组：scale 取 1，不出 NaN
 
 
 def test_more_bits_and_smaller_groups_lower_the_error():
@@ -116,7 +118,7 @@ def test_gptq_lowers_the_output_error_on_correlated_inputs():
 
 def test_awq_scaling_keeps_the_product_and_alpha_zero_is_rtn():
     w, x = toy()
-    s = np.abs(x).mean(axis=0) ** 0.5
+    alpha, s = awq_search_scale(w, x, 4, 32)
     np.testing.assert_allclose((x / s) @ (w * s).T, x @ w.T)
     alpha, s0 = awq_search_scale(w, x, 4, 32, grid=1)
     assert alpha == 0 and (s0 == 1).all()
@@ -132,6 +134,8 @@ def test_awq_returns_the_alpha_with_the_smallest_output_error_on_its_grid():
             errs.append(output_error(w, rtn_hat(w * sk, bits, group) / sk, x))
         assert alpha == int(np.argmin(errs)) / grid
         np.testing.assert_allclose(s, np.abs(x).mean(axis=0) ** alpha)
+    sign = np.where(np.arange(64 * 32).reshape(64, 32) % 3 == 0, -1.0, 1.0)
+    assert awq_search_scale(w, sign, 4, 32)[0] == 0  # |x| = 1 everywhere: every α gives the same error, keep the first (0)
 
 
 def test_output_error_is_relative():

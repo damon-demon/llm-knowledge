@@ -9,6 +9,7 @@ def group_scales(w, bits, group):
     # @step:1 每 group 个权重（按行展开、沿输入维度连续）共用一个 scale：组里绝对值最大的映到 qmax
     qmax = 2 ** (bits - 1) - 1
     g = np.abs(w).reshape(-1, group).max(axis=1, keepdims=True) / qmax  # @hl:scale
+    g = np.where(g > 0, g, 1.0)  # 全是 0 的组：scale 取 1，量化出来都是 0
     return np.repeat(g, group, axis=1).reshape(w.shape), qmax
 
 

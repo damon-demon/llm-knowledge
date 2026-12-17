@@ -82,7 +82,7 @@ const amaxOf = (x: number[]): number => Math.max(...x.map(Math.abs));
 
 /** INT8：这个 token 共用一个 scale = amax / 127，对称、就近舍入 */
 export function quantInt8(x: number[]): LbQuant {
-  const s = amaxOf(x) / 127;
+  const s = amaxOf(x) / 127 || 1;
   return { xh: x.map((v) => Math.max(-127, Math.min(127, roundHalfEven(v / s))) * s), scales: [s], block: x.length };
 }
 
