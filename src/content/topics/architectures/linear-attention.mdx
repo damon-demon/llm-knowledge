@@ -44,11 +44,11 @@ questions:
       **追问：`GLA` 的门是什么样的？** RetNet 每个 head 的衰减 $\gamma$ 是固定的常数。`GLA` 的门 $\alpha_t$ 由当前输入算出，每个 key 维度一个，按本页的记号是 $S_t = S_{t-1} \operatorname{Diag}(\alpha_t) + v_t k_t^\top$。论文的主要实验是 340M、1.3B 参数，训练 15B、100B token；摘要说 FlashLinearAttention 作为单独的一层，即使在 1K 这样的短序列上也比 FlashAttention-2 快，在 2K 长度上训练的模型能用到 20K 以上，困惑度没有明显变差。
   - id: linattn-cost
     type: 计算
-    q: 一个 head 的维度 $d = 128$，上下文已有 $T = 32{,}768$ 个 token。解码下一个 token 时，softmax attention 和（不带分母的）线性 attention 这个 head 各要存多少个数、做多少次乘加？上下文多长时两者存的一样多？
+    q: 一个 head 的维度 $d = 128$，上下文已有 $t = 32{,}768$ 个 token。解码下一个 token 时，softmax attention 和（不带分母的）线性 attention 这个 head 各要存多少个数、做多少次乘加？上下文多长时两者存的一样多？
     a: |
-      - **softmax attention**：KV cache 存 $2Td = 2 \times 32{,}768 \times 128 = 8{,}388{,}608$ 个数。新 token 的 $q$ 和每个 $k$ 做内积是 $Td$ 次乘加，按权重加权求和 $v$ 又是 $Td$ 次，一共约 $2Td \approx 8.4\text{M}$ 次，随长度线性增长。
+      - **softmax attention**：KV cache 存 $2td = 2 \times 32{,}768 \times 128 = 8{,}388{,}608$ 个数。新 token 的 $q$ 和每个 $k$ 做内积是 $td$ 次乘加，按权重加权求和 $v$ 又是 $td$ 次，一共约 $2td \approx 8.4\text{M}$ 次，随长度线性增长。
       - **线性 attention**：只存状态 $S$，$d^2 = 16{,}384$ 个数。更新 $S \leftarrow S + v k^\top$ 是 $d^2$ 次乘加，读出 $S q$ 又是 $d^2$ 次，一共 $2d^2 = 32{,}768$ 次，和长度无关。
-      - 存的数之比是 $2Td / d^2 = 2T/d = 512$，乘加之比是 $2Td / 2d^2 = T/d = 256$。$2Td = d^2$ 时 $T = d/2 = 64$：上下文超过 64 个 token，线性 attention 存的就更少；乘加要 $T > d = 128$ 时才更少。
+      - 存的数之比是 $2td / d^2 = 2t/d = 512$，乘加之比是 $2td / 2d^2 = t/d = 256$。$2td = d^2$ 时 $t = d/2 = 64$：上下文超过 64 个 token，线性 attention 存的就更少；乘加要 $t > d = 128$ 时才更少。
 
       这里只算了一个 head、一层。带衰减时更新多 $d^2$ 次乘法（$S \leftarrow \gamma S + v k^\top$），数量级不变；特征映射把 $q$、$k$ 的维度扩大时（Based 的泰勒展开就是这样），状态跟着变大。训练时的账不同：并行形式要算 $T \times T$ 的打分，chunkwise 形式块长为 $C$ 时约 $O(T C d + T d^2)$，见本页「推导」一节。
   - id: linattn-compare
@@ -107,8 +107,8 @@ questions:
       要点：
 
       - **衰减 mask**：$D_{ij} = \gamma^{i-j}$（$j \le i$），用 `torch.where` 选，不要乘布尔 mask：$j > i$ 时指数是负的，$\gamma$ 很小时会溢出成 inf，inf 乘 0 得 NaN。
-      - **chunkwise**：块里第 $i$ 个（从 1 数起）query 读前一块的状态时乘上 $\gamma^i$，块内部分直接调用并行形式；块尾更新状态时，块里第 $j$ 个 token 的写入乘上 $\gamma^{n-j}$。最后一块可以不满。
-      - **测试**：三种形式 `assert_close`（$\gamma = 1$、0.9、0.5）；块长不整除长度；不带衰减时等于逐项求和的定义；带衰减时每个旧 token 乘上 $\gamma^{t-j}$；改未来的 token 不影响过去的输出；$\gamma$ 很小、序列很长时 mask 里没有 NaN。
+      - **chunkwise**：块里第 $i$ 个（从 1 数起）query 读前一块的状态时乘上 $\gamma^i$，块内部分直接调用并行形式；块尾更新状态时，块里第 $j$ 个 token 的写入乘上 $\gamma^{n-j}$，$n$ 是这一块的长度（最后一块可以不满，$n < C$）。
+      - **测试**：三种形式 `assert_close`（$\gamma = 1$、0.9、0.5）；块长不整除长度；不带衰减时等于逐项求和的定义；带衰减时每个旧 token 乘上 $\gamma^{i-j}$；改未来的 token 不影响过去的输出；$\gamma$ 很小、序列很长时 mask 里没有 NaN。
 related: [mamba-ssm, deltanet-family]
 papers:
   - { title: "Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention", arxiv: "2006.16236", year: 2020 }
@@ -145,7 +145,7 @@ softmax attention（见「SDPA 与 causal mask」那一页）让每个 token 和
   legend={[
     { tone: 'accent', label: '显式算出打分的一对' },
     { tone: 'latent', label: '经过状态 S 的一对' },
-    { tone: 'muted', label: '看不见（j > i）' },
+    { tone: 'muted', label: '看不见（key 在 query 之后）' },
   ]}
   legendNote="每个面板的格子：行是 query，列是 key；下面一行是解码时存的东西"
   corner="形式"
@@ -165,7 +165,7 @@ softmax attention（见「SDPA 与 causal mask」那一页）让每个 token 和
   <ComparePanel name="softmax" note="按行 softmax，存全部 k、v">
     <LinAttnPanel kind="softmax" />
   </ComparePanel>
-  <ComparePanel name="并行形式" note="乘上因果 mask，不做 softmax">
+  <ComparePanel name="并行形式" note="乘上 mask，不做 softmax">
     <LinAttnPanel kind="parallel" />
   </ComparePanel>
   <ComparePanel name="recurrent 形式" note="每个 token 写进同一个 S">
@@ -176,7 +176,7 @@ softmax attention（见「SDPA 与 causal mask」那一页）让每个 token 和
   </ComparePanel>
   <Fragment slot="caption">
 
-电脑上把鼠标移到格子、状态 S 或下面的读数上（手机上点一下），四个面板里同一种东西和「手撕」里算它的一行一起高亮。
+电脑上把鼠标移到格子、状态 $S$ 或下面的读数上（手机上点一下），四个面板里同一种东西和「手撕」里算它的一行一起高亮。
 
 示意：格子只表示每一对怎么算，不表示打分的大小；chunkwise 形式的块长是 4。后三个面板算的是同一个输出（本页「推导」一节）；表格里 $T$ 是训练时的序列长度，$t$ 是解码时前面已有的 token 数（含提示），$d$ 是 head 的维度，$C$ 是块长。
 
@@ -207,7 +207,7 @@ $$
 o_i = \underbrace{\gamma^{\,i-s} S_s q_i}_{\text{块间}} + \underbrace{\sum_{s < j \le i} \gamma^{\,i-j} (q_i^\top k_j)\, v_j}_{\text{块内}}
 $$
 
-块内一项就是块上的并行形式；块间一项只用到前一块留下的 $S_s$。块尾更新状态：$S_{s+C} = \gamma^C S_s + \sum_{s < j \le s + C} \gamma^{\,s+C-j} v_j k_j^\top$。块内的打分每块 $C^2$ 个，一共约 $T C d$ 次乘加；块间每个 token 读一次 $d \times d$ 的状态，块尾再把整块写进状态，各约 $T d^2$；只有 $T / C$ 块要串行。合起来是 2312.06635 给的 $O(TCd + Td^2)$，$T > d$ 时低于 $O(T^2 d)$。$C$ 取 64 这一类数时，块内是矩阵乘，适合 GPU；FlashLinearAttention（2312.06635）就是按这个思路写的 kernel。recurrent 形式的总计算量最少，但 2312.06635 §3.2 指出逐 token 的更新是逐元素运算，用不上 tensor core，实际并不快；朴素地训练 recurrent 形式还要把每一步的 $S$ 都存下来反传，2006.16236 把梯度也写成前缀和，不用存每一步的 $S$。
+块内一项就是块上的并行形式；块间一项只用到前一块留下的 $S_s$。块尾更新状态：$S_{s+C} = \gamma^C S_s + \sum_{s < j \le s + C} \gamma^{\,s+C-j} v_j k_j^\top$。块内的打分每块 $C^2$ 个，一共约 $T C d$ 次乘加；块间每个 token 读一次 $d \times d$ 的状态，块尾再把整块写进状态，各约 $T d^2$；只有 $T / C$ 块要串行。合起来是 2312.06635 给的 $O(TCd + Td^2)$，$T > d$ 时低于 $O(T^2 d)$。$C$ 取 64 这一类数时，块内是矩阵乘，适合 GPU；FlashLinearAttention（2312.06635）就是按这个思路写的 kernel。recurrent 形式的总计算量一般最少，但 2312.06635 §3.2 指出逐 token 的更新是逐元素运算，用不上 tensor core，实际并不快；朴素地训练 recurrent 形式还要把每一步的 $S$ 都存下来反传，2006.16236 把梯度也写成前缀和，不用存每一步的 $S$。
 
 <Callout type="warn">
 本页的公式和代码都不带分母（RetNet、`GLA` 的写法），没有输出的归一化和门。2006.16236 的原式还除以 $\phi(q_i)^\top \sum_{j \le i} \phi(k_j)$；`GLA` 去掉分母以后，在输出上加了每个 head 的归一化和 Swish 输出门。三种形式在数学上相等，浮点下计算顺序不同，结果只差舍入误差。
@@ -215,6 +215,6 @@ $$
 
 ## 手撕
 
-下面用 PyTorch 写线性 attention 的三种形式，带可选的标量衰减 $\gamma$；softmax attention 见「SDPA 与 causal mask」那一页的 `sdpa`。测试检查：衰减 mask 的值，$\gamma$ 很小、序列很长时没有 NaN；三种形式在 $\gamma = 1$、0.9、0.5 时一致；块长不整除长度；不带衰减时等于逐项求和的定义；带衰减时每个旧 token 乘上 $\gamma^{t-j}$；改未来的 token 不影响过去的输出；$\operatorname{elu}(x) + 1$ 每一维都是正数。带琥珀色竖线的行和上面的图联动。
+下面用 PyTorch 写线性 attention 的三种形式，带可选的标量衰减 $\gamma$；softmax attention 见「SDPA 与 causal mask」那一页的 `sdpa`。测试检查：衰减 mask 的值，$\gamma$ 很小、序列很长时没有 NaN；三种形式在 $\gamma = 1$、0.9、0.5 时一致；块长不整除长度；不带衰减时等于逐项求和的定义；带衰减时每个旧 token 乘上 $\gamma^{i-j}$；改未来的 token 不影响过去的输出；$\operatorname{elu}(x) + 1$ 每一维都是正数。带琥珀色竖线的行和上面的图联动。
 
 <AnnotatedCode src="architectures/linear_attention.py" region="main" />

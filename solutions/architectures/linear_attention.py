@@ -1,5 +1,5 @@
 """线性 attention 的三种等价算法：并行形式、recurrent 形式、chunkwise 形式，带可选的标量衰减 γ（RetNet 那样每个 head 一个常数），PyTorch。
-q、k、v 的形状都是 (T, d)，是一个 head；特征映射 φ 已经作用在 q、k 上。三种形式算的是同一个输出，只是计算的顺序不同。"""
+q、k 的形状是 (T, d_k)，v 是 (T, d_v)，是一个 head；特征映射 φ 已经作用在 q、k 上。三种形式算的是同一个输出，只是计算的顺序不同。"""
 import torch
 import torch.nn.functional as F
 
@@ -20,7 +20,7 @@ def decay_mask(T, gamma=1.0, dtype=torch.float64):
 
 def parallel_form(q, k, v, gamma=1.0):
     # @step:3 并行形式：O = (Q Kᵀ ⊙ D) V，T × T 个打分一次算完，训练时并行
-    # 💡 没有 softmax、也不除以 Σ φ(q)·φ(k)：2006.16236 还有这个分母，RetNet、GLA 都去掉了
+    # 💡 没有 softmax、也不除以 Σ φ(q)·φ(k)：2006.16236 还有这个分母，RetNet、`GLA` 都去掉了
     scores = (q @ k.T) * decay_mask(q.shape[0], gamma, q.dtype)  # @hl:pair
     return scores @ v
 

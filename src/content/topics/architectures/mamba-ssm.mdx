@@ -2,13 +2,13 @@
 title: 状态空间模型与 Mamba：选择性扫描与 SSD
 module: architectures
 order: 5
-summary: 状态空间模型（SSM）用一个固定大小的状态逐个 token 地读序列，离散化以后既能按时间递推，参数不随时间变时也能写成一个长卷积。Mamba 让步长和输入、输出投影随 token 变化，模型可以按内容决定记住、跳过还是清掉状态，代价是失去卷积形式，只能按时间扫描，论文为此写了硬件友好的扫描。Mamba-2 把状态矩阵限制成标量乘单位阵，递推就和一个带衰减 mask 的线性 attention 算的是同一个输出，可以用矩阵乘分块来算。固定大小的状态在复制和上下文召回上不如 attention，实际的大模型多和少量 attention 层混合
+summary: 状态空间模型（SSM）用一个固定大小的状态逐个 token 地读序列，离散化以后既能按时间递推，参数不随时间变时也能写成一个长卷积。Mamba 让步长和 SSM 的 B、C 两个矩阵随 token 变化，模型可以按内容决定记住、跳过还是清掉状态，代价是失去卷积形式，只能按时间扫描，论文为此写了硬件友好的扫描。Mamba-2 把状态矩阵限制成标量乘单位阵，递推就和一个带衰减 mask 的线性 attention 算的是同一个输出，可以用矩阵乘分块来算。固定大小的状态在复制和上下文召回上不如 attention，实际的大模型多和少量 attention 层混合
 keyPoints:
   - 连续的 SSM 是 $h'(\tau) = A h(\tau) + B x(\tau)$、$y = C h$；Mamba（2312.00752）用 `ZOH` 离散化，$\bar A = \exp(\Delta A)$、$\bar B = (\Delta A)^{-1}(\exp(\Delta A) - I) \Delta B$，得到 $h_t = \bar A h_{t-1} + \bar B x_t$。$\Delta$、$A$、$B$、$C$ 不随时间变时（S4 这一类），这一层 SSM 就是一个长卷积，训练时可以并行
   - 选择性（2312.00752）：$\Delta$、$B$、$C$ 由当前 token 算出（$\Delta$ 过 softplus），$A$ 不随输入变。论文说从机制上看，大的 $\Delta$ 清掉状态、只看当前输入，小的 $\Delta$ 保留状态、忽略当前输入。参数随时间变就不再是卷积，论文用 kernel fusion、并行扫描和反传时重算写了一个按时间扫的 kernel；每个通道的状态维度 $N = 16$
   - 结果（2312.00752）：摘要说推理吞吐是 Transformer 的 5 倍（正文说是同样大小的 Transformer 的 4 到 5 倍，测的是 1.4B 和没有训练的 6.9B，提示 2048 个 token、生成 128 个；因为没有 KV cache，batch 可以开得大得多）。在 Pile 上训练 300B token 时，`Mamba-3B` 的预训练困惑度和下游评测都超过同样大小的 Transformer、和两倍大小的 Transformer 相当
-  - SSD（2405.21060）：$A$ 是标量乘单位阵时，输出可以写成 $y = (L \odot C B^\top)(\bar b \odot x)$，$L_{ij} = a_{j+1} \cdots a_i$ 是下三角的 1-semiseparable 矩阵，和带衰减 mask 的线性 attention 算的是同一个输出；按块算时块内用矩阵乘、块间传状态。论文说 SSD 层比 Mamba 的融合扫描快 2 到 8 倍（状态维度较大时，如 64），状态维度一般取 64 或 128 左右。2510.04944 把对偶推广到一般的对角 SSM，给出能写成 1-semiseparable masked attention 的充要条件，并说明 softmax attention 没有这样的对偶
-  - 局限：2410.03810 说常数大小的 Mamba 可能难以完成复制，规模随长度成正比增长时可以，但那时就不再省开销；2406.07887 在 8B、最多 3.5T token 上比较，纯 Mamba、Mamba-2 在需要强复制或上下文学习的任务（5-shot MMLU、Phonebook）和长上下文推理上落后 Transformer，43% Mamba-2、7% attention、50% MLP 层的混合模型在 12 个任务上平均高 2.65 分。Mamba-3（2603.15569）改了离散化、用复数状态、加了 `MIMO`：1.5B、100B FineWeb-Edu token 时，下游任务的平均准确率比基线里最好的 Gated DeltaNet 高 0.6 个百分点，`MIMO` 版再高 1.2 个百分点
+  - 结构化状态空间对偶（SSD，2405.21060）：$A$ 是标量乘单位阵时，输出可以写成 $y = (L \odot C B^\top)(\bar b \odot x)$，$L_{ij} = a_{j+1} \cdots a_i$ 是下三角的 1-semiseparable 矩阵，和带衰减 mask 的线性 attention 算的是同一个输出；按块算时块内用矩阵乘、块间传状态。论文说 SSD 层比 Mamba 的融合扫描快 2 到 8 倍（状态维度较大时，如 64），状态维度一般取 64 或 128 左右。2510.04944 把对偶推广到一般的对角 SSM，给出能写成 1-semiseparable masked attention 的充要条件，并说明 softmax attention 没有这样的对偶
+  - 局限：2410.03810 说常数大小的 Mamba 可能难以完成复制，规模随长度成正比增长时可以，但那时就不再省开销；2406.07887 在 8B、最多 3.5T token 上比较，纯 Mamba、Mamba-2 在需要强复制或上下文学习的任务（如 5-shot MMLU、Phonebook）和长上下文推理上落后 Transformer，43% Mamba-2、7% attention、50% MLP 层的混合模型在 12 个任务上平均高 2.65 分。Mamba-3（2603.15569）改了离散化、用复数状态、加了 `MIMO`：1.5B、100B FineWeb-Edu token 时，下游任务的平均准确率比基线里最好的 Gated DeltaNet 高 0.6 个百分点，`MIMO` 版再高 1.2 个百分点
 stats:
   - { value: "N = 16", label: "Mamba（2312.00752）每个通道的状态维度；Mamba-2 一般取 64 或 128 左右" }
   - { value: "2–8×", label: "Mamba-2（2405.21060）的 SSD 层比 Mamba 的融合扫描快的倍数（状态维度较大时，如 64）" }
@@ -38,7 +38,7 @@ questions:
       - **并行扫描**：递推 $h_t = \bar A_t h_{t-1} + \bar B_t x_t$ 是可结合的，可以用并行前缀扫描在 $O(\log T)$ 步里算完；
       - **重算**：中间状态不存，反传时重算。
 
-      论文说这样融合后的扫描层和用了 FlashAttention 的 attention 层显存需求相同；摘要说推理吞吐是 Transformer 的 5 倍（§4.5 写的是 4 到 5 倍，原因是没有 KV cache，batch 可以开得大得多）。
+      论文说这样融合后的选择性 SSM 层和用了 FlashAttention 的优化 Transformer 显存需求相同（附录 D：每个 token 的激活，一层选择性 SSM 约 16 字节，一层 attention 加一层 MLP 约 32 字节，两层 SSM 和它们相当）；摘要说推理吞吐是 Transformer 的 5 倍（§4.5 写的是同样大小的 Transformer 的 4 到 5 倍，原因是没有 KV cache，batch 可以开得大得多）。
 
       **追问：Mamba-2 改了什么？** 把 $A$ 从对角矩阵进一步限制成标量乘单位阵，每个 head 的状态矩阵只有一个数 $a_t$，head 的维度也从 1 增大到 64、128 这样。这样递推就能写成矩阵乘的形式（SSD），见本页「推导」一节。
   - id: mamba-ssd
@@ -78,10 +78,10 @@ questions:
       **哪些格子变了。** $L_{ij} = a_{j+1} \cdots a_i$ 里含 $a_4$ 的，只有 $j < 4 \le i$ 的格子，也就是框住的第 4 到 8 行、第 1 到 3 列，一共 15 格。其余格子（包括第 4 列：$L_{i4} = a_5 \cdots a_i$ 不含 $a_4$）都不变。
 
       - **$\Delta_4 = 0$：跳过。** $a_4 = 1$，框里的格子和没有第 4 个 token 时一样，状态原样穿过去；$\bar b_4 = 0$，第 4 个输入一点也没写进去。$L_{81} = e^{-0.5 \times 3} = 0.223$ 只来自其他 6 个 token 的衰减。
-      - **$\Delta_4$ 变大：越来越多地忘掉前面、写入当前。** 框里的格子整体乘上 $a_4$，颜色变浅；$\bar b_4$ 变大，但不会超过 $1/|A|$（$\Delta \to \infty$ 时 $\bar b \to 1/|A|$，这里是 2）。
-      - **$A = -2$、$\Delta_4 = 4$：清零。** $a_4 = e^{-8} \approx 0.0003$，框里的格子几乎全白，前 3 个 token 从状态里被清掉，第 4 个 token 以后的状态从头开始；$\bar b_4 = (1 - e^{-8})/2 \approx 0.500$，几乎到了上限 $1/|A|$。这就是论文说的「大的 $\Delta$ 清掉状态、只看当前输入，小的 $\Delta$ 保留状态、忽略当前输入」。
+      - **$\Delta_4$ 变大：越来越多地忘掉前面、写入当前。** 框里的格子整体乘上 $a_4$，颜色变淡；$\bar b_4$ 变大，但不会超过 $1/|A|$（$\Delta \to \infty$ 时 $\bar b \to 1/|A|$，这里是 2）。
+      - **$A = -2$、$\Delta_4 = 4$：清零。** $a_4 = e^{-8} \approx 0.0003$，框里的格子几乎没有颜色，前 3 个 token 从状态里被清掉，第 4 个 token 以后的状态从头开始；$\bar b_4 = (1 - e^{-8})/2 \approx 0.500$，几乎到了上限 $1/|A|$。这就是论文说的「大的 $\Delta$ 清掉状态、只看当前输入，小的 $\Delta$ 保留状态、忽略当前输入」。
 
-      **为什么不再是卷积。** 如果 8 个 token 的 $\Delta$ 都一样，$L_{ij}$ 只取决于 $i - j$（每条对角线上的格子一样深），模型就是一个卷积；第 4 个 token 的 $\Delta$ 一不一样，框里的格子就和同一条对角线上框外的格子不一样深了，卷积核不再存在。
+      **为什么不再是卷积。** 如果 8 个 token 的 $\Delta$ 都一样，$L_{ij}$ 只取决于 $i - j$（每条对角线上的格子一样深），这个 SSM 就是一个卷积；第 4 个 token 的 $\Delta$ 一不一样，框里的格子就和同一条对角线上框外的格子不一样深了，卷积核不再存在。
   - id: mamba-limits
     type: 开放
     q: 和 Transformer 比，Mamba 这类固定大小状态的模型有什么局限？实际模型怎么处理？
@@ -149,7 +149,7 @@ import SsmScanExplorer from '@/components/viz/SsmScanExplorer';
 
 <SsmScanExplorer client:visible />
 
-电脑上把鼠标移到格子或下面的读数上（手机上点一下），同一样东西和「手撕」里算它的一行一起高亮。把第 4 个 token 的 $\Delta$ 拖到 0：$a_4 = 1$、$\bar b_4 = 0$，框里的格子变深，第 4 个 token 被跳过。把 $A$ 拖到 $-2.0$、$\Delta$ 拖到 4：框里的格子几乎全白，前 3 个 token 被清掉。
+电脑上把鼠标移到格子或下面的读数上（手机上点一下），同一样东西和「手撕」里算它的一行一起高亮。把第 4 个 token 的 $\Delta$ 拖到 0：$a_4 = 1$、$\bar b_4 = 0$，框里的格子颜色变浓，第 4 个 token 被跳过。把 $A$ 拖到 $-2.0$、$\Delta$ 拖到 4：框里的格子几乎没有颜色，前 3 个 token 被清掉。
 
 ## 推导
 
@@ -184,7 +184,7 @@ $$
 **分块。** 实际按块算：$L \odot C B^\top$ 按块长切成方块，对角线上的块用矩阵形式（块内每一对都显式算），对角线以下的块是低秩的，通过每块结尾的状态传过去，块间是一个短得多的递推。这和线性 attention 的 chunkwise 形式是同一个思路；论文说这样的 SSD 层比 Mamba 的融合扫描快 2 到 8 倍（状态维度较大时，如 64），从 2K 的长度起比 FlashAttention-2 快、16K 时快 6 倍，状态维度可以取到 64、128 左右。这是一层的速度：论文也提醒，序列较短（如 2K）时整个 Mamba-2 模型的训练未必比 Transformer 快，因为同样的参数量下 Transformer 有一半是硬件效率很高的 MLP 层，Mamba-2 则全是 SSD 层。
 
 <Callout type="warn">
-本页的代码按论文写的 `ZOH` 离散化，$\bar B = (\Delta A)^{-1}(\exp(\Delta A) - I)\Delta B$。Mamba-3（2603.15569 §3.1.1）指出，Mamba-1、Mamba-2 公开的实现其实用了额外的近似 $h_t \approx e^{\Delta_t A} h_{t-1} + \Delta_t B_t x_t$（论文叫 exponential-Euler），Mamba-3 换成更一般的 exponential-trapezoidal。2510.04944 证明对角 SSM 一般是 $N$ 个 1-semiseparable masked attention 之和，只有满足论文给出的充要条件时才等价于单个 1-semiseparable masked attention；softmax attention 没有这样的对偶，因为即使 $Q K^\top$ 的秩很低，$\operatorname{softmax}(Q K^\top)$ 一般也是满秩的，不是任何固定 $N$ 的 $N$-semiseparable 矩阵。
+本页的代码按论文写的 `ZOH` 离散化，$\bar B = (\Delta A)^{-1}(\exp(\Delta A) - I)\Delta B$。Mamba-3（2603.15569 §3.1.1）指出，Mamba-1、Mamba-2 公开的实现其实用了额外的近似 $h_t \approx e^{\Delta_t A} h_{t-1} + \Delta_t B_t x_t$（论文叫 exponential-Euler），Mamba-3 换成更一般的 exponential-trapezoidal。2510.04944 证明对角 SSM 一般是 $N$ 个 1-semiseparable masked attention 之和，只有满足论文给出的充要条件时才等价于单个 1-semiseparable masked attention；softmax attention 没有这样的对偶：即使 $Q K^\top$ 的秩很低，$\operatorname{softmax}(Q K^\top)$ 的子块一般也是满秩的（论文的例子里每个子块都满秩），对角线以下子块的秩随 $T$ 增长，不是任何固定 $N$ 的 $N$-semiseparable 矩阵。
 </Callout>
 
 ## 手撕
