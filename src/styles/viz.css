@@ -1056,3 +1056,31 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .rdx__read b { color: var(--accent); }
 .rdx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .rdx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- KvTierExplorer（kv-tiered-cache 的「图示」：前缀的 KV 从显存之外读回，还是重新 prefill） ---------- */
+.kvt .viz-svg { max-width: 520px; margin-inline: auto; }
+.kvt__grid { stroke: var(--border); stroke-width: 1; }
+.kvt__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .kvt__tick { font-size: 8.5px; fill: var(--text-2); }
+.kvt__now { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 1 3; }
+.kvt__curve { fill: none; stroke-width: 2; }
+.kvt__re .kvt__curve { stroke: var(--accent); }
+.kvt__load .kvt__curve { stroke: var(--warn-text); stroke-dasharray: 5 3; }
+/* 另外两层的读回：淡色细线，只作参照 */
+.kvt__other { fill: none; stroke: var(--viz-muted); stroke-width: 1; stroke-opacity: 0.6; stroke-dasharray: 2 2; }
+.kvt__dot { stroke: var(--surface); stroke-width: 1.2; }
+.kvt__re .kvt__dot { fill: var(--accent); }
+.kvt__load .kvt__dot { fill: var(--warn-text); }
+.kvt__cross circle { fill: var(--surface); stroke: var(--text); stroke-width: 1.5; }
+/* 曲线外面的透明命中层，指针落得上去 */
+.viz-svg .kvt__hit, .viz-svg [data-hl-on] .kvt__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.kvt__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.kvt__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.kvt__read b { color: var(--accent); }
+.kvt__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.kvt__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 「KV 存在」「模型」两个滑块的取值是一段文字，比默认的 4.5em 宽 */
+.viz-explorable:has(.kvt) .viz-slider { grid-template-columns: auto minmax(0, 1fr) 11em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.kvt) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
