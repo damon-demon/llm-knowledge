@@ -1030,3 +1030,29 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .cbt__read b { color: var(--accent); }
 .cbt__cell[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .cbt__row { margin: 4px 0 0; }
+
+/* ---------- RadixCacheStepper（prefix-caching 的「图示」：5 个请求依次进 radix tree，命中、切边、删叶子，最后一步是混合模型） ---------- */
+.rdx .viz-svg { max-width: 520px; margin-inline: auto; }
+.rdx__edge { fill: none; stroke: var(--viz-muted); stroke-width: 1; }
+.rdx__edge--gone { stroke-dasharray: 2 2; }
+.rdx__root { fill: var(--text-2); }
+.rdx__tok { stroke-width: 1; }
+/* 格子里的字不接指针，指针落在格子上 */
+.viz-svg .rdx__lbl { font-size: 8px; fill: var(--text); pointer-events: none; }
+.viz-svg .rdx__meta { font-size: 7px; fill: var(--text-2); }
+.viz-svg .rdx__meta[data-hl-on] { fill: var(--accent); font-weight: 700; }
+/* 命中：实心；新算：主色描边；没用到：灰；删掉：虚线框；第 ⑤ 步 KV 在、状态没存：警示色 */
+.rdx__node--hit .rdx__tok { fill: var(--accent); stroke: var(--accent); }
+.viz-svg .rdx__node--hit .rdx__lbl { fill: var(--on-accent); font-weight: 700; }
+.rdx__node--new .rdx__tok { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.rdx__node--old .rdx__tok { fill: var(--surface-2); stroke: var(--viz-muted); }
+.rdx__node--evicted .rdx__tok { fill: var(--surface); stroke: var(--viz-muted); stroke-dasharray: 2 1.5; }
+.viz-svg .rdx__node--evicted .rdx__lbl { fill: var(--text-2); text-decoration: line-through; }
+.rdx__node--stale .rdx__tok { fill: var(--warn-bg); stroke: var(--warn-text); }
+.rdx__ckpt polygon { fill: var(--warn-text); stroke: var(--surface); stroke-width: 1; }
+.viz-svg .rdx__ckpt text { font-size: 7px; fill: var(--warn-text); }
+.rdx__read { margin: 8px 0 0; font-size: 0.78rem; line-height: 1.7; }
+.rdx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.rdx__read b { color: var(--accent); }
+.rdx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.rdx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
