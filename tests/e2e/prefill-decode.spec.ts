@@ -155,8 +155,8 @@ test('the glossary sends TTFT, TPOT, SLO and KV here, and attention-variants and
     await expect(page.locator(id), id).toHaveCount(1);
     await expect(page.locator(`${id} .gl-pop__link`), id).toHaveCount(0); // 当前页就是详解
   }
-  await expect(page.locator('#related a')).toHaveCount(1);
-  await expect(page.locator('#related a')).toHaveAttribute('href', /inference\/flash-attention\/$/);
+  await expect(page.locator('#related a')).toHaveCount(2);
+  for (const other of ['flash-attention', 'paged-attention']) await expect(page.locator(`#related a[href$="inference/${other}/"]`), other).toHaveCount(1);
   for (const other of ['transformer/attention-variants', 'reasoning/test-time-scaling']) {
     await page.goto(`${other}/`);
     await expect(page.locator('.article'), other).toContainText(TITLE);

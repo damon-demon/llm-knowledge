@@ -93,7 +93,7 @@ questions:
 
       **效果。** 博客说在 `CodeLlama-34B` 上、batch 1、序列 512 到 64K，序列很长时生成最多快 8 倍，比较的是 2.2 版以前的 FlashAttention-2；正文没写这组端到端测试用的 GPU 型号，图的标题写的是 4 路模型并行。博客的 attention 单项测试（A100、FP16，比的是 FlashAttention v2.0.9）正文说最多快 50 倍，但它发布的表里最大约 43 倍（batch 1、序列 128K）。
 
-      **FlashInfer 的写法。** FlashInfer（2501.01005）把一对 $[o; \mathrm{lse}]$ 叫作 attention state，两段的合并记作 $\oplus$；$\oplus$ 满足结合律和交换律，几段可以按任意顺序、任意分组合并，attention 的输出和这个合并就像矩阵乘里的部分和与加法。FlashInfer 的调度只把 KV 长的请求切段，按长度把各段分给线程块做负载均衡；为了输出确定，不用原子加来合并。
+      **FlashInfer 的写法。** FlashInfer（2501.01005）把一对 $[o; \mathrm{lse}]$ 叫作 attention state，两段的合并记作 $\oplus$；$\oplus$ 满足结合律和交换律，几段可以按任意顺序、任意分组合并，attention 的输出和这个合并就像矩阵乘里的部分和与加法。FlashInfer 的调度只把 KV 长的请求切段，按长度把各段分给线程块做负载均衡；为了输出确定，不用原子加来合并。按块存放的 KV cache（见「PagedAttention：分页的 KV cache、块表与写时复制」那一页）在 FlashInfer 里也统一成一种块稀疏的格式来读。
 
       **追问：切几段合适？** 段越多并行越多，但每段都要多写一份输出和 logsumexp、多一次合并；段太短时每段算的量太少。FlashInfer 的调度先用各个 query 块要读的 KV 总长除以线程块数，定一个段长上限，再把切出来的段按长度从大到小、每次分给当前最空的线程块。
   - id: flash-attn-compare
@@ -145,6 +145,7 @@ questions:
       - **怎么测**：输出和 `sdpa`、logsumexp 和整行的 logsumexp 都要 `allclose`，块长取不整除长度的、取 1、取整段；把 causal 时用不到的 K、V 放成 nan，前面那些行照样对，说明被跳过的块没读；分数整体加上 1000 也不溢出；split-KV 合并后和整段算的一样。
 related:
   - prefill-decode
+  - paged-attention
 papers:
   - { title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness", arxiv: "2205.14135", year: 2022 }
   - { title: "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning", arxiv: "2307.08691", year: 2023 }

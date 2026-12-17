@@ -1,0 +1,218 @@
+---
+title: PagedAttention：分页的 KV cache、块表与写时复制
+module: inference
+order: 3
+summary: '以前的推理系统给每个请求按最大长度预留一段连续的显存放 KV cache，没用上的槽和请求之间的空隙都浪费了，batch 因此开不大。PagedAttention 把 KV cache 切成固定大小的块，按需一块一块地分，块在显存里不用连续，每个序列靠一张块表找到自己的块；每个序列浪费的槽都在最后一块里。块可以被多个序列共用，靠引用计数管理，往共用的块里写之前先复制一份。代价是 attention 的 kernel 要改成按块表读 K、V'
+keyPoints:
+  - '连续预分配的浪费：vLLM 的论文（2309.06180）把它分成三类，为以后的 token 预留的槽、按最大长度多留而永远用不上的内部碎片、请求之间放不下新请求的外部碎片。论文在作者自己实现的三种 Orca 预分配做法上测到（§6.2 的实验里的平均），KV cache 的显存只有 20.4%（按最大长度预留）到 38.2%（事先知道输出长度）真正存着 token 的状态'
+  - '分页：每块放 $B$ 个 token 的 K、V（vLLM 默认 $B = 16$），长 $L$ 的序列占 $\lceil L / B \rceil$ 块，前面的块都满了才分新块，所以每个序列最多浪费最后一块里的 $B - 1$ 个槽；块大小都一样，外部碎片没有了。块表记每个逻辑块放在哪个物理块、填了几个'
+  - 'kernel 要改：2309.06180 把 FasterTransformer 的 attention kernel 改成按块表读 K、V，一个 warp 读一块；论文测到 attention kernel 的延迟比 FasterTransformer 高 20% 到 26%（batch 8 和 32、上下文 64 到 256）。论文的实现里 prefill 仍用普通的 attention kernel（论文举的例子是 FlashAttention），PagedAttention 用在 decode'
+  - '共享和写时复制：并行采样、beam search 的多个序列可以共用提示的块（beam search 的候选之间还共用一部分生成出来的块），每个物理块记引用计数；往引用计数大于 1 的块里写之前先复制这一块，前面填满的块一直共用。2309.06180 在 `OPT-13B`、Alpaca 上测到并行采样省 6.1% 到 9.8% 的块、beam search 省 37.6% 到 55.2%'
+  - '吞吐：2309.06180 的摘要说在同样的延迟下吞吐是当时最好的系统（FasterTransformer 和 Orca）的 2 到 4 倍；正文按相近的归一化延迟下能撑住的请求率比，ShareGPT 上（`OPT-13B`、`OPT-66B`、`OPT-175B`，分别用 1 张、4 张 A100-40GB 和 8 张 A100-80GB）是作者实现的 Orca (Oracle) 的 1.7 到 2.7 倍、FasterTransformer 的最多 22 倍（论文说 FasterTransformer 没有细粒度的调度，显存也像 Orca (Max) 那样管）；§6.3 里 `OPT-13B` 在 Alpaca 上，基本采样是 Orca (Oracle) 的 1.3 倍，宽度 6 的 beam search 是 2.3 倍'
+stats:
+  - { value: "20.4% 到 38.2%", label: "2309.06180 测的三种预分配做法（作者自己实现的 Orca）里，KV cache 显存平均真正存着 token 状态的比例" }
+  - { value: "1 块", label: "vLLM 每个序列浪费的槽都在最后一块里：块从左往右填，前面的块都满了才分新块" }
+  - { value: "16", label: "vLLM 默认的块长（每块几个 token）；论文在 ShareGPT 上测到 16 到 128 最好，Alpaca 上 16 和 32 最好" }
+questions:
+  - id: paged-waste
+    type: 概念
+    q: 以前的推理系统怎样给 KV cache 分显存，浪费在哪？PagedAttention 怎么解决，为什么能提高吞吐？
+    a: |
+      **连续预分配。** KV cache 随生成一个 token 长一格，长到多少事先不知道。以前的系统（论文举的是 FasterTransformer 和 Orca）给每个请求按最大长度（比如 2048 个 token）预留一段连续的显存。2309.06180 §3.1 把浪费分成三类：
+
+      - **预留**：为这个请求以后的 token 留着的槽，最终会用上，但在请求的整个生命周期里别的请求都用不了。
+      - **内部碎片**：按最大长度多留、请求结束时也没用上的槽。
+      - **外部碎片**：分配器（论文举的是 buddy allocator）在各段预留之间或末尾留下的空闲槽，每一段都短于新请求要的一整段连续空间，谁也用不上；每个请求预留的长度不同，这样的空隙更多。
+
+      后两类是纯粹的浪费。论文图 2 是 §6.2 的实验里作者自己实现的三种 Orca（按模型的最大长度预留、最多多留一倍、事先知道输出长度）的平均，KV cache 的显存只有 20.4% 到 38.2% 存着 token 的状态。按最大长度预留的 Orca (Max) 是 20.4%，内部碎片占 57.3%；事先知道输出长度的 Orca (Oracle) 没有内部碎片，也只有 38.2%，为以后的 token 预留的占 25.2%，外部碎片和其他占 36.6%。
+
+      **分页。** 借用操作系统的虚拟内存：KV cache 切成固定大小的块，每块放 $B$ 个 token 的 K、V；每个序列有一张块表，第 $j$ 项是它第 $j$ 个逻辑块所在的物理块和填了几个。块按需分配，前面的块都满了才分新块，所以每个序列最多浪费最后一块里没填满的槽；所有块一样大，任何空闲块谁都能用，外部碎片没有了。
+
+      **为什么能提高吞吐。** decode 每一步都要读一遍权重，batch 越大，权重读一次分摊到的 token 越多；batch 还没大到线性层受算力限制时，多放几个请求几乎不增加线性层的时间（见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页），attention 读 KV 的时间则随请求数增加。显存里能装下几个请求的 KV，限制了 batch。浪费的槽几乎没了、提示的块还能共用，同样的显存能同时跑更多请求。2309.06180 §6.2 说 `OPT-13B` 在 ShareGPT 上（一张 A100-40GB，图 13a 的请求率是每秒 2 个）vLLM 平均同时处理的请求数是作者实现的 Orca (Oracle) 的 2.2 倍、Orca (Max) 的 4.3 倍。
+
+      **追问：不改 attention kernel 能不能按需分配？** vAttention（2405.04437）认为 PagedAttention 改变了 KV cache 在虚拟内存里的布局，kernel 要重写、服务框架要自己管块表。它的做法是每个请求的 KV 在虚拟地址上仍然连续，物理页用 `CUDA` 的虚拟内存接口按需映射上去；接口只支持 2MB 的大页，作者改了驱动里开源的统一内存那部分，加上 64KB 的页。v3 §7.3 在离线负载上（arXiv-Summarization 的 427 个请求，每个请求的上下文 64K 到 192K 个 token）测端到端吞吐：最多是分页的 FlashInfer 的 1.23 倍（`Llama-3-8B`、两张 A100-80GB、张量并行），最多是分页的 FlashAttention-2 的 1.18 倍（`Yi-6B`、一张 A100-80GB）。decode 时 vAttention 只和最好的分页 kernel（分页的 FlashAttention-2）一样快，收益主要来自 prefill 的 attention（上下文越长、提示的 token 比生成的越多，收益越大），和分页的 FlashInfer 比还省掉了每一步准备块表的 `CPU` 开销。
+  - id: paged-block-table
+    type: 计算
+    q: '`OPT-13B`（40 层、隐藏维度 5120、FP16）在一张 A100-40GB 上，权重 26 GB，留给 KV cache 12 GiB。每个 token 的 KV 占多少？假设每个请求最后都是 1000 个 token，按最大长度 2048 预留时最多同时放几个请求？分页、块长 16 时呢？'
+    a: |
+      **每个 token。** 2309.06180 §3 的算法：K、V 两份 × 隐藏维度 5120 × 40 层 × 2 字节，$2 \times 5120 \times 40 \times 2 = 819{,}200$ 字节，也就是 800 KiB；一个请求长到 2048 个 token 是 1600 MiB。
+
+      **能放几个请求。** 12 GiB 除以 800 KiB 是 15,728 个 token 的槽（论文的表 1 写 12 GB、15.7K，§3 写 800 KB，按 1024 进位算才对得上）。
+
+      - **连续预留 2048**：$\lfloor 15728 / 2048 \rfloor = 7$ 个请求。每个请求只用 1000 个槽，1048 个是内部碎片，7 个请求一共浪费 7336 个槽，约 5.6 GiB。
+      - **分页，块长 16**：每个请求 $\lceil 1000 / 16 \rceil = 63$ 块、1008 个槽，只浪费 8 个；$\lfloor 15728 / 1008 \rfloor = 15$ 个请求，剩下的槽还能给新请求用。
+
+      batch 从 7 变成 15，decode 读一遍权重摊到的 token 多了一倍多。论文图 13a（`OPT-13B`、ShareGPT、每秒 2 个请求）里按最大长度预留的 Orca (Max) 平均同时处理的正好是 7.00 个请求；vLLM 是 30.42 个，ShareGPT 的请求平均输入 161 个、输出 338 个 token（图 11），比这里假设的 1000 个短。真实的负载里请求长短不一、长度事先不知道，按最大长度预留浪费得更多。
+
+      **块表多大。** 每个请求 63 项，每项是物理块号和填了几个，比 KV 本身小得多。2309.06180 的实现里每层、每个 head 的 K、V 各有自己的块和块表（脚注 1：放在一起还是分开性能没有差别，分开好实现）；张量并行时各个 GPU 用同样的块号，各自只存自己那些 head 的 K、V。
+
+      **追问：K 和 V 能不能只存一份？** 2026 年的 2611.23035（单作者）摘要说，`Gemma 4` 31B 的全局 attention 层里，V 是归一化以后的 key 投影，K 是 V 乘上一个固定的权重、再在四分之一的维度上加 RoPE；`Gemma 4` 的技术报告说这个设计让全局层的 KV cache 最多省 37.5%，但作者检查过的开源推理引擎仍然每个 KV head、每个 token 存 1024 个数（完整的 K 和 V）。论文只存一行 640 个数，不改分页的 attention kernel，让 kernel 通过两个互相重叠的跨步视图把这一行当 K 和 V 来读，摘要说这在实数运算下是精确的。640 / 1024 是 62.5%，正好省 37.5%；在一个 vLLM 原型、16 位的 31B 模型上，32K 到 64K 个 token 时每个请求稳定的 decode KV 显存降到原来的 1/1.34 到 1/1.40。输出和在原来的 cache 上模拟同样运算的结果逐位一致，和原版引擎相比 432 个最终答案里有 2 个不同（在原版自己的运行间波动之内）；同样的 batch 下，这个原型 eager 模式的每一步慢 4% 到 9%；摘要还说这个方法暂时不能和默认缩放下的 8 位 KV cache 叠加。
+  - id: paged-compare
+    type: 对比
+    q: 对照本页「图示」一节，同样三个 7 个 token 的序列，连续、分页、分页加写时复制各用了多少个槽、浪费多少？写时复制为什么只复制一块，什么时候不用复制？
+    a: |
+      **槽。** 32 个槽（8 块 × 4 槽）：
+
+      - **连续**：每个序列按最大长度 10 预留，存了 KV 的 21 个，没用上的 9 个是内部碎片，最后剩的 2 个放不下下一个要 10 个槽的请求，是外部碎片；请求 2 的两个采样 B、C 各存一份提示，提示占 12 个槽。
+      - **分页**：每个序列 $\lceil 7 / 4 \rceil = 2$ 块，6 块、24 个槽里存了 21 个，每个序列最后一块空着 1 个槽，一共浪费 3 个；剩 2 块空闲，谁都能用。B、C 仍各存一份提示，12 个槽。
+      - **分页加写时复制**：C 从 B fork，照抄 B 的块表、块 1 和块 2 的引用计数变成 2。最后只用 5 块，存了 KV 的 17 个槽，浪费 3 个，剩 3 块空闲；提示占 8 个槽。
+
+      **为什么只复制一块。** fork 时 B、C 的块表都是 [1, 2]：块 1 放提示的前 4 个 token，已经满了，以后谁也不会再往里写，一直共用；块 2 放提示的第 5、6 个 token，还有空槽。B 先生成新 token，要写进块 2，块 2 的引用计数是 2，于是分一个新块 4，把块 2 里的 2 个 token 复制过去，块 2 的引用计数减成 1，B 的块表变成 [1, 4]，新 token 写进块 4。C 接着写时块 2 的引用计数已经是 1，直接写进去，不用复制。
+
+      **什么时候不用复制。** 提示正好填满整数块时，第一个新 token 本来就要分新块，fork 出来的序列一块都不用复制。beam search 里没被选中的候选序列结束时，它的每一块引用计数减 1，减到 0 才回到空闲列表；共用的块减到 1 以后，剩下的那个序列再往里写就直接写，不用复制。2309.06180 §4.4 说写时复制只发生在新 token 落进还在共用的旧块时，只复制一块。
+  - id: paged-preempt
+    type: 开放
+    q: 显存里的块用完了，新的 token 没地方放，vLLM 怎么办？换出到 CPU 和丢掉以后重算各有什么代价？块长怎么选？
+    a: |
+      **抢占谁。** 2309.06180 §4.5 先来先服务：最早到的请求先服务，要抢占时先抢最晚到的。一个序列的块总是一起用，所以要么把它的块全部腾出来（换出或丢掉）、要么一块都不动；一个请求里的多个序列（比如 beam search 的候选）可能共用块，作为一组一起抢占、一起恢复。
+
+      **换出到 CPU。** 把被抢占序列的块复制到 `CPU` 内存，vLLM 另有一个 `CPU` 的块分配器管这些块；换出期间不接新请求，直到被抢占的序列都跑完。换出到 `CPU` 的块不会比 GPU 上的块多，所以 `CPU` 上要留的空间以 GPU 上给 KV cache 的显存为上限。
+
+      **重算。** 直接丢掉这些块，重新调度时把已经生成的 token 接在提示后面当成新的提示，一次 prefill 就算出所有位置的 KV，比当初一个一个生成快得多。
+
+      **哪个好。** §7.3：块小时换出要传很多小块，PCIe 的带宽用不满，开销很大；重算不用块，开销和块长无关。所以块小时重算好、块大时换出好，不过论文说即使块大，重算的开销也不比换出高出 20% 以上（图 19a 的微基准）。在 `OPT-13B`、ShareGPT、同样的请求率下，块长 16 到 64 时两者端到端差不多（图 19b）。
+
+      **块长。** 块大，kernel 一次能并行读更多位置；块太大，最后一块的浪费变多，能共用整块的机会也少。§7.2 测到 ShareGPT 上块长 16 到 128 最好，Alpaca 的序列短，16 和 32 好、更大的块明显变差；vLLM 默认取 16。
+
+      **我会怎么做。** 显存紧时先看请求的长短：短请求多、延迟要求高，就抢占后重算，`CPU` 和 PCIe 不受影响；长上下文的请求重算一次 prefill 很贵，块长取大一些时换出更合适。监控上要看抢占的次数和被抢占请求的延迟，太频繁说明 batch 开得太大。
+
+      **追问：不丢精度地压缩显存里的 KV 呢？** 2026 年的 2611.40469（KVSeal，两位作者）的摘要说，丢掉一些 token、稀疏 attention 和低比特量化都改变了 attention 看到的 K、V，短提示上的精度到长上下文可能崩掉。KVSeal 利用 BF16 的 KV 指数位高度集中，设计了定长编码、越界值另存且有上限的无损页格式，每一页可以单独存、逐位还原、单独被 attention 读；cache 增长时原始页和压缩页并存，decode 时 attention 边读边还原。摘要说显存里的 KV 约压缩到 1/1.3，decode attention 最多比 FlashAttention-2 快 1.27 倍、端到端 decode 最多比原版 vLLM 快 1.19 倍，没写模型、GPU、上下文长度和 batch。
+  - id: paged-code
+    type: 手撕
+    q: 手写一个 KV 块分配器（NumPy）：prefill 时按提示长度分块，decode 时追加 token，支持 fork 共用块、写时复制和释放；再写按块表读 K、V 的 decode attention，结果要和连续存放时一样。哪些地方容易写错？
+    a: |
+      decode 时追加一个 token（`table` 是这个序列的块表，`ref` 是每个物理块的引用计数）：
+
+      ```python
+      def append_token(self, seq, k_t, v_t):
+          table = self.tables[seq]
+          if self.lens[seq] % self.block_size == 0:
+              table.append(self._take())
+          elif self.ref[table[-1]] > 1:
+              new = self._take()
+              self.k_pool[new] = self.k_pool[table[-1]]
+              self.v_pool[new] = self.v_pool[table[-1]]
+              self.ref[table[-1]] -= 1
+              table[-1] = new
+          self._write(seq, k_t, v_t)
+      ```
+
+      完整的解法和测试见本页「手撕」一节。容易错的地方：
+
+      - **块数**：长 $L$ 的提示占 $\lceil L / B \rceil$ 块；写成 $\lfloor L / B \rfloor + 1$ 时 $L$ 正好是 $B$ 的倍数就多分一块。
+      - **写到哪**：位置 $t$（从 0 数）的 K、V 写进逻辑块 $\lfloor t / B \rfloor$ 的第 $t \bmod B$ 个槽（也从 0 数），物理块是块表的第 $\lfloor t / B \rfloor$ 项；解法的 `_write` 用的就是 `lens // block_size` 和 `lens % block_size`。
+      - **什么时候分新块**：最后一块满了（长度是 $B$ 的倍数）才分。先判断满没满，再判断是否共用；满了就分新块，共用的满块不用复制。
+      - **fork**：块表要复制一份列表，不能和父序列共用同一个列表对象，否则一个序列追加块，另一个也跟着变；每一块的引用计数加 1。
+      - **写时复制**：复制数据、原块引用计数减 1、块表换成新块，三件事缺一不可；只复制最后一块。
+      - **释放**：引用计数减到 0 才放回空闲列表，共用的块不能因为一个序列结束就释放。
+      - **读 K、V**：按块表的顺序取块（块号本身不一定从小到大），只取前 `seq_len` 个，最后一块没填满的槽是旧数据或 0，不能参与 softmax。
+      - **怎么测**：每个序列另外按顺序记一份连续的 K、V，分页的 attention 和 `sdpa` 在上面的结果 `allclose`；让一个序列中途释放、空出来的块再被别的序列用上，块表里的块号就不按顺序了。
+related:
+  - prefill-decode
+  - flash-attention
+papers:
+  - { title: "Efficient Memory Management for Large Language Model Serving with PagedAttention", arxiv: "2309.06180", year: 2023 }
+  - { title: "vAttention: Dynamic Memory Management for Serving LLMs without PagedAttention", arxiv: "2405.04437", year: 2024 }
+  - { title: "Storing the Gemma 4 K=V Cache Once: Exact Global-KV Memory Savings in a Paged Serving Engine with Unchanged Attention Kernels", arxiv: "2611.23035", year: 2026 }
+  - { title: "KVSeal: Serving Long-Context LLMs with Losslessly Compressed KV Caches", arxiv: "2611.40469", year: 2026 }
+reviewed: false
+updated: 2026-12-16
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import PagedKvPanel from '@/components/viz/PagedKvPanel';
+
+## 直觉
+
+KV cache 一个请求一个请求地长：每生成一个 token，每层多存一份 K、V，长到多少事先不知道。2309.06180 §3 举的 `OPT-13B` 每个 token 的 KV 是 800 KiB，一个请求长到 2048 个 token 就是 1600 MiB（论文写 1.6 GB），一张 40 GB 的卡放完权重只剩十几 GB。以前的系统给每个请求按最大长度预留一段连续的显存：请求只生成了几百个 token，剩下的槽一直空着；各个请求预留的长度不同，请求之间还会留下放不下新请求的空隙。
+
+PagedAttention 照搬操作系统的分页：KV cache 切成同样大小的块，块在显存里放在哪都行，每个序列用一张块表记住自己的第几个逻辑块在哪个物理块。块按需分配，前面的块满了才分下一块。
+
+<mark>分页以后每个序列最多浪费最后一块，外部碎片没有了；块可以被多个序列共用，写之前才复制。省下的显存让 batch 开得更大，吞吐因此提高；attention 的 kernel 要改成按块表去读 K、V。</mark>
+
+## 图示
+
+<Compare
+  label="同样三个 7 个 token 的序列放进 8 块 × 4 槽的显存：连续按最大长度预留、分页按需分块、分页加写时复制共用提示的块，各存了多少 KV、浪费多少、块表是什么"
+  legend={[
+    { tone: 'accent', label: '请求 A 的 token' },
+    { tone: 'latent', label: '请求 2 的两个采样 B、C' },
+    { tone: 'warn', label: '浪费的槽' },
+    { tone: 'muted', label: '空闲的块' },
+  ]}
+  legendNote="每个面板：8 行是 8 个物理块（连续的做法里每行是相邻的 4 个槽），格子里的数是 token 在自己序列里的位置，右边写这一块放的是什么"
+  corner="做法"
+  columns={[
+    { label: '浪费来源', key: true, hl: 'waste' },
+    { label: '能否共享', hl: 'shared' },
+    { label: 'kernel 是否要改', hl: 'table' },
+    { label: '分配粒度' },
+  ]}
+  rows={[
+    { name: '连续', cells: ['内部碎片和外部碎片', '不能，各存一份', '不用，K、V 连续', '一次分最大长度'] },
+    { name: '分页', cells: ['每个序列最后一块', '能，图里没用上', '要改，按块表读', '一块（$B$ 个 token）'] },
+    { name: '分页 + 写时复制', cells: ['同分页', '共用整块，写时复制', '同分页', '一块，复制也按块'] },
+  ]}
+  mobile="stack"
+>
+  <ComparePanel name="连续" note="按最大长度 10 预留">
+    <PagedKvPanel kind="contiguous" />
+  </ComparePanel>
+  <ComparePanel name="分页" note="块长 4，按需分">
+    <PagedKvPanel kind="paged" />
+  </ComparePanel>
+  <ComparePanel name="分页 + 写时复制" note="C 从 B fork">
+    <PagedKvPanel kind="cow" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到浪费的槽、共用的块、复制出来的块或块表那一行读数上（手机上点一下），同一种东西、维度表里对应的一列和「手撕」里对应的一行一起高亮。
+
+示意：请求 A 的提示 4 个 token、生成 3 个；请求 2 的提示 6 个 token，并行采样出 B、C，各生成 1 个；三个序列都停在 7 个 token。块长、最大长度和槽数都取得很小（vLLM 默认块长 16）。分页时空闲块按编号从小到大取，所以 A 的第二块排在 B、C 的提示后面；写时复制里 B 先写，所以是 B 拿到复制出来的块 4。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**块数和浪费。** 块长 $B$，长 $L$ 的序列占
+
+$$
+n_{\text{blk}} = \Big\lceil \frac{L}{B} \Big\rceil
+$$
+
+块，浪费 $B\,n_{\text{blk}} - L \le B - 1$ 个槽，只在最后一块。按最大长度 $L_{\max}$ 连续预留时，这个序列浪费 $L_{\max} - L$ 个槽，另外还有请求之间的外部碎片。
+
+**块表和 attention。** 序列的块表 $\text{table}$ 第 $j$ 项是第 $j$ 个逻辑块所在的物理块；记 $K_j, V_j \in \mathbb{R}^{B \times d}$ 是这一块的 K、V（单头，$d$ 是 head 维度）。第 $i$ 个 token 的 query $q_i$ 看前 $\lceil i / B \rceil$ 块（2309.06180 的式 4，最后一块只算填了的位置）：
+
+$$
+s_{ij} = \frac{K_j\, q_i}{\sqrt{d}} \in \mathbb{R}^{B}
+$$
+
+$$
+o_i = \frac{\sum_{j=1}^{\lceil i/B \rceil} V_j^\top e^{s_{ij}}}{\sum_{j=1}^{\lceil i/B \rceil} \mathbf{1}^\top e^{s_{ij}}}
+$$
+
+结果和 K、V 连续存放时一样，只是 kernel 每读一块先查块表。2309.06180 §5.1 的 kernel 让一个 warp 读一块；按块读的 attention 怎样一块一块地合并 softmax，见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。
+
+**共享省多少块。** $n$ 个采样共用一个 $P$ 个 token 的提示，各生成 $g$ 个 token。不共享时一共 $n \lceil (P + g) / B \rceil$ 块；共享时提示里填满的 $\lfloor P / B \rfloor$ 块只存一份，每个采样只有自己那几块：
+
+$$
+N_{\text{share}} = \Big\lfloor \frac{P}{B} \Big\rfloor + n \Big( \Big\lceil \frac{P + g}{B} \Big\rceil - \Big\lfloor \frac{P}{B} \Big\rfloor \Big)
+$$
+
+图里 $P = 6$、$g = 1$、$B = 4$、$n = 2$：不共享 4 块，共享 3 块。提示越长、采样越多，省得越多；2309.06180 图 15 在 `OPT-13B`、Alpaca 上测到并行采样（2 到 6 个序列）省 6.1% 到 9.8% 的块，beam search（宽度 2 到 6）省 37.6% 到 55.2%，同样的实验在 ShareGPT 上是 16.2% 到 30.5% 和 44.3% 到 66.3%。§4.4 说 beam search 的候选之间共用的不只是提示的块，还有生成出来的一部分块，所以省得更多。
+
+**共用的前缀。** §4.4 还提到服务方可以为一组事先定好的共享前缀（比如系统提示）预留一些物理块，用户的提示带这段前缀时直接把逻辑块指向这些块，最后一块标成写时复制，prefill 只需算用户自己的那部分输入。§6.4 在 `LLaMA-13B`、`WMT16` 英译德上，共享 1 个示例（80 个 token）的前缀时吞吐是作者实现的 Orca (Oracle) 的 1.67 倍，5 个示例（341 个 token）时 3.58 倍。
+
+<Callout type="warn">
+分页让同样的显存放下更多请求，吞吐的提高来自更大的 batch，attention 本身并没有变快：2309.06180 测到按块表读 K、V 的 attention kernel 比 FasterTransformer 的慢 20% 到 26%（batch 8 和 32、上下文 64 到 256）。batch 本来就够大时分页的好处也小：§6.2 里 `OPT-175B`（8 张 A100-80GB）在 Alpaca 上 KV 的显存大、序列又短，Orca (Oracle) 和 Orca (Pow2) 也能放下很多请求，vLLM 比它们的优势没那么明显，论文说这时系统受算力限制、不再受显存限制。论文 §8 也说，分页不是对每种 GPU 负载都有用：训练时张量的形状固定，大语言模型以外的模型服务主要受算力限制，用分页反而可能因为多一层查表和不连续的内存变慢。块也不是越小越好：块小，kernel 并行读的位置少，换出到 `CPU` 时要传很多小块。
+</Callout>
+
+## 手撕
+
+NumPy 写的块分配器和按块表读 K、V 的 decode attention，单头。测试检查提示占 $\lceil L / B \rceil$ 块，fork 只共用块、加引用计数，写到共用的块时只复制最后一块、第二个序列直接写，满了的块不复制，引用计数减到 0 才释放，块用完时报错，分页的 attention 和在连续的 K、V 上的 `sdpa` 一样（块号不按顺序时也一样），并和图里的场景用同一串事件、得到同样的块表。
+
+<AnnotatedCode src="inference/paged_attention.py" region="main" />

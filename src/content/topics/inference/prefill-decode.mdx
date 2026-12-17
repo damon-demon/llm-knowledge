@@ -116,10 +116,11 @@ questions:
       - **先拼再算**：新 token 的 K、V 要先拼进 cache，再做 attention，新 token 也要看自己；先算再拼，这一步就少看了一个 token。
       - **mask**：prefill 的 $T$ 个 query 要用因果 mask；decode 的一个 query 排在最后，cache 里的每个 token 都看得见，不用 mask。一次 decode 多个 token 时（比如投机解码的验证），mask 要按右下角对齐，见「SDPA 与 causal mask」那一页。
       - **位置**：真实模型用 RoPE 时，新 token 的位置是它在整段里的下标（等于 cache 的长度），不是 0（见「RoPE 旋转位置编码」那一页）。
-      - **batch 里长短不一**：每个请求的 cache 长度不同，要么补齐加 mask，要么像分页的做法那样按块存、按每个请求的长度读。
+      - **batch 里长短不一**：每个请求的 cache 长度不同，要么补齐加 mask，要么按块存、按每个请求的长度读（见「PagedAttention：分页的 KV cache、块表与写时复制」那一页）。
       - **怎么测**：对随机输入，增量解码每一步的输出和整段重算（带因果 mask）`allclose`；cache 每一步长 1；改动后面的 token 不影响前面的输出。
 related:
   - flash-attention
+  - paged-attention
 papers:
   - { title: "SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills", arxiv: "2308.16369", year: 2023 }
   - { title: "Efficient Memory Management for Large Language Model Serving with PagedAttention", arxiv: "2309.06180", year: 2023 }
