@@ -213,7 +213,7 @@ $$
 S_t = S_{t-1} - \beta_t (S_{t-1} k_t - v_t) k_t^\top
 $$
 
-整理一下就是 DeltaNet 的递推（写法照 2406.06484） $S_t = S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top$，读出 $o_t = S_t q_t$。线性 attention 对应的是内积损失 $-\langle S k_t, v_t \rangle$：梯度 $-v_t k_t^\top$ 和 $S$ 无关，一步下降得到 $S_t = S_{t-1} + v_t k_t^\top$，不管 $S_{t-1}$ 里已经存了什么都照样加。2102.11174 把这种按误差写入的规则引进了线性 Transformer、提出了 DeltaNet，2406.06484 给出的是按块并行的训练算法。
+整理一下就是 DeltaNet 的递推（写法照 2406.06484）$S_t = S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t v_t k_t^\top$，读出 $o_t = S_t q_t$。线性 attention 对应的是内积损失 $-\langle S k_t, v_t \rangle$：梯度 $-v_t k_t^\top$ 和 $S$ 无关，一步下降得到 $S_t = S_{t-1} + v_t k_t^\top$，不管 $S_{t-1}$ 里已经存了什么都照样加。2102.11174 把这种按误差写入的规则引进了线性 Transformer、提出了 DeltaNet，2406.06484 给出的是按块并行的训练算法。
 
 **旧值换成新值。** $\|k_t\| = 1$ 时，读 $k_t$ 得到 $S_t k_t = S_{t-1} k_t + \beta_t (v_t - S_{t-1} k_t)$：$\beta_t = 1$ 时正好是 $v_t$。对和 $k_t$ 正交的 $u$，$S_t u = S_{t-1} u$，不受影响。转移矩阵 $I - \beta_t k_t k_t^\top$ 是广义 Householder 矩阵：和 $k_t$ 正交的方向特征值是 1，沿 $k_t$ 的特征值是 $1 - \beta_t \|k_t\|^2$。DeltaNet 把 $q$、$k$ 做 L2 归一化（2406.06484 §3.3），$\beta_t$ 过 sigmoid 落在 $(0, 1)$，这个特征值就在 $(0, 1)$ 里。
 
