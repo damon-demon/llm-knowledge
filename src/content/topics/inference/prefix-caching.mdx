@@ -1,0 +1,177 @@
+---
+title: Prefix caching：radix tree、前缀命中与驱逐
+module: inference
+order: 5
+summary: '很多请求的开头一样：系统提示、few-shot 的例子、多轮对话的历史、同一个问题采样多次。一个 token 的 KV 只由它和它前面的 token 决定，开头一样，这一段的 KV 就一样，可以留下来给后来的请求直接用，只算没命中的部分，结果不变。SGLang 的 RadixAttention 用一棵 radix tree 从根往下找最长的公共前缀，显存不够时先删最久没用过的叶子，正在被请求用着的节点靠引用计数留下；vLLM 给每个满了的块算一个包含前面所有 token 的哈希，按哈希查表。混合模型里 SSM 层的状态原地更新、退不回前缀，命中只能截到存了状态的位置'
+keyPoints:
+  - '能复用的前提：一个 token 的 KV 只依赖它和它前面的 token（SGLang，2312.07104 v2 附录 A.1），开头相同的请求这一段的 KV 一模一样，命中的部分跳过 prefill，结果不变。只能是前缀：同样的文字前面接的东西不同，KV 就不同；CacheBlend（2405.16444）复用不在开头的片段，要重算一部分 token，是近似的'
+  - 'RadixAttention（SGLang）：radix tree 的每条边是一段 token，对应这些 token 的 KV（分页存放，一页一个 token）；新请求从根往下比，命中最长的公共前缀；匹配停在一条边的中间时，把这条边切成两段。树放在 CPU 上，ShareGPT 上 100 个没有可复用前缀的请求跑了 74.3 秒，管理树只花 0.2 秒（2312.07104 v2 §6.3，这一句没写模型和 GPU）'
+  - '驱逐（2312.07104 v2 §3）：先删最久没用过的叶子，公共的祖先等到自己变成叶子才删；每个节点有一个引用计数，正在跑的请求用着的节点不删。缓存和正在跑的请求共用一个显存池，等着的请求够多时，缓存全部让给更大的 batch'
+  - 'vLLM 的自动 prefix caching（设计文档 2026 年 6 月修订的版本）：每个满了的块的哈希由父块的哈希、这一块的 token 和额外的哈希（LoRA、多模态输入、cache salt）算出，按哈希查表；只缓存满块。引用计数为 0 的块按最久没用的顺序排在空闲队列里，一个请求的块倒着放回队尾，最后一块最先被删'
+  - '混合模型（Marconi，2411.19379）：SSM 层的状态原地更新，退不回前缀，只有存了状态的位置才能命中；状态通常是一个 token 的 KV 的 10 到 100 倍，不能处处都存。Marconi 只在分叉点和最后一个 decode 出来的 token 处存状态，删的时候把最近用过的程度和「省下的计算 / 占的字节」加权相加'
+stats:
+  - { value: "52.4% / 74.1%", label: "SGLang 部署在 Chatbot Arena 一个月，LLaVA-Next-34B 和 Vicuna-33B 各由一个 SGLang worker 服务时的命中率（命中的 prompt token 数除以 prompt token 数，没写 GPU）" }
+  - { value: "0.2 / 74.3 秒", label: "ShareGPT 上 100 个没有可复用前缀的请求，SGLang 管理 radix tree 的时间和总时间，开销不到 0.3%（没写模型和 GPU）" }
+  - { value: "34.4 倍", label: "Marconi 在 SWEBench 上的 token 命中率相对 vLLM+（论文扩展的 vLLM，每 32 个 token 的块存一份状态）的平均倍数（7B 的 attention 与 SSM 混合模型）" }
+questions:
+  - id: prefix-cache-why
+    type: 概念
+    q: 什么是 prefix caching？为什么前缀的 KV 能直接复用，复用以后结果变不变？为什么只能是前缀？prefix caching 和 PagedAttention 论文里的共享前缀有什么不同？
+    a: |
+      **能复用的前提。** 一个 token 在每一层的 K、V 由这个 token 和它前面的 token 决定，因果 mask 下看不到后面。两个请求开头的 $p$ 个 token 一样，这 $p$ 个 token 在每一层的 K、V 就一模一样。SGLang（2312.07104 v2）附录 A.1 的说法是 KV cache 只依赖前面的全部 token，所以开头相同的序列可以复用这一段的 KV。prefix caching 把算过的 KV 留在显存里，新请求先找出和已有 KV 相同的最长前缀，这一段跳过 prefill，只算后面没命中的 token。
+
+      **结果不变。** 复用的是同样的输入算出的同样的 KV，不是近似；Marconi（2411.19379）§5.1 也说前缀复用是精确的、不改变输出，所以不评下游指标。严格说，命中和不命中时这段 KV 是在不同的 batch、不同的 kernel 形状下算的，浮点结果可能差最后几位（见「Continuous batching：迭代级调度与 chunked prefill」那一页讲 batch 不变性的那道题）。
+
+      **省下什么。** 命中的 $p$ 个 token 不用再过线性层，它们之间的 attention 也不用再算：TTFT 降下来，GPU 腾出算力给别的请求；同一份 KV 多个请求共用，显存也省了。没命中的 token 照样要看整个前缀，attention 的这一部分省不掉（见本页「推导」一节）。
+
+      **常见的共用前缀。** SGLang 附录 A.1 的图 9 列了四种：few-shot 的例子、self-consistency 同一个问题的多次采样、多轮对话的历史、tree-of-thought 的搜索历史。系统提示是最常见的一种。
+
+      **为什么只能是前缀。** 同样一段文字放在不同的位置、前面接的内容不同，K、V 就不同。一是位置编码：用 RoPE 的模型第一层只差在 K 转过的角度上，改正位置就能对上。二是从第二层起，前面的 token 通过 attention 混进了这段文字的表示，改正位置也补不回来。CacheBlend（2405.16444）复用不在开头的文档片段，先改正每个片段的位置编码，再挑出一小部分 token（默认的重算比例是 15%）重算 KV，补上片段之间的 attention，是近似的；§3.3 的例子里，各片段的位置编码都对，不重算、直接把各片段的 KV 拼起来，模型还是答错了。
+
+      **和 PagedAttention 论文里的共享前缀。** vLLM 的论文（2309.06180 §4.4）说服务方可以为一组事先定好的共享前缀预留物理块，用户的提示带这段前缀时把逻辑块指向这些块，最后一块标成写时复制（见「PagedAttention：分页的 KV cache、块表与写时复制」那一页）。这要服务方事先指定前缀；§6.5 的多轮对话也不在两轮之间保留 KV。prefix caching 是自动的：不用事先登记，任何请求算过的 KV 都可能被后来的请求命中，请求结束以后 KV 还留着，直到显存不够被删掉。
+
+      **追问：调度能帮上什么忙？** SGLang v2 §3 在离线批处理时按命中的前缀长度排序，命中越长越先跑，不按先来后到。论文证明：缓存不小于最长的请求时，按深度优先的顺序访问这些请求组成的 radix tree，命中率最高，「最长共享前缀优先」就等价于深度优先。代价是可能饿死一些请求，论文把和公平调度的结合留作以后的工作。在线服务时新请求不断到来，深度优先的顺序会被打乱，论文说这个调度在新加进来的那部分树上仍近似深度优先；对延迟敏感时，论文说也许还能容忍有限度的重排来提高复用。
+  - id: prefix-cache-compare
+    type: 对比
+    q: 对照本页「图示」一节，第 ③ 步的 C 和第 ⑤ 步的 E 都和 A 共用前 6 个 token。两步各命中多少、各要新算几个 token？混合模型差在哪？状态改成每 2 个 token 存一份呢？
+    a: |
+      - **第 ③ 步（只有 attention 层）**：C 是 S1–S4 a1 a2 c1 c2，沿 S1–S4、a1 a2 两个节点走到底，命中 6 个，只算 c1 c2 两个。KV 每个 token 一份，命中到哪就从哪接着算。
+      - **第 ⑤ 步（混合模型）**：E 是 S1–S4 a1 a2 e1，KV 一样命中 6 个；但 SSM 层要接着算，得有第 6 个 token 处的状态，图里状态每 4 个 token 才存一份，最近的一份在第 4 个 token 处。只能从第 4 个 token 接着算：a1 a2 的 KV 白命中，a1 a2 e1 重算 3 个。同样的 E 在只有 attention 层的模型上只用算 e1 一个。
+
+      **差别从哪来。** Marconi（2411.19379）§3 总结了 SSM 状态的三个性质：大小固定，和它代表多少个 token 无关；原地更新，一个序列的状态退不回它的前缀；比一个 token 的 KV 大几个数量级。KV 可以沿序列维度切出任意前缀的那一段，状态不行：要从某个位置接着算，就得有恰好在这个位置的状态。线性 attention 层的状态也是这样原地更新的（「混合架构：线性层与 attention 层怎么配比」那一页的线性层），道理一样。每一层都要接得上，能复用多少由复用机会最少的那一层决定，attention 层的 KV 命中再多，也只能用到最近的那一份状态。
+
+      **每 2 个 token 存一份。** 命中 6 个，第 6 个 token 处就有状态，能用 6 个，只算 e1，和只有 attention 层时一样。代价是存的状态多一倍：每份状态的大小固定，存得越密，占的显存越多。Marconi §3 说状态通常是一个 token 的 KV 的 10 到 100 倍；按块长 16、每块存一份状态时，7B 的混合模型一个 10K token 的序列，缓存项（KV 加上各块的状态）一共 17.4 GB，是同样大小的 Transformer 的 3.3 倍。Marconi 把 vLLM 扩展成每个 32 token 的块存一份状态（论文叫 vLLM+），在 §5 的一组实验里（论文没写是哪个数据集）测到 25.0% 的块的 KV 被后来的请求用上，状态只有 0.4%。
+
+      **Marconi 怎么取舍。** 不按固定间隔存。纯输入的前缀（系统提示、few-shot 的例子），prefill 之前先试着把输入插进树里，看会不会多出一个分叉点，会的话在分叉点存状态；多轮对话和 agent 的历史只存最后一个 decode 出来的 token 处的状态。每个序列最多存两份。删的时候给树里的每个节点 $x$ 打分 $S(x) = \mathrm{recency}(x) + \alpha \cdot \mathrm{flop\_efficiency}(x)$，两项都先归一化到 0 到 1，后一项是省下的计算除以占的字节，分数最低的先删；$\alpha$ 在线做网格搜索，$\alpha = 0$ 就是 LRU（Least Recently Used，先删最久没用过的）。Marconi 在 SWEBench 上的 token 命中率平均是它扩展的 vLLM+ 的 34.4 倍（LMSys 4.5 倍、ShareGPT 7.3 倍，7B 的混合模型）；P95 TTFT 相对 vLLM+ 在 ShareGPT 上最多降 71.1%（103.3 毫秒），在 SWEBench 上最多降 617.0 毫秒（46.8%），这两个数来自 `Jamba-1.5-Mini`、四张 A100-40GB。
+
+      **追问：能不能不存状态，或者把状态存小一点？** 2026 年的 2608.30310（Tail-Replay）只存 full attention 层的 KV，不存线性 attention 层的状态，命中时用前缀最后一小段重放出近似的状态，命中的边界就不受存状态的位置限制；摘要说在 LongBench 和 `RULER` 上，5% 到 10% 的重放预算保住整段 prefill 92.8% 到 99.9% 的质量，32K 的前缀上 TTFT 比整段 prefill 快 9.1 到 14.3 倍（三个基于 Gated DeltaNet 的混合模型，摘要没写名字和 GPU）。2026 年的 2612.07603（StateTier）给正在跑的请求留一份 FP32 的状态，静置的副本（快照和缓存的前缀）都存成 int8，摘要说在两类架构的生产用混合模型上保住了 FP32 的准确率，吞吐最多是 SGLang 最好的精确配置的 2.2 倍（摘要没写模型名和 GPU）。
+  - id: prefix-cache-hash
+    type: 概念
+    q: vLLM 的自动 prefix caching 不用 radix tree，怎么找出命中的前缀？和 SGLang 的 radix tree 比，各有什么取舍？
+    a: |
+      **块哈希。** vLLM 的 KV 本来就按块存（默认 16 个 token 一块）。设计文档（2026 年 6 月修订的版本）给每个满了的块算一个哈希，输入有三样：父块的哈希、这一块的 token、额外的哈希（LoRA 的编号、图像这类多模态输入的哈希、多租户时用来隔离的 cache salt）。父块的哈希又包含了它前面的所有 token，所以两个块的哈希相同，就是从开头到这一块的 token 都相同。新请求进来，把 prompt 逐块算哈希，依次查「哈希 → 块」的表，查到第一个没有的块为止，前面的块直接用。从 v0.11 起默认的哈希函数是 `sha256`，避免碰撞。
+
+      **只缓存满块。** 没填满的最后一块不进表，命中也按整块算：文档的例子里块长 4，新请求和旧请求前 10 个 token 相同，只命中前 2 块的 8 个 token，第 3 块只对上 4 个里的 2 个，整块不算命中。prompt 里分配时已经填满的块马上进表，同一个 batch 里的别的请求就能用上；没填满的那一块和 decode 时新开的块，填满了才进表。
+
+      **驱逐。** 每块有引用计数，计数为 0 的块放进一个双向链表的空闲队列，它们的 KV 还在，还能被命中；命中时把块从队列里拿出来、计数加 1。用完的块都放到队尾，所以队头是最久没用过的块；分配新块时从队头取，队头的块要是还缓存着内容，就在这时删掉。一个请求结束时，它的块里没有别的请求在用的（引用计数减到 0），倒着放回队尾：文档说最后一块的哈希覆盖的 token 最多，更不容易被别的请求用上，应该最先被删。这和 radix tree 先删叶子是一个意思：后缀先走，公共的前缀留到最后。
+
+      **两种做法的取舍。**
+
+      - **命中的粒度**：SGLang 一页一个 token，前缀有多长就命中多长；vLLM 只按满块命中，前缀不是块长的整数倍时，最后不满的那一块要重算（块长 16 时最多 15 个 token）。
+      - **查找**：radix tree 从根往下逐段比 token，匹配停在一条边中间就切开；块哈希不用树，每块查一次表，父块的哈希已经编码了前面的 token。
+      - **删除的单位**：radix tree 删叶子，一个叶子可能是很长的一段；vLLM 一块一块地删。
+      - **隔离**：vLLM 把 LoRA、多模态输入和 cache salt 放进哈希；cache salt 只进第一块的哈希，没有同样 salt 的请求连第一块都命中不了，文档说这是为了防止有人从延迟的差别推测别人缓存了什么。SGLang 用图像的哈希做树里的键（2312.07104 v2 §6.2）。
+
+      两家都不单独划一块显存给缓存：SGLang v2 §3 说缓存和正在跑的请求共用一个池，等着的请求够多时，缓存全部让给更大的 batch；vLLM 的空闲块就是缓存，分配新块时才真正删掉。
+  - id: prefix-cache-calc
+    type: 计算
+    q: 按「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页的设定：8B 的稠密 GQA 模型（32 层、8 个 KV head、head 维度 128、BF16），假设的 GPU 算力 600 TFLOPs/s、带宽 4 TB/s。所有请求共用 4096 个 token 的系统提示，每个请求自己再带 512 个 token。（1）系统提示的 KV 多大？100 个并发请求各存一份和共用一份，KV 一共各多大？（2）一个请求的 prefill 在命中前后各要多少 FLOPs、TTFT 约多少？命中率是多少？（3）系统提示是 4100 个 token、vLLM 按 16 个 token 一块时，能命中多少个？
+    a: |
+      （1）每个 token 每层存 K、V 各 $8 \times 128$ 个数，BF16 每个 2 字节，32 层一共 $2 \times 32 \times 8 \times 128 \times 2 = 131072$ 字节，也就是 128 KiB。系统提示 4096 个 token 是 $4096 \times 128\,\mathrm{KiB} = 512\,\mathrm{MiB}$，每个请求自己的 512 个 token 是 64 MiB。
+
+      - **各存一份**：$100 \times (512 + 64)\,\mathrm{MiB} = 56.25\,\mathrm{GiB}$。
+      - **共用一份**：$512\,\mathrm{MiB} + 100 \times 64\,\mathrm{MiB} = 6.75\,\mathrm{GiB}$，省下 88%。
+
+      （2）线性层每个 token $2 \times 8 \times 10^9 = 1.6 \times 10^{10}$ FLOPs。attention 里一个 query 对一个 key，每层 $QK^\top$ 和 $PV$ 各 $2 \times 4096$ 次浮点运算（32 个 query head 乘 128），32 层一共 $4 \times 4096 \times 32 = 524288$。因果 mask 下第 $i$ 个 token 看 $i$ 个 key。
+
+      - **不命中**：4608 个 token 全算。线性层 $4608 \times 1.6 \times 10^{10} \approx 7.37 \times 10^{13}$，attention $524288 \times 4608 \times 4609 / 2 \approx 5.57 \times 10^{12}$，一共约 $7.93 \times 10^{13}$ FLOPs。按 600 TFLOPs/s 是 $122.9 + 9.3 \approx 132.2$ 毫秒；读一遍权重只要 4 毫秒，受算力限制。
+      - **命中 4096 个**：只算后 512 个。线性层 $512 \times 1.6 \times 10^{10} \approx 8.19 \times 10^{12}$；第 4097 到第 4608 个 token 各看 4097 到 4608 个 key，attention $524288 \times 2228480 \approx 1.17 \times 10^{12}$；一共约 $9.36 \times 10^{12}$ FLOPs，$13.7 + 1.9 \approx 15.6$ 毫秒，约是不命中时的 1/8.5。
+
+      命中率按 SGLang 的定义（命中的 prompt token 数除以 prompt token 数）是 $4096 / 4608 \approx 88.9\%$。线性层省下的正好是这个比例；attention 只省下约 79%：没命中的 512 个 token 照样要看整个前缀。
+
+      （3）只缓存满块：$\lfloor 4100 / 16 \rfloor = 256$ 块，命中 4096 个 token。剩下的 4 个系统提示 token 和这个请求自己的前 12 个 token 在同一块里，这一块每个请求都不一样，要重算。SGLang 一页一个 token，4100 个都能命中。
+
+      这些数都按假设的 GPU 算，不对应哪一款；没算排队，也没算别的请求抢算力。
+  - id: prefix-cache-code
+    type: 手撕
+    q: 手写一个 radix tree 的 prefix cache：`request` 返回命中的 token 数，把没命中的部分插进树里；匹配停在一条边中间时要切开；显存不够时删最久没用过、没有被正在跑的请求用着的叶子。再写一个函数：混合模型的状态每 `interval` 个 token 存一份时，命中的前缀能用多少。
+    a: |
+      参考本页「手撕」一节的 `prefix_caching.py`，要点：
+
+      - **节点**：每个节点存一段 token（边上的标签）、父节点、按第一个 token 索引的子节点、引用计数 `ref` 和最后一次用到的时间 `last`。真实系统里 KV 在显存里的位置也挂在节点上，这里只记长度。
+      - **匹配**：从根往下，按下一个 token 找子节点，比出这条边和剩下的 token 有几个相同；比完整条边才往下走，停在中间就结束。返回命中的 token 数和经过的节点。
+      - **切开**：只命中一条边的前 $k$ 个 token 时，新建一个节点放前 $k$ 个 token，原来的节点留下后面的 token、挂到新节点下面。新节点要继承原节点的引用计数和时间：正在跑的请求还用着这段前缀，切开以后不能变成没人用。
+      - **请求**：命中的路径上引用计数加 1、时间改成现在；剩下的 token 先腾地方，再挂成一个新叶子，引用计数是 1。请求结束时 `release` 沿同一条路径减 1。
+      - **驱逐**：只在没有子节点、引用计数为 0 的叶子里挑 `last` 最小的删，删到放得下为止；没有能删的就报错（真实系统里这时新请求只能等，或者抢占正在跑的请求）。删了叶子，它的父节点可能变成新的叶子，下一轮就能删。
+      - **混合模型**：命中长度向下取到 `interval` 的整数倍。
+
+      **复杂度。** 匹配的时间和请求的长度成正比，和树里存了多少请求无关：每一层按第一个 token 查一次字典。这里的驱逐每删一个叶子都遍历整棵树找最旧的，节点多时要换成按时间排好的堆或链表，vLLM 用的就是按最久没用排好的空闲队列。
+
+      **测试检查** 切开一条边以后两段的 token 和引用计数；正在跑的请求握着的边被切开，两个请求都结束以后引用计数都回到 0；容量满时删最久没用的、没上锁的叶子，全都锁着时报错；混合模型的命中截到 4 的整数倍；本页图里前 4 个请求得到同样的命中长度、缓存大小和树，第 ④ 步删的是 c1 c2，不是更旧的 b1 b2 b3；第 5 个请求在混合模型上只能用 4 个、重算 3 个。
+
+      **追问：一页不止一个 token 怎么办？** 一页 $b$ 个 token 时只能按整页匹配，最后不满的一页不共享，和 vLLM 只缓存满块是同一个取舍；切开一条边也只能切在页的边界上。
+related:
+  - paged-attention
+  - parallel-thinking
+papers:
+  - { title: "Efficient Memory Management for Large Language Model Serving with PagedAttention", arxiv: "2309.06180", year: 2023 }
+  - { title: "SGLang: Efficient Execution of Structured Language Model Programs", arxiv: "2312.07104", year: 2023 }
+  - { title: "CacheBlend: Fast Large Language Model Serving for RAG with Cached Knowledge Fusion", arxiv: "2405.16444", year: 2024 }
+  - { title: "Marconi: Prefix Caching for the Era of Hybrid LLMs", arxiv: "2411.19379", year: 2024 }
+  - { title: "Automatic Prefix Caching (vLLM design document)", url: "https://docs.vllm.ai/en/latest/design/prefix_caching/", year: 2026 }
+  - { title: "Tail-Replay: Escaping the Curse of Linear Attention in Prefix Caching for Hybrid LLMs", arxiv: "2608.30310", year: 2026 }
+  - { title: "Run Exact, Rest Compressed: Slot-Efficient Recurrent State Caching for Hybrid LLM Serving", arxiv: "2612.07603", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RadixCacheStepper from '@/components/viz/RadixCacheStepper';
+
+## 直觉
+
+聊天服务的每个请求前面都带着同一段系统提示；agent 每一步把之前的对话和工具的输出整个再发一遍；同一个问题采样几十次，前面的题目一字不差。这些开头每个请求都要 prefill 一遍，算出来的 KV 也一模一样：一个 token 的 K、V 只由它和它前面的 token 决定，开头相同，这一段的 KV 就相同。
+
+prefix caching 把算过的 KV 留在显存里，新请求先找出和已有的 KV 相同的最长前缀：命中的部分直接用，只算剩下的。要按前缀查得快，SGLang 用一棵 radix tree（每条边是一段 token 的前缀树），vLLM 给每个满了的块算一个包含前面所有 token 的哈希。显存总会满，删谁是另一个问题：正在被请求用着的不能删，大家共用的前缀比各自的后缀更值得留。
+
+<mark>开头相同的请求共用同一份 KV，命中的前缀不用再 prefill，结果不变。只能是前缀：同样的文字前面接的东西不同，KV 就不同。混合模型里 SSM 层的状态退不回前缀，只有存了状态的位置才能命中。</mark>
+
+## 图示
+
+<RadixCacheStepper client:visible />
+
+容量 12 个 token 的 radix tree，5 个请求依次进来，都以同一段 4 个 token 的系统提示开头：第 ① 步树是空的；第 ② 步匹配停在一个节点的中间，把它切开；第 ③ 步沿两个节点命中最长的公共前缀；第 ④ 步显存不够，删最久没用过的叶子，正在跑的请求用着的、更旧的叶子留下；第 ⑤ 步换成混合模型，命中截到最近的一份状态。电脑上把鼠标移到命中的节点、切出来的半段、引用计数、删掉的叶子、存了状态的位置或它们的读数上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+SGLang 的论文（2312.07104 v2 §3 的图 3）用一串例子画同样的过程：一个节点从中间切开，让两个对话共用系统提示；few-shot 的例子相同的请求也这样共用。图 3 里模型生成的回复也一起插进树，同一个对话的下一轮直接命中上一轮的问答；本页的图只画了 prompt。
+
+## 推导
+
+**命中率。** SGLang 把命中率定义成命中的 prompt token 数除以 prompt token 数。一个请求的 prompt 有 $p + q$ 个 token，命中前 $p$ 个：
+
+$$
+h = \frac{p}{p + q}
+$$
+
+**prefill 省下多少计算。** 设线性层的参数量是 $N$，attention 里一个 query 对一个 key 的浮点运算（所有层加起来）是 $a$，「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页的设定里 $a = 4dL$（$d$ 是隐藏维度，$L$ 是层数）。命中以后只算后 $q$ 个 token，第 $p + i$ 个 token 要看 $p + i$ 个 key：
+
+$$
+F = 2Nq + a\,q\left(p + \frac{q + 1}{2}\right)
+$$
+
+不命中时把 $p$ 换成 0、$q$ 换成 $p + q$。线性层那一项变成原来的 $1 - h$；attention 那一项约变成原来的 $1 - h^2$（略去 $+1$），省得少，没命中的 token 照样要看整个前缀。前缀越长，没命中的每个 token 要看的 key 越多：$p$ 远大于 $q$ 时每个新算的 token 约花 $2N + ap$ 次浮点运算，按「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页的模型 $2N / a \approx 3.05 \times 10^4$，前缀到约 3 万个 token 时 attention 那一项就和线性层一样大。本页面试题里那道计算题（4096 + 512 个 token），FLOPs 降到约 1/8.5。
+
+**显存。** $n$ 个请求共用 $p$ 个 token 的前缀，各自再有 $q$ 个 token，每个 token 的 KV 占 $m$ 字节：
+
+$$
+M = (p + nq)\, m
+$$
+
+各存一份是 $n (p + q) m$。$n$ 越大省得越多，最多省下前缀所占的比例 $p / (p + q)$。
+
+**按块命中、按状态命中。** vLLM 只缓存满块，块长 $b$ 时 $p$ 个 token 的前缀能命中 $b \lfloor p / b \rfloor$ 个。混合模型的状态每 $I$ 个 token 存一份时，KV 命中 $p$ 个，能用的是
+
+$$
+p' = I \left\lfloor \frac{p}{I} \right\rfloor
+$$
+
+$I$ 越小，能用的越多，存的状态也越多：一个 $T$ 个 token 的序列要存 $\lfloor T / I \rfloor$ 份状态，每份的大小和它代表多少个 token 无关。
+
+<Callout type="warn">
+命中要求从第一个 token 起逐个相同。系统提示里放了当前时间、用户名这类每次都变的内容，后面的 token 再相同也命中不了，常变的内容要放到提示的后面。vLLM 还把 LoRA 和 cache salt 算进块的哈希：用了不同的 LoRA 或者不同的 salt，同样的文字也不共用。
+</Callout>
+
+## 手撕
+
+纯 Python 的 radix tree，和本页的图是同一个算法：`request` 返回命中的 token 数，把剩下的部分插进树里；`release` 在请求结束时解锁；`evict` 删最久没用过的、没上锁的叶子；`usable_prefix` 是混合模型能用的前缀。测试检查切边、引用计数、按最后一次用到的时间删叶子、全都锁着时报错，以及本页图里那几个请求的命中长度、缓存大小和树。
+
+<AnnotatedCode src="inference/prefix_caching.py" region="main" />

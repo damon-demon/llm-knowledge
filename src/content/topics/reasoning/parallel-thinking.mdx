@@ -72,7 +72,7 @@ questions:
       - **位置编号**：每个分支都从前缀之后的同一个位置开始；汇总从最长分支走到的位置接着往下，这样汇总到每个分支的相对距离都不是负的。
       - **注意力**：看不见的格子用 `torch.where` 换成 −inf 再 softmax；每一行至少看得见自己，不会整行都是 −inf。
       - **测试**：只有一个分支时等于普通的因果 mask；分支互相看不见；汇总看得见前面全部；没有一格看得见未来；改分支 A 的 key，分支 B 的输出不变（普通的因果 mask 下会变）；改分支 B 的 key 和 value，汇总的输出变了；位置编号每个分支重新开始，汇总接在最长分支之后；因果 mask 下和 PyTorch 的 `scaled_dot_product_attention` 一致。
-related: [self-consistency, test-time-scaling]
+related: [self-consistency, test-time-scaling, prefix-caching]
 papers:
   - { title: "Hogwild! Inference: Parallel LLM Generation via Concurrent Attention", arxiv: "2504.06261", year: 2025 }
   - { title: "Learning Adaptive Parallel Reasoning with Language Models", arxiv: "2504.15466", year: 2025 }
@@ -155,7 +155,7 @@ $$
 \end{aligned}
 $$
 
-只有一个分支时，三条里总有一条成立，退化成普通的因果 mask。分支之间互相看不见，所以分支可以同时生成；训练时整条序列仍然一次前向，和普通的因果注意力一样。推理时每个分支是同一个 batch 里的一条，共用前缀的 KV cache；汇总时把各分支的 KV 和前面的上下文拼成一条序列接着写，不用把分支重新 prefill 一遍（`Multiverse`、`ParaThinker` 的推理引擎都这样做）。
+只有一个分支时，三条里总有一条成立，退化成普通的因果 mask。分支之间互相看不见，所以分支可以同时生成；训练时整条序列仍然一次前向，和普通的因果注意力一样。推理时每个分支是同一个 batch 里的一条，共用前缀的 KV cache（推理引擎怎样自动找出共用的前缀、什么时候删掉，见「Prefix caching：radix tree、前缀命中与驱逐」那一页）；汇总时把各分支的 KV 和前面的上下文拼成一条序列接着写，不用把分支重新 prefill 一遍（`Multiverse`、`ParaThinker` 的推理引擎都这样做）。
 
 **位置编号。** 每个分支都从前缀之后的同一个位置开始：分支是同时生成的，按顺序往下编号的话，后一个分支的起点要等前一个分支写完才知道（`Multiverse` 指出，因果注意力下后面的路径要依赖前面路径的 KV 和位置编号）。汇总的第一个 token 排在最长分支最后一个 token 的下一个位置，$p = n_\text{pre} + \max_b n_b$（`Multiverse` 的说法是取各条路径走到的最大位置），这样汇总到每个分支的相对距离都不是负的。本页的例子是 $0, 1 \mid 2, 3, 4 \mid 2, 3 \mid 5, 6$。
 

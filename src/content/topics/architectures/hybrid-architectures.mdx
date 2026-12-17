@@ -74,7 +74,7 @@ questions:
 
       上下文到 1M（$2^{20}$）时，全 full attention 是 96 GiB；线性混合的 KV cache 是 24 GiB，省下的还是 75%，状态还是 18 MiB；SWA 混合是 24 GiB 加 288 MiB，约 24.28 GiB，省下约 74.7%。反过来，上下文不超过 4K 时，SWA 层和 full attention 层存的一样多，SWA 混合一点也不省。
 
-      本页「图示」一节的读数就是这几个数。实际模型的 full attention 层可能用 MLA，线性层的状态大小也各不相同，要按各自的形状算。
+      本页「图示」一节的读数就是这几个数。实际模型的 full attention 层可能用 MLA，线性层的状态大小也各不相同，要按各自的形状算。状态大小固定也有代价：状态原地更新、退不回前缀，prefix caching 只能在存了状态的位置命中，见「Prefix caching：radix tree、前缀命中与驱逐」那一页。
   - id: hyb-arch-compare
     type: 对比
     q: '对照本页「图示」一节，配比都是 3 : 1：上下文 4K 时，线性混合和 SWA 混合的 KV cache 各省下多少？上下文拖到 1M 呢？差别从哪来？'

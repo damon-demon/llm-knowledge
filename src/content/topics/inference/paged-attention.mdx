@@ -110,6 +110,7 @@ questions:
 related:
   - prefill-decode
   - flash-attention
+  - prefix-caching
 papers:
   - { title: "Efficient Memory Management for Large Language Model Serving with PagedAttention", arxiv: "2309.06180", year: 2023 }
   - { title: "vAttention: Dynamic Memory Management for Serving LLMs without PagedAttention", arxiv: "2405.04437", year: 2024 }
@@ -205,7 +206,7 @@ $$
 
 图里 $P = 6$、$g = 1$、$B = 4$、$n = 2$：不共享 4 块，共享 3 块。提示越长、采样越多，省得越多；2309.06180 图 15 在 `OPT-13B`、Alpaca 上测到并行采样（2 到 6 个序列）省 6.1% 到 9.8% 的块，beam search（宽度 2 到 6）省 37.6% 到 55.2%，同样的实验在 ShareGPT 上是 16.2% 到 30.5% 和 44.3% 到 66.3%。§4.4 说 beam search 的候选之间共用的不只是提示的块，还有生成出来的一部分块，所以省得更多。
 
-**共用的前缀。** §4.4 还提到服务方可以为一组事先定好的共享前缀（比如系统提示）预留一些物理块，用户的提示带这段前缀时直接把逻辑块指向这些块，最后一块标成写时复制，prefill 只需算用户自己的那部分输入。§6.4 在 `LLaMA-13B`、`WMT16` 英译德上，共享 1 个示例（80 个 token）的前缀时吞吐是作者实现的 Orca (Oracle) 的 1.67 倍，5 个示例（341 个 token）时 3.58 倍。
+**共用的前缀。** §4.4 还提到服务方可以为一组事先定好的共享前缀（比如系统提示）预留一些物理块，用户的提示带这段前缀时直接把逻辑块指向这些块，最后一块标成写时复制，prefill 只需算用户自己的那部分输入。§6.4 在 `LLaMA-13B`、`WMT16` 英译德上，共享 1 个示例（80 个 token）的前缀时吞吐是作者实现的 Orca (Oracle) 的 1.67 倍，5 个示例（341 个 token）时 3.58 倍。这要服务方事先指定前缀；不用指定、自动找出共用前缀的做法见「Prefix caching：radix tree、前缀命中与驱逐」那一页。
 
 <Callout type="warn">
 分页让同样的显存放下更多请求，吞吐的提高来自更大的 batch，attention 本身并没有变快：2309.06180 测到按块表读 K、V 的 attention kernel 比 FasterTransformer 的慢 20% 到 26%（batch 8 和 32、上下文 64 到 256，论文没写模型和 GPU）。batch 本来就够大时分页的好处也小：§6.2 里 `OPT-175B`（8 张 A100-80GB）在 Alpaca 上 KV 的显存大、序列又短，Orca (Oracle) 和 Orca (Pow2) 也能放下很多请求，vLLM 比它们的优势没那么明显，论文说这时系统受算力限制、不再受显存限制。论文 §8 也说，分页不是对每种 GPU 负载都有用：训练时张量的形状固定，大语言模型以外的模型服务主要受算力限制，用分页反而可能因为多一层查表和不连续的内存变慢。块也不是越小越好：块小，kernel 并行读的位置少，换出到 `CPU` 时要传很多小块。

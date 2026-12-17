@@ -555,6 +555,13 @@ export const GLOSSARY: GlossaryData = {
       desc: 'GPU 每个流式多处理器上的片上存储，快但很小：A100 每个只有 192 KB。FlashAttention 一次只把 Q、K、V 的几块读进 SRAM，算完一块分数就丢掉。',
       topic: 'flash-attention',
     },
+    {
+      term: 'LRU',
+      full: 'Least Recently Used',
+      zh: '最近最少使用',
+      desc: '缓存满了先删最久没被用到的条目。SGLang 的 prefix cache 按最后一次被用到的时间删 radix tree 的叶子，正在被请求用着（引用计数大于 0）的不删。',
+      topic: 'prefix-caching',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
