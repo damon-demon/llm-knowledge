@@ -1,4 +1,4 @@
-"""Medusa 的候选树：每个头取前几名，各层的候选两两组合成一棵树；树形 attention mask 让每个节点只看前缀、树根和
+"""Medusa 的候选树：每个头取前几名，各层的候选两两组合成一棵树；树形 attention mask 让每个节点只看前缀、树根、自己和
 自己的祖先，整棵树放进目标模型的一次前向；按目标模型的 greedy 结果从树根往下走，接受最长的一条路径。NumPy。
 candidate_tree 和 medusa-eagle-mtp 页的图（src/lib/draft-heads.ts 的 candidateTree）是同一个编号规则。"""
 import numpy as np

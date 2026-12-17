@@ -113,14 +113,14 @@ import ConstrainedStepper from '@/components/viz/ConstrainedStepper';
 
 <ConstrainedStepper client:visible />
 
-玩具语法是 `{"n":` 后接一个或多个数字再接 `}`，也就是只有一个数字字段的 JSON 对象；词表 10 个 token，模型的概率是编的。第 ① 步看解码前建好的索引和状态 0 下哪些 token 合法，第 ② 步看 mask 怎样改概率，第 ③ 步逐个 token 解码，看一个 token 怎样跨过好几个状态；第 ④ 步用 jump-forward 把唯一的写法直接拼上，第 ⑤ 步比较逐步 mask 和按「输出合乎语法」条件化得到的分布。电脑上把鼠标移到图里的框、横条或柱上（手机上点一下），「手撕」里对应的一行一起高亮。
+玩具语法是 `{"n":` 后接一个或多个数字再接 `}`，也就是只有一个数字字段的 JSON 对象；词表 10 个 token，模型的概率是编的，图里的数都是示意。第 ① 步看解码前建好的索引和状态 0 下哪些 token 合法，第 ② 步看 mask 怎样改概率，第 ③ 步逐个 token 解码，看一个 token 怎样跨过好几个状态；第 ④ 步用 jump-forward 把唯一的写法直接拼上，第 ⑤ 步比较逐步 mask 和按「输出合乎语法」条件化得到的分布。电脑上把鼠标移到图里的框、横条或柱上（手机上点一下），「手撕」里对应的一行一起高亮。
 
 ## 推导
 
-**自动机和索引。** 语法写成确定有限自动机：状态集合 $Q$，起始状态 $q_0$，接受状态的集合 $F$，转移 $\delta(q, c)$ 读一个字符 $c$。一个 token 是一串字符 $v = c_1 c_2 \cdots c_m$，从状态 $q$ 起把它读完：
+**自动机和索引。** 语法写成确定有限自动机：起始状态 $q_0$，接受状态的集合 $F$，转移 $\delta(q, a)$ 读一个字符 $a$。一个 token 是一串字符 $v = a_1 a_2 \cdots a_m$，从状态 $q$ 起把它读完：
 
 $$
-\delta^*(q, v) = \delta(\cdots \delta(\delta(q, c_1), c_2) \cdots, c_m)
+\delta^*(q, v) = \delta(\cdots \delta(\delta(q, a_1), a_2) \cdots, a_m)
 $$
 
 中途有一步没有定义，$v$ 在 $q$ 下就不合法。索引 $\sigma(q)$ 是状态 $q$ 下合法的 token 和读完走到的状态，也就是所有 $\delta^*(q, v)$ 有定义的 $(v, \delta^*(q, v))$；结束符只放进 $q \in F$ 的 $\sigma(q)$。建索引要对每个状态、每个 token 走一遍，按 Outlines 的算法 3、算法 4 的循环，最多是状态数乘以词表大小再乘以 token 的平均长度（算法 3 只从读得进 token 第一个字符的状态起走，走不通就停）。论文没写这个式子，只说索引在采样之外建好，运行时间可以不计；JSONSchemaBench（2501.10868 v3 表 2，`Llama-3.1-8B-Instruct`，一张 A100 加 `AMD EPYC 7543`，各组 schema 的中位数）测到 Outlines 编译一个真实的 schema 要 3.48 到 8.05 秒。

@@ -35,6 +35,8 @@ describe('speculative-decoding expectations', () => {
     expect(sdBest(0.5, 0.3)).toBe(1);
     // 并列时取小的 γ：α 0.5、c 0.2 时 γ 1 和 γ 2 都是 1.25
     expect(sdBest(0.5, 0.2)).toBe(1);
+    expect(sdBest(0.9, 0.05, 20)).toBe(13);
+    expect(sdBest(0.9, 0.05, 12)).toBe(12);
     expect(sdSpeedup(0.5, 1, 0.5)).toBeCloseTo(1, 12);
   });
   it('with no draft cost the speedup grows with γ; with γ = 1 there is a speedup exactly when α > c (2211.17192 corollary 3.9)', () => {

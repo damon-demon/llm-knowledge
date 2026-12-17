@@ -115,6 +115,7 @@ def test_the_formulas_give_the_numbers_on_the_page():
     assert speedup(0.8, 4, 0.1) == pytest.approx(2.401143, abs=1e-6)
     assert [best_gamma(0.8, 0.1), best_gamma(0.6, 0.1), best_gamma(0.9, 0.05), best_gamma(0.5, 0.3)] == [6, 3, 8, 1]
     assert best_gamma(0.5, 0.2) == 1  # 并列时取小的 γ：γ 1 和 γ 2 都是 1.25
+    assert best_gamma(0.9, 0.05, max_gamma=20) == 13 and best_gamma(0.9, 0.05, max_gamma=12) == 12  # 页上写的 13，上限不是写死的 8
     assert speedup(0.8, 6, 0.1) == pytest.approx(2.46964, abs=1e-5)
     assert speedup(0.5, 1, 0.5) == pytest.approx(1)
     # spec-dec-calc：α 0.7、γ 3 时 τ 2.53，c 0.1 时加速 1.95，最好的 γ 是 4（1.98）

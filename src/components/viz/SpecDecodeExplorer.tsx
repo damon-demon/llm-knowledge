@@ -36,7 +36,7 @@ export function SpecDecodePlot({ alpha, gamma, c }: Props) {
   const even = alpha <= c + 1e-9;
   return (
     <div className="sdx">
-      <Board width={SD.W} height={SD.H} label={`接受率 ${fmt2(alpha)}、草稿长度 ${gamma}、草稿的相对时间 ${fmt2(c)}：每轮平均写出 ${fmt2(tau)} 个 token，加速 ${fmt2(s)} 倍；最好的草稿长度是 ${best}`}>
+      <Board width={SD.W} height={SD.H} label={`接受率 ${fmt2(alpha)}、草稿长度 ${gamma}、草稿的相对时间 ${fmt2(c)}：每轮平均写出 ${fmt2(tau)} 个 token，加速 ${fmt2(s)} 倍；横轴 1 到 8 里最好的草稿长度是 ${best}`}>
         {SD_Y_TICKS.map((t) => (
           <g key={t}>
             <line className="sdx__grid" x1={SD.X0} y1={sdY(t)} x2={SD.X1} y2={sdY(t)} />
@@ -88,7 +88,7 @@ export function SpecDecodePlot({ alpha, gamma, c }: Props) {
           <b data-v="speedup">{fmt2(s)}</b>
         </p>
         <p className="sdx__row" data-hl="best">
-          {'最好的 γ = '}
+          {'横轴 1 到 8 里最好的 γ = '}
           <b data-v="best">{String(best)}</b>
           {'，加速 '}
           <b data-v="best-s">{fmt2(sdSpeedup(alpha, best, c))}</b>
@@ -114,7 +114,7 @@ export default function SpecDecodeExplorer() {
         <>
           <SpecDecodePlot alpha={a / 100} gamma={g} c={c / 100} />
           <p className="sdx__note">
-            {'灰色的柱是每轮（草稿模型写 γ 个、目标模型验证一次）平均写出的 token 数 τ，算上验证时目标模型自己写的那一个，当前的 γ 用主色；折线是相对逐个解码的加速 τ / (γc + 1)，虚线是不加速的 1，警示色的圈是横轴 1 到 8 里加速最大的 γ（c = 0 时 γ 越长越好，α 大、c 小时最好的 γ 也可能超过 8）。示意：公式照 2211.17192，假设每个草稿 token 被接受的概率都是 α、各位置相互独立，目标模型一次验证 γ + 1 个位置和写一个 token 一样快（batch 小、受显存带宽限制时近似成立）；c 是草稿模型写一个 token 的时间，以目标模型一次前向为 1。真实的接受率随位置和内容变，相邻位置之间也相关。'}
+            {'灰色的柱是每轮（草稿模型写 γ 个、目标模型验证一次）平均写出的 token 数 τ，算上验证时目标模型自己写的那一个，当前的 γ 用主色；折线是相对逐个解码的加速 τ / (γc + 1)，虚线是不加速的 1，警示色的圈是横轴 1 到 8 里加速最大的 γ（c = 0 时 γ 越长越好，α 大、c 小时最好的 γ 也可能超过 8）。示意：公式照 2211.17192，假设每个草稿 token 被接受的概率都是 α、各位置相互独立，目标模型一次验证 γ + 1 个位置和写一个 token 一样快（decode 受显存带宽限制时近似成立，比如 batch 小，或者上下文很长）；c 是草稿模型写一个 token 的时间，以目标模型一次前向为 1。真实的接受率随位置和内容变，相邻位置之间也相关。'}
           </p>
         </>
       )}
