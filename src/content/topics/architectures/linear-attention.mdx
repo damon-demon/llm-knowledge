@@ -109,7 +109,7 @@ questions:
       - **衰减 mask**：$D_{ij} = \gamma^{i-j}$（$j \le i$），用 `torch.where` 选，不要乘布尔 mask：$j > i$ 时指数是负的，$\gamma$ 很小时会溢出成 inf，inf 乘 0 得 NaN。
       - **chunkwise**：块里第 $i$ 个（从 1 数起）query 读前一块的状态时乘上 $\gamma^i$，块内部分直接调用并行形式；块尾更新状态时，块里第 $j$ 个 token 的写入乘上 $\gamma^{n-j}$。最后一块可以不满。
       - **测试**：三种形式 `assert_close`（$\gamma = 1$、0.9、0.5）；块长不整除长度；不带衰减时等于逐项求和的定义；带衰减时每个旧 token 乘上 $\gamma^{t-j}$；改未来的 token 不影响过去的输出；$\gamma$ 很小、序列很长时 mask 里没有 NaN。
-related: []
+related: [mamba-ssm]
 papers:
   - { title: "Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention", arxiv: "2006.16236", year: 2020 }
   - { title: "RWKV: Reinventing RNNs for the Transformer Era", arxiv: "2305.13048", year: 2023 }
@@ -199,7 +199,7 @@ $$
 o_i = \sum_{j \le i} \gamma^{\,i-j} (q_i^\top k_j)\, v_j
 $$
 
-并行形式里的 $M$ 换成 $D_{ij} = \gamma^{\,i-j}$（$j \le i$，其余为 0）。`GLA`（2312.06635）把 $\gamma$ 换成随输入变化、每个 key 维度一个的门：$S_i = S_{i-1} \operatorname{Diag}(\alpha_i) + v_i k_i^\top$。`RWKV`（2305.13048）的 `WKV` 也是按通道指数衰减，再除以同样衰减的权重之和，当前 token 另有一个加成。
+并行形式里的 $M$ 换成 $D_{ij} = \gamma^{\,i-j}$（$j \le i$，其余为 0）。`GLA`（2312.06635）把 $\gamma$ 换成随输入变化、每个 key 维度一个的门：$S_i = S_{i-1} \operatorname{Diag}(\alpha_i) + v_i k_i^\top$。`RWKV`（2305.13048）的 `WKV` 也是按通道指数衰减，再除以同样衰减的权重之和，当前 token 另有一个加成。衰减换成每个 token 一个、由输入算出的标量时，写成矩阵仍是带衰减 mask 的并行形式（每个 key 维度一个门的 `GLA` 写不成一个 $T \times T$ 的 mask）；这一类和状态空间模型的关系见「状态空间模型与 Mamba：选择性扫描与 SSD」那一页。
 
 **chunkwise 形式。** 把序列切成长为 $C$ 的块。前一块结束时的状态是 $S_s$，块里的第 $i$ 个 token（$s < i \le s + C$）：
 

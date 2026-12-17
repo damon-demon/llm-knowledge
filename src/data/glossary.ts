@@ -477,6 +477,20 @@ export const GLOSSARY: GlossaryData = {
       desc: '把 FFN 换成多个 expert 和一个 router，每个 token 只经过得分最高的几个 expert：总参数随 expert 数增长，每个 token 的计算主要取决于激活的那几个。',
       topic: 'moe-basics',
     },
+    {
+      term: 'SSM',
+      full: 'State Space Model',
+      zh: '状态空间模型',
+      desc: '用一个固定大小的隐状态描述序列的动态系统：连续形式是 h′ = Ah + Bx、y = Ch，离散化以后逐个 token 递推；参数不随时间变时也能写成一个长卷积。Mamba 让步长和 B、C 随输入变化。',
+      topic: 'mamba-ssm',
+    },
+    {
+      term: 'SSD',
+      full: 'Structured State Space Duality',
+      zh: '结构化状态空间对偶',
+      desc: 'Mamba-2 提出：状态矩阵是标量乘单位阵时，SSM 的递推和一个带 1-semiseparable 衰减 mask 的线性 attention 算的是同一个输出，可以分块用矩阵乘来算。',
+      topic: 'mamba-ssm',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
