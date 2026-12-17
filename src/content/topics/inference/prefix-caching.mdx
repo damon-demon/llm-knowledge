@@ -62,7 +62,7 @@ questions:
       - **删除的单位**：radix tree 删叶子，一个叶子可能是很长的一段；vLLM 一块一块地删。
       - **隔离**：vLLM 把 LoRA、多模态输入和 cache salt 放进哈希；cache salt 只进第一块的哈希，没有同样 salt 的请求连第一块都命中不了，文档说这是为了防止有人从延迟的差别推测别人缓存了什么。SGLang 用图像的哈希做树里的键（2312.07104 v2 §6.2）。
 
-      两家都不单独划一块显存给缓存：SGLang v2 §3 说缓存和正在跑的请求共用一个池，等着的请求够多时，缓存全部让给更大的 batch；vLLM 的空闲块就是缓存，分配新块时才真正删掉。
+      两家都不单独划一块显存给缓存：SGLang v2 §3 说缓存和正在跑的请求共用一个池，等着的请求够多时，缓存全部让给更大的 batch；vLLM 的空闲块就是缓存，分配新块时才真正删掉。删掉的 KV 也可以先挪到主机内存或固态硬盘，见「KV 分层缓存与卸载：显存、主机内存与固态硬盘」那一页。
   - id: prefix-cache-calc
     type: 计算
     q: 按「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页的设定：8B 的稠密 GQA 模型（32 层、8 个 KV head、head 维度 128、BF16），假设的 GPU 算力 600 TFLOPs/s、带宽 4 TB/s。所有请求共用 4096 个 token 的系统提示，每个请求自己再带 512 个 token。（1）系统提示的 KV 多大？100 个并发请求各存一份和共用一份，KV 一共各多大？（2）一个请求的 prefill 在命中前后各要多少 FLOPs、TTFT 约多少？命中率是多少？（3）系统提示是 4100 个 token、vLLM 按 16 个 token 一块时，能命中多少个？
@@ -103,6 +103,7 @@ questions:
 related:
   - paged-attention
   - parallel-thinking
+  - kv-tiered-cache
 papers:
   - { title: "Efficient Memory Management for Large Language Model Serving with PagedAttention", arxiv: "2309.06180", year: 2023 }
   - { title: "SGLang: Efficient Execution of Structured Language Model Programs", arxiv: "2312.07104", year: 2023 }

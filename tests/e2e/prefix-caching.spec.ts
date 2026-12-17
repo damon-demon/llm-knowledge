@@ -171,11 +171,11 @@ test('the figure fits, and every label fits its cell or its node at every step',
   await expectFiguresFit(page);
 });
 
-test('the glossary sends LRU here; paged-attention, parallel-thinking and hybrid-architectures point here', async ({ page }) => {
+test('the glossary sends LRU here; paged-attention, parallel-thinking, kv-tiered-cache and hybrid-architectures point here', async ({ page }) => {
   await page.goto(URL);
   await expect(page.locator('#gl-lru')).toHaveCount(1);
   await expect(page.locator('#gl-lru .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['inference/paged-attention', 'reasoning/parallel-thinking'];
+  const others = ['inference/paged-attention', 'reasoning/parallel-thinking', 'inference/kv-tiered-cache'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);

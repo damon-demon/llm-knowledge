@@ -171,7 +171,7 @@ test('the panels sit side by side on desktop and stack on mobile, with no arrows
 
 test('prefill-decode and flash-attention point here, and the three inference pages link each other', async ({ page }) => {
   await page.goto(URL);
-  const others = ['inference/prefill-decode', 'inference/flash-attention', 'inference/prefix-caching'];
+  const others = ['inference/prefill-decode', 'inference/flash-attention', 'inference/prefix-caching', 'inference/kv-tiered-cache'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);

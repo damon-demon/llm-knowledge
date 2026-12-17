@@ -66,7 +66,7 @@ questions:
     a: |
       **抢占谁。** 2309.06180 §4.5 先来先服务：最早到的请求先服务，要抢占时先抢最晚到的。一个序列的块总是一起用，所以要么把它的块全部腾出来（换出或丢掉）、要么一块都不动；一个请求里的多个序列（比如 beam search 的候选）可能共用块，作为一组一起抢占、一起恢复。
 
-      **换出到 CPU。** 把被抢占序列的块复制到 `CPU` 内存，vLLM 另有一个 `CPU` 的块分配器管这些块；换出期间不接新请求，直到被抢占的序列都跑完。换出到 `CPU` 的块不会比 GPU 上的块多，所以 `CPU` 上要留的空间以 GPU 上给 KV cache 的显存为上限。
+      **换出到 CPU。** 把被抢占序列的块复制到 `CPU` 内存，vLLM 另有一个 `CPU` 的块分配器管这些块；换出期间不接新请求，直到被抢占的序列都跑完。换出到 `CPU` 的块不会比 GPU 上的块多，所以 `CPU` 上要留的空间以 GPU 上给 KV cache 的显存为上限。把已经结束的请求的 KV 存到显存之外、等后来的请求复用的做法，见「KV 分层缓存与卸载：显存、主机内存与固态硬盘」那一页。
 
       **重算。** 直接丢掉这些块，重新调度时把已经生成的 token 接在提示后面当成新的提示，一次 prefill 就算出所有位置的 KV，比当初一个一个生成快得多。
 
@@ -111,6 +111,7 @@ related:
   - prefill-decode
   - flash-attention
   - prefix-caching
+  - kv-tiered-cache
 papers:
   - { title: "Efficient Memory Management for Large Language Model Serving with PagedAttention", arxiv: "2309.06180", year: 2023 }
   - { title: "vAttention: Dynamic Memory Management for Serving LLMs without PagedAttention", arxiv: "2405.04437", year: 2024 }

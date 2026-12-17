@@ -562,6 +562,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '缓存满了先删最久没被用到的条目。SGLang 的 prefix cache 按最后一次被用到的时间删 radix tree 的叶子，正在被请求用着（引用计数大于 0）的不删。',
       topic: 'prefix-caching',
     },
+    {
+      term: 'RDMA',
+      full: 'Remote Direct Memory Access',
+      zh: '远程直接内存访问',
+      desc: '网卡直接读写另一台机器的内存，不经过对方的 CPU 和操作系统。Mooncake 用它在机器之间搬 KV cache。',
+      topic: 'kv-tiered-cache',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
