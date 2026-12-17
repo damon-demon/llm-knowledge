@@ -32,7 +32,7 @@ questions:
     type: 概念
     q: 为什么缩小 KV cache 能加快解码？
     a: |
-      解码阶段每步只生成 1 个 token，计算量很小，但每一步都要从显存读出全部 KV cache，属于 **memory-bound**（算术强度低）。
+      解码阶段每步只生成 1 个 token，计算量很小，但每一步都要从显存读出全部 KV cache，属于 **memory-bound**（算术强度低）。decode 的算术强度怎么推、batch 怎么取舍，见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页。
 
       KV cache 越小，每步读的字节越少，延迟越低；省下的显存还能放更大的 batch，提高吞吐。
   - id: attn-variants-mla-rope

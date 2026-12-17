@@ -38,7 +38,7 @@ questions:
 
       - 2408.00724：小模型加上先进的推理策略常常更划算；`Llemma-7B` 加上它提出的树搜索（`REBASE`），在 MATH 上胜过 `Llemma-34B`。
       - 2502.06703：最优的花法取决于 policy、PRM 和题目难度。对照的大模型 `Llama-3.1-405B-Instruct` 只用 CoT、不加推理算力。用合适的花法，`Llama-3.2-1B-Instruct` 在 MATH-500 上（$N = 512$）能超过它（72.2% 对 71.4%），但在 AIME 2024 上不行（10.0% 对 23.3%）；`Llama-3.2-3B-Instruct` 在两个 benchmark 上都超过它（75.6% 对 71.4%，30.0% 对 23.3%）。
-      - Kinetics（2506.05333）提醒：只数参数的 FLOPs 会高估小模型，Best-of-N 和长 CoT 多出来的主要是 attention 和显存访问的代价，不是参数计算。把这些代价算进去后（在 `Qwen3` 0.6B 到 32B 上），算力应该先用来把模型加大到一个分界（经验上大约 14B），再花在 Best-of-N 或更长的 CoT 上。这个分界和模型家族有关：`DeepSeek-R1-Distill-Qwen` 系列上是 7B，论文认为原因是这个系列的 7B 模型 KV cache 特别省。
+      - Kinetics（2506.05333）提醒：只数参数的 FLOPs 会高估小模型，Best-of-N 和长 CoT 多出来的主要是 attention 和显存访问的代价，不是参数计算。把这些代价算进去后（在 `Qwen3` 0.6B 到 32B 上），算力应该先用来把模型加大到一个分界（经验上大约 14B），再花在 Best-of-N 或更长的 CoT 上。这个分界和模型家族有关：`DeepSeek-R1-Distill-Qwen` 系列上是 7B，论文认为原因是这个系列的 7B 模型 KV cache 特别省。decode 时读 KV 为什么受显存带宽限制，见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页。
 
       回答时可以总结：「小模型加推理算力」在中等难度、有好的验证器时成立；题太难、或者按真实的延迟和显存记账时，结论会反过来。
   - id: tts-coverage-calc

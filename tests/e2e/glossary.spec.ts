@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 const URL = 'transformer/attention-variants/';
-// 最后两个来自最后一道题（attn-variants-mla-qk-norm）
-const TERMS = ['MHA', 'MQA', 'GQA', 'MLA', 'KV', 'RoPE', 'BF16', 'TP', 'QK', 'RMS'];
+// TTFT、TPOT 来自 attn-variants-decode-bound 答案里指向 prefill-decode 的一句；最后两个来自最后一道题（attn-variants-mla-qk-norm）
+const TERMS = ['MHA', 'MQA', 'GQA', 'MLA', 'KV', 'RoPE', 'BF16', 'TP', 'TTFT', 'TPOT', 'QK', 'RMS'];
 
 test('the TL;DR box lists every abbreviation on the page in order of appearance', async ({ page }) => {
   await page.goto(URL);
