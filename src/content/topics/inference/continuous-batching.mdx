@@ -86,7 +86,7 @@ questions:
       - **token 预算（chunk 大小）**：最直接。预算小，每一步短、间隔稳，但长 prompt 的 TTFT 变长、chunk 的开销变大；预算大则反过来。Sarathi-Serve 按 SLO 用一次 profiling 选，严格和宽松的 SLO 下分别用 512 和 2048（`LLaMA2-70B` 宽松时用 1536）。vLLM 的文档（2026 年 12 月修订的版本）说，vLLM V1 能开 chunked prefill 时默认打开，先放所有 decode，再用 `max_num_batched_tokens` 剩下的预算放 prefill，放不下的自动切块；这个值取小一些（文档举的是 2048）相邻 token 的间隔更好，取大一些 TTFT 更好，要吞吐时建议大于 8192（尤其是大 GPU 上的小模型）。
       - **最大 batch**：batch 大，吞吐高，但每一步读的 KV 多、步长变长（见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页）。Sarathi-Serve §3.2 说 Orca 建议用更小的 batch 压住延迟的尖峰，但这会伤吞吐。
       - **准入和排序**：排队太长时限制新请求进来，或者按离 SLO 还剩多少时间排先后。
-      - **分开部署**：把 prefill 和 decode 放到不同的 GPU 上，两边互不干扰；代价是要把 KV 传过去，两边的卡数还要配比。
+      - **分开部署**：把 prefill 和 decode 放到不同的 GPU 上，两边互不干扰；代价是要把 KV 传过去，两边的卡数还要配比，见「PD 分离：prefill 与 decode 分到不同的 GPU」那一页。
 
       **我会怎么做。** 先按业务定两个 SLO（聊天看 P99 的间隔，代码补全更看 TTFT），用压测找出预算和最大 batch 的组合：间隔不超标的前提下取最大的预算，吞吐最高。prompt 普遍很长、两个 SLO 都很紧时，再考虑分开部署。
 
@@ -94,6 +94,7 @@ questions:
 related:
   - prefill-decode
   - train-inference-mismatch
+  - pd-disaggregation
 papers:
   - { title: "Orca: A Distributed Serving System for Transformer-Based Generative Models", url: "https://www.usenix.org/conference/osdi22/presentation/yu", year: 2022 }
   - { title: "SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills", arxiv: "2308.16369", year: 2023 }

@@ -165,11 +165,11 @@ test('the figure fits, the ticks stay inside the plot, and the slider values sta
   for (const h of values) expect(h).toBeLessThan(2);
 });
 
-test('the glossary sends RDMA here; paged-attention and prefix-caching point here', async ({ page }) => {
+test('the glossary sends RDMA here; paged-attention, prefix-caching and pd-disaggregation point here', async ({ page }) => {
   await page.goto(URL);
   await expect(page.locator('#gl-rdma')).toHaveCount(1);
   await expect(page.locator('#gl-rdma .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['inference/paged-attention', 'inference/prefix-caching'];
+  const others = ['inference/paged-attention', 'inference/prefix-caching', 'inference/pd-disaggregation'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);

@@ -62,7 +62,7 @@ questions:
       - 吞吐和 TPOT 是一对取舍：batch 变大，读权重被更多请求分摊，吞吐上升；但每一步也变长（尤其是 KV 读得多时），TPOT 变差。goodput 把两头都卡住：吞吐再高，超出 SLO 的请求也不算。
       - 场景决定 SLO 怎么定：DistServe 说聊天机器人的 TPOT 只要快过人的阅读速度（每分钟 250 个词）就够了；DistServe 的评测给聊天、代码补全、摘要三种负载各定了一组 TTFT 和 TPOT 的 SLO。
 
-      **例子。** DistServe 在一张 80GB 的 A100 上跑 13B 模型（合成负载，输入 512、输出 64 个 token，负载和两个 SLO 模拟给文章写短摘要）：要 90% 的请求达标，prefill 和 decode 放在一起（现有系统，论文用的是 vLLM）时 goodput 约 1.6 个请求每秒，卡住它的是两个 SLO 里更严的那个；单独测，prefill 能做到 5.6、decode 能做到 10。理想情况下用 2 张卡做 prefill、1 张卡做 decode，一共 10 个请求每秒，相当于每张卡 3.3，是放在一起的 2.1 倍。这就是把 prefill 和 decode 放到不同 GPU 上的出发点。
+      **例子。** DistServe 在一张 80GB 的 A100 上跑 13B 模型（合成负载，输入 512、输出 64 个 token，负载和两个 SLO 模拟给文章写短摘要）：要 90% 的请求达标，prefill 和 decode 放在一起（现有系统，论文用的是 vLLM）时 goodput 约 1.6 个请求每秒，卡住它的是两个 SLO 里更严的那个；单独测，prefill 能做到 5.6、decode 能做到 10。理想情况下用 2 张卡做 prefill、1 张卡做 decode，一共 10 个请求每秒，相当于每张卡 3.3，是放在一起的 2.1 倍。这就是把 prefill 和 decode 放到不同 GPU 上的出发点。怎么分、KV 怎么传、两边的卡数怎么配，见「PD 分离：prefill 与 decode 分到不同的 GPU」那一页。
 
       **追问：chunked prefill 把 prefill 切小，会不会拖慢 TTFT？** chunked prefill（Sarathi，2308.16369）把一个长提示切成大小相等的几段，每一步只算一段，和正在 decode 的请求拼进同一批。DistServe（2401.09670）v3 认为这会给 prefill 带来额外开销：段比能占满 GPU 的长度短得多时，这一段要和同一批的 decode 争资源；每算一段都要把前面各段的 KV 再从显存读一遍，切成 $k$ 段一共读 $k(k+1)/2$ 段的 KV，不切时只是 $k$ 段的量。2026 年的 2608.23658（单作者）先做了一个回收显存的机制：引擎启动时为最坏情况的 prefill 激活值预留的显存，在 decode 为主的阶段借给 KV 池，prefill 之前还回来。然后检验这个机制的前提（小的 chunk 会明显拖慢 prefill），报告了一个负面结果：在一个往正在 decode 的负载里插入长提示的受控实验里，chunk 大小从 8192 换到 32768 个 token，TTFT 的中位数只差约 1%，论文给的原因是 prefill 受算力限制，decode 每个序列每一步只消耗约一个 token；直接调小每一步的 token 上限（`max_num_batched_tokens`）回收的 KV 比这个机制还多，延迟几乎一样。摘要只报告了 8192 和 32768 这两个 chunk 大小，没有写模型和 GPU。
   - id: prefill-kv-cache
@@ -122,6 +122,7 @@ related:
   - flash-attention
   - paged-attention
   - continuous-batching
+  - pd-disaggregation
 papers:
   - { title: "SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills", arxiv: "2308.16369", year: 2023 }
   - { title: "Efficient Memory Management for Large Language Model Serving with PagedAttention", arxiv: "2309.06180", year: 2023 }

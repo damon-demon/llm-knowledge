@@ -569,6 +569,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '网卡直接读写另一台机器的内存，不经过对方的 CPU 和操作系统。Mooncake 用它在机器之间搬 KV cache。',
       topic: 'kv-tiered-cache',
     },
+    {
+      term: 'PD',
+      full: 'Prefill / Decode',
+      zh: 'prefill 与 decode',
+      desc: 'PD 分离：把 prefill 和 decode 放到不同的 GPU 上，prefill 卡做完 prompt、出第一个 token，把 KV 传给 decode 卡，decode 卡只做逐个 token 的生成。',
+      topic: 'pd-disaggregation',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

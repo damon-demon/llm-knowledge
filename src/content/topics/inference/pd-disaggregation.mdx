@@ -1,0 +1,198 @@
+---
+title: PD 分离：prefill 与 decode 分到不同的 GPU
+module: inference
+order: 7
+summary: 'prefill 一次算完整段 prompt，prompt 不太短时受算力限制，决定 TTFT；decode 每一步每个请求只出一个 token，batch 不大时受显存带宽限制，决定 TPOT。两段放在同一批卡上，新请求的 prefill 会拉长正在 decode 的请求的间隔，chunked prefill 能给它设上限，但消不掉；两段还只能共用一套并行方式和同一批卡。PD 分离把两段放到不同的 GPU 上：prefill 卡做完 prompt、出第一个 token，把 KV 传给 decode 卡，两边各按自己的 SLO 选并行方式和卡数。代价是 KV 要传，两边的卡数要配比，配得不对就一边排队、一边闲着'
+keyPoints:
+  - '为什么分：DistServe（2401.09670 v3）在一张 A100-80GB 上跑 13B 模型（合成负载，输入 512、输出 64 个 token），90% 的请求同时满足两个 SLO 的前提下，用 vLLM 放在一起时每秒约 1.6 个请求，单独做 prefill 能到 5.6、单独做 decode 能到 10；理想情况下 2 张卡做 prefill、1 张做 decode，每张卡 3.3，是放在一起的 2.1 倍。放在一起时两段还共用一套并行方式，资源要按两个 SLO 里更严的那个配'
+  - 'KV 要传：DistServe 估算 `OPT-66B` 一个 512 token 的请求的 KV 约 1.13 GB，每秒 10 个请求就要 11.3 GB/s（约 90 Gbps）。DistServe 的测试机之间只有 25 Gbps，于是把 prefill 和 decode 的同一段层放在同一台机器上，KV 走机器内的 NVLink；`OPT-175B` 在 ShareGPT 上，传输不到所有请求总时间的 0.1%'
+  - '按层传：Splitwise（2311.18677）和 Mooncake（2407.00079）在 prefill 算完每一层时就发出这一层的 KV，和后面层的计算重叠。模型 $L$ 层、每层传 $x$、算 $c$ 时，$x \le c$ 只露出最后一层，$x > c$ 露出 $x + (L-1)(x-c)$。Splitwise 在 vLLM 上实测，按层传露出来的约 8 毫秒（两台 A100 机器之间，200 Gbps）和约 5 毫秒（两台 H100 机器之间，400 Gbps），这组测量没写模型'
+  - '卡数要配：prefill 卡按 $R\bar{p}$ 除以一张卡的 prefill 吞吐、decode 卡按 $R\bar{o}$ 除以一张卡的 decode 吞吐取整（$R$ 是请求率，$\bar{p}$、$\bar{o}$ 是平均 prompt 和输出长度）。DistServe 先用 M/D/1 排队模型分析，再用模拟器为两段搜并行方式和副本数；Mooncake 按 KV 命中和排队估 TTFT 选 prefill 实例，按负载选 decode 实例，decode 忙不过来时在 prefill 之前就拒绝请求'
+  - '不总是更好：2605.28302（MoE 模型，128 张 B200，按模型估算，不是实测）比较放在一起用 chunked prefill、PD 分离、再把 attention 和 FFN 也分开三种做法，吞吐上多数情况是放在一起的最好，延迟上是 attention 和 FFN 也分开的那种最好。DistServe（§7）自己也说了两种不分开的情况：离线、不看延迟的任务看总吞吐，chunked prefill 能把每一步填到算力饱和，可能更合适；只有几张甚至一张卡时能调的并行方式和资源很有限，不分开的系统部署起来可能更简单'
+stats:
+  - { value: "2.1 倍", label: "DistServe 的例子（13B 模型、一张 A100-80GB，合成负载，输入 512、输出 64）：2 张卡做 prefill、1 张做 decode 时每张卡的 goodput（90% 的请求达标时能服务的最大请求率）和用 vLLM 放在一起时之比，理想情况下的估算" }
+  - { value: "不到 0.1%", label: "DistServe：175B 的模型在 ShareGPT 上，KV 传输占所有请求总时间的比例（4 台 8 卡 A100-80GB，KV 走同一台机器里的 NVLink）" }
+  - { value: "约 75%", label: "Mooncake：重放真实请求的 trace，10 个 prefill 实例加 10 个 decode 实例比 20 个 vLLM 实例多服务的请求（仿 LLaMA2-70B 结构的模型，测试机每台 8 张 A800，TTFT 上限 30 秒、相邻 token 间隔上限 0.1 秒）" }
+questions:
+  - id: pd-disagg-why
+    type: 概念
+    q: 为什么要把 prefill 和 decode 放到不同的 GPU 上？放在一起有哪些问题？chunked prefill 解决了哪些、没解决哪些？
+    a: |
+      **两段的性质不同。** prefill 一次算完整段 prompt，prompt 不太短时受算力限制，决定 TTFT；decode 每一步每个请求只出一个 token，要读一遍权重和这个请求的 KV，batch 不大时受显存带宽限制（MHA、GQA 读 KV 的那部分 batch 再大也是），决定 TPOT（见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页）。两段要的东西不一样，SLO 也不一样：聊天要首 token 快，也要后面的 token 匀。
+
+      **放在一起的三个问题。** DistServe（2401.09670 v3 §2）：
+
+      - **互相干扰**：新请求的 prefill 和正在 decode 的请求挤在同一步里，这一步变长，decode 的间隔被拉长；只先做 prefill，decode 就得停下来等（见「Continuous batching：迭代级调度与 chunked prefill」那一页）。
+      - **并行方式绑在一起**：prefill 通常受算力限制，TTFT 的 SLO 紧时适合把一层切到更多卡上（张量并行）把它做快；decode 适合哪种并行要看 batch 多大。放在一起只能用同一套。
+      - **资源按更严的配**：同一批卡要同时满足 TTFT 和 TPOT 两个 SLO，只能按更严的那个配，另一个常常配多了。
+
+      **chunked prefill 解决了一半。** 每一步的 token 数有上限，decode 的间隔不会被整段 prompt 拉得很长；但 prefill 的块还是和 decode 挤在同一步里，DistServe §2.2 说这是拿 TTFT 换 TPOT，干扰消不掉。§2.3 还指出，把一段 prompt 切成等长的 $N$ 块，算每一块都要把前面各块的 KV 连同这一块从显存再读一遍，一共读 $N + (N-1) + \dots + 1 = O(N^2)$ 块，不切只读 $O(N)$ 块，上下文越长越吃亏。
+
+      **分开以后。** prefill 卡只做 prefill，decode 卡只做 decode，两边按各自的 SLO 选并行方式和卡数。DistServe 的例子：一张 A100-80GB、13B 模型、合成负载、输入 512、输出 64，要求 90% 的请求两个 SLO 都达标，用 vLLM 放在一起时 goodput（这个达标率下每张卡能服务的最大请求率）约每秒 1.6 个请求；单独测，一张卡做 prefill 能到 5.6，做 decode 能到 10。理想情况下 2 张卡做 prefill、1 张做 decode，一共每秒 10 个，每张卡 3.3，是放在一起的 2.1 倍。
+
+      **代价。** KV 要从 prefill 卡传到 decode 卡；prefill 实例和 decode 实例各存一份权重；两边的卡数要按负载配，配得不对一边排队、一边闲着；系统多了一层调度。DistServe §4.3 还提到，一个 decode 实例接着好几个 prefill 实例，这个 decode 实例出故障可能拖垮整个服务（论文没实现容错）。
+  - id: pd-disagg-compare
+    type: 对比
+    q: 对照本页「图示」一节：同样 4 个请求、同样两张卡，放在一起和分开时，A、B 的间隔和 C、D 的 TTFT 各是多少？分开以后 D 为什么反而更慢？每个请求最长的那段间隔落在哪？
+    a: |
+      数都由图里的假设算出：一步的时间是 $2 + n/16$ 毫秒（$n$ 是这一步处理的 token 数），KV 每个 token 传 1/32 毫秒。
+
+      - **放在一起**：A、C 在第 1 张卡上，B、D 在第 2 张卡上。C、D 的 prompt 各 192 个 token，按每一步 64 个 token 的预算分 63、63、63、3 四块，和 A、B 的 decode 挤在同一步里；这几步各 6 毫秒，A、B 最长隔 6.0 毫秒（只有 decode 时一步约 2.1 毫秒）。C、D 的 TTFT 是 20.3 和 20.4 毫秒。
+      - **分开**：prefill 卡上 A、B 一起做（6 毫秒），C 一整段 14 毫秒，TTFT 14.0 毫秒，比放在一起快，因为不用切块，也不用和 decode 挤。decode 卡上每一步只有一到三个 decode，A、B 之后的间隔都在 2.1 到 2.2 毫秒，干扰没了。
+      - **D 更慢**：D 在 10 毫秒到达，prefill 卡正在做 C，D 要等到 20 毫秒，TTFT 24.0 毫秒，比放在一起的 20.4 毫秒慢；放在一起时 C、D 在两张卡上同时做 prefill，分开时只有一张卡做 prefill（A、B 的 TTFT 也从 4.0 毫秒变成 6.0 毫秒，两个 prompt 挤在 prefill 卡的同一步里）。这组请求里 prompt 的计算多、输出少：prefill 卡从头到尾没停（34.0 毫秒）；decode 卡也跑了 31.8 毫秒，但每一步只有一到三个 decode，时间几乎都是每一步固定的 2 毫秒，每多一个请求一步只长 1/16 毫秒，中间还空着等 D 的 KV。一比一的卡数对这个负载不合适，要多配 prefill 卡。
+      - **最长的间隔**：分开时每个请求最长的一段都是第一个间隔，因为 KV 传完才能进 decode 卡的下一步。A、B 的 KV 传 1 毫秒，第一个间隔 3.1 毫秒；C、D 传 6 毫秒，第一个间隔 8.3 和 8.1 毫秒。图里是 prefill 做完才整段传；按层传能把大部分藏到 prefill 后面（见本页「推导」一节）。
+
+      全部做完：放在一起 38.9 毫秒，分开 46.2 毫秒，晚的是 D（在 prefill 卡上排队 10 毫秒、传 KV 6 毫秒）；A、B 分开时 30.5 毫秒就出完最后一个 token，放在一起要到 38.9 毫秒。所以这组数不说明分开更慢，说明的是卡数配错了。图里的请求很少、时间常数是随手取的，只用来看机制：分开换来稳定的间隔，代价是传输和两边卡数的配比。
+  - id: pd-disagg-transfer
+    type: 计算
+    q: 按「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页的 8B GQA 模型和假设的 GPU（600 TFLOPs/s）：（1）prompt 2048 个 token 的请求，KV 多大？prefill 要多久，平均每层多久？（2）prefill 卡和 decode 卡之间是 400 Gbps 和 25 Gbps 的网络时，整段传和按层传各露出多少时间？带宽至少要多大，按层传才只露出最后一层？（3）每秒 20 个这样的请求，传 KV 一共要多大的带宽？换成 MHA（32 个 KV head）呢？
+    a: |
+      （1）每个 token 的 KV 是 128 KiB（32 层 × 8 个 KV head × 128 维 × K、V 两份 × 2 字节），2048 个 token 是 256 MiB，约 0.268 GB。prefill 的线性层 $2 \times 8 \times 10^9 \times 2048 / (6 \times 10^{14}) \approx 54.6$ 毫秒，attention 约 1.8 毫秒，一共约 56.4 毫秒，平均每层 1.76 毫秒。
+
+      （2）
+
+      - **400 Gbps（50 GB/s）**：整段传 $0.268 / 50 \approx 5.37$ 毫秒；按层传每层 0.168 毫秒，比算一层的 1.76 毫秒快，只露出最后一层，约 0.17 毫秒。
+      - **25 Gbps（3.125 GB/s）**：整段传约 85.9 毫秒，比 prefill 本身还长；按层传每层 2.68 毫秒，比算一层慢 0.92 毫秒，每层慢的都攒到最后，露出 $2.68 + 31 \times 0.92 \approx 31.2$ 毫秒。
+      - **只露出最后一层**：每层传得不比算得慢，$b \ge Tm / t_{pre} = 0.268\ \text{GB} / 56.4\ \text{ms} \approx 4.76$ GB/s，约 38 Gbps。
+
+      （3）每秒 20 个请求要传 $20 \times 0.268 \approx 5.37$ GB/s，约 43 Gbps；MHA 每个 token 的 KV 是 4 倍，约 172 Gbps。作为对照，DistServe 估算 `OPT-66B`（MHA）一个 512 token 的请求是 1.13 GB（论文没写 KV 的精度；按 64 层、隐藏维度 9216、K 和 V 两份、每个数 2 字节算正好是 1.125 GiB），每秒 10 个就要约 90 Gbps；机器之间的带宽不够时，DistServe 让 KV 走机器内的 NVLink。
+
+      这些数都按假设的 GPU 和带宽算，不对应哪一款；没算每次传输的启动延迟，也没算链路被别的请求占着。
+  - id: pd-disagg-ratio
+    type: 开放
+    q: prefill 卡和 decode 卡各配多少？负载变了怎么办？要不要分开，怎么判断？
+    a: |
+      **先按吞吐配。** 每秒 $R$ 个请求、平均 prompt $\bar{p}$、输出 $\bar{o}$ 个 token，一张卡在 SLO 内每秒能做 $\theta_p$ 个 prefill token、$\theta_d$ 个 decode token，就要 $\lceil R\bar{p}/\theta_p \rceil$ 张 prefill 卡和 $\lceil R\bar{o}/\theta_d \rceil$ 张 decode 卡。DistServe 的例子（13B、输入 512、输出 64）里一张卡做 prefill 每秒 5.6 个请求、做 decode 每秒 10 个，每秒 10 个请求就配 2 张 prefill 卡、1 张 decode 卡。$\theta_d$ 本身受 decode 卡能放多大的 batch 限制，batch 又受 KV 的显存限制（见「PagedAttention：分页的 KV cache、块表与写时复制」那一页）。
+
+      **再留排队的余量。** DistServe §3.1 把一张 prefill 卡看成 M/D/1 队列（请求按泊松过程到达、每个 prefill 时间固定），平均 TTFT 是 prefill 时间加排队，负载接近 1 时排队急剧变长（公式见本页「推导」一节）。§3.1 还用这个模型比较两张卡怎么并行：张量并行把一个 prefill 做快，但通信让加速不到 2 倍；流水线并行一个请求的时间不变，每一段只要一半时间，排队变短。请求率低时张量并行好，请求率高时流水线并行好，TTFT 的 SLO 越紧越偏向张量并行（66B 模型、两张 A100、输入都是 512 个 token）。按本页计算题的设定（prefill 56.4 毫秒），一张卡每秒 10 个请求时平均 TTFT 约 93 毫秒，16 个时约 320 毫秒，超过 17.7 个就排不完。
+
+      **系统怎么做。**
+
+      - **DistServe**（§4）：用拟合的请求分布和模拟器估达标率，搜两段的并行方式和副本数。机器之间是 InfiniBand 时两段分别搜、随便放；只有机器内的 NVLink 快时，把 prefill 和 decode 的同一段层放在同一台机器上，两段在一台机器的卡里一起搜（DistServe 的测试机之间只有 25 Gbps，用的是这一种）。新请求派给队列最短的 prefill 实例，做完再派给负载最轻的 decode 实例；decode 实例要用时从 prefill 实例拉 KV，prefill 实例的显存当缓冲区。
+      - **Mooncake**（2407.00079 §6、§7）：调度器按每个 prefill 实例能命中多长的前缀、排队多久估 TTFT，派给最短的；decode 实例按负载选。decode 忙不过来时在 prefill 开始之前就拒绝请求，免得白做 prefill；这样拒绝以后，prefill 和 decode 机器的负载此起彼伏（按当前的 decode 负载决定收不收，有时滞），论文于是改成按预测的 decode 负载来拒绝。prefill 实例按层把新算的 KV 发到选好的 decode 机器的主机内存里，全部收到以后这个请求才加入 decode 的下一个 batch。prefill 实例要用的前缀 KV 从集群的主机内存和固态硬盘组成的池里读（见「KV 分层缓存与卸载：显存、主机内存与固态硬盘」那一页）。
+      - **Splitwise**（2311.18677）：除了 prefill 池和 decode 池，还有一个混合池，按负载伸缩；decode 不需要最新的 GPU，可以用旧卡或者限功率的卡，同样的钱和电换更多吞吐。卡数跟着请求的长度分布走：同样的功耗预算、两个池都用 H100 机器时，Splitwise 给编程的 trace 配了 35 台 prefill 机器、5 台 decode 机器，给输出更长的对话 trace 配了 25 台、15 台（这一节没写模型）。
+
+      **我会怎么判断要不要分。** prompt 长、两个 SLO 都紧、机器之间带宽够（或者 prefill 和 decode 能放进同一台机器）时值得分；DistServe §7 也认为长上下文时分开仍然值得（KV 随 prompt 长度线性增长，prefill 的计算按平方增长，传输占的比例反而变小）。§7 另外说了两种不分开的情况，理由各不相同：离线、不看延迟的任务看的是总吞吐，chunked prefill 能把每一步都填到算力饱和，可能更合适；只有几张甚至一张卡时，DistServe 很难靠调并行方式和资源配比提高性能，不分开的系统部署起来可能更简单。负载变化大、不好预测时，固定的配比也容易失衡：DistServe 发现负载的模式明显变了就按最近的数据重跑一遍放置算法，Splitwise 用混合池接住波动。
+
+      **追问：分开以后排队变长怎么办？** 2026 年的 2607.02043 的摘要说，突发、重尾的负载下 prefill 节点忙不过来、decode 节点的算力闲着；在 2 个 prefill 节点、2 个 decode 节点的 A100 集群（按生产环境搭的）上，P95 的 TTFT 里 prefill 本身只占 2% 到 23%，其余是排队和节点之间传 KV。它让 decode 节点在不超出 token 间隔的 SLO 的前提下，用 chunked prefill 顺手做一部分请求的 prefill，这些请求就不用传 KV；在 vLLM 上用 DeepSeek-V2-Lite 和按生产环境造的 trace，比现有最好的分离式调度器，P95 的 TTFT 最多降 81%，SLO 达标率最多提高 79%（摘要没说是百分点还是相对的百分比）。2026 年的 Tropical（2606.16264）的摘要也说，分开时 prefill 几乎不干扰 decode 但排队长，放在一起时排队短但干扰大，没有一种在 TTFT 和 TPOT 上都最好；Tropical 按 SLO 把两种混着用，在真实数据集上和现有最好的放在一起、分开两类系统比，90% 达标时最多多服务 2.09 的请求（摘要原文没写「倍」，也没写模型和 GPU）。
+
+      **追问：KV 一定要经网络传吗？** 2026 年的 TraCT（2612.13607）的摘要说，一个机柜里的机器共用一块 `CXL` 内存，prefill 把 KV 写进去，decode 直接读，同一块内存还用来做跨机器的 prefix cache，不再经网卡传；难点是现在的 `CXL` 设备没有跨主机的原子操作和缓存一致性，TraCT 用两级锁、软件管理的可见性协议和不用指针的共享目录补上。作为 vLLM 的插件，在 1 个 prefill、1 个 decode 实例、ShareGPT、100 个并发会话上，平均 TTFT 是 LMCache 的 1/2.6、P99 的 TTFT 是 LMCache 的 1/3.0，goodput 是 LMCache 的 1.9 倍；摘要没写模型和 GPU。
+  - id: pd-disagg-code
+    type: 手撕
+    q: 手写三个函数：KV 整段传和按层边算边传时，prefill 做完以后还要等多久；一张 prefill 卡按 M/D/1 排队时的平均 TTFT；按请求率和平均长度配多少张 prefill 卡、多少张 decode 卡。
+    a: |
+      参考本页「手撕」一节的 `pd_disaggregation.py`，要点：
+
+      - **整段传**：$Tm/b$，prefill 做完才开始，全部露在外面。
+      - **按层传**：每层传 $x = Tm/(bL)$、算 $c = t_{pre}/L$。第 $l$ 层的传输要等这一层算完，也要等上一层传完，是一条两段的流水线。$x \le c$ 时传得比算得快，每层算完时上一层早就传完了，只露出最后一层的 $x$；$x > c$ 时传输排起队，每层多出 $x - c$，露出 $x + (L-1)(x-c)$。容易写错成只露出 $x$。结果介于 $Tm/(bL)$ 和整段传之间。
+      - **排队**：负载 $R\,t_{pre} \ge 1$ 时队列越排越长，返回无穷大；否则是 prefill 时间加 M/D/1 的平均等待 $R\,t_{pre}^2 / (2(1 - R\,t_{pre}))$。
+      - **配比**：两边各自按每秒要处理的 token 数除以一张卡的吞吐，向上取整。两个数一般不相等：prompt 长、输出短的负载要更多 prefill 卡，反过来要更多 decode 卡。
+related:
+  - prefill-decode
+  - continuous-batching
+  - kv-tiered-cache
+papers:
+  - { title: "Splitwise: Efficient generative LLM inference using phase splitting", arxiv: "2311.18677", year: 2023 }
+  - { title: "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving", arxiv: "2401.09670", year: 2024 }
+  - { title: "Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving", arxiv: "2407.00079", year: 2024 }
+  - { title: "How Far Can Disaggregation Go? A Design-Space Exploration of Attention-FFN Disaggregation for Efficient MoE LLM Serving", arxiv: "2605.28302", year: 2026 }
+  - { title: "Tropical: Enhancing SLO Attainment in Disaggregated LLM Serving via SLO-Aware Multiplexing", arxiv: "2606.16264", year: 2026 }
+  - { title: "Towards Load-Aware Prefill Deflection for Disaggregated LLM Serving", arxiv: "2607.02043", year: 2026 }
+  - { title: "TraCT: Disaggregated LLM Serving with CXL Shared Memory KV Cache at Rack Scale", arxiv: "2612.13607", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import PdTimelinePanel from '@/components/viz/PdTimelinePanel';
+
+## 直觉
+
+一个请求分两段：prefill 一口气算完整段 prompt，算力吃满，决定首 token 多快出来；decode 一步出一个 token，每一步都要把权重和 KV 读一遍，batch 不大时显存带宽吃满、算力闲着，决定后面的 token 出得匀不匀。两段放在同一批卡上，新请求的长 prompt 一进来，正在 decode 的请求就被卡住；chunked prefill 把 prompt 切碎了和 decode 一起放，卡得没那么狠，但每一步还是两段挤在一起。
+
+PD 分离（prefill 与 decode 分离）干脆把两段分到不同的卡上：prefill 卡只做 prefill，做完出第一个 token，把 KV 交给 decode 卡；decode 卡只做 decode。两边互不打扰，还能各选各的并行方式、各配各的卡数。交接要把 KV 传过去，两边的卡数还得跟着负载配。
+
+<mark>PD 分离让 prefill 和 decode 不再挤在同一步里：decode 的间隔稳了，两边可以各按自己的 SLO 选并行方式和卡数。代价是 KV 要从 prefill 卡传到 decode 卡（带宽够时按层传可以藏到计算后面），两边的卡数要配比，配得不对一边排队、一边闲着。</mark>
+
+## 图示
+
+<Compare
+  label="同样 4 个请求、同样两张 GPU，prefill 和 decode 放在一起（每张卡都用 chunked prefill）和分开（一张卡只做 prefill、一张只做 decode）的时间线，每个请求的 TTFT 和相邻两个 token 的最大间隔"
+  legend={[
+    { tone: 'accent', label: 'prefill（块）和输出的 token（点）' },
+    { tone: 'muted', label: '排队（虚线）' },
+    { tone: 'warn', label: 'KV 传输（横条）、每个请求最长的一段间隔（线）' },
+  ]}
+  legendNote="每个面板：4 行是 4 个请求，横轴是时间（毫秒），放在一起时请求名后面是它在第几张卡上；下面是每个请求的 TTFT 和相邻两个 token 的最大间隔（毫秒）、全部做完的时间和两张卡各自在跑的时间"
+  corner="做法"
+  columns={[
+    { label: 'decode 的间隔', key: true, hl: 'gap' },
+    { label: 'KV 传输', hl: 'transfer' },
+    { label: '并行方式' },
+    { label: '利用率' },
+    { label: '负载', hl: 'queue' },
+  ]}
+  rows={[
+    { name: '放在一起', cells: ['被 prefill 拉长', '不用传', '两段共用一套', '混合的步更满', '随便分卡'] },
+    { name: '分开', cells: ['只有 decode，稳', '要传一次', '各选各的', 'decode 算力闲着', '卡数要配比'] },
+  ]}
+  mobile="stack"
+>
+  <ComparePanel name="放在一起" note="两张卡都做 prefill 和 decode">
+    <PdTimelinePanel kind="colocated" />
+  </ComparePanel>
+  <ComparePanel name="分开" note="一张 prefill 卡、一张 decode 卡">
+    <PdTimelinePanel kind="disagg" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到排队的虚线、KV 传输的横条或最长间隔的线上（手机上点一下），两个面板里同一种东西、读数里对应的一列、维度表里对应的一列一起高亮；排队和传输还连着「手撕」里对应的一行。
+
+示意：A、B 一开始就在（prompt 32 个 token，输出 12 个），C、D 在 6 毫秒和 10 毫秒到达（prompt 192 个，输出 4 个），输出的个数含 prefill 产出的第一个 token。放在一起时请求按到达顺序轮流分到两张卡上，每张卡用 chunked prefill，每一步最多 64 个 token；分开时 prefill 卡整段做 prompt，KV 做完才整段传，每个 token 1/32 毫秒（假设），传完才进 decode 卡的队列。一步的时间按假设的 $2 + n/16$ 毫秒算（和「Continuous batching：迭代级调度与 chunked prefill」那一页的图一样，$n$ 是这一步处理的 token 数），不对应哪一款 GPU 或链路。这组请求 prompt 重、输出少，一张 prefill 卡配一张 decode 卡对它不合适：分开时 D 要在唯一的 prefill 卡上排队，全部做完反而更晚；A、B 分开时更早做完、间隔也更稳。这不说明分开更慢，卡数怎么配见本页「推导」一节。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**KV 传输露出多少。** prompt $T$ 个 token，每个 token 的 KV $m$ 字节，链路带宽 $b$，模型 $L$ 层，prefill 要 $t_{pre}$。整段传要等 prefill 做完才开始：
+
+$$
+t_{tx} = \frac{T m}{b}
+$$
+
+按层传时第 $l$ 层算完就传这一层。每层传 $x = Tm/(bL)$、算 $c = t_{pre}/L$，传输是一条跟在计算后面的流水线，prefill 做完以后还要等
+
+$$
+t_{exp} = x + (L - 1)\max(0,\ x - c)
+$$
+
+$x \le c$ 时只露出最后一层；$x > c$ 时每层多出的 $x - c$ 攒到最后。只露出最后一层的条件是 $b \ge Tm / t_{pre}$：prefill 的计算随 $T$ 增长得比 KV 快（attention 是平方项），prompt 越长越容易藏住。
+
+**排队。** 请求按泊松过程每秒到达 $R$ 个、每个 prefill 固定要 $t_{pre}$，而且一个 prefill 就占满一张卡、按先来先服务一个一个做时，一张 prefill 卡是一个 M/D/1 队列，平均 TTFT 是
+
+$$
+\bar{t}_{\text{TTFT}} = t_{pre} + \frac{R\,t_{pre}^2}{2\,(1 - R\,t_{pre})}
+$$
+
+负载 $R\,t_{pre}$ 接近 1 时第二项急剧变大，所以卡不能配到刚好够用。DistServe §3.1 用的就是这个模型。
+
+**配比。** 两边按每秒要处理的 token 数各自配卡：
+
+$$
+n_{p} = \left\lceil \frac{R\,\bar{p}}{\theta_p} \right\rceil, \quad n_{d} = \left\lceil \frac{R\,\bar{o}}{\theta_d} \right\rceil
+$$
+
+$\bar{p}$、$\bar{o}$ 是平均 prompt 和输出长度，$\theta_p$、$\theta_d$ 是一张卡在 SLO 内每秒能做的 prefill token 和 decode token。
+
+<Callout type="warn">
+这几个公式都只是估算。传输还有每次的启动延迟，链路可能被别的请求占着；Splitwise 说按层传要每层同步一次，可能干扰计算、拉长 TTFT（短 prompt 时尤其如此），而短 prompt 的 KV 本来就小、不用藏，所以 prompt 短时 Splitwise 整段传。真实的请求不是泊松到达，prefill 的时间也随 prompt 长度变；decode 的吞吐要看 batch，batch 又受 KV 的显存限制。DistServe 是用模拟器在请求分布上搜出来的。
+</Callout>
+
+## 手撕
+
+纯 Python：KV 整段传和按层传时 prefill 做完以后还要等多久，一张 prefill 卡按 M/D/1 排队时的平均 TTFT，以及按请求率配多少张 prefill 卡、多少张 decode 卡。测试检查按层传的两种情况（传得比算得快、比算得慢）、按层传不比整段传慢、负载到 1 时 TTFT 是无穷大，以及 DistServe 的例子配出 2 张 prefill 卡、1 张 decode 卡。
+
+<AnnotatedCode src="inference/pd_disaggregation.py" region="main" />

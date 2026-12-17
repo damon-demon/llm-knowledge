@@ -162,9 +162,9 @@ test('the panels sit side by side on desktop and stack on mobile, with no arrows
   await expectFiguresFit(page);
 });
 
-test('prefill-decode and train-inference-mismatch point here', async ({ page }) => {
+test('prefill-decode, train-inference-mismatch and pd-disaggregation point here', async ({ page }) => {
   await page.goto(URL);
-  const others = ['inference/prefill-decode', 'alignment-rl/train-inference-mismatch'];
+  const others = ['inference/prefill-decode', 'alignment-rl/train-inference-mismatch', 'inference/pd-disaggregation'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
