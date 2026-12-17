@@ -842,3 +842,13 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .lna__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .lna__read b { color: var(--accent); }
 .lna__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- SsmScanExplorer（mamba-ssm 的可调图：一个通道的选择性 SSM 和它的衰减 mask） ---------- */
+.ssx .viz-svg { max-width: 340px; margin: 4px auto 8px; }
+.ssx__cross { fill: none; stroke: var(--text); stroke-width: 1.5; pointer-events: none; }
+.ssx__read { margin: 0; font-size: 0.8rem; line-height: 1.7; }
+.ssx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.ssx__read b { color: var(--accent); }
+.ssx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.ssx__mode { margin: 4px 0 0; padding: 0 4px; font-size: 0.8rem; line-height: 1.6; color: var(--text); }
+.ssx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
