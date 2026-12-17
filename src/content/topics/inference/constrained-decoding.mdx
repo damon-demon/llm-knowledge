@@ -67,7 +67,7 @@ questions:
 
       **追问：小模型加了约束，问题就没了吗？** 2026 年的 2609.23742（单作者，只看了摘要）在 0.6B 到 4B 的五个模型、14 个结构化输出任务上比较不加约束、Outlines 和 XGrammar：加约束以后合乎 schema 的比例从 78.6%–92.9% 变成 100%，但内容的正确率还有差距，而且随模型大小变。类型转换的错误约束都能救回来，多步的函数调用这类理解指令的错误救不回来。摘要说，合乎 schema 是内容正确的必要条件，不是充分条件。
 
-      **追问：强制的那段能不能顺便给投机解码当草稿？** 2026 年的 Grammar-as-a-Drafter（2611.28349 v3，两位作者，只看了摘要）把文法里只有一条出边的 token 塞进投机解码的草稿，验证时不算它们的 logits、直接接受。摘要说在一个 JSON 角色卡的测试上（三种推理引擎、两种加速器，草稿用多 token 预测头、DFlash 或 n-gram），每次验证平均接受的 token 数从 1.30–2.06 升到 3.64–5.43；在 JSONSchemaBench、`BFCL v4` 和 GSM8K 的 JSON 版上（greedy 和温度 0.6），下游任务的准确率不变。文法定的是文字而不是 token，直接收下按标准切法切出的 token，和逐步 mask 的解码比，Grammar-as-a-Drafter 的输出分布会变（v1 的摘要）或可能变（v2 的摘要），所以它不是无损的。
+      **追问：强制的那段能不能顺便给投机解码当草稿？** 2026 年的 Grammar-as-a-Drafter（2611.28349 v3，两位作者，只看了摘要）把文法里只有一条出边的 token 塞进投机解码的草稿，验证时不算它们的 logits、直接接受。摘要说在一个 JSON 角色卡的测试上（三种推理引擎、两种加速器，草稿用多 token 预测头、DFlash 或 n-gram），每次验证平均接受的 token 数从 1.30–2.06 升到 3.64–5.43；在 JSONSchemaBench、`BFCL v4` 和 GSM8K 的 JSON 版上（greedy 和温度 0.6），下游任务的准确率不变。文法定的是文字而不是 token，直接收下按标准切法切出的 token，和逐步 mask 的解码比，Grammar-as-a-Drafter 的输出分布会变（v1 的摘要）或可能变（v2 的摘要），所以它不是无损的（投机解码什么时候无损，见「投机解码：draft–verify 与无损的拒绝采样」那一页）。
   - id: constrained-code
     type: 手撕
     q: 用纯 Python 实现玩具语法的 constrained decoding：按字符走的自动机、每个状态的合法 token 索引、mask 以后的 greedy，再加上 jump-forward。怎么测写出的输出一定合乎语法？
@@ -83,6 +83,7 @@ questions:
       **测试要查的。** 不经过索引，直接列出语言里数字最多 3 位的全部 1110 个串，检查每个状态下放行的 token 正好是「前缀加上它还能写成某个串」的那些；随机 logits 下 200 次解码的输出都被自动机接受；jump-forward 写出同样的文字、调用模型的次数正好减去强制那段的 token 数；只想写数字的模型撞到长度上限时抛错；图里第 ② 步和第 ⑤ 步的概率。
 related:
   - sampling-strategies
+  - speculative-decoding
 papers:
   - { title: "Grammar-Constrained Decoding for Structured NLP Tasks without Finetuning", arxiv: "2305.13971", year: 2023 }
   - { title: "Efficient Guided Generation for Large Language Models", arxiv: "2307.09702", year: 2023 }

@@ -101,6 +101,7 @@ questions:
 related:
   - self-consistency
   - constrained-decoding
+  - speculative-decoding
 papers:
   - { title: "Hierarchical Neural Story Generation", arxiv: "1805.04833", year: 2018 }
   - { title: "The Curious Case of Neural Text Degeneration", arxiv: "1904.09751", year: 2019 }
@@ -162,7 +163,7 @@ min-p 留下的是 logit 比最大值低不超过 $T \ln(1/p_{\min})$ 的 token�
 
 **另一种截法：typical sampling**（2202.00666）。它不按概率大小留，而是按每个 token 的信息量 $-\log p_i$ 离这一步的熵有多近排，从最近的开始取，累计概率达到 $\tau$ 为止。所以熵高的一步里，概率最大的 token 反而可能被截掉。论文按任务选 $\tau$（写故事 0.2、摘要 0.95），说质量和 top-k、top-p 相当、重复更少。
 
-**和投机解码的关系。** 投机解码用拒绝采样保证输出的分布等于目标模型的采样分布。用了温度和截断时，验证用的目标分布要换成目标模型截断、重新归一化以后的分布，草稿一侧用它自己实际采样的分布；两边的设置不必一样，只是两个分布差得越远，草稿被接受得越少。
+**和投机解码的关系。** 投机解码用拒绝采样保证输出的分布等于目标模型的采样分布。用了温度和截断时，验证用的目标分布要换成目标模型截断、重新归一化以后的分布，草稿一侧用它自己实际采样的分布；两边的设置不必一样，只是两个分布差得越远，草稿被接受得越少（规则和证明见「投机解码：draft–verify 与无损的拒绝采样」那一页）。
 
 <Callout type="warn">
 top-k 和 top-p 的常见实现要对整个词表排序，词表十几万时这一步本身很贵；min-p 只要最大的概率，不用排序。Qrita（2602.01518 v4）说 vLLM 原来的实现就是全词表排序再过滤；Qrita 先按 logit 的均值和标准差估一个阈值、砍掉大部分 token，再在剩下的里面分四段搜阈值，论文说输出和按稳定排序的做法一致。在 vLLM 上服务 `GPT-OSS-20B`（一张 H100，输入 256、输出 1024 个 token），端到端吞吐是 vLLM 之前默认的采样实现的 1.41 倍（$k = 50$、$p = 0.9$、两个都开三种设置的平均，论文说的「最多 1.41 倍」就是这一行；论文没写 batch）。实现上还有一个容易忽略的差别：并列的 token 留不留。Hugging Face 的 top-k 把和第 $k$ 个并列的都留下，vLLM 的 Triton 实现只留 $k$ 个；top-p 在边界上的并列取决于排序稳不稳定。

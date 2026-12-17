@@ -190,11 +190,11 @@ test('the figure fits, and every label fits its box, its span or its cell at eve
   await expectFiguresFit(page);
 });
 
-test('the glossary sends JSON here; sampling-strategies points here and back', async ({ page }) => {
+test('the glossary sends JSON here; sampling-strategies and speculative-decoding point here and back', async ({ page }) => {
   await page.goto(URL);
   await expect(page.locator('#gl-json')).toHaveCount(1);
   await expect(page.locator('#gl-json .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['inference/sampling-strategies'];
+  const others = ['inference/sampling-strategies', 'inference/speculative-decoding'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
