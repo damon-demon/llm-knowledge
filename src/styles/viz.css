@@ -940,3 +940,18 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .lpx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .lpx__read b { color: var(--accent); }
 .lpx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- PrefillDecodeExplorer（prefill-decode 的可调图：decode 一步和 prefill 一个请求的读写与计算） ---------- */
+.pdx .viz-svg { max-width: 460px; margin: 4px auto 8px; }
+.viz-svg .pdx__head { font-size: 9px; font-weight: 600; fill: var(--text); }
+.viz-svg .pdx__label { font-size: 9px; fill: var(--text-2); }
+.pdx__bar--mem { fill: var(--accent); }
+.pdx__bar--compute { fill: var(--viz-latent); }
+/* 一部分里较短的那根：颜色淡，这一部分的时间由另一根决定 */
+.pdx__bar--slack { fill-opacity: 0.3; }
+.pdx__read { margin: 0; font-size: 0.8rem; line-height: 1.7; }
+.pdx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.pdx__read b { color: var(--accent); }
+.pdx__read b.pdx__over { color: var(--warn-text); }
+.pdx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.pdx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
