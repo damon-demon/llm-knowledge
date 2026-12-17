@@ -597,6 +597,27 @@ export const GLOSSARY: GlossaryData = {
       desc: '投机解码的一种草稿：用目标模型的嵌入层和输出头，加一层 decoder 在输出头前面的隐状态上自回归。EAGLE-2 让草稿树随置信度长，EAGLE-3 改成直接预测 token。',
       topic: 'medusa-eagle-mtp',
     },
+    {
+      term: 'RTN',
+      full: 'Round-To-Nearest',
+      zh: '四舍五入量化',
+      desc: '最简单的训练后量化：每组权重定一个 scale（非对称时再加一个 zero point），除以 scale 后四舍五入到最近的整数。不用校准数据；组里一个离群值就会把整组的 scale 撑大。',
+      topic: 'weight-quantization',
+    },
+    {
+      term: 'GPTQ',
+      full: 'Accurate Post-Training Quantization for Generative Pre-trained Transformers',
+      zh: '逐列补偿误差的权重量化',
+      desc: '训练后的权重量化：用一小批校准数据算 Hessian H = 2XᵀX，所有行按同一个列的顺序逐列量化，每量化一列就按 H 的逆把误差补到还没量化的列上。全称取自论文标题，名字本身没有展开。',
+      topic: 'weight-quantization',
+    },
+    {
+      term: 'AWQ',
+      full: 'Activation-aware Weight Quantization',
+      zh: '按激活大小的权重量化',
+      desc: '训练后的权重量化：统计校准数据里每个输入通道激活的平均大小，把激活大的通道的权重放大以后再量化、激活除以同样的倍数，乘积不变；放大的指数在网格上搜。',
+      topic: 'weight-quantization',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

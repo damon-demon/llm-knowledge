@@ -166,7 +166,7 @@ $$
 I_{\text{lin}} = \frac{2Bd_{in}d_{out}}{b\,(d_{in}d_{out} + Bd_{in} + Bd_{out})}
 $$
 
-$d_{in}, d_{out} \gg B$ 时 $I_{\text{lin}} \approx 2B / b$，BF16 时约为 $B$。prefill 一次过 $T$ 个 token，把上式的 $B$ 换成 $T$：$T$ 远小于 $d$ 时强度约为 $T$，$T$ 更大时趋近 $d / 2$（BF16，方阵）；提示比拐点长得多时都远高于拐点；本页的图只数读权重，读数就是 $T$。2402.16363 用 roofline 分析 `Llama-2-7b`（A6000、FP16、序列 2048、batch 1）时也是这个结论：prefill 的大多数算子受算力限制，decode 的全部算子受带宽限制；论文讨论量化时用 `Llama-2-13b` 的图也指出，提示很短时 prefill 也受带宽限制，batch 很大时 decode 也会受算力限制，所以只量化权重能加快小 batch 的 decode，对长提示的 prefill 帮助不大。
+$d_{in}, d_{out} \gg B$ 时 $I_{\text{lin}} \approx 2B / b$，BF16 时约为 $B$。prefill 一次过 $T$ 个 token，把上式的 $B$ 换成 $T$：$T$ 远小于 $d$ 时强度约为 $T$，$T$ 更大时趋近 $d / 2$（BF16，方阵）；提示比拐点长得多时都远高于拐点；本页的图只数读权重，读数就是 $T$。2402.16363 用 roofline 分析 `Llama-2-7b`（A6000、FP16、序列 2048、batch 1）时也是这个结论：prefill 的大多数算子受算力限制，decode 的全部算子受带宽限制；论文讨论量化时用 `Llama-2-13b` 的图也指出，提示很短时 prefill 也受带宽限制，batch 很大时 decode 也会受算力限制，所以只量化权重能加快小 batch 的 decode，对长提示的 prefill 帮助不大（权重怎样压到 4 bit、为什么省的是读权重的时间，见「权重量化：GPTQ、AWQ 与 4 bit 权重」那一页）。
 
 **attention 的强度。** decode 一步里，一个请求每一层要读自己的 $2 h_{kv} d_h T$ 个数，做 $QK^\top$ 和 $PV$ 两次乘法，一共 $4 h_q d_h T$ 次浮点运算：
 
