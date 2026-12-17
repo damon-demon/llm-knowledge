@@ -1084,3 +1084,27 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .viz-explorable:has(.kvt) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- PdTimelinePanel（pd-disaggregation 的「图示」：4 个请求在两张卡上，prefill 和 decode 放在一起和分开的时间线） ---------- */
+.cmp:has(.pdt) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.cmp:has(.pdt) .cmp__arrow { display: none; }
+.pdt .viz-svg { max-width: 360px; margin: 6px auto 8px; }
+.viz-svg .pdt__name { font-size: 9px; font-weight: 600; fill: var(--text); }
+.viz-svg .pdt__gpu { font-size: 7.5px; fill: var(--text-2); }
+.viz-svg .pdt__axis text { font-size: 8.5px; fill: var(--text-2); }
+.pdt__axis line { stroke: var(--viz-muted); stroke-width: 0.8; }
+.pdt__pre rect { fill: color-mix(in srgb, var(--accent) 28%, var(--surface)); stroke: var(--accent); stroke-width: 1; }
+.pdt__toks circle { fill: var(--accent); }
+/* 排队：虚线；KV 传输：警示色的横条 */
+.pdt__dash { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 2; }
+.pdt__tx { fill: var(--warn-bg); stroke: var(--warn-text); stroke-width: 1; }
+.pdt__gapline { stroke: var(--warn-text); stroke-width: 1.5; }
+/* 细线外面的透明命中层，指针落得上去 */
+.viz-svg .pdt__hit, .viz-svg [data-hl-on] .pdt__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.pdt__read { margin: 0; font-size: 0.78rem; line-height: 1.7; }
+.pdt__grid { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 0 6px; }
+.pdt__h { color: var(--text-2); }
+.pdt__cell { padding: 0 4px; border-radius: 4px; }
+.pdt__read b { color: var(--accent); }
+.pdt__cell[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.pdt__row { margin: 4px 0 0; }
