@@ -1205,3 +1205,35 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .viz-explorable:has(.sdx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- DraftHeadsPanel（medusa-eagle-mtp 的「图示」：独立草稿模型、Medusa、EAGLE、MTP 给同样两个位置出草稿） ---------- */
+/* 四个面板排成 2 × 2（一行四个太窄），手机上一个一列；面板之间没有演变关系，不画箭头 */
+.cmp:has(.dhx) .cmp__panels { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-columns: auto; gap: 8px; }
+.cmp:has(.dhx) .cmp__arrow { display: none; }
+.dhx .viz-svg { max-width: 380px; margin: 4px auto 6px; }
+.viz-svg .dhx__pos, .viz-svg .dhx__lab { font-size: 8px; fill: var(--text-2); }
+.dhx__tgt rect { fill: var(--surface-2); stroke: var(--viz-muted); stroke-width: 1; }
+.dhx__tgt .dhx__port { fill: var(--surface); }
+.viz-svg .dhx__tgt text { font-size: 9px; fill: var(--text); }
+/* 目标模型写出的 token 用主色实心，草稿用主色虚线框 */
+.dhx__tok--target { fill: var(--accent); }
+.viz-svg .dhx__tok-t { font-size: 11px; fill: var(--on-accent); }
+.dhx__tok--draft { fill: var(--surface); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 2; }
+.viz-svg .dhx__tok-d { font-size: 11px; fill: var(--text); }
+.dhx__group { fill: none; stroke: var(--viz-muted); stroke-width: 0.8; }
+.dhx__box rect { fill: var(--surface); stroke: var(--viz-latent); stroke-width: 1.4; }
+.viz-svg .dhx__box text { font-size: 9.5px; fill: var(--text); }
+.dhx__line, .dhx__edge { fill: none; stroke: var(--text-2); stroke-width: 1; }
+.dhx__head { fill: var(--text-2); }
+/* 草稿读前一个位置的那几条用主色 */
+.dhx__chain .dhx__line { stroke: var(--accent); stroke-width: 1.3; }
+.dhx__chain .dhx__head { fill: var(--accent); }
+/* 线细，外面套一条 10px 的透明线接指针；全局的 [data-hl-on] 规则会改描边，所以带上它再写一遍 */
+.viz-svg .dhx__hit, .viz-svg [data-hl-on] .dhx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.dhx__read { margin: 2px 0 0; font-size: 0.75rem; line-height: 1.7; }
+.dhx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.dhx__read b { color: var(--accent); }
+.dhx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+@media (max-width: 600px) {
+  .cmp:has(.dhx) .cmp__panels { grid-template-columns: minmax(0, 1fr); }
+}
