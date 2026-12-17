@@ -49,13 +49,17 @@ test('the explorable: from the disk 16K tokens of the GQA model just load faster
   // 主机内存：每个 token 读回都比重算的线性层快，没有交点
   await press(fig, 'KV 存在', 'Home');
   await expect(plot).toHaveAttribute('data-link', 'host');
+  await expect(fig.getByRole('slider', { name: 'KV 存在', exact: true })).toHaveAttribute('aria-valuetext', '主机内存（PCIe）');
   await readouts(fig, { load: '67.1 毫秒', re: '554.2 毫秒', faster: '读回更快', cross: '多长都是读回快' });
   await expect(fig.locator('.kvt__cross')).toHaveCount(0);
   await press(fig, 'KV 存在', 'ArrowRight');
+  await expect(fig.getByRole('slider', { name: 'KV 存在', exact: true })).toHaveAttribute('aria-valuetext', '别的机器（RDMA）');
   await readouts(fig, { load: '171.8 毫秒', cross: '多长都是读回快' });
   // MHA：每个 token 的 KV 是 GQA 的 4 倍，经 RDMA 有了交点，16K 时重算快
   await press(fig, '模型', 'End');
   await expect(plot).toHaveAttribute('data-model', 'mha');
+  await expect(fig.getByRole('slider', { name: '模型', exact: true })).toHaveAttribute('aria-valuetext', 'MHA，32 个 KV head');
+  await expect(fig.locator('.kvt__note')).toContainText('三种读回的带宽都是假设的（主机内存经 PCIe 32 GB/s、经 RDMA（远程直接内存访问）从别的机器 12.5 GB/s、本地固态硬盘 4 GB/s）');
   await readouts(fig, { load: '687.2 毫秒', re: '554.2 毫秒', faster: '重算更快', cross: '34.1K' });
   await expect(fig.locator('.kvt__cross')).toHaveCount(1);
   await press(fig, '前缀长度', 'End');
@@ -79,22 +83,38 @@ test('pointing at a curve, the crossover or a readout lights the same thing and 
   await expect(fig.locator('.kvt__row[data-hl-on] [data-v="cross"]')).toHaveText('13.6K');
   await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toContainText('return 2 * peak * per_token / (4 * hidden * layers) - 1');
   await expect(page.locator('[data-hl-on]')).toHaveCount(3);
+  // 默认状态：可见的重算曲线上的点，指到的是重算，不是盖在上面的读回命中线
+  const curve = fig.locator('.kvt__re .kvt__curve');
+  await curve.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  const hits = await curve.evaluate((el) => {
+    const p = el as SVGPathElement;
+    const m = p.getScreenCTM()!;
+    const len = p.getTotalLength();
+    let n = 0;
+    for (let i = 0; i < 49; i++) {
+      const q = p.getPointAtLength((len * (i + 0.5)) / 49);
+      const hit = document.elementFromPoint(m.a * q.x + m.c * q.y + m.e, m.b * q.x + m.d * q.y + m.f);
+      if (hit?.closest('[data-hl]')?.getAttribute('data-hl') === 'recompute') n++;
+    }
+    return n;
+  });
+  expect(hits).toBeGreaterThanOrEqual(40);
   // 换到主机内存，两条线离得远
   await press(fig, 'KV 存在', 'Home');
-  await pointAtCurve(page, fig.locator('.kvt__re .kvt__hit'), mobile);
+  await pointAtCurve(page, fig.locator('g[data-hl="recompute"] > .kvt__hit'), mobile);
   await expect(fig.locator('.kvt__row[data-hl-on] [data-v="re"]')).toHaveText('554.2 毫秒');
   await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toContainText('attn = max(tokens * kv_per_token / hbm_bw, 4 * hidden * layers * pairs / peak)');
-  await expect(page.locator('[data-hl-on]')).toHaveCount(3);
-  await pointAtCurve(page, fig.locator('.kvt__load .kvt__hit'), mobile);
+  await expect(page.locator('[data-hl-on]')).toHaveCount(4);
+  await pointAtCurve(page, fig.locator('g[data-hl="load"] > .kvt__hit'), mobile);
   await expect(fig.locator('.kvt__row[data-hl-on] [data-v="load"]')).toHaveText('67.1 毫秒');
   await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toContainText('return tokens * kv_per_token / bandwidth');
-  await expect(page.locator('[data-hl-on]')).toHaveCount(3);
+  await expect(page.locator('[data-hl-on]')).toHaveCount(4);
   // 没有交点时那一行不链代码
   await point(fig.locator('.kvt__row').nth(2), mobile);
   await expect(page.locator('[data-hl-on]')).toHaveCount(0);
   await point(fig.locator('.kvt__row[data-hl="load"]'), mobile);
   await expect(fig.locator('.kvt__load[data-hl-on]')).toHaveCount(1);
-  await expect(page.locator('[data-hl-on]')).toHaveCount(3);
+  await expect(page.locator('[data-hl-on]')).toHaveCount(4);
 });
 
 test('each linked line of the code lights its curve and readout', async ({ page }, info) => {
@@ -103,8 +123,8 @@ test('each linked line of the code lights its curve and readout', async ({ page 
   await hydrate(page, FIG);
   const code = page.locator(CODE);
   for (const [key, text, n] of [
-    ['load', 'return tokens * kv_per_token / bandwidth', 3],
-    ['recompute', 'attn = max(tokens * kv_per_token / hbm_bw, 4 * hidden * layers * pairs / peak)', 3],
+    ['load', 'return tokens * kv_per_token / bandwidth', 4],
+    ['recompute', 'attn = max(tokens * kv_per_token / hbm_bw, 4 * hidden * layers * pairs / peak)', 4],
     ['cross', 'return 2 * peak * per_token / (4 * hidden * layers) - 1', 3],
   ] as const) {
     const line = code.locator(`.ac__ln[data-hl="${key}"]`);

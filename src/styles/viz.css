@@ -1108,3 +1108,9 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .pdt__read b { color: var(--accent); }
 .pdt__cell[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .pdt__row { margin: 4px 0 0; }
+
+/* 输出的 token 点不接指针，小的传输条在手机上也点得中 */
+.pdt__toks { pointer-events: none; }
+
+/* 读数里的数和单位不分开折行 */
+.kvt__row b { white-space: nowrap; }

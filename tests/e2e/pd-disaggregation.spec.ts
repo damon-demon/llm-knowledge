@@ -81,7 +81,7 @@ test('pointing at a wait, a transfer bar or the longest gap lights the same thin
   await expect(page.locator('[data-hl-on]')).toHaveCount(15);
   await point(panel(page, '分开').locator('.pdt__tx[data-req="C"]'), mobile);
   await expect(page.locator('.pdt__tx[data-hl-on]')).toHaveCount(4);
-  await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toContainText('return x + (layers - 1) * max(0.0, x - c)');
+  await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toContainText('return total');
   await expect(page.locator('[data-hl-on]')).toHaveCount(8);
   await pointAtHit(page, panel(page, '放在一起').locator('.pdt__gap[data-req="A"] .pdt__hit'), mobile);
   // 8 条最长间隔的线、两个面板的最大间隔一列（4 × 2）、维度表「decode 的间隔」一列；代码里没有这一行
@@ -96,7 +96,7 @@ test('each linked line of the code lights its marks, readouts and column', async
   await page.goto(URL);
   const code = page.locator(CODE);
   for (const [key, text, n] of [
-    ['transfer', 'return x + (layers - 1) * max(0.0, x - c)', 8],
+    ['transfer', 'return total', 8],
     ['queue', 'return service + rate * service * service / (2 * (1 - load))', 15],
   ] as const) {
     const line = code.locator(`.ac__ln[data-hl="${key}"]`);

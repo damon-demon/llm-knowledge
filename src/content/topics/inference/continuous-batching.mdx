@@ -7,7 +7,7 @@ keyPoints:
   - '请求级的静态 batch 有两个问题（Orca，2022，§3）：先做完的请求要等整批结束才能返回，还继续占着计算；新到的请求要等当前这一批全部做完才开始。迭代级调度让引擎每次只跑一个 iteration（模型的全部层跑一遍），每一步都重新选这一步跑哪些请求'
   - 'Orca 的 selective batching：线性层、LayerNorm 这些不区分请求的算子，把这一步所有请求的 token 摊平成 $[\sum L, H]$ 的矩阵一起算（$L$ 是一个请求这一步的 token 数，$H$ 是隐藏维度），attention 按请求拆开各算各的，所以新请求的整段 prompt 能和别的请求的 decode 放进同一步。Orca 在请求第一次被调度时按这个请求的 `max_tokens`（最多有多少个 token，含 prompt）预留 KV 的槽'
   - 'generation stall：一个长 prompt 整段放进来的那一步很长，正在 decode 的请求这两个 token 之间隔得很久。Sarathi-Serve（2403.02310）说 Orca 的混合 batch 照样会这样；Sarathi-Serve 描述的 vLLM 一步只跑全是 prefill 或全是 decode 的 batch，有显存就先跑新请求的 prefill'
-  - 'chunked prefill 加 stall-free batching（Sarathi-Serve）：每一步先放所有正在 decode 的请求，再放没做完的 prefill，最后用新请求的 prefill 块把 token 预算填满。预算按 P99 的相邻 token 间隔的 SLO（服务等级目标）用一次 profiling 选，论文在严格的 SLO 下用 512、宽松的用 2048（`LLaMA2-70B` 宽松时用 1536）。2403.02310 v3 的摘要说，在尾延迟的约束下，`Mistral-7B` 在一张 A100 上的服务容量（满足 SLO 时能承受的最大请求率）是 vLLM 的 2.6 倍，`Yi-34B` 在两张 A100 上最多 3.7 倍'
+  - 'chunked prefill 加 stall-free batching（Sarathi-Serve）：每一步先放所有正在 decode 的请求，再放没做完的 prefill，最后用新请求的 prefill 块把 token 预算填满。预算按 P99 的相邻 token 间隔的 SLO（服务等级目标）用一次 profiling 选，论文在严格的 SLO 下用 512、宽松的用 2048（`LLaMA2-70B` 宽松时用 1536）。2403.02310 v3 的摘要说，在尾延迟的约束下，`Mistral-7B` 在一张 A100 上的服务容量（满足 SLO 时能承受的最大请求率）是 vLLM 的 2.6 倍，`Yi-34B` 在两张 A100 上最多 3.7 倍（摘要没写数据集）'
   - '预算的取舍：预算越小，每一步越短、间隔越稳，但 prefill 被切得越碎，GPU 利用率低，每一块的 attention 还要重读前面几块的 KV；2403.02310 v3 在 `Yi-34B`（两张 A100，张量并行）上测到 chunk 512 时 prefill 最多慢约 25%，chunk 2048 时几乎没有开销'
 stats:
   - { value: "36.9 倍", label: "Orca 在 GPT-3 175B（16 张 A100-40GB，合成负载）上，端到端延迟除以生成 token 数以后的中位数同为 190 毫秒时，吞吐相对 FasterTransformer 的倍数" }
@@ -173,7 +173,7 @@ $$
 t_{\text{step}} = c_0 + c_1\, n
 $$
 
-$c_0$ 是每一步的固定开销，$c_1$ 是每个 token 的开销；图里 $c_0 = 2$ 毫秒、$c_1 = 1/16$ 毫秒，都是假设的。小 batch 的 decode 受读权重的限制，一步主要是 $c_0$；prefill 受算力限制，主要是 $c_1 n$。真实的步长还和每个请求的上下文长度有关（attention 要读 KV），这里不算。
+$c_0$ 是每一步的固定开销，$c_1$ 是每个 token 的开销；图里 $c_0 = 2$ 毫秒、$c_1 = 1/16$ 毫秒，都是假设的。小 batch 的 decode 受读权重的限制，一步主要是 $c_0$；prompt 不太短时 prefill 受算力限制，主要是 $c_1 n$。真实的步长还和每个请求的上下文长度有关（attention 要读 KV），这里不算。
 
 **做完的时间只差在步数上。** 每个请求的 prompt 都要算一遍，每个输出 token（第一个除外）都要 decode 一次，所以三种做法处理的 token 一样多，图里所有步的 $n$ 加起来是 $n_{\text{tot}} = 400 + 20 = 420$ 个。GPU 一直没有空着的时候，做完的时间是
 

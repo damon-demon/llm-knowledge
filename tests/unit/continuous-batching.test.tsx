@@ -102,6 +102,7 @@ describe('continuous-batching simulator', () => {
   });
   it('readouts: one decimal; the longest gap is found at the step that holds someone else’s prefill', () => {
     expect([54.25, 13.125, 29.6875, 2.1875, 18.125].map(fmtMs)).toEqual(['54.3', '13.1', '29.7', '2.2', '18.1']);
+    expect(maxGapAt(cbRun('static').reqs[0])).toBe(0);
     expect(maxGapAt(cbRun('iteration').reqs[0])).toBe(2);
     expect(maxGapAt(cbRun('chunked').reqs[0])).toBe(2);
     expect(maxGapAt(cbRun('chunked').reqs[1])).toBe(0);

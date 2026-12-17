@@ -91,3 +91,8 @@ def test_putting_a_key_again_makes_it_the_most_recent():
     c.put("a", 2)
     c.put("c", 2)
     assert [list(t) for t in c.tiers] == [["a", "c"], ["b"]]
+    d = TieredCache([4, 4])
+    for k in "abc":
+        d.put(k, 2)
+    d.put("a", 2)
+    assert [list(t) for t in d.tiers] == [["c", "a"], ["b"]]

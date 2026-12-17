@@ -67,14 +67,19 @@ export function KvTierPlot({ T, link, model }: Props) {
         {KT_LINKS.filter((l) => l.key !== link.key).map((l) => (
           <path key={l.key} className="kvt__other" data-link={l.key} d={ktPath((t) => loadTime(t, l, model))} />
         ))}
+        {/* 透明的命中线先画、画在两条可见曲线下面：指着哪条可见的线，就亮哪条的 key */}
+        <g data-hl="recompute">
+          <path className="kvt__hit" d={ktPath((t) => recomputeTime(t, model))} />
+        </g>
+        <g data-hl="load">
+          <path className="kvt__hit" d={ktPath((t) => loadTime(t, link, model))} />
+        </g>
         <line className="kvt__now" x1={x} y1={KT.Y0} x2={x} y2={KT.Y1} />
         <g className="kvt__re" data-hl="recompute">
-          <path className="kvt__hit" d={ktPath((t) => recomputeTime(t, model))} />
           <path className="kvt__curve" d={ktPath((t) => recomputeTime(t, model))} />
           <circle className="kvt__dot" cx={x} cy={ktY(re)} r={3} />
         </g>
         <g className="kvt__load" data-hl="load">
-          <path className="kvt__hit" d={ktPath((t) => loadTime(t, link, model))} />
           <path className="kvt__curve" d={ktPath((t) => loadTime(t, link, model))} />
           <circle className="kvt__dot" cx={x} cy={ktY(load)} r={3} />
         </g>

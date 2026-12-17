@@ -15,7 +15,7 @@ const LABEL: Record<PdKind, string> = {
  * pd-disaggregation 页 Compare 面板（静态）：4 行是 4 个请求，横轴是时间（0 到 48 毫秒）。
  * 主色的块是 prefill（放在一起时一块是一步的那一份），点是输出的 token，虚线是排队，警示色的横条是 KV 传输（只在分开时有）；
  * 每个请求最长的那段间隔在下面画一条警示色的线。
- * 联动 key：gap（最长间隔的线、最大间隔那一列读数 ↔ 维度表「decode 的间隔」）；transfer（KV 传输的横条 ↔「KV 传输」↔ kv_transfer_time 的 return）；
+ * 联动 key：gap（最长间隔的线、最大间隔那一列读数 ↔ 维度表「decode 的间隔」）；transfer（KV 传输的横条 ↔「KV 传输」↔ kv_transfer_time 里整段传的 return）；
  * queue（排队的虚线、TTFT 那一列读数 ↔「负载」↔ prefill_ttft 的 return）。
  */
 export default function PdTimelinePanel({ kind }: Props) {

@@ -10,11 +10,11 @@ def kv_transfer_time(tokens, kv_per_token, bandwidth, layers, prefill_time,
     # @step:1 一共要传 tokens × kv_per_token 个字节；整段传时 prefill 做完才开始，这段时间全部露在外面
     total = tokens * kv_per_token / bandwidth
     if not layerwise:
-        return total
+        return total  # @hl:transfer
     # @step:2 按层传：第 l 层算完就传这一层，每层传 x、算 c；x ≤ c 时只露出最后一层的 x
     x, c = total / layers, prefill_time / layers
     # ⚠️ x > c 时传输排起队，每层多出 x − c，露出来的是 x + (L − 1)(x − c)，不是 x
-    return x + (layers - 1) * max(0.0, x - c)  # @hl:transfer
+    return x + (layers - 1) * max(0.0, x - c)
 
 
 def prefill_ttft(rate, service):

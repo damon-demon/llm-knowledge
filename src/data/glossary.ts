@@ -558,7 +558,7 @@ export const GLOSSARY: GlossaryData = {
     {
       term: 'LRU',
       full: 'Least Recently Used',
-      zh: '最近最少使用',
+      zh: '先删最久没用过的',
       desc: '缓存满了先删最久没被用到的条目。SGLang 的 prefix cache 按最后一次被用到的时间删 radix tree 的叶子，正在被请求用着（引用计数大于 0）的不删。',
       topic: 'prefix-caching',
     },

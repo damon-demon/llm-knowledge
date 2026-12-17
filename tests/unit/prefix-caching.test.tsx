@@ -55,6 +55,7 @@ describe('prefix-caching data', () => {
   });
   it('a hybrid model can only use the prefix up to the last stored state', () => {
     expect([0, 3, 4, 6, 7, 8, 9].map((h) => usablePrefix(h, 4))).toEqual([0, 0, 4, 4, 4, 8, 8]);
+    expect([usablePrefix(6, 2), usablePrefix(7, 3)]).toEqual([6, 6]);
   });
   it('the five frames: hits, tokens computed, cache size, the split edge and the evicted leaf', () => {
     const f = pcFrames();

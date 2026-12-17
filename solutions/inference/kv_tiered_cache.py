@@ -41,6 +41,8 @@ class TieredCache:
         self.tiers = [OrderedDict() for _ in self.capacities]
 
     def put(self, key, tokens, tier=0):
+        for t in self.tiers:
+            t.pop(key, None)  # 同一个前缀只留一份
         self.tiers[tier][key] = tokens
         self.tiers[tier].move_to_end(key)
         while sum(self.tiers[tier].values()) > self.capacities[tier]:

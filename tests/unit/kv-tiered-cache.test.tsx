@@ -65,6 +65,8 @@ describe('kv-tiered-cache data', () => {
     expect(ktX(KT_X_TICKS[7])).toBe(KT.X1);
     expect(ktY(KT_Y_TICKS[0])).toBeCloseTo(KT.Y0, 9);
     expect(ktY(KT_Y_TICKS[5])).toBeCloseTo(KT.Y1, 9);
+    expect(ktX(16384)).toBeCloseTo(KT.X0 + ((KT.X1 - KT.X0) * 4) / 7, 9);
+    expect(ktY(0.1)).toBeCloseTo(KT.Y0 - ((KT.Y0 - KT.Y1) * 2) / 5, 9);
   });
 });
 
@@ -98,8 +100,8 @@ describe('KvTierPlot', () => {
   });
   it('links: the recompute curve and its readout under recompute, the load curve and its readout under load', () => {
     const html = renderToStaticMarkup(<KvTierPlot T={16384} link={RDMA} model={MHA} />);
-    expect(count(html, /data-hl="recompute"/g)).toBe(2);
-    expect(count(html, /data-hl="load"/g)).toBe(2);
+    expect(count(html, /data-hl="recompute"/g)).toBe(3);
+    expect(count(html, /data-hl="load"/g)).toBe(3);
     expect(html).toContain(`viewBox="0 0 ${KT.W} ${KT.H}"`);
   });
 });

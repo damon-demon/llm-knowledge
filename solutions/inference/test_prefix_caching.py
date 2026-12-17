@@ -61,6 +61,7 @@ def test_evicts_the_least_recently_used_unlocked_leaf():
 
 def test_usable_prefix_on_a_hybrid_model():
     assert [usable_prefix(h, 4) for h in [0, 3, 4, 6, 7, 8, 9]] == [0, 0, 4, 4, 4, 8, 8]
+    assert [usable_prefix(6, 2), usable_prefix(7, 3)] == [6, 6]
 
 
 def test_the_requests_on_the_page():

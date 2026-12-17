@@ -29,7 +29,7 @@ def test_layerwise_transfer_queues_up_when_each_layer_sends_slower_than_it_compu
     x = total / L
     assert x > c
     assert kv_transfer_time(T, KV, bw, L, PREFILL) == pytest.approx(x + (L - 1) * (x - c))
-    assert kv_transfer_time(T, KV, bw, L, PREFILL) == pytest.approx(31.3e-3, rel=1e-2)
+    assert kv_transfer_time(T, KV, bw, L, PREFILL) == pytest.approx(31.2e-3, rel=1e-2)
     assert kv_transfer_time(T, KV, bw, L, PREFILL, layerwise=False) == pytest.approx(85.9e-3, rel=1e-2)
 
 
