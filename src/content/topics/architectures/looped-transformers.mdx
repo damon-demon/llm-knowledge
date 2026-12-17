@@ -20,7 +20,7 @@ questions:
     a: |
       **为什么可能有用：**
 
-      - **同一个变换做很多遍**：Universal Transformer（1807.03819）不在序列上循环，而是在深度方向一遍遍修改每个位置的表示；自注意力和转移函数在所有层共享，固定步数时就是参数绑定的多层 Transformer。很多推理是「同一步做很多遍」：Ouro（2510.25741）的定理 1（非形式的，2510.25741 v6 的写法）说，存在一个一层、一个 head 的循环 Transformer，走 $O(1 + \log_2 D)$ 遍就能回答图上的可达性问题，$D$ 是最长的最短路径。这是表达能力的构造（宽度 $2n$、full attention、阈值算子，$n$ 是图的顶点数）；论文说这个构造不覆盖语言模型实际用的因果 attention 和归一化，本身也解释不了实验里的性能差距。
+      - **同一个变换做很多遍**：Universal Transformer（1807.03819）不在序列上循环，而是在深度方向一遍遍修改每个位置的表示；自注意力和转移函数在所有层共享，固定步数时就是参数绑定的多层 Transformer。很多推理是「同一步做很多遍」：Ouro（2510.25741）的定理 1（非形式的，v6 的写法）说，存在一个一层、一个 head 的循环 Transformer，走 $O(1 + \log_2 D)$ 遍就能回答图上的可达性问题，$D$ 是最长的最短路径。这是表达能力的构造（宽度 $2n$、full attention、阈值算子，$n$ 是图的顶点数）；论文说这个构造不覆盖语言模型实际用的因果 attention 和归一化，本身也解释不了实验里的性能差距。
       - **参数效率**：同样的参数换来更深的计算。`ALBERT`（1909.11942）附录里，参数一样多的 3 层模型明显好过 1 层，但收益递减，48 层似乎略有下降（平均 81.8，24 层是 82.1）。Ouro 1.4B、2.6B 在多数基准上和 4B、8B 的标准 Transformer 相当，论文说参数效率高 2 到 3 倍（比较的两边参数不同、每个 token 的计算也不同，见 `loop-matching`）。
       - **知识运用，而不是知识容量**：Ouro 在合成任务上训练 1M 到 40M 参数的小模型，循环和不循环的都约存 2 bit/参数的知识；循环模型在要组合事实、多跳推理的任务上更好。论文据此得出结论（§6.2）：循环的好处来自更会组合、运用知识，而不是存下更多知识。证据主要来自合成任务上的小模型；附录 B.4 另用 Ouro 在 MMLU 57 个子类上从 1 遍到 4 遍的提升佐证（推理类提升大、知识类提升小）。
       - **按需分配计算**：难的 token 多走几遍、简单的少走，例如 Universal Transformer 的 `ACT`、本页的 MoR、Ouro 的退出门。
@@ -64,7 +64,7 @@ questions:
       **KV 怎么存**（2507.10524 表 2，只算循环块，普通 Transformer 记为 1）：
 
       - **只为走到这一遍的 token 存**（recursion-wise caching）：第 $r$ 遍只缓存这一遍被选中的 token 的 K、V，attention 也只在这些 token 之间算。容量按上面那样排时，KV 显存和读写都约是 $(N_r + 1)/2N_r$，每层 attention 的 FLOPs 是 $(k/N_{\text{ctx}})^2$（$k$ 是这一遍留下的 token 数，$N_{\text{ctx}}$ 是序列长度）。
-      - **只存第一遍的，以后复用**（recursive sharing）：所有 token 都走第一遍，只缓存第一遍的 K、V，后面每一遍都拿来用。KV 显存降到 $1/N_r$，但每一遍的 query 都要读完整的 K、V，读写没有减少，attention FLOPs 只降到 $k/N_{\text{ctx}}$。论文 §4.3 说，训练 token 数固定的对照里（360M、10B token），expert choice 配上这种存法掉点相当多，token choice 却可能从中受益（论文认为共享的 KV 能给 token choice 不太准的路由补上上下文）；表 3 训练 FLOPs 相同的对照里，走 3 遍时 few-shot 平均是 41.9 对 42.6，正文说只是略降。附录 H.2 讲同一组对照（表 15）时又说 expert choice 只是略降、可以接受（few-shot 平均 40.1 对 39.2）；token choice 的「受益」只在验证 loss 上，few-shot 平均是降的（39.1 对 38.6）。
+      - **只存第一遍的，以后复用**（recursive sharing）：所有 token 都走第一遍，只缓存第一遍的 K、V，后面每一遍都拿来用。KV 显存降到 $1/N_r$，但每一遍的 query 都要读完整的 K、V，读写没有减少，attention FLOPs 只降到 $k/N_{\text{ctx}}$。论文 §4.3 说，训练 token 数固定的对照里（360M、10B token），expert choice 配上这种存法掉点相当多，token choice 却可能从中受益（论文认为共享的 KV 能给 token choice 不太准的路由补上上下文）；表 3 训练 FLOPs 相同的对照里，走 3 遍时 few-shot 平均是 41.9 对 42.6，正文说只是略降。附录 H.2 讲 §4.3 那一组 10B token 的对照（表 15）时又说 expert choice 只是略降、可以接受（few-shot 平均 40.1 对 39.2）；token choice 的「受益」只在训练集的 loss 上，few-shot 平均是降的（39.1 对 38.6）。
 
       **结果。** 360M 的规模、同样的训练 FLOPs（$16.5 \times 10^{18}$）下，expert choice、走 2 遍的 MoR 只有 167M 非嵌入参数，few-shot 平均 43.1；普通 Transformer 315M、42.3。论文把这归因于同样的 FLOPs 能训更多的 token（27B 对 20B）。同一张表里不带 router、所有 token 固定走 2 遍的循环模型（也是 167M、20B token）few-shot 平均也有 42.6，验证 loss 却比普通 Transformer 差，MoR 的验证 loss 比两者都低。isoFLOP 的比较（走 3 遍，看验证 loss）里 135M 不如普通 Transformer，360M 以上常常更好，尤其是在低、中等的算力预算下；v3 附录 C.1 在 1.7B 上、在更大的训练 FLOPs（$68.5 \times 10^{18}$）、走 2 遍时补的 few-shot 对照里普通 Transformer 略好（48.9 对 48.4），作者说这可能和两种模型最优的训练 token 数不同有关，也可能说明 MoR 现在的设计不适合扩大规模。
 
