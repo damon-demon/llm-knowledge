@@ -1418,3 +1418,24 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .viz-explorable:has(.bdx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- PolicyGradientStepper（policy-gradient 的「图示」：词表 3、长度 2 的玩具策略上的精确梯度、REINFORCE、reward-to-go、代理 loss 和只在对的回答上做 SFT） ---------- */
+.pgs .viz-svg { max-width: 560px; margin-inline: auto; }
+.viz-svg .pgs__head { font-size: 8px; fill: var(--text-2); }
+/* 表的每一行垫一块表面色的底，接得到指针；字不接指针 */
+.pgs__row rect { fill: var(--surface); stroke: none; }
+.viz-svg .pgs__row text { font-size: 8px; fill: var(--text); pointer-events: none; }
+/* 4 条样本：主色描边 */
+.pgs__row--sample rect { stroke: var(--accent); stroke-width: 1; }
+/* 对的回答：R 那一列用主色 */
+.viz-svg .pgs__row--ok .pgs__r { fill: var(--accent); font-weight: 700; }
+/* 柱子：灰色是精确值，主色是样本上的估计 */
+.pgs__zero { stroke: var(--viz-muted); stroke-width: 1; }
+.pgs__bar--exact, .pgs__key--exact { fill: color-mix(in srgb, var(--text-2) 55%, transparent); }
+.pgs__bar--est, .pgs__key--est { fill: var(--accent); }
+.viz-svg .pgs__tick { font-size: 8px; fill: var(--text-2); }
+.viz-svg .pgs__legend text { font-size: 8px; fill: var(--text-2); }
+.pgs__read { margin: 8px 0 0; font-size: 0.78rem; line-height: 1.7; }
+.pgs__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.pgs__read b { color: var(--accent); }
+.pgs__line[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
