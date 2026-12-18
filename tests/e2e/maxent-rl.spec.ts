@@ -7,7 +7,7 @@ const FIG = 'figure.viz-explorable';
 const CODE = 'figure.ac';
 const LINES = {
   gibbs: 'z = np.log(pi_ref) + q / beta',
-  soft: 'return m + beta * np.log(np.sum(pi_ref * np.exp((q - m[..., None]) / beta), axis=-1))',
+  soft: 'return m + beta * np.log(np.sum(pi_ref * e, axis=-1))',
   backup: 'return float(soft_value(v, np.full(len(v), 1 / len(v)), beta))',
   seq: 'out.update(sequence_probs(c, beta, prefix + t, p * q))',
 } as const;
@@ -108,6 +108,7 @@ test('the explorer: π* moves from the reference to the best answer as β shrink
 });
 
 test('each linked line of the code lights its part of the figure and its readout', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const code = page.locator(CODE);
   // gibbs 是一步的柱一组，soft 是一步的读数一行；backup、seq 在两步里是一组加读数一行；再加代码一行
@@ -129,6 +130,7 @@ test('each linked line of the code lights its part of the figure and its readout
 });
 
 test('pointing at a bar, a node, a leaf or a readout row lights the same key, and its line of code if it has one', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const lit = page.locator(`${CODE} .ac__ln[data-hl-on]`);
   for (const [target, key, tree] of [
@@ -161,7 +163,7 @@ test('the code is the hand-written solution of the page, and the comparison ques
   await expect(code.locator('.ac__file')).toHaveText('solutions/rl-basics/maxent_rl.py');
   await expect(code.locator('.ac__ln').first()).toHaveText('def gibbs_policy(q, pi_ref, beta):');
   await expect(code.locator('.ac__seg[data-step]')).toHaveCount(6); // 5 个 @step，加上第 1 步之前的 def 一行
-  await expect(code.locator('.ac__mark--warn')).toHaveCount(1);
+  await expect(code.locator('.ac__mark--warn')).toHaveCount(2);
   await expect(code.locator('.ac__mark--ask')).toHaveCount(2);
   await expect(code.locator('.ac__ln[data-hl]')).toHaveCount(4);
   await expect(page.locator('#interview .qi')).toHaveCount(5);

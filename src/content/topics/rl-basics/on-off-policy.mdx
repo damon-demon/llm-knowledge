@@ -8,7 +8,7 @@ keyPoints:
   - 'PPO 采样的那一刻是 on-policy，同一批数据上的第二步更新起就是 off-policy：比值 $\rho_t = \pi_\theta/\pi_{\theta_\text{old}}$ 就是重要性权重，行为策略是 $\pi_{\theta_\text{old}}$，clip 让它朝有利的方向越过范围以后不再有梯度，只是间接限制它偏离多远。异步训练时采样的策略落后几步，训推不一致让同一份权重在两个引擎上的概率也不一样，都是轻微的 off-policy'
   - '经验回放让一批数据被用很多次，样本效率高，代价是数据来自很多个旧策略。函数逼近、自举和 off-policy 训练同时出现时可能发散（Sutton & Barto 第 2 版 §11.3）'
   - 'offline RL 只有一份固定的数据集，不能再采样（2005.01643 §2.2）。数据里没有的动作的 Q 只是外推出来的，1812.02900 把这种估错叫作外推误差；它本身不一定偏高，但 Q-learning 的 max 专挑偏高的，高估又没法靠和环境交互纠正。`CQL`（2006.04779）压低所有动作的 Q、再抬回数据里的，学一个保守的 Q；`IQL`（2110.06169）只在数据里的动作上做 expectile 回归，从不查询数据外的动作'
-  - 'LLM 里 SFT 是行为克隆，DPO 在固定的偏好数据上训练，都是 offline 的；在线、迭代的 DPO 每一轮用当前策略重新生成、重新标注（2312.11456）。LLM 的 RL 多数接近 on-policy，一批回答只用一两次、异步时只容忍落后几步：旧回答很快过时，复用它们要乘一长串 token 的比值；ReVal（2603.23355）是反方向的尝试，value-based、用回放缓冲区'
+  - 'LLM 里 SFT 是行为克隆，DPO 在固定的偏好数据上训练，都是 offline 的；在线、迭代的 DPO 每一轮用当前策略重新生成、重新标注（2312.11456）。ReVal（2603.23355）的摘要说 LLM 上主流的 RL 方法基本是 on-policy 的，每批数据只更新一次就丢掉，引言说采到的轨迹很快过时；本页推断另一个原因是复用旧回答要乘一长串 token 的比值。ReVal 自己是反方向的尝试，value-based、用回放缓冲区'
 stats:
   - { value: "4 次", label: "本页的图里 PPO 一批数据更新的次数（几个 epoch 加 mini-batch，示意），第 4 次更新时数据已经落后 3 步" }
   - { value: "5/3", label: "本页「手撕」一节的例子里，数据里没有 a₃ 时不加惩罚学到的 Q(s₁, a₃)，真实值是 −1；贪心策略选了它，从 s₀ 出发的真实回报从 0.95 降到 −0.4（示意）" }
@@ -42,13 +42,13 @@ questions:
     a: |
       **on-policy。** 每次更新前用当前策略采一批，用一次就丢，数据不落后。不需要重要性权重，也不用修正。LLM 里每批只更新一次的 GRPO 就是这样。代价是每批样本只用一次，样本效率低。
 
-      **PPO 多步更新。** 一批数据用 4 次（图里），数据最多落后 3 步，来自几步以前的策略 $\pi_{\theta_\text{old}}$。比值 $\rho_t$ 就是重要性权重，靠 clip 或 KL 惩罚间接限制策略走多远；异步训练落后几步也是这一类。更新的次数多了，比值越出 clip 的范围，被 clip 的 token 不再贡献梯度，代理目标也越来越不准。
+      **PPO 多步更新。** 一批数据用 4 次（图里），数据最多落后 3 步，来自几步以前的策略 $\pi_{\theta_\text{old}}$。比值 $\rho_t$ 就是重要性权重，靠 clip 或 KL 惩罚间接限制策略走多远；异步训练落后几步也是这一类。更新的次数多了，越来越多 token 的比值朝有利的方向越出 clip 的范围，这些 token 不再贡献梯度，代理目标也越来越不准。
 
       **经验回放。** 缓冲区里混着很多个旧策略的数据（图里最多落后 5 步，真实的缓冲区大得多）。一步的 Q 目标用 max，不需要重要性权重；多步的目标要乘比值或截断迹（Retrace、V-trace，见「重要性采样：无偏、方差与截断」那一页）。例子是 DQN、SAC（软演员-评论家，1801.01290；它的一步目标不用 max，而是对当前策略取期望，同样不用乘比值，见「熵正则、soft Bellman 与 KL 正则的最优策略」那一页）和 LLM 里的 ReVal。函数逼近、自举和 off-policy 三者都占，可能发散。
 
-      **offline。** 只有行为策略 $\mu$ 事先采好的数据集，训练中一批也不采。$\mu$ 常常不知道（例如人写的数据），比值算不出来；即使知道，一条轨迹的比值连乘起来方差很大，目标策略要选 $\mu$ 从不选的动作时，重要性采样要求的覆盖也不成立（2005.01643 第 3 节讲 offline 时用重要性采样的做法和它的方差）。靠悲观（`CQL` 压低数据外动作的 Q）或者只在数据内回归（`IQL`）。LLM 里 SFT（行为克隆）、DPO（固定的偏好对）、`ILQL`（2206.11871）都是 offline 的。典型的失败是外推误差，见本页「面试追问」一节的开放题。
+      **offline。** 只有行为策略 $\mu$ 事先采好的数据集，训练中一批也不采。$\mu$ 常常不知道（例如人写的数据），比值算不出来；即使知道，一条轨迹的比值连乘起来方差很大，目标策略要选 $\mu$ 从不选的动作时，重要性采样要求的覆盖也不成立（2005.01643 第 3 节讲 offline 时用重要性采样的做法和它的方差）。靠约束策略（Fujimoto 等）、悲观（`CQL` 压低数据外动作的 Q）或者只在数据内回归（`IQL`）。LLM 里 SFT（行为克隆）、DPO（固定的偏好对）、`ILQL`（2206.11871）都是 offline 的。典型的失败是外推误差，见本页「面试追问」一节的开放题。
 
-      **一条线。** 按图里四个面板的顺序，数据越用越多、也越来越旧，样本效率变高，修正越来越难：on-policy 不用修正，PPO 靠比值和 clip，回放靠 max 目标或截断的迹，offline 只能靠保守。
+      **一条线。** 按图里四个面板的顺序，数据越用越多、也越来越旧，样本效率变高，修正越来越难：on-policy 不用修正，PPO 靠比值和 clip，回放靠一步的目标（max 或对当前策略的期望）或截断的迹，offline 只能靠保守。
   - id: onoff-offline
     type: 开放
     q: offline RL 的外推误差是什么？`CQL` 和 `IQL` 各怎样处理？DPO 为什么算 offline 的，在线、迭代的 DPO 补上了什么？
@@ -81,8 +81,8 @@ questions:
       - 数据覆盖全部动作时，不加惩罚的结果就是真实的 $Q^*$，两种方法选的动作一样。
 related: [importance-sampling, td-q-learning, rl-scaling, dpo-variants]
 papers:
-  - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }
   - { title: "Playing Atari with Deep Reinforcement Learning", arxiv: "1312.5602", year: 2013 }
+  - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }
   - { title: "Soft Actor-Critic: Off-Policy Maximum Entropy Deep Reinforcement Learning with a Stochastic Actor", arxiv: "1801.01290", year: 2018 }
   - { title: "Off-Policy Deep Reinforcement Learning without Exploration", arxiv: "1812.02900", year: 2018 }
   - { title: "Offline Reinforcement Learning: Tutorial, Review, and Perspectives on Open Problems", arxiv: "2005.01643", year: 2020 }
@@ -131,7 +131,7 @@ import OnOffPanel from '@/components/viz/OnOffPanel';
   rows={[
     { name: 'on-policy', cells: ['当前策略刚采的', '不要', '不用', '只更新一次的 GRPO', '样本只用一次'] },
     { name: 'PPO 多步', cells: ['几步以前的策略', '比值 $\\rho_t$', '比值加 clip', 'PPO、异步 RL', '比值越界'] },
-    { name: '经验回放', cells: ['很多个旧策略', '一步的目标不要', 'max 目标、截断迹', 'ReVal', '可能发散'] },
+    { name: '经验回放', cells: ['很多个旧策略', '一步的目标不要', '一步目标、截断迹', 'ReVal', '可能发散'] },
     { name: 'offline', cells: ['事先采好的数据集', '$\\mu$ 常常未知', '悲观、只在数据内', 'SFT、DPO', '外推误差'] },
   ]}
   mobile="stack"
@@ -150,7 +150,7 @@ import OnOffPanel from '@/components/viz/OnOffPanel';
   </ComparePanel>
   <Fragment slot="caption">
 
-电脑上把鼠标移到主色的点或最后一行读数上（手机上点一下），四个面板里落后的数据、读数和维度表「数据从哪来」一列一起高亮；「手撕」里算目标的一行对应「重要性权重」一列，算惩罚的一行对应「靠什么修正」一列。
+电脑上把鼠标移到主色的点或最后一行读数上（手机上点一下），四个面板里旧策略或 $\mu$ 采的数据、读数和维度表「数据从哪来」一列一起高亮；「手撕」里算目标的一行对应「重要性权重」一列，累加惩罚梯度的一行对应「靠什么修正」一列。
 
 示意：横轴是第 1 到 8 次更新，第 $k$ 次更新之前的策略是 $\theta_{k-1}$；纵轴最上面一行是行为策略 $\mu$，下面是 $\theta_0$ 到 $\theta_7$。第 $k$ 列、$\theta_v$ 行的点表示第 $k$ 次更新用了 $\theta_v$ 采的数据。PPO 一批数据用 4 次是几个 epoch 加 mini-batch 合起来的次数，真实的回放缓冲区比 6 批大得多。「重要性权重」一列说的是要不要乘比值；回放的那一格只对一步的目标成立，多步的目标要乘比值或者截断迹。「典型的失败」一列里，经验回放的「可能发散」指函数逼近、自举和 off-policy 三者同时出现时的不稳定，offline 的外推误差见本页「面试追问」一节的开放题。
 
@@ -159,13 +159,13 @@ import OnOffPanel from '@/components/viz/OnOffPanel';
 
 ## 推导
 
-**两种期望。** 策略梯度是对当前策略的期望（$J(\theta)$ 是 $\pi_\theta$ 的期望回报，$t$ 是轨迹里的第几步，$\hat A_t$ 是第 $t$ 步优势的估计）：
+**两种期望。** 策略梯度是对当前策略的期望（$J(\theta)$ 是 $\pi_\theta$ 的期望回报，$\tau$ 是一条轨迹，$t$ 是轨迹里的第几步，$\hat A_t$ 是第 $t$ 步优势的估计）：
 
 $$
 \nabla J(\theta) = \mathbb E_{\tau\sim\pi_\theta}\Big[\textstyle\sum_t \nabla_\theta\log\pi_\theta(a_t|s_t)\,\hat A_t\Big]
 $$
 
-样本换成 $\mu$ 采的，每一项要乘 $\pi_\theta/\mu$，一条轨迹要乘到当前这一步为止的累积比值，见「重要性采样：无偏、方差与截断」那一页。Q-learning 的目标是 Bellman 最优方程
+样本换成 $\mu$ 采的，每一项要乘 $\pi_\theta/\mu$。$\hat A_t$ 只看 $(s_t, a_t)$（例如由 critic 给出）时，第 $t$ 项要乘到第 $t$ 步为止的累积比值；$\hat A_t$ 用 $\mu$ 采的后续回报来估计时，后面的动作也要乘比值，见「重要性采样：无偏、方差与截断」那一页。Q-learning 的目标是 Bellman 最优方程
 
 $$
 Q^*(s, a) = \mathbb E_{s'}\big[r(s, a) + \gamma\max_b Q^*(s', b)\big]
@@ -175,7 +175,7 @@ $$
 
 **PPO 的比值。** 第 $k$ 次更新用的数据是 $\pi_{\theta_\text{old}}$ 采的，代理目标是 $\mathbb E_{\pi_{\theta_\text{old}}}[\rho_t \hat A_t]$，$\rho_t = \pi_\theta/\pi_{\theta_\text{old}}$。它只修正了第 $t$ 步的动作分布，状态分布还是旧策略的，所以只在新旧策略接近时近似原来的目标。clip（$\varepsilon$ 是它的范围）只是让比值在有利的方向上越出 $[1-\varepsilon, 1+\varepsilon]$ 以后不再有梯度，并不能把比值留在范围里，见「PPO 细节：clip、GAE 与 value model」那一页。
 
-**offline 的外推。** 用函数逼近的 $Q_w(s, a) = w^\top\phi(s, a)$ 拟合数据时，数据外的 $(s, a)$ 的值由共用的特征决定，没有数据去约束。目标里的 max 在每个 $s'$ 上挑最大的，被高估的动作正好被挑中，高估又通过 $\gamma$ 传回前一个状态，一轮一轮累积。在线时策略会去试那个动作，拿到真实的 reward 以后纠正；offline 时不能。
+**offline 的外推。** 用函数逼近的 $Q_w(s, a) = w^\top\phi(s, a)$（$\phi$ 是特征，$w$ 是权重）拟合数据时，数据外的 $(s, a)$ 的值由共用的特征决定，没有数据去约束。目标里的 max 在每个 $s'$ 上挑最大的，被高估的动作正好被挑中，高估又通过 $\gamma$ 传回前一个状态，一轮一轮累积。在线时策略会去试那个动作，拿到真实的 reward 以后纠正；offline 时不能。
 
 **保守惩罚。** `CQL` 的式 4 在 Bellman 误差上加
 
@@ -191,6 +191,6 @@ offline 的数据也是某个行为策略采的，但这和 off-policy 加回放
 
 ## 手撕
 
-NumPy：`bellman_targets` 算 $r + \gamma\max_b Q(s', b)$，`offline_q_learning` 只在固定的数据上做 fitted Q iteration（每轮先算目标、再用最小二乘拟合），`cql_penalty` 和 `cql_penalty_grad` 是保守惩罚和它的梯度，`cql_q_learning` 在拟合时加上 $\alpha$ 倍的惩罚。例子是 2 个状态、3 个动作，$s_0$ 走到 $s_1$，$s_1$ 是最后一步；每个状态上 3 个动作的真实 reward 是 0、0.5、−1，数据只有前两个动作。测试查外推出来的 5/3、高估沿 max 传回去、惩罚的梯度、加惩罚以后的 $Q$ 和贪心策略，以及数据覆盖全部动作时两种方法一致。
+NumPy：`bellman_targets` 算 $r + \gamma\max_b Q(s', b)$，`offline_q_learning` 只在固定的数据上做 fitted Q iteration（每轮先算目标、再用最小二乘拟合），`cql_penalty` 和 `cql_penalty_grad` 是保守惩罚和它的梯度，`cql_q_learning` 在拟合时加上 $\alpha$ 倍的惩罚。特征 `PHI`（形状 [2, 3, 7]）和折扣 `GAMMA` 在同一个文件里，下面没有列出。例子是 2 个状态、3 个动作，$s_0$ 走到 $s_1$，$s_1$ 是最后一步；每个状态上 3 个动作的真实 reward 是 0、0.5、−1，数据只有前两个动作。测试查外推出来的 5/3、高估沿 max 传回去、惩罚的梯度、加惩罚以后的 $Q$ 和贪心策略，以及数据覆盖全部动作时两种方法一致。
 
 <AnnotatedCode src="rl-basics/on_off_policy.py" region="main" />

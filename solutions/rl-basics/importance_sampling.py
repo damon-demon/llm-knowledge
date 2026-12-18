@@ -19,7 +19,7 @@ def chi2(pi, mu):
 
 
 def ordinary_is(rho, f):
-    # @step:2 普通重要性采样：样本来自 μ，乘上 ρ = π/μ 再按样本数平均，对 E_π[f] 无偏
+    # @step:2 普通重要性采样：样本来自 μ，乘上 ρ = π/μ 再按样本数平均；μ = 0 的地方 π·f 都是 0 时对 E_π[f] 无偏
     return np.mean(rho * f)  # @hl:ord
 
 

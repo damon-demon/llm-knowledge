@@ -95,6 +95,8 @@ describe('one step', () => {
     const best = (s: number) => Cs.reduce((b, C) => (impMse(impMu(s), C).mse < impMse(impMu(s), b).mse ? C : b), Cs[0]);
     expect(best(1)).toBe(2.15);
     expect(impMse(impMu(1), 2.15).mse.toFixed(5)).toBe('0.10286');
+    for (const s of IMP_S.slice(1, 8)) expect(best(s), String(s)).toBe(1);
+    expect(best(0.2)).toBe(1.05);
     expect(best(0.5)).toBe(1.3);
     expect(impMse(impMu(0.5), 1.3).mse).toBeCloseTo(0.04696, 12);
     for (const s of IMP_S)
@@ -116,6 +118,7 @@ describe('T steps', () => {
     expect(impFmt(impTHalf(c), 1)).toBe('172.6');
     expect(impProdText(impChi2(IMP_PI, impMu(0.02)), 1000)).toBe('1.01');
     expect(impRatioText(impChi2(IMP_PI, impMu(0.02)), 1000)).toBe('49.6%');
+    expect(impProdText(impChi2(IMP_PI, impMu(0.07)), 1000)).toBe('1750');
   });
 
   it('writes huge and tiny values from their logarithms instead of overflowing', () => {
@@ -175,6 +178,7 @@ describe('the figure', () => {
     expect(html).toContain('（超出纵轴，压在顶上）');
     expect(html).toContain('（压在底边）');
     expect(html).toContain(`<circle class="isx__dot" cx="${impCX(1.2)}" cy="${impLY(impMse(impMu(0.5), 1.2).mse)}"`);
+    expect(html).not.toContain('<!-- -->');
   });
 
   it('moves with s and C, and only marks the clamped points', () => {
@@ -220,9 +224,10 @@ describe('the figure', () => {
     expect(impCurves(1).hit).toBe(impCurves(1).mse);
     expect(impCurves(0).hit.split(' L')).toHaveLength(2);
     const hz = impHorizonPaths(impChi2(IMP_PI, mu));
-    expect(html).toContain(`<g class="isx__prod" data-hl="prod"><path class="isx__hit" d="${hz.prod}"></path><path class="isx__curve isx__curve--prod" d="${hz.prod}"></path>`);
-    expect(html).toContain(`<g class="isx__ess" data-hl="ess"><path class="isx__hit" d="${hz.ess}"></path><path class="isx__curve isx__curve--ess" d="${hz.ess}"></path>`);
+    expect(html).toContain(`<g class="isx__prod" data-hl="prod"><path class="isx__hit" d="${hz.prod}"></path><path class="isx__curve isx__curve--prod" d="${hz.prod}"></path><circle class="isx__dot" cx="${impTX(1000)}" cy="${impRY(impProdLog10(impChi2(IMP_PI, mu), 1000))}" r="3"></circle></g>`);
+    expect(html).toContain(`<g class="isx__ess" data-hl="ess"><path class="isx__hit" d="${hz.ess}"></path><path class="isx__curve isx__curve--ess" d="${hz.ess}"></path><circle class="isx__ring" cx="${impTX(1000)}" cy="${impRY(-impLog10Second(impChi2(IMP_PI, mu), 1000))}" r="3"></circle></g>`);
     expect(html).toContain(`<line class="isx__now" x1="${impCX(1.2)}" y1="${IMPX.Y1}" x2="${impCX(1.2)}" y2="${IMPX.Y0}"></line>`);
+    expect([...html.split('isx__legend')[1].matchAll(/isx__key--(\w+)"[^>]*><\/line><text[^>]*>([^<]*)</g)].map((m) => `${m[1]}:${m[2]}`)).toEqual(['mse:均方误差', 'var:方差', 'bias:偏差平方', 'ref:不截断', 'wis:加权（自归一化）', 'prod:连乘的方差', 'ess:有效样本量的比例']);
     expect(impFmt(-0.0004)).toBe('0.000');
   });
 });

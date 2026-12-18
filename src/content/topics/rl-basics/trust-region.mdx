@@ -91,14 +91,14 @@ questions:
 
       **在 LLM 里。** RLHF 的 PPO 里有两个 KL，不要混。限制一步大小的是新旧策略之间的 KL，由 clip 管、训练时监控；reward 里减去的是到参考模型的 KL 惩罚，管的是整个训练离 SFT 模型多远，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。GRPO 把后者直接加进 loss，前者仍然靠 clip。
 
-      **追问：TRPO、自然策略梯度、PPO 和策略镜像下降是什么关系？** 策略镜像下降每步在每个状态上解 $\max_{\pi'}\mathbb E_{\pi'}[A^{\pi_k}] - \frac1\eta\mathrm{KL}(\pi'\|\pi_k)$，解是 $\pi_k e^{\eta A^{\pi_k}}$ 归一化（本页「面试追问」一节的计算题）。表格型 softmax 的自然策略梯度就是这一步，TRPO 是在 KL 球里做它的二阶近似再加线搜索，PPO 再换成一阶的 clip 或惩罚。Policy Mirror Descent with Lookahead（NeurIPS 2024）的摘要说，策略镜像下降包含自然策略梯度等经典算法，并和 TRPO、PPO 有联系。Cen 等（2007.06558）研究带熵正则的自然策略梯度，说表格型的 TRPO 可以看成同一个更新加上线搜索。2026 年的 2607.11626（2 位作者，读了摘要和引言）在有限的折扣 MDP 上研究无正则、任意常数步长的策略镜像下降，镜像映射可分解、满足 Legendre 型的条件，证明策略序列收敛到一个最优策略，最优策略不唯一时也成立；摘要把负的 Shannon 熵列为 softmax 自然策略梯度对应的镜像映射。2026 年的 2609.15987（Bellman Policy Optimization，4 位作者，只看了摘要）从策略镜像下降推出一个不用 critic 的方法：只有最后奖励的自回归生成里，用 Bellman 方程把它改写成轨迹级的目标，不用估计中间状态的价值；摘要说这个目标和原来的目标有同一个唯一最优解，实际的 loss 是它的近似，数学推理上有效，没给数字。
+      **追问：TRPO、自然策略梯度、PPO 和策略镜像下降是什么关系？** 策略镜像下降每步在每个状态上解 $\max_{\pi'}\mathbb E_{\pi'}[A^{\pi_k}] - \frac1\eta\mathrm{KL}(\pi'\|\pi_k)$，解是 $\pi_k e^{\eta A^{\pi_k}}$ 归一化（本页「面试追问」一节的计算题）。表格型 softmax 的自然策略梯度就是这一步（各状态共同的常数 $\sum_s d^\pi(s)$ 并进了步长 $\eta$），TRPO 是在 KL 球里做它的二阶近似再加线搜索，PPO 再换成一阶的 clip 或惩罚。Policy Mirror Descent with Lookahead（NeurIPS 2024）的摘要说，策略镜像下降包含自然策略梯度等经典算法，并和 TRPO、PPO 有联系。Cen 等（2007.06558）研究带熵正则的自然策略梯度，说表格型的 TRPO 可以看成同一个更新加上线搜索。2026 年的 2607.11626（2 位作者，读了摘要和引言）在有限的折扣 MDP 上研究无正则、任意常数步长的策略镜像下降，镜像映射可分解、满足 Legendre 型的条件，证明策略序列收敛到一个最优策略，最优策略不唯一时也成立；摘要把负的 Shannon 熵列为 softmax 自然策略梯度对应的镜像映射。2026 年的 2609.15987（Bellman Policy Optimization，4 位作者，只看了摘要）从策略镜像下降推出一个不用 critic 的方法：只有最后奖励的自回归生成里，用 Bellman 方程把它改写成轨迹级的目标，不用估计中间状态的价值；摘要说这个目标和原来的目标有同一个唯一最优解，实际的 loss 是它的近似，数学推理上有效，没给数字。
   - id: trpo-clip
     type: 开放
     q: 为什么说 PPO 的 clip 不是真正的信任域？在自回归生成里，信任域应该按 token 定义，还是按前缀定义？
     a: |
-      **clip 管不住什么。** clip 只看被采样到的 token 的概率比 $\rho_t = \pi_\theta(y_t \mid \cdot)/\pi_\text{old}(y_t \mid \cdot)$，朝有利的方向越过边界以后（$A_t > 0$ 时超过 $1 + \epsilon$，$A_t < 0$ 时低于 $1 - \epsilon$）只是梯度为 0，没有力量把它拉回来，更新的步数多、学习率大时照样走得很远（「PPO 细节：clip、GAE 与 value model」那一页）。本页的图里 clip 代理停在 0.064 附近，策略再往前走它也不变，而最大 KL 已经超过 7；TRPO 的约束会把这样的一步挡掉。没被采到的 token 的概率只是跟着变，不在约束里。2602.04879 认为被采样的 token 的比值只是策略差异的单样本、带噪声的估计：低概率的 token 被罚得过重，高概率的 token 可能变化很大却约束不足。它提出 `DPPO`，直接约束估计出来的全变差或 KL，用 Binary 和 Top-K 两种近似省显存。
+      **clip 管不住什么。** clip 只看被采样到的 token 的概率比 $\rho_t = \pi_\theta(y_t \mid \cdot)/\pi_\text{old}(y_t \mid \cdot)$，朝有利的方向越过边界以后（$A_t > 0$ 时超过 $1 + \epsilon$，$A_t < 0$ 时低于 $1 - \epsilon$）只是梯度为 0，没有力量把它拉回来，更新的步数多、学习率大时照样走得很远（「PPO 细节：clip、GAE 与 value model」那一页）。本页的图里 clip 代理停在 0.064 附近，策略再往前走它也不变，而走到 $\eta = 2$ 时最大 KL 已经到 2.851（普通梯度）和 7.196（自然梯度）；TRPO 的约束会把这样的一步挡掉。没被采到的 token 的概率只是跟着变，不在约束里。2602.04879 认为被采样的 token 的比值只是策略差异的单样本、带噪声的估计：低概率的 token 被罚得过重，高概率的 token 可能变化很大却约束不足。它提出 `DPPO`，直接约束估计出来的全变差或 KL，用 Binary 和 Top-K 两种近似省显存。
 
-      **按 token 还是按前缀。** TRPO 的约束是每个状态上的 $\mathrm{KL}(\pi_\text{old}(\cdot \mid s)\|\pi_\theta(\cdot \mid s))$，在旧策略的状态分布上取平均。LLM 里状态就是前缀，按 token 的平均 KL 正是这个形式。可代理目标的误差来自状态分布的变化，而前缀的分布由前面每个 token 的策略一起决定。整条回答的 KL 等于各个位置 token 级 KL 的和（链式法则，前缀按旧策略取期望），每个位置的 KL 都小，长回答上加起来也可以很大。token 级的比值也只修正当前 token，没有修正前缀的分布，见「重要性采样：无偏、方差与截断」那一页。2605.07331（`CTPO`）用到第 $t$ 个 token 为止的累积比值修正前缀，并按累积的对数比值随 $\sqrt t$ 增长的规律放宽 clip 的边界；GSPO 先按长度取几何平均得到序列级的比值再 clip。
+      **按 token 还是按前缀。** TRPO 的约束是每个状态上的 $\mathrm{KL}(\pi_\text{old}(\cdot \mid s)\|\pi_\theta(\cdot \mid s))$，在旧策略的状态分布上取平均。LLM 里状态就是前缀，按 token 的平均 KL 正是这个形式。可代理目标的误差来自状态分布的变化，而前缀的分布由前面每个 token 的策略一起决定。整条回答的 KL 等于各个位置 token 级 KL 的和（链式法则，前缀按旧策略取期望），每个位置的 KL 都小，长回答上加起来也可以很大。token 级的比值也只修正当前 token，没有修正前缀的分布，见「重要性采样：无偏、方差与截断」那一页。2605.07331（`CTPO`）的摘要说，它用到第 $t$ 个 token 为止的累积比值修正前缀，并按累积的对数比值随 $\sqrt t$ 增长的规律放宽 clip 的边界；GSPO 先按长度取几何平均得到序列级的比值再 clip。
 
       **我的看法。** 按 token 的约束便宜，和现有的 PPO、GRPO 实现兼容；按前缀的约束更接近性能差引理要的东西，代价是方差和实现的复杂度。回答越长、数据越 off-policy，前缀的漂移越重要。
 
@@ -231,7 +231,7 @@ L^\text{CLIP} &= \mathbb E_t\big[\min\big(\rho_t A_t, \\
 \end{aligned}
 $$
 
-$\rho_t = \pi_\theta(a_t \mid s_t)/\pi_{\theta_\text{old}}(a_t \mid s_t)$。论文说取 min 以后，它是未 clip 的代理目标的下界，这是对代理目标的悲观估计，不是对真实回报的界。另一种是 $L - \beta\,\overline{\mathrm{KL}}$，每次更新后量一次平均 KL，低于目标的 1/1.5 就把 $\beta$ 减半，高于 1.5 倍就加倍。clip 为什么不是真正的信任域，见「PPO 细节：clip、GAE 与 value model」那一页和本页「面试追问」一节的开放题。
+$\rho_t = \pi_\theta(a_t \mid s_t)/\pi_{\theta_\text{old}}(a_t \mid s_t)$，$\epsilon$ 是 clip 的范围。论文说取 min 以后，它是未 clip 的代理目标的下界，这是对代理目标的悲观估计，不是对真实回报的界。另一种是 $L - \beta\,\overline{\mathrm{KL}}$，每次更新后量一次平均 KL，低于目标的 1/1.5 就把 $\beta$ 减半，高于 1.5 倍就加倍。clip 为什么不是真正的信任域，见「PPO 细节：clip、GAE 与 value model」那一页和本页「面试追问」一节的开放题。
 
 ## 手撕
 

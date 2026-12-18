@@ -119,7 +119,7 @@ function TwoStep({ beta }: { beta: number }) {
 /**
  * 一步（默认）：5 个回答的 π_ref（空心柱）和 π* ∝ π_ref·e^{r/β}（主色实心柱）。两步：词表 {a, b}、长度 2 的确定树，
  * 内部节点的圆里是 soft 价值、右边灰字是不加正则时的 max，边上是按子节点 soft 价值取的 π*，叶子写这条回答的概率。
- * 联动 key：gibbs（π* 的柱 ↔ maxent_rl.py 里 gibbs_policy 的 softmax 一行）、soft（soft 价值那一行读数 ↔ soft_value 的 return）、
+ * 联动 key：gibbs（π* 的柱 ↔ maxent_rl.py 里 gibbs_policy 里加上 log π_ref 的一行）、soft（soft 价值那一行读数 ↔ soft_value 的 return）、
  * backup（树的内部节点和读数 ↔ soft_backup 里回传的一行）、seq（叶子和读数 ↔ sequence_probs 里一路乘的一行）、
  * er、kl、first（各自的读数，first 还有根节点两条边上的 π*）。
  */

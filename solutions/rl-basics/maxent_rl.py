@@ -24,10 +24,12 @@ def gibbs_policy(q, pi_ref, beta):
 
 
 def soft_value(q, pi_ref, beta):
-    # @step:2 最大值是 soft 价值 β log Σ π_ref e^{q/β}：β → 0 时趋于 max q，β → ∞ 时趋于 E_π_ref[q]
+    # @step:2 最大值是 soft 价值 β log Σ π_ref e^{q/β}：β → 0 时趋于 π_ref > 0 的动作里最大的 q，β → ∞ 时趋于 E_π_ref[q]
     # ⚠️ 先减去最大的 q 再取 exp：q/β 超过 709 时 e^{q/β} 在 float64 里溢出（比如 q = 1、β = 0.001）
-    m = q.max(axis=-1)
-    return m + beta * np.log(np.sum(pi_ref * np.exp((q - m[..., None]) / beta), axis=-1))  # @hl:soft
+    # ⚠️ 最大值只在 π_ref > 0 的动作里取：不然 β 小时求和下溢成 0，log 得到 −inf
+    m = np.max(np.where(pi_ref > 0, q, -np.inf), axis=-1)
+    e = np.exp(np.where(pi_ref > 0, q - m[..., None], -np.inf) / beta)
+    return m + beta * np.log(np.sum(pi_ref * e, axis=-1))  # @hl:soft
 
 
 def soft_value_iteration(P, r, pi_ref, beta, gamma, tol=1e-10, max_iter=100_000):

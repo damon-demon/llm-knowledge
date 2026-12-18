@@ -76,7 +76,7 @@ describe('the two directions', () => {
     }
   });
 
-  it('at η = 0.5: the natural direction gains 0.290 against 0.149 for the same KL scale, and the surrogate overestimates both', () => {
+  it('at η = 0.5: the natural direction gains 0.290 against 0.149 for the vanilla one, and the surrogate overestimates both', () => {
     const n = trAt('natural', 0.5);
     expect(n.gain).toBeCloseTo(0.2901, 4);
     expect(n.surr).toBeCloseTo(0.3378, 4);
@@ -177,6 +177,7 @@ describe('the plot', () => {
     expect(read(html, 'gain')).toBe('0.290');
     expect(read(html, 'surr')).toBe('0.338');
     expect(read(html, 'over')).toBe('0.048');
+    expect(html).toContain('，比真实提升高 <b data-v="over">');
     expect(read(html, 'bound')).toBe('−10.148');
     expect(read(html, 'clip')).toBe('0.060');
     expect(read(html, 'etad')).toBe('0.134');
@@ -189,6 +190,7 @@ describe('the plot', () => {
     expect(count(html, /class="trx__ring"/g)).toBe(1);
     expect(count(html, /class="trx__dot"/g)).toBe(2);
     expect(html).toContain(`<circle class="trx__dot" cx="${trX(0.5)}" cy="${trY(trAt('natural', 0.5).gain)}"`);
+    expect(html).not.toContain('<!-- -->');
   });
 
   it('moves with the direction and the step, and marks the bound only when it is off the chart', () => {
@@ -206,6 +208,7 @@ describe('the plot', () => {
     expect(read(far, 'surr')).toBe('0.499');
     expect(read(far, 'over')).toBe('0.224');
     for (const e of etas) expect(trFmt(trAt('natural', e).gain)).not.toContain('−');
+    for (const dir of TR_DIRS) for (let i = 1; i <= 40; i++) expect(trAt(dir, i * 0.05).surr - trAt(dir, i * 0.05).gain).toBeGreaterThan(0);
   });
 
   it('draws the bars of the new policy with the old one as ticks, and links the curves, the marker and the readouts by key', () => {
@@ -234,6 +237,7 @@ describe('the plot', () => {
     const xd = trX(trEtaForKl('natural'));
     expect(html).toContain(`<g class="trx__step" data-hl="step"><line class="trx__hit" x1="${xd}" y1="${TRX.Y_BOT - 8}" x2="${xd}" y2="${TRX.Y_BOT}"></line><line class="trx__delta" x1="${xd}"`);
     expect(html).toContain(`<line class="trx__now" x1="${trX(0.5)}" y1="${TRX.Y_TOP}" x2="${trX(0.5)}" y2="${TRX.Y_BOT}"></line>`);
+    expect([...html.split('trx__legend')[1].matchAll(/trx__key--(\w+)"[^>]*><\/line><text[^>]*>([^<]*)</g)].map((m) => `${m[1]}:${m[2]}`)).toEqual(['gain:真实提升', 'surr:代理目标 L', 'bound:TRPO 的下界', 'clip:PPO 的 clip 代理']);
     expect(trFmt(-0.0004)).toBe('0.000');
   });
 });

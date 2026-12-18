@@ -23,10 +23,10 @@ export function meGibbs(r: number[], ref: number[], beta: number): number[] {
   return softmax(r.map((x, a) => Math.log(ref[a]) + x / beta));
 }
 
-/** soft 价值 β log Σ π_ref e^{r/β}：先减去最大值，β 小时 e^{r/β} 不会溢出 */
+/** soft 价值 β log Σ π_ref e^{r/β}：先减去 π_ref > 0 的动作里最大的 r，β 小时 e^{r/β} 不会溢出，求和也不会下溢成 0 */
 export function meSoftValue(r: number[], ref: number[], beta: number): number {
-  const m = Math.max(...r);
-  return m + beta * Math.log(r.reduce((s, x, a) => s + ref[a] * Math.exp((x - m) / beta), 0));
+  const m = Math.max(...r.filter((_, a) => ref[a] > 0));
+  return m + beta * Math.log(r.reduce((s, x, a) => (ref[a] > 0 ? s + ref[a] * Math.exp((x - m) / beta) : s), 0));
 }
 
 /** KL(p‖q)，p = 0 的项记为 0 */

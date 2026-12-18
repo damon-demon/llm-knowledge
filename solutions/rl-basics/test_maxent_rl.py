@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from maxent_rl import PI_REF, R, gibbs_policy, sequence_probs, soft_backup, soft_value, soft_value_iteration, tree
 from mdp_bellman import GAMMA, backward_induction, greedy, gridworld, policy_evaluation, value_iteration
@@ -46,6 +47,8 @@ def test_both_ends_of_beta_and_no_overflow():
     tiny = soft_value(R, PI_REF, 1e-3)
     assert np.isfinite(tiny) and np.isclose(tiny, 1 + 1e-3 * np.log(0.02), atol=1e-9, rtol=0)
     assert np.all(np.isfinite(gibbs_policy(R, PI_REF, 1e-3)))
+    # π_ref = 0 的动作不进最大值：这里 q 最大的动作 π_ref = 0，不然求和下溢成 0、log 得到 −inf
+    assert soft_value(np.array([1.0, 0.0]), np.array([0.0, 1.0]), 1e-3) == 0.0
     # β → ∞：回到 π_ref，soft 价值是 π_ref 下的期望 reward 0.384
     big = gibbs_policy(R, PI_REF, 100.0)
     assert np.allclose(big, PI_REF, atol=2e-3, rtol=0)
@@ -75,10 +78,12 @@ def test_soft_value_iteration_tends_to_value_iteration_as_beta_goes_to_zero():
         assert np.allclose(pi.sum(axis=1), 1)
         # 对 soft Q 贪心就是对 V* 贪心
         assert np.array_equal(np.argmax(Q, axis=1), greedy(P, r, V_star, GAMMA))
-    assert 0.05 < gap.max() * 1000 < 10  # β = 0.001 时差 0.0075，界是 0.0139
+    assert np.isclose(gap.max(), 0.0075, atol=5e-5, rtol=0)  # β = 0.001 时差 0.0075，界是 0.0139
 
 
 def test_large_beta_is_policy_evaluation_of_the_reference():
+    with pytest.raises(RuntimeError):
+        soft_value_iteration(P, r, U4, 0.1, GAMMA, max_iter=1)
     V, _, pi = soft_value_iteration(P, r, U4, 1e4, GAMMA)
     assert np.allclose(pi, U4, atol=1e-3, rtol=0)
     assert np.allclose(V, policy_evaluation(P, r, np.tile(U4, (16, 1)), GAMMA), atol=1e-4, rtol=0)

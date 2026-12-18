@@ -119,6 +119,7 @@ def test_with_ten_samples_the_best_c_is_inside_the_range():
         return C_GRID[int(np.argmin(mse))], min(mse)
 
     assert best(0.5) == (1.3, pytest.approx(0.04696, abs=1e-12))
+    assert all(best(s)[0] == 1.0 for s in (0.01, 0.05, 0.15)) and best(0.2)[0] == 1.05
     assert best(1)[0] == 2.15
     assert best(1)[1] == pytest.approx(0.10286, abs=1e-12)
 

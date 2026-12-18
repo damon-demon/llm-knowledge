@@ -191,7 +191,7 @@ function sig3(v: number): string {
   return v >= 1000 ? v.toFixed(0) : v.toPrecision(3);
 }
 
-/** T 步连乘的方差 (1 + χ²)^T − 1：10⁴ 以下写 3 位有效数字，以上写成 m×10ⁿ（这时减 1 可以忽略） */
+/** T 步连乘的方差 (1 + χ²)^T − 1：10⁴ 以下写 3 位有效数字（1000 以上写整数，比如 1750），以上写成 m×10ⁿ（这时减 1 可以忽略） */
 export function impProdText(chi2: number, T: number): string {
   const L = T * Math.log1p(chi2);
   return L < Math.log(1e4) ? sig3(Math.expm1(L)) : sci(L / Math.LN10);

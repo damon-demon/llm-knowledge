@@ -707,7 +707,7 @@ export const GLOSSARY: GlossaryData = {
       term: 'SAC',
       full: 'Soft Actor-Critic',
       zh: '软演员-评论家',
-      desc: '最大熵 RL 的 off-policy actor-critic，目标是回报加上 α 倍的策略熵。soft Q 网络从回放缓冲区按 soft Bellman 回归，两个 Q 取较小的那个；策略用重参数化的梯度朝 exp(Q/α) 归一化的方向做 KL 投影。后来的版本按目标熵自动调温度 α。',
+      desc: '最大熵 RL 的 off-policy actor-critic，目标是回报加上 α 倍的策略熵。soft Q 网络从回放缓冲区按 soft Bellman 回归，两个 Q 取较小的那个（论文 v2 起才有）；策略用重参数化的梯度朝 exp(Q/α) 归一化的方向做 KL 投影。后来的版本按目标熵自动调温度 α。',
       topic: 'maxent-rl',
     },
   ],

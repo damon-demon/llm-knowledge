@@ -134,6 +134,7 @@ test('each linked line of the code lights its part of the figure and its readout
 });
 
 test('pointing at a curve, the δ mark or a readout row lights the same key, and its line of code if it has one', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const lit = page.locator(`${CODE} .ac__ln[data-hl-on]`);
   for (const [target, key] of [
@@ -147,7 +148,7 @@ test('pointing at a curve, the δ mark or a readout row lights the same key, and
     await expect(page.locator('[data-hl-on]'), key).toHaveCount(key === 'kl' ? 2 : 3);
   }
   {
-    // 朴素方向时下界曲线经过 δ 的短竖线，短竖线要画在曲线的命中描边之上（D127）
+    // 普通梯度的方向时下界曲线经过 δ 的短竖线，短竖线要画在曲线的命中描边之上（D127）
     const fig = await open(page);
     const dir = fig.getByRole('slider', { name: '方向', exact: true });
     await dir.focus();

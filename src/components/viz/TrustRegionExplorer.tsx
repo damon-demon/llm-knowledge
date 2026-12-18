@@ -107,11 +107,11 @@ export function TrustRegionPlot({ dir, eta }: Props) {
           <path className="trx__curve trx__curve--gain" d={paths.gain} />
           <circle className="trx__dot" cx={trX(eta)} cy={trY(pt.gain)} r={3.5} />
         </g>
-        {/* δ 的短竖线画在曲线的命中描边之上：朴素方向时下界曲线正好经过它（D127） */}
+        {/* δ 的短竖线画在曲线的命中描边之上：普通梯度的方向时下界曲线正好经过它（D127） */}
         <g className="trx__step" data-hl="step">
           <line className="trx__hit" x1={trX(etaD)} y1={TRX.Y_BOT - 8} x2={trX(etaD)} y2={TRX.Y_BOT} />
           <line className="trx__delta" x1={trX(etaD)} y1={TRX.Y_BOT - 8} x2={trX(etaD)} y2={TRX.Y_BOT} />
-          <text className="trx__tick" x={trX(etaD) + 3} y={TRX.Y_BOT - 3}>
+          <text className="trx__tick" x={trX(etaD) + 6} y={TRX.Y_BOT - 3}>
             KL = δ
           </text>
         </g>
@@ -149,7 +149,7 @@ export function TrustRegionPlot({ dir, eta }: Props) {
         <p className="trx__row" data-hl="surr">
           {'代理目标 L − J(θ) = '}
           <b data-v="surr">{trFmt(pt.surr)}</b>
-          {`，比真实提升${over >= 0 ? '高' : '低'} `}
+          {`，比真实提升${over > -0.0005 ? '高' : '低'} `}
           <b data-v="over">{trFmt(Math.abs(over))}</b>
         </p>
         <p className="trx__row" data-hl="bound">

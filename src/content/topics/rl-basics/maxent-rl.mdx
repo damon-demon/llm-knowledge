@@ -88,11 +88,11 @@ questions:
       实现见本页「手撕」一节的 `maxent_rl.py`，要点：
 
       - **Gibbs 策略**：在 log 空间里算 $\log\pi_\text{ref} + q/\beta$，减去最大值再 softmax。最后一维是动作，一批 $q$ 可以一起算。
-      - **soft 价值**：$\max q + \beta\log\sum \pi_\text{ref}\,e^{(q - \max q)/\beta}$。不减最大值时，$q/\beta$ 超过 709 就在 float64 里溢出，比如 $q = 1$、$\beta = 0.001$。
+      - **soft 价值**：$m + \beta\log\sum \pi_\text{ref}\,e^{(q - m)/\beta}$，$m$ 是 $\pi_\text{ref} > 0$ 的动作里最大的 $q$。不减最大值时，$q/\beta$ 超过 709 就在 float64 里溢出，比如 $q = 1$、$\beta = 0.001$；$m$ 取到 $\pi_\text{ref} = 0$ 的动作上时，$\beta$ 小的时候求和会下溢成 0。
       - **soft 值迭代**：$Q = r + \gamma PV$，$V$ 换成 $Q$ 每一行的 soft 价值，残差小于 tol 就停，返回 $V$、$Q$ 和 Gibbs 策略。
       - **树上的回传**：叶子返回 reward，内部节点对子节点的价值取 soft 价值（参考策略均匀）。每个节点按子节点的价值取 Gibbs 策略，一路乘下来就是每条回答的概率。
 
-      **测试要查的。** 闭式解和图里的数。随机抽 400 个分布，目标都比 $\pi^*$ 的小，最大值等于 $\beta\log Z$。$\beta = 0.01$ 和 100 两端的极限，$\beta = 0.001$ 不溢出。均匀参考时 KL 正则和熵正则只差 $\beta\log 5$。在「MDP、回报与 Bellman 方程」那一页的网格上，$\beta$ 取 0.1、0.01、0.001 时 不加正则的最优价值 $V^*$（`value_iteration` 算的）和 soft 价值 $V$ 满足 $0 \le V^* - V < \beta\log 4/(1-\gamma)$，对 soft Q 贪心就是对 $V^*$ 贪心；$\beta = 10^4$ 时等于均匀策略的策略评估。不动点满足 soft Bellman 方程，而且每个动作上都有 $V(s) = Q(s, a) - \beta\log\frac{\pi^*(a \mid s)}{\pi_\text{ref}(a \mid s)}$。树上 $\beta \to 0$ 时趋于 `backward_induction` 的 1（回答 ba），逐 token 一路乘的概率等于整条回答的闭式解。最后是计算题的数。
+      **测试要查的。** 闭式解和图里的数。随机抽 400 个分布，目标都比 $\pi^*$ 的小，最大值等于 $\beta\log Z$。$\beta = 0.01$ 和 100 两端的极限，$\beta = 0.001$ 不溢出，$\pi_\text{ref}$ 有 0 时不下溢。均匀参考时 KL 正则和熵正则只差 $\beta\log 5$。在「MDP、回报与 Bellman 方程」那一页的网格上，$\beta$ 取 0.1、0.01、0.001 时不加正则的最优价值 $V^*$（`value_iteration` 算的）和 soft 价值 $V$ 满足 $0 \le V^* - V < \beta\log 4/(1-\gamma)$，对 soft Q 贪心就是对 $V^*$ 贪心；$\beta = 10^4$ 时等于均匀策略的策略评估。不动点满足 soft Bellman 方程，而且每个动作上都有 $V(s) = Q(s, a) - \beta\log\frac{\pi^*(a \mid s)}{\pi_\text{ref}(a \mid s)}$。树上 $\beta \to 0$ 时趋于 `backward_induction` 的 1（回答 ba），逐 token 一路乘的概率等于整条回答的闭式解。最后是计算题的数。
 related: [mdp-bellman, exploration-bandits, trust-region, kl-estimators, entropy-collapse]
 papers:
   - { title: "Reinforcement Learning with Deep Energy-Based Policies", arxiv: "1702.08165", year: 2017 }
@@ -119,7 +119,7 @@ import MaxEntExplorer from '@/components/viz/MaxEntExplorer';
 
 只最大化回报时，最优策略往往是确定的，每个状态选 $Q$ 最大的动作（见「MDP、回报与 Bellman 方程」那一页）。很多时候我们想让策略保持随机，为了继续探索（见「探索与多臂老虎机：ε-greedy、UCB 与 Thompson sampling」那一页），或者为了不离开一个已经不错的参考模型太远。办法是在目标里加一项正则。熵正则加上 $\alpha H(\pi)$，奖励随机性；KL 正则减去 $\beta\,\mathrm{KL}(\pi\|\pi_\text{ref})$，拉住和参考策略的距离。参考策略是均匀分布时，两者只差一个常数。
 
-加了正则以后，一步的问题有闭式解。最优策略是 $\pi_\text{ref}$ 乘上 $e^{r/\beta}$ 再归一化（$r$ 是 reward），$\beta$ 像温度：小时集中到参考策略给得出的动作里 reward 最高的那个上，大时回到参考策略。最大值是 soft 价值 $\beta\log Z$，它是 max 的光滑版本。多步时把下一步的 soft 价值并进这一步的 $Q$，每个状态上又是一个一步问题，这就是 soft Bellman 方程。
+加了正则以后，一步的问题有闭式解。最优策略是 $\pi_\text{ref}$ 乘上 $e^{r/\beta}$ 再归一化（$r$ 是 reward），$\beta$ 像温度：小时集中到参考策略给得出的动作里 reward 最高的那个上，大时回到参考策略。最大值是 soft 价值 $\beta\log Z$（$Z$ 是归一化常数），它是 max 的光滑版本。多步时把下一步的 soft 价值并进这一步的 $Q$，每个状态上又是一个一步问题，这就是 soft Bellman 方程。
 
 LLM 的 RLHF 目标 $\mathbb E[R] - \beta\,\mathrm{KL}(\pi\|\pi_\text{ref})$ 正是 KL 正则的 RL，$R$ 是整条回答的 reward。整条回答当一个动作时，闭式解就是 DPO 的出发点；逐 token 看是一棵确定的树上的 soft Bellman，logits 可以看成 soft Q。连续控制里的 SAC（Soft Actor-Critic，软演员-评论家）用的是熵正则，是 off-policy 的 actor-critic。
 
@@ -163,7 +163,7 @@ V(s) &= \beta\log\sum_a \pi_\text{ref}(a \mid s)\,e^{Q(s, a)/\beta}
 \end{aligned}
 $$
 
-最优策略是 $\pi^*(a \mid s) = \pi_\text{ref}(a \mid s)\,e^{(Q(s, a) - V(s))/\beta}$。soft Q-learning（1702.08165）的定理 1、定理 2 给的是熵正则的版本，定理 3 说反复做这两步的不动点迭代收敛。原因和值迭代一样：soft 价值对 $Q$ 在 sup 范数下是 1-Lipschitz 的，所以 soft Bellman 备份是 $\gamma$-压缩。每个状态上 $\max_a Q + \beta\log\pi_\text{ref}(a^* \mid s) \le V(s) \le \max_a Q$，均匀参考时两个不动点（Bellman 最优方程的解 $V^*$ 和 soft Bellman 方程的解 $V$）的差满足 $0 \le V^* - V \le \beta\log|\mathcal A|/(1-\gamma)$，$\beta \to 0$ 回到 Bellman 最优方程。「手撕」一节在「MDP、回报与 Bellman 方程」那一页的网格上验证：$\beta = 0.001$ 时差最多 0.0075，界是 0.0139。
+最优策略是 $\pi^*(a \mid s) = \pi_\text{ref}(a \mid s)\,e^{(Q(s, a) - V(s))/\beta}$。soft Q-learning（1702.08165）的定理 1、定理 2 给的是熵正则的版本，定理 3 说反复做这两步的不动点迭代收敛。原因和值迭代一样：soft 价值对 $Q$ 在 sup 范数下是 1-Lipschitz 的，所以 soft Bellman 备份是 $\gamma$-压缩。每个状态上 $\max_a Q + \beta\log\pi_\text{ref}(a^* \mid s) \le V(s) \le \max_a Q$（$a^*$ 是让 $Q(s, a)$ 最大的动作），均匀参考时两个不动点（Bellman 最优方程的解 $V^*$ 和 soft Bellman 方程的解 $V$）的差满足 $0 \le V^* - V \le \beta\log|\mathcal A|/(1-\gamma)$，$\beta \to 0$ 回到 Bellman 最优方程。「手撕」一节在「MDP、回报与 Bellman 方程」那一页的网格上验证：$\beta = 0.001$ 时差最多 0.0075，界是 0.0139。
 
 **每个动作上的一致性。** 对最优策略取 log，$Q(s, a) - \beta\log\frac{\pi^*(a \mid s)}{\pi_\text{ref}(a \mid s)} = V(s)$ 对每个动作都成立，不只是期望。转移确定时 $Q(s, a) = r(s, a) + \gamma V(s')$，于是 reward 可以写成 $\beta\log\frac{\pi^*}{\pi_\text{ref}}$ 加上 $V(s) - \gamma V(s')$，沿着轨迹加起来 $V$ 的项裂项抵消。$\gamma = 1$ 时一条轨迹上的 reward 之和就是 $\sum_t \beta\log\frac{\pi^*(a_t \mid s_t)}{\pi_\text{ref}(a_t \mid s_t)} + V(s_0)$（结束以后的价值记 0），From r to Q*（2404.12358）就是这样在 token 级推出 DPO 的隐式 reward，$V(s_0)$ 在同一道题的两条回答相减时抵消。
 
@@ -177,6 +177,6 @@ $$
 
 ## 手撕
 
-NumPy：`gibbs_policy` 是 KL 正则的最优策略，`soft_value` 是 soft 价值（先减最大值），`soft_value_iteration` 是表格 MDP 上的 soft 值迭代，`soft_backup` 和 `sequence_probs` 是 LLM 确定树上的 soft 回传和每条回答的概率。一步的例子和本页的图一样，网格用「MDP、回报与 Bellman 方程」那一页的。测试检查闭式解和图里的数，随机分布都不超过 $\pi^*$ 的目标，最大值等于 $\beta\log Z$，两端的极限和不溢出，均匀参考时和熵正则只差常数，网格上 $\beta \to 0$ 趋于 `mdp_bellman.value_iteration`（差在 0 和 $\beta\log 4/(1-\gamma)$ 之间）、$\beta$ 很大时等于均匀策略的 `policy_evaluation`，不动点的 soft Bellman 方程和每个动作上的一致性，树上 $\beta \to 0$ 趋于 `backward_induction`，逐 token 一路乘的概率等于整条回答的闭式解，以及计算题的数。
+NumPy：`gibbs_policy` 是 KL 正则的最优策略，`soft_value` 是 soft 价值（先减最大值），`soft_value_iteration` 是表格 MDP 上的 soft 值迭代，`soft_backup` 和 `sequence_probs` 是 LLM 确定树上的 soft 回传和每条回答的概率。一步的例子和本页的图一样，网格用「MDP、回报与 Bellman 方程」那一页的。测试检查闭式解和图里的数，随机分布都不超过 $\pi^*$ 的目标，最大值等于 $\beta\log Z$，两端的极限、不溢出和不下溢，均匀参考时和熵正则只差常数，网格上 $\beta \to 0$ 趋于 `mdp_bellman.value_iteration`（差在 0 和 $\beta\log 4/(1-\gamma)$ 之间）、$\beta$ 很大时等于均匀策略的 `policy_evaluation`，不动点的 soft Bellman 方程和每个动作上的一致性，树上 $\beta \to 0$ 趋于 `backward_induction`，逐 token 一路乘的概率等于整条回答的闭式解，以及计算题的数。
 
 <AnnotatedCode src="rl-basics/maxent_rl.py" region="main" />

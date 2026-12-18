@@ -57,6 +57,7 @@ describe('one step: the KL-regularised optimum', () => {
 
   it('does not overflow for small β', () => {
     expect(meSoftValue([1000, 0], [0.5, 0.5], 0.01)).toBeCloseTo(1000 + 0.01 * Math.log(0.5), 8);
+    expect(meSoftValue([1, 0], [0, 1], 1e-3)).toBe(0);
     expect(meGibbs([1000, 0], [0.5, 0.5], 0.01)[0]).toBe(1);
   });
 });
@@ -108,6 +109,7 @@ describe('the plot', () => {
     expect(html).toContain('data-beta="0.2" data-tree="0"');
     expect(read(renderToStaticMarkup(<MaxEntPlot beta={0.01} tree={false} />), 'er')).toBe('1.000');
     expect(read(renderToStaticMarkup(<MaxEntPlot beta={100} tree={false} />), 'kl')).toBe('0.000');
+    expect(html).not.toContain('<!-- -->');
   });
 
   it('reads out the tree at β = 0.2 and at β = 1', () => {
@@ -124,6 +126,8 @@ describe('the plot', () => {
     expect(read(b, 'pa')).toBe('0.533');
     expect(b).toContain('（V(s_a) 更大）');
     expect(b).toContain('data-beta="1" data-tree="1"');
+    expect(a).not.toContain('<!-- -->');
+    expect(b).not.toContain('<!-- -->');
   });
 
   it('draws π_ref hollow and π* solid in every group, and keeps every bar and label inside the board', () => {
@@ -160,6 +164,7 @@ describe('the plot', () => {
     expect(html).toContain('<g class="mex__first" data-hl="first"><text class="mex__elabel"');
     expect(html).toContain('>a 0.37</text>');
     expect(html).toContain('>b 0.63</text>');
+    expect([...html.matchAll(/class="mex__elabel"[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual(['a 0.37', 'b 0.63', 'a 0.62', 'b 0.38', 'a 0.99', 'b 0.01']);
     for (const [y, p] of [
       ['aa', '0.23'],
       ['ab', '0.14'],
