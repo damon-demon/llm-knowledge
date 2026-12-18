@@ -146,6 +146,22 @@ test('pointing at a curve, the δ mark or a readout row lights the same key, and
     await expect(lit, key).toContainText(LINES[key]);
     await expect(page.locator('[data-hl-on]'), key).toHaveCount(key === 'kl' ? 2 : 3);
   }
+  {
+    // 朴素方向时下界曲线经过 δ 的短竖线，短竖线要画在曲线的命中描边之上（D127）
+    const fig = await open(page);
+    const dir = fig.getByRole('slider', { name: '方向', exact: true });
+    await dir.focus();
+    await dir.press('Home');
+    await expect(fig.locator('.trx')).toHaveAttribute('data-dir', 'vanilla');
+    // 竖线的包围盒宽 0，Playwright 认为它不可见，所以直接指向它的中点
+    const box = await fig.locator('.trx__step .trx__delta').boundingBox();
+    if (!box) throw new Error('no δ mark');
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    if (mobile) await page.touchscreen.tap(x, y);
+    else await page.mouse.move(x, y);
+    await expect(lit, 'vanilla δ mark').toContainText(LINES.step);
+    await expect(page.locator('[data-hl-on]'), 'vanilla δ mark').toHaveCount(3);
+  }
   for (const [target, key] of [
     ['.trx__gain .trx__dot', 'gain'],
     ['.trx__clip .trx__ring', 'clip'],

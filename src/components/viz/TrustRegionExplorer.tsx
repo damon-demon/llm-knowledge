@@ -87,13 +87,6 @@ export function TrustRegionPlot({ dir, eta }: Props) {
           步长 η
         </text>
         <line className="trx__now" x1={trX(eta)} y1={TRX.Y_TOP} x2={trX(eta)} y2={TRX.Y_BOT} />
-        <g className="trx__step" data-hl="step">
-          <line className="trx__hit" x1={trX(etaD)} y1={TRX.Y_BOT - 8} x2={trX(etaD)} y2={TRX.Y_BOT} />
-          <line className="trx__delta" x1={trX(etaD)} y1={TRX.Y_BOT - 8} x2={trX(etaD)} y2={TRX.Y_BOT} />
-          <text className="trx__tick" x={trX(etaD) + 3} y={TRX.Y_BOT - 3}>
-            KL = δ
-          </text>
-        </g>
         <g className="trx__clip" data-hl="clip">
           <path className="trx__hit" d={paths.clip} />
           <path className="trx__curve trx__curve--clip" d={paths.clip} />
@@ -113,6 +106,14 @@ export function TrustRegionPlot({ dir, eta }: Props) {
           <path className="trx__hit" d={paths.gain} />
           <path className="trx__curve trx__curve--gain" d={paths.gain} />
           <circle className="trx__dot" cx={trX(eta)} cy={trY(pt.gain)} r={3.5} />
+        </g>
+        {/* δ 的短竖线画在曲线的命中描边之上：朴素方向时下界曲线正好经过它（D127） */}
+        <g className="trx__step" data-hl="step">
+          <line className="trx__hit" x1={trX(etaD)} y1={TRX.Y_BOT - 8} x2={trX(etaD)} y2={TRX.Y_BOT} />
+          <line className="trx__delta" x1={trX(etaD)} y1={TRX.Y_BOT - 8} x2={trX(etaD)} y2={TRX.Y_BOT} />
+          <text className="trx__tick" x={trX(etaD) + 3} y={TRX.Y_BOT - 3}>
+            KL = δ
+          </text>
         </g>
         <g className="trx__legend">
           <line className="trx__key trx__key--gain" x1={TRX.LEGEND_X[0]} y1={TRX.LEGEND_Y1} x2={TRX.LEGEND_X[0] + 14} y2={TRX.LEGEND_Y1} />
