@@ -193,7 +193,7 @@ $$
 \hat A_t = \sum_{l \ge 0} (\gamma\lambda)^l\,\delta_{t+l} = \delta_t + \gamma\lambda\,\hat A_{t+1}
 $$
 
-$\lambda = 1$ 时中间的 $V$ 逐项抵消，$\hat A_t = \sum_l \gamma^l r_{t+l} - V(s_t)$；$\lambda = 0$ 时 $\hat A_t = \delta_t$。回答足够长时，权重之和是 $1/(1-\gamma\lambda)$。value model 的回归目标是 $R_t = \hat A_t + V(s_t)$。LLM 的 RLHF 里常取 $\gamma = 1$。
+$\lambda = 1$ 时中间的 $V$ 逐项抵消，$\hat A_t = \sum_l \gamma^l r_{t+l} - V(s_t)$；$\lambda = 0$ 时 $\hat A_t = \delta_t$。回答足够长时，权重之和是 $1/(1-\gamma\lambda)$。value model 的回归目标是 $\hat A_t + V(s_t)$，也就是 λ-回报。LLM 的 RLHF 里常取 $\gamma = 1$。
 
 **RLHF 里的 reward。** 每个 token 扣掉 KL 惩罚，最后一个 token 再加上 reward model 的分数：
 

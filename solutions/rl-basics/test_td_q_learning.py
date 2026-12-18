@@ -8,6 +8,7 @@ from td_q_learning import (
     GOAL,
     START,
     cliff_step,
+    epsilon_greedy,
     greedy_path,
     lambda_returns,
     max_bias,
@@ -105,6 +106,11 @@ def test_the_cliff_moves_and_falls():
     assert cliff_step(START, 0) == ((2, 0), -1.0, False)
     assert cliff_step((2, 11), 1) == (GOAL, -1.0, True)
     assert cliff_step((0, 0), 0) == ((0, 0), -1.0, False)
+    # 并列取编号小的；ε = 1 时每个动作都会被探索到
+    q = np.array([-1.0, 0.3, 0.3, 0.2])
+    assert [epsilon_greedy(q, 0.0, mulberry32(s)) for s in range(1, 6)] == [1] * 5
+    rng = mulberry32(4)
+    assert set(epsilon_greedy(q, 1.0, rng) for _ in range(400)) == {0, 1, 2, 3}
 
 
 def test_q_learning_learns_the_path_along_the_cliff_and_sarsa_the_safe_path():
@@ -140,3 +146,4 @@ def test_q_learning_overestimates_and_double_q_learning_does_not():
     assert q[25:].mean() > 0.45
     assert dq[25:].mean() < 0.2
     assert q[25:].mean() > dq[25:].mean() + 0.3
+    assert dq[25:].mean() > 0.08  # 只更新一组时另一组一直是 0，只在探索时往左（ε / 2）

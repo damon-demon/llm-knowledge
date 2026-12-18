@@ -61,7 +61,7 @@ def ucb1(N, S, t, c=1.0):
 
 def thompson_bernoulli(N, S, rng):
     # @step:3 Thompson sampling：先验 Beta(1, 1)，每只手臂从后验 Beta(1 + 成功, 1 + 失败) 抽一个数，拉最大的
-    # 💡 面试里抽样可以直接用 random.betavariate；这里用区域外的 beta_sample，好和图用同一串随机数
+    # 💡 面试里抽样可以直接用 random.betavariate；这里用同一个文件里的 beta_sample，好和图用同一串随机数
     return argmax([beta_sample(rng, 1 + s, 1 + n - s) for n, s in zip(N, S)])  # @hl:ts
 
 

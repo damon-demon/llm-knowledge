@@ -117,7 +117,6 @@ def td_control(method, episodes, rng, eps=0.1, eta=0.5):
 
 def max_bias(double, episodes, rng, n_b=10, eps=0.1, eta=0.1):
     # @step:6 高估：A 往右直接结束（reward 0），往左到 B；B 的 n_b 个动作都结束，reward ~ N(−0.1, 1)，往左的真值是 −0.1
-    # ⚠️ Q-learning 用同一组估计既挑 B 里最大的动作、又给它估值，max 的期望偏高
     # Double Q-learning 每步随机挑一组来更新：用这一组挑动作，用另一组估值
     Q = [[np.zeros(2), np.zeros(n_b)] for _ in range(2)]  # Q-learning 只用第 0 组
 
@@ -139,6 +138,7 @@ def max_bias(double, episodes, rng, n_b=10, eps=0.1, eta=0.1):
             elif double:
                 nxt = Q[1 - i][s2][int(np.argmax(Q[i][s2]))]
             else:
+                # ⚠️ Q-learning 用同一组估计既挑 B 里最大的动作、又给它估值，max 的期望偏高
                 nxt = Q[0][s2].max()
             Q[i][s][a] += eta * (r + nxt - Q[i][s][a])
             if s2 is None:

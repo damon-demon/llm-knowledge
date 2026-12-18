@@ -100,6 +100,7 @@ def test_backward_induction_on_the_figure_tree():
     assert fmt(uniform_value(token_tree()["a"])) == "0.450"
     assert fmt(uniform_value(token_tree()["b"])) == "0.475"
     assert token_tree()["a"]["b"]["a"] == LEAF[2]
+    assert backward_induction({"a": 0.5, "b": 0.5}) == (0.5, "a")  # 并列时取先出现的 token
 
 
 def _tree(vocab, depth, reward, prefix=""):

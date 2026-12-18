@@ -153,6 +153,10 @@ describe('BanditPlot', () => {
     const eps = renderToStaticMarkup(<BanditPlot strategy="eps" eps={0.05} c={1} horizon={5000} />);
     expect(eps).toContain('当前（ε-greedy，ε = 0.05）前 5000 步的累计 regret：<b data-v="regret">165.1</b>');
     expect(eps).toContain('<b data-v="best">92.5%</b>');
+    // 当前设置的曲线最高时纵轴跟着它：ε = 0 的 4000 取到 5000（只看三条参照是 500）
+    const greedy = renderToStaticMarkup(<BanditPlot strategy="eps" eps={0} c={1} horizon={5000} />);
+    expect(greedy).toContain('<b data-v="regret">4000.0</b>');
+    expect(greedy).toContain(`d="${bdPath(bdSim('eps', 0).regret, 5000, 5000)}"`);
   });
 
   it('the axes fit the board: y rounds up to 1, 2 or 5 times a power of ten, the bars and their labels stay inside', () => {

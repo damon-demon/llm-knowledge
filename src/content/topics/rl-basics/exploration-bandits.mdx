@@ -6,7 +6,7 @@ summary: '多臂老虎机只有一个状态，每一步选一只手臂、拿一�
 keyPoints:
   - 'regret 是和一直拉最好的手臂相比少拿的期望 reward：$\mathrm{Regret}_T = T\mu^* - \mathbb E\sum_{t=1}^{T}\mu_{a_t} = \sum_a \Delta_a\, \mathbb E[N_T(a)]$，$\Delta_a = \mu^* - \mu_a$ 是差距，$N_T(a)$ 是前 $T$ 步拉手臂 $a$ 的次数。所以好的算法要让每只次优手臂被拉的次数只按 $\ln T$ 增长'
   - '固定 ε 的 ε-greedy 每一步有 ε 的概率均匀乱拉，每步至少多付 $\varepsilon \sum_a \Delta_a / K$，regret 线性增长；本页的老虎机上 ε = 0.1 时是每步 0.04。ε = 0 的纯贪心也不行，一只好手臂前几次运气不好就可能再也不被拉'
-  - 'UCB 拉 $\hat\mu_t(a) + c\sqrt{2\ln t / N_t(a)}$ 最大的手臂，$t$ 是已经拉过的总次数：由 Hoeffding 不等式，真实的均值以高概率不超过这个上界，对拉得少的手臂乐观。$c = 1$ 是 Auer 等 2002 年的 `UCB1`，reward 在 $[0, 1]$ 里时前 $T$ 步的期望 regret 不超过 $8\sum_a \ln T/\Delta_a + (1 + \pi^2/3)\sum_a \Delta_a$（求和跑遍次优手臂）。MCTS 的 UCT 在每个节点上把子节点当手臂用它'
+  - 'UCB 拉样本均值 $\hat\mu_t(a)$ 加上 $c\sqrt{2\ln t / N_t(a)}$ 最大的手臂，$t$ 是已经拉过的总次数：由 Hoeffding 不等式，真实的均值以高概率不超过这个上界，对拉得少的手臂乐观。$c = 1$ 是 Auer 等 2002 年的 `UCB1`，reward 在 $[0, 1]$ 里时前 $T$ 步的期望 regret 不超过 $8\sum_a \ln T/\Delta_a + (1 + \pi^2/3)\sum_a \Delta_a$（求和跑遍次优手臂）。MCTS 的 UCT 在每个节点上把子节点当手臂用它'
   - 'Thompson sampling 给每只手臂的成功率一个 Beta 后验，每一步各抽一个数、拉最大的，选到一只手臂的概率等于它是最好的那只的后验概率。1111.1797 的作者说他们第一次证明了它的 regret 是对数的；1205.4217 证明伯努利手臂上它达到 Lai–Robbins 下界的渐近速度。本页的图上前 5000 步它的累计 regret 是 18.3，`UCB1` 是 122.9（固定种子、50 次运行的平均，示意）'
   - 'RLHF、RLVR 可以看成以题目为上下文、整条回答为手臂的上下文 bandit。回答的空间太大，几乎每条回答只出现一次，按次数给的探索奖励区分不了；探索主要靠采样温度、每道题采一组回答和保住熵。`XPO`（2405.21046）给在线 DPO 加一项探索奖励，`VPO`（2405.19320）用价值函数做乐观或悲观的正则'
 stats:
@@ -24,7 +24,7 @@ questions:
       \mathrm{Regret}_T = T\mu^* - \mathbb E\Big[\sum_{t=1}^{T} \mu_{a_t}\Big]
       $$
 
-      按手臂归类，它等于 $\sum_a \Delta_a\, \mathbb E[N_T(a)]$，$N_T(a)$ 是前 $T$ 步拉 $a$ 的次数，所以 regret 由次优手臂被拉了多少次决定。这里用的是手臂的期望 $\mu_{a_t}$，不是实际拿到的 0 或 1，所以也叫伪 regret；本页的图画的是它在 50 次运行上的平均，是期望的一个估计。
+      按手臂归类，它等于 $\sum_a \Delta_a\, \mathbb E[N_T(a)]$，$N_T(a)$ 是前 $T$ 步拉 $a$ 的次数，所以 regret 由次优手臂被拉了多少次决定。这里用的是手臂的期望 $\mu_{a_t}$，不是实际拿到的 0 或 1，所以也叫伪 regret；本页的图画的是它在固定种子的 50 次运行上的平均，是期望的一个估计。
 
       **固定 ε 是线性的。** 每一步以概率 ε 均匀乱拉，乱拉的那一步期望多付 $\sum_a \Delta_a / K$，所以每一步至少多付 $\varepsilon \sum_a \Delta_a / K$，累计起来和 $T$ 成正比。本页的老虎机上 $\sum_a \Delta_a = 0.8 + 0.6 + 0.4 + 0.2 = 2.0$，$K = 5$，ε = 0.1 时每步 0.04；图里 ε-greedy 第 2000 步到第 5000 步的累计 regret 从 104.1 涨到 222.7，斜率约 0.0395，比 0.04 略低是 50 次运行的抽样误差（期望的斜率不会低于 0.04）。让 ε 随时间变小可以改善，但要调好变小的速度：Auer 等 2002 年的定理 3 让 ε 大约按步数的倒数变小，证明了对数的 regret，但要事先知道一个不超过最好和次好手臂之差的正数。
 
@@ -35,7 +35,7 @@ questions:
     type: 计算
     q: UCB 的探索项从哪来？已经拉了 100 次，手臂 A 拉过 80 次、样本均值 0.60，手臂 B 拉过 20 次、样本均值 0.50，$c = 1$ 时选哪只？$c = 0.25$ 呢？本页的老虎机上 Auer 等的上界是多少，和图里的实际值差多少？
     a: |
-      **从哪来。** reward 在 $[0, 1]$ 里时，Hoeffding 不等式给出 $P\big(\mu_a \ge \hat\mu_t(a) + u\big) \le e^{-2 N_t(a) u^2}$。取 $u = \sqrt{2\ln t / N_t(a)}$，右边是 $t^{-4}$，所以真实的均值以很高的概率不超过 $\hat\mu_t(a) + u$。拉上界最大的手臂叫「面对不确定性时乐观」：上界大，要么这只手臂真的好（利用），要么拉得少、区间宽（探索）；拉多了区间变窄，探索自己就停了。
+      **从哪来。** 记 $\hat\mu_t(a)$ 是手臂 $a$ 拉过的 $N_t(a)$ 次的样本均值。reward 在 $[0, 1]$ 里时，Hoeffding 不等式给出 $P\big(\mu_a \ge \hat\mu_t(a) + u\big) \le e^{-2 N_t(a) u^2}$。取 $u = \sqrt{2\ln t / N_t(a)}$，右边是 $t^{-4}$，所以真实的均值以很高的概率不超过 $\hat\mu_t(a) + u$。拉上界最大的手臂叫「面对不确定性时乐观」：上界大，要么这只手臂真的好（利用），要么拉得少、区间宽（探索）；拉多了区间变窄，探索自己就停了。
 
       **算一步。** $\ln 100 \approx 4.605$，$2\ln 100 \approx 9.210$。
 
@@ -46,7 +46,7 @@ questions:
 
       **上界。** Auer 等 2002 年的定理 1 说，reward 的分布在 $[0, 1]$ 里时，$c = 1$ 的 UCB 前 $T$ 步的期望 regret 不超过 $8\sum_a \ln T/\Delta_a + (1 + \pi^2/3)\sum_a \Delta_a$，求和跑遍次优手臂。本页的差距是 0.8、0.6、0.4、0.2，$\sum_a 1/\Delta_a \approx 10.417$，$\ln 5000 \approx 8.517$，第一项 $8 \times 8.517 \times 10.417 \approx 709.8$，加上 $(1 + \pi^2/3) \times 2.0 \approx 8.58$，约 718.3。图里 $c = 1$ 的 UCB 前 5000 步实际是 122.9（固定种子、50 次运行的平均），不到上界的五分之一。上界是对所有 reward 在 $[0, 1]$ 里的老虎机都成立的保证，常数很松；把 $c$ 拖到 0.5，regret 降到 35.8，可定理 1 是按 $c = 1$ 证的，这时不再适用。
 
-      **别的写法。** Sutton & Barto 第 2 版式 2.10 写成 $c\sqrt{\ln t / N_t(a)}$，根号里没有 2，那里的 $c$ 是这里的 $\sqrt 2$ 倍；书里的 $t$ 是当前的步数，比这里已经拉过的总次数大 1，$N_t(a) = 0$ 的手臂直接当作最大的。「Best-of-N、PRM 引导的 beam search 与 MCTS」那一页的 UCT 也是这种写法，在每个节点上把子节点当手臂。
+      **别的写法。** Sutton & Barto 第 2 版式 2.10 写成 $c\sqrt{\ln t / N_t(a)}$，根号里没有 2，那里的 $c$ 是这里的 $\sqrt 2$ 倍；书里的 $t$ 是当前的步数，比这里已经拉过的总次数大 1，$N_t(a) = 0$ 的手臂直接当作最大的。「Best-of-N、PRM 引导的 beam search 与 MCTS」那一页的 UCT 的根号里也没有 2，没访问过的子节点也直接当作最大的，在每个节点上把子节点当手臂。
   - id: bandit-ucb-ts
     type: 对比
     q: 对照本页「图示」一节，UCB 和 Thompson sampling 各怎样决定拉哪只手臂？两者在图里的累计 regret、拉最好的手臂的比例差多少？什么场合选哪个？
@@ -54,7 +54,7 @@ questions:
       - **怎么选。** UCB 对每只手臂算一个置信上界，拉最大的；同样的历史一定选同一只，是确定的。Thompson sampling 给每只手臂的成功率一个后验，先验是 $\mathrm{Beta}(1, 1)$，成功 $S_a$ 次、失败 $F_a$ 次以后是 $\mathrm{Beta}(1 + S_a, 1 + F_a)$；每一步从每个后验各抽一个数，拉最大的。选到一只手臂的概率正好是「它是最好的那只」的后验概率，所以也叫概率匹配（probability matching）。
       - **探索从哪来。** UCB 的探索在探索项里，拉得少的手臂区间宽；Thompson sampling 的探索在抽样的随机性里，后验宽的手臂偶尔会抽出大数。两边都在不确定的时候给手臂机会，拉多了机会就小了。
       - **图里。** 默认 UCB、$c = 1$，前 5000 步的累计 regret 是 122.9（固定种子、50 次运行的平均，下同），最好的手臂拉了 92.3%。切到 Thompson sampling 是 18.3 和 98.9%。步数拖到 100，UCB 是 20.5，Thompson sampling 是 9.0。UCB 的 $c$ 拖到 0.5 是 35.8，拖到 2 是 356.6，这个常数要调；Thompson sampling 没有探索常数，代价是要选先验、要能从后验里抽样。
-      - **理论。** 两者都是对数 regret。1205.4217 证明伯努利手臂上 Thompson sampling 达到 Lai–Robbins 下界的渐近速度。`UCB1` 的上界里每只次优手臂的系数是 $8/\Delta_a$，下界的系数是 $\Delta_a / \mathrm{KL}(\mu_a \,\|\, \mu^*)$；由 Pinsker 不等式 $\mathrm{KL}(\mu_a \,\|\, \mu^*) \ge 2\Delta_a^2$，下界的系数不超过 $1/(2\Delta_a)$，上界比它大 16 倍以上。
+      - **理论。** 两者都是对数 regret。1205.4217 证明伯努利手臂上 Thompson sampling 达到 Lai–Robbins 下界的渐近速度。`UCB1` 的上界里每只次优手臂的系数是 $8/\Delta_a$，下界的系数是 $\Delta_a / \mathrm{KL}(\mu_a \,\|\, \mu^*)$；由 Pinsker 不等式 $\mathrm{KL}(\mu_a \,\|\, \mu^*) \ge 2\Delta_a^2$，下界的系数不超过 $1/(2\Delta_a)$，上界的系数是它的 16 倍以上。
       - **什么场合。** 一批请求要同时决定、反馈又有延迟时（比如推荐一次给很多用户出结果），UCB 在同一份历史上给每个请求算出同一只手臂，Thompson sampling 每次抽的不同，自然分散到几只手臂上；Russo 等的教程（1707.02038，v3）第 6.4 节讲的就是这种并发的用法，1111.1797 的摘要也把延迟反馈下 regret 小列为它的优点之一。要确定、能复现、有显式的置信区间时用 UCB。reward 模型是神经网络时，两边都只能近似，一边近似后验，一边近似置信区间。Chapelle 和 Li（NeurIPS 2011）在模拟和真实数据上的实验说 Thompson sampling 很有竞争力，又因为它很容易实现，建议把它列为标准的对比基线之一。
   - id: bandit-llm
     type: 开放
@@ -83,7 +83,7 @@ questions:
 
       - **ε-greedy**：先用一个随机数决定探不探索，探索时再用一个数均匀地选手臂；不探索时拉样本均值最大的，没拉过的算 0，并列取编号小的。
       - **`UCB1`**：前 $K$ 步每只拉一次，不然 $N_t(a) = 0$ 时要除以 0；之后的探索项是 $c\sqrt{2\ln t / N_t(a)}$，$t$ 是已经拉过的总次数。
-      - **Thompson sampling**：后验是 $\mathrm{Beta}(1 + S_a, 1 + F_a)$，每一步每只手臂抽一个数。Beta 用两个 Gamma 的比值抽，Gamma 用 Marsaglia–Tsang 的方法（在区域外）。
+      - **Thompson sampling**：后验是 $\mathrm{Beta}(1 + S_a, 1 + F_a)$，每一步每只手臂抽一个数。Beta 用两个 Gamma 的比值抽，Gamma 用 Marsaglia–Tsang 的方法（这两个抽样函数在 `exploration_bandits.py` 里，本页「手撕」一节没有列出）。
       - **regret**：`np.cumsum` 累加每一步的 $\mu^* - \mu_{a_t}$，前面补一个 0，下标 $t$ 就是前 $t$ 步。
 
       **测试要查的。** `UCB1` 前 5 步正好把每只拉一次；后验的成功和失败没读反；ε = 0 时第一只手臂被一直拉下去；只有一只手臂时 regret 恒为 0；Gamma 和 Beta 抽样的均值和方差；种子 1 的第一次运行和 `src/lib/exploration-bandits.ts` 一步步一致（三种策略的读数和各手臂的次数）；图里 ε-greedy 和 `UCB1` 的平均；固定 ε 后半段的斜率约 0.04，`UCB1` 涨得慢得多；ε 小的前期慢、后期好；Thompson sampling 比 `UCB1` 低；Auer 等的上界和 Lai–Robbins 的常数。对数里用错次数、探索项少了 2、并列取编号大的、后验读反，这些都过不了测试。
@@ -137,7 +137,7 @@ $$
 
 所以只要控制住每只次优手臂被拉的次数。
 
-**UCB 什么时候不再拉一只次优手臂。** 设 $u_t(a) = \sqrt{2\ln t / N_t(a)}$。两只手臂的区间都没出错时（出错的概率按 $t^{-4}$ 衰减），次优手臂的上界不超过 $\mu_a + 2u_t(a)$，最好的手臂的上界不低于 $\mu^*$。前者小于后者、也就是 $2u_t(a) < \Delta_a$ 时它就不会被选，换成次数是：
+**UCB 什么时候不再拉一只次优手臂。** 设 $c = 1$，探索项 $u_t(a) = \sqrt{2\ln t / N_t(a)}$。两只手臂的区间都没出错时（reward 在 $[0, 1]$ 里时，由 Hoeffding 不等式，出错的概率按 $t^{-4}$ 衰减），次优手臂的上界不超过 $\mu_a + 2u_t(a)$，最好的手臂的上界不低于 $\mu^*$。前者小于后者、也就是 $2u_t(a) < \Delta_a$ 时它就不会被选，换成次数是：
 
 $$
 N_t(a) > \frac{8 \ln t}{\Delta_a^2}
@@ -161,6 +161,6 @@ $$
 
 ## 手撕
 
-纯 Python + NumPy：`epsilon_greedy`、`ucb1`、`thompson_bernoulli` 是三种策略，`run_bandit` 按和本页的图一样的顺序取随机数跑一次（随机数是 `mulberry32.py`，Beta 抽样在区域外），`regret` 用 `np.cumsum` 算累计的伪 regret，`auer_bound` 算 Auer 等的上界，`lai_robbins` 算 Lai–Robbins 下界里 $\ln T$ 前面的常数。测试检查图里的读数、`UCB1` 先把每只手臂拉一次、只有一只手臂时 regret 为 0，以及线性和对数的增长。
+纯 Python + NumPy：`epsilon_greedy`、`ucb1`、`thompson_bernoulli` 是三种策略，`run_bandit` 按和本页的图一样的顺序取随机数跑一次（随机数是 `mulberry32.py`，Beta 抽样的 `beta_sample` 在同一个文件里，下面没有列出），`regret` 用 `np.cumsum` 算累计的伪 regret，`auer_bound` 算 Auer 等的上界，`lai_robbins` 算 Lai–Robbins 下界里 $\ln T$ 前面的常数。测试检查图里的读数、`UCB1` 先把每只手臂拉一次、只有一只手臂时 regret 为 0，以及线性和对数的增长。
 
 <AnnotatedCode src="rl-basics/exploration_bandits.py" region="main" />
