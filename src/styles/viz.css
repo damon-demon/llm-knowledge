@@ -1509,3 +1509,37 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 
 .viz-svg .blx__dot, .viz-svg .blx__pt--er { pointer-events: none; }
 .viz-svg .acx__dot, .viz-svg .acx__best { pointer-events: none; }
+
+/* ---------- ImportanceExplorer（importance-sampling 的「图示」：π 和 μ 的柱，截到 C 以后的偏差平方、方差和均方误差，不截断和加权的均方误差，T 步连乘的方差和有效样本量的比例） ---------- */
+.isx .viz-svg { max-width: 560px; margin-inline: auto; }
+.isx__pi { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.2; }
+.isx__mu { fill: var(--accent); }
+.isx__grid { stroke: var(--border); stroke-width: 1; }
+.isx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .isx__tick { font-size: 8px; fill: var(--text-2); }
+.viz-svg .isx__title { font-size: 8.5px; fill: var(--text); }
+.isx__curve { fill: none; stroke-width: 1.5; }
+.isx__curve--bias, .isx__curve--var { stroke: var(--text-2); }
+.isx__curve--bias { stroke-dasharray: 4 3; }
+.isx__curve--mse, .isx__curve--prod { stroke: var(--accent); stroke-width: 2.2; }
+.isx__curve--ess { stroke: var(--text-2); stroke-width: 2; }
+/* 细线外面套一条透明的粗线，接得到指针 */
+.viz-svg .isx__hit, .viz-svg [data-hl-on] .isx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.isx__ref { stroke: var(--text-2); stroke-width: 1.2; stroke-dasharray: 1 2; }
+.isx__ref--wis { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.isx__now { stroke: var(--viz-muted); stroke-width: 1; opacity: 0.7; }
+.isx__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.2; }
+.isx__ring { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.5; }
+.viz-svg .isx__legend text { font-size: 8.5px; fill: var(--text-2); }
+.isx__key { stroke-width: 1.5; }
+.isx__key--bias, .isx__key--var { stroke: var(--text-2); }
+.isx__key--bias { stroke-dasharray: 4 3; }
+.isx__key--ref { stroke: var(--text-2); stroke-width: 1.2; stroke-dasharray: 1 2; }
+.isx__key--mse, .isx__key--prod { stroke: var(--accent); stroke-width: 2.2; }
+.isx__key--wis { stroke: var(--accent); stroke-dasharray: 5 3; }
+.isx__key--ess { stroke: var(--text-2); stroke-width: 2; }
+.isx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.isx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.isx__read b { color: var(--accent); }
+.isx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.isx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
