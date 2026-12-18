@@ -74,7 +74,7 @@ questions:
       **追问：每个 prompt 只采一条 rollout 能训好吗？** 2026 年的 2607.07508（4 位作者，只看了摘要）说，`SAO` 是为异步 RL 设计的：GRPO 的按组采样不能自然地放进异步的 agentic 训练，它把按组采样换成每个 prompt 一条 rollout，以减少 off-policy 的影响、提高泛化，再配上 value model 的训练设计和严格的双侧 token 级 clip。摘要说它训练一千步都稳定，在 agentic 编程和推理的基准上（例如 `SWE-Bench Verified`、`BeyondAIME`、`IMOAnswerBench`）一直比 GRPO 和它的变体好，用在了 `GLM-5.2`（`750B-A40B`）的 agentic RL 流水线里。
   - id: turncredit-code
     type: 手撕
-    q: 手撕：在三轮的玩具任务上实现四种优势估计（轨迹级、GiGPO 的锚状态、轮级 GAE、分叉比较），验证分叉的估计对这一轮的真实优势无偏，$\lambda = 1$ 的 GAE 等于回报减去 $V$。
+    q: 手撕：在三轮的玩具任务上实现四种优势估计（轨迹级、GiGPO 的锚状态、轮级 GAE、分叉比较），验证分叉的估计对这一轮的真实优势无偏，$\lambda = 1$ 的 GAE 等于回报减去 $\hat V$。
     a: |
       见本页「手撕」一节。要点：
 
