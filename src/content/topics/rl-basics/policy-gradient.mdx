@@ -49,7 +49,7 @@ questions:
 
       **不一定降低方差。** 去掉的是期望为 0 的项，但它们和留下的项可能相关。本页「推导」一节的反例里，每个 token 固定扣 0.2，reward-to-go 反而让方差从 0.278 升到 0.330；去掉的那一份代价恰好起了 baseline 的作用。加 KL 惩罚时（本页「图示」一节第 ④ 步）它从 0.755 降到 0.732。一般说它常常降方差，并不总是。
 
-      **收敛。** Agarwal 等（1908.00261）证明表格型的 softmax 参数化下，用精确梯度、步长不超过 $(1 - \gamma)^3 / 8$、起始分布处处为正时，策略梯度得到的价值收敛到 $V^*$，但只证了渐近的收敛，没有给速度（他们猜测在状态数这类量上可能指数地慢）；同一篇论文里，加 log barrier 正则以后证出了多项式的迭代次数，自然策略梯度的迭代次数和状态数、动作数都无关（都是表格型、精确梯度）。他们还指出，最优策略是确定的，softmax 要把参数推到无穷远才达到它，而接近确定的策略梯度接近 0。
+      **收敛。** Agarwal 等（1908.00261）证明表格型的 softmax 参数化下，用精确梯度、步长不超过 $(1 - \gamma)^3 / 8$、起始分布处处为正时，策略梯度得到的价值收敛到 $V^*$，但只证了渐近的收敛，没有给速度（他们猜测在状态数这类量上可能指数地慢）；同一篇论文里，加 log barrier 正则以后证出了多项式的迭代次数，自然策略梯度的迭代次数和状态数、动作数都无关（都是表格型、精确梯度）。他们还指出，最优策略是确定的，softmax 要把参数推到无穷远才达到它，而接近确定的策略梯度接近 0。自然策略梯度用 Fisher 矩阵重新度量步长，表格型 softmax 下每个 logit 按优势本身更新，见「TRPO、自然梯度与 PPO 的由来」那一页。
   - id: pg-softmax-calc
     type: 计算
     q: 一个位置上的 softmax 有 3 个 token，logits 取 $z = \log(0.5, 0.3, 0.2)$。采到第 2 个 token，reward 是 $R = 1$。算 $\nabla_z \log \pi$ 和这一个样本的 REINFORCE 估计；步长 $\eta = 1$ 更新一次以后三个概率各是多少？$R$ 总是正数时，每次都把采到的 token 推高，为什么期望上还是对的？
@@ -107,7 +107,7 @@ questions:
       - **代理 loss 和 SFT**：$-\mathrm{mean}((R + \text{shift}) \log \pi)$；SFT 只平均 reward 为 1 的样本的 score。
 
       **测试要查的。** 精确梯度等于对 $J$ 做中心差分（12 个参数都查）；score 按 $\pi$ 的期望是 0；单条样本的估计按 $\pi$ 平均等于精确梯度，加不加常数都一样；用 `mulberry32` 固定种子采 20000 条，估计离精确梯度不到 0.01；reward-to-go 和整条回报的期望都等于带 KL 惩罚的目标的差分，方差 0.755 和 0.732，每个 token 扣 0.2 时反过来是 0.278 和 0.330；代理 loss 的差分（$R$ 不变）等于估计取负号，PyTorch 的自动求导也一样；SFT 等于估计除以对的比例 $\hat J = 0.5$；图里的读数。
-related: [mdp-bellman, baseline-advantage, actor-critic, loss-aggregation]
+related: [mdp-bellman, baseline-advantage, actor-critic, loss-aggregation, trust-region]
 papers:
   - { title: "Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning", url: "https://doi.org/10.1007/BF00992696", year: 1992 }
   - { title: "Policy Gradient Methods for Reinforcement Learning with Function Approximation", url: "https://proceedings.neurips.cc/paper_files/paper/1999/hash/464d828b85b0bed98e80ade0a5c43b0f-Abstract.html", year: 1999 }

@@ -95,7 +95,7 @@ questions:
       4. **协方差项的均值只在有效 token 上算**，padding 不进分子也不进分母。
       5. **Clip-Cov 挑的个数不能超过候选的个数**；挑中的 token 只是这一步不产生梯度，不是从数据里删掉。
       6. **怎么测机制**：表格型 softmax 策略（每个 logit 是独立参数）沿优势走一小步 $z \leftarrow z + \eta A$，熵的变化应当约等于 $-\eta\,\mathrm{Cov}(\log\pi, A)$，测试用有限差分核对。
-related: [grpo-variants, ppo-clip-gae, rl-reasoning-boundary]
+related: [grpo-variants, ppo-clip-gae, rl-reasoning-boundary, trust-region]
 papers:
   - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
   - { title: "The Entropy Mechanism of Reinforcement Learning for Reasoning Language Models", arxiv: "2505.22617", year: 2025 }
@@ -147,7 +147,7 @@ $$
 \Delta H \approx -\eta\,\mathrm{Cov}_{a\sim\pi}\big(\log\pi_a,\ \pi_a A_a\big)
 $$
 
-自然策略梯度给 $\Delta z_a = \eta A_a$，所以
+自然策略梯度给 $\Delta z_a = \eta A_a$（来历见「TRPO、自然梯度与 PPO 的由来」那一页），所以
 
 $$
 \Delta H \approx -\eta\,\mathrm{Cov}_{a\sim\pi}\big(\log\pi_a,\ A_a\big)

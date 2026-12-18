@@ -26,7 +26,7 @@ questions:
 
       $N$ 个样本的平均期望不变。这叫普通重要性采样。
 
-      **对什么无偏。** 对目标策略下 $f$ 的期望无偏，对任意样本数都成立，不是样本很多时才成立。强化学习里 $f$ 可以是回报，也可以是 $\nabla \log \pi \cdot A$ 这样的梯度项（这时 $\rho$ 只改对给定状态下动作的分布，状态的分布要另外修正，见本页「面试追问」一节的第二道概念题）：PPO 的比值 $\pi_\theta/\pi_\text{old}$ 就是这里的 $\rho$，行为策略是采样时的旧策略。
+      **对什么无偏。** 对目标策略下 $f$ 的期望无偏，对任意样本数都成立，不是样本很多时才成立。强化学习里 $f$ 可以是回报，也可以是 $\nabla \log \pi \cdot A$ 这样的梯度项（这时 $\rho$ 只改对给定状态下动作的分布，状态的分布要另外修正，见本页「面试追问」一节的第二道概念题）：PPO 的比值 $\pi_\theta/\pi_\text{old}$ 就是这里的 $\rho$，行为策略是采样时的旧策略。这个比值怎样从 TRPO（信任域策略优化）的代理目标里来，见「TRPO、自然梯度与 PPO 的由来」那一页。
 
       **条件。** $\pi(a) f(a) \ne 0$ 的地方要有 $\mu(a) > 0$（Owen 的 Monte Carlo 教材第 9 章，定理 9.1）。Sutton & Barto 第 2 版 5.5 节把对所有 $f$ 都适用的版本叫作 coverage：$\pi(a|s) > 0$ 的地方 $b(a|s) > 0$，他们把行为策略记作 $b$。加权的估计（见本页「面试追问」一节的对比题）需要这个更强的条件，Owen 在第 9.2 节指出了这一点。
 
@@ -90,7 +90,7 @@ questions:
       - **逐步**：`np.cumprod` 得到每一步的累积权重，第 $t$ 步的奖励乘第 $t$ 列；整条轨迹的估计只用最后一列。
 
       **测试要查的。** 估计只和每个回答被采到的次数有关，按次数枚举（多项分布）就能得到精确的期望和方差：普通的估计在每个偏移、每个样本数下都对 $\mathbb E_\pi[R]$ 无偏，方差等于闭式；行为策略不采 $y_3$ 时漏掉它的那一份；$\mu = \pi$ 时几种估计都等于样本平均，有效样本量等于样本数；加权的估计一个样本时期望是 $\mathbb E_\mu[R]$，偏差随样本数单调变小；截断少掉的正好是 $\mathbb E_\mu[(\rho - C)_+ R]$，$C$ 很大时等于普通的估计，10 个样本时最好的 $C$ 和图里一样；3 步轨迹上枚举 27 条序列，连乘的二阶矩是 $(1+\chi^2)^3$；逐步和整条的估计都对 $\pi$ 下的期望回报无偏，2 步和 3 步的例子里逐步的方差更小，只有最后一步有奖励时两者在每条轨迹上相等；固定种子的模拟只查范围。
-related: [on-off-policy, td-q-learning, kl-estimators]
+related: [on-off-policy, td-q-learning, trust-region, kl-estimators]
 papers:
   - { title: "Eligibility Traces for Off-Policy Policy Evaluation", url: "https://hdl.handle.net/20.500.14394/10401", year: 2000 }
   - { title: "Monte Carlo theory, methods and examples, Chapter 9: Importance sampling", url: "https://artowen.su.domains/mc/Ch-var-is.pdf", year: 2013 }

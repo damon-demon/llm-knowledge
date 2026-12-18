@@ -191,19 +191,19 @@ test('the figure fits, and every label fits its column or the board at every ste
   await expectFiguresFit(page);
 });
 
-test('the glossary sends REINFORCE here; ppo-dpo-grpo, loss-aggregation and latent-reasoning point here, and mdp-bellman, baseline-advantage, actor-critic and loss-aggregation are related both ways', async ({ page }) => {
+test('the glossary sends REINFORCE here; ppo-dpo-grpo, loss-aggregation, latent-reasoning and trust-region point here, and mdp-bellman, baseline-advantage, actor-critic, loss-aggregation and trust-region are related both ways', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   await expect(page.locator('#gl-reinforce')).toHaveCount(1);
   await expect(page.locator('#gl-reinforce .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['rl-basics/mdp-bellman', 'rl-basics/baseline-advantage', 'rl-basics/actor-critic', 'alignment-rl/loss-aggregation'];
+  const others = ['rl-basics/mdp-bellman', 'rl-basics/baseline-advantage', 'rl-basics/actor-critic', 'alignment-rl/loss-aggregation', 'rl-basics/trust-region'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
   for (const other of others) {
     await page.goto(`${other}/`);
     await expect(page.locator('#related a[href$="rl-basics/policy-gradient/"]'), other).toHaveCount(1);
   }
-  for (const other of ['alignment-rl/ppo-dpo-grpo', 'alignment-rl/loss-aggregation', 'reasoning/latent-reasoning']) {
+  for (const other of ['alignment-rl/ppo-dpo-grpo', 'alignment-rl/loss-aggregation', 'reasoning/latent-reasoning', 'rl-basics/trust-region']) {
     await page.goto(`${other}/`);
     await expect(page.locator('.article'), other).toContainText(TITLE);
   }

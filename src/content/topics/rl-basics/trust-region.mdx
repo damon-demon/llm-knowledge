@@ -1,0 +1,240 @@
+---
+title: TRPO、自然梯度与 PPO 的由来
+module: rl-basics
+order: 9
+summary: '策略梯度只给方向，不说能走多远：参数的一小步可能让策略变很多，而代理目标用的是旧策略的状态分布，步子一大就不准。性能差引理把真实提升写成新策略的状态分布下优势的累加，TRPO 据此用最大 KL 的惩罚给出改进的下界，实际改成平均 KL 不超过 δ 的约束，用共轭梯度求 Fisher 矩阵的逆乘梯度，再回溯线搜索。在 KL 的二阶近似下最陡的方向就是自然梯度，表格型 softmax 时每个 logit 按优势本身更新。PPO 用 clip 或自适应的 KL 惩罚代替约束，只用一阶优化；clip 只管被采样的 token 的比值，不是真正的信任域'
+keyPoints:
+  - '性能差引理：$J(\pi'') - J(\pi) = \sum_s d^{\pi''}(s) \sum_a \pi''(a \mid s) A^\pi(s, a)$，$d^{\pi''}$ 是新策略不归一化的折扣访问权重（TRPO 的式 2）。代理目标 $L_\pi(\pi'')$ 把 $d^{\pi''}$ 换成旧策略的 $d^\pi$，在 $\pi'' = \pi$ 处值和梯度都与 $J$ 相同，这个梯度就是策略梯度；两个策略离得越远，状态分布差得越多'
+  - 'TRPO 的定理 1 对任意两个策略成立，换成 KL 是 $J(\pi'') \ge L_\pi(\pi'') - C\,\mathrm{KL}^{\max}(\pi, \pi'')$，$C = 4\gamma\max_{s,a}|A^\pi(s, a)|/(1-\gamma)^2$，$\mathrm{KL}^{\max}$ 是各个状态上 $\mathrm{KL}(\pi\|\pi'')$ 的最大值。优势精确、每步最大化右边时回报单调不降；按理论的 $C$ 步长太小，实际改成平均 KL 不超过 $\delta$（实验都用 0.01），论文自己说这是启发式的近似'
+  - '平均 KL 在 $\Delta = 0$ 附近是 $\frac12\Delta^\top F\Delta$，$F = \mathbb E[\nabla\log\pi\,\nabla\log\pi^\top]$ 是 Fisher 矩阵。在这个约束下最大化 $g^\top\Delta$，方向是 $F^{-1}g$，这就是自然梯度（Kakade 2001）。TRPO 用共轭梯度、只靠 Fisher 乘向量求 $F^{-1}g$（论文说迭代 10 次就很有效），最大步长让二次近似的 KL 正好是 $\delta$，再回溯线搜索，检查真实的 KL 和代理目标'
+  - '表格型 softmax 时自然梯度的一步是 $\pi''(a \mid s) \propto \pi(a \mid s)\, e^{\eta A^\pi(s, a)}$，更新量里没有 $d^\pi(s)$ 和 $\pi(a \mid s)$ 这两个因子（各状态共同的常数 $\sum_s d^\pi(s)$ 并进了步长 $\eta$；Agarwal 等，1908.00261 v5 的引理 5.1）；普通梯度是 $d^\pi(s)\,\pi(a \mid s)\,A^\pi(s, a)$。$\pi\, e^{\eta A}$ 归一化也是 $\mathbb E_{\pi''}[A] - \frac1\eta\mathrm{KL}(\pi''\|\pi)$ 的最大值点，即以 KL 为距离的策略镜像下降的一步'
+  - 'PPO 用一阶优化模仿 TRPO：clip 目标是未 clip 的代理目标的下界，或者减去 KL 惩罚、按目标 KL 调系数 $\beta$；论文比较的设置里，7 个 MuJoCo 任务上 $\epsilon = 0.2$ 的 clip 平均得分最高。clip 只限制被采样到的 token 的概率比，朝有利方向越过边界以后只是没有梯度，不是真正的信任域；2602.04879 改为直接约束估计出来的全变差或 KL'
+stats:
+  - { value: "C = 12.8", label: "本页的图里 TRPO 下界的系数 4γ·max|A|/(1 − γ)²（γ = 0.5，max|A| = 1.6）：平均 KL 正好是 0.01 的一步，自然梯度的真实提升是 0.082，下界已经是 −0.557（示意）" }
+  - { value: "δ = 0.01", label: "TRPO 论文所有实验用的平均 KL 上限；附录 C 说共轭梯度迭代 10 次就很有效，Fisher 乘向量可以只用 10% 的数据算" }
+  - { value: "0.82", label: "PPO 论文 7 个 MuJoCo 任务、各 3 个种子的平均归一化得分（随机策略 0，最好的结果 1）里 ε = 0.2 的 clip 最高；自适应 KL（目标 0.01）是 0.74，不 clip 也不加惩罚是 −0.39" }
+questions:
+  - id: trpo-why
+    type: 概念
+    q: 策略梯度已经给出了上升的方向，为什么还要限制每一步走多远？限制的应该是参数的变化，还是策略的变化？
+    a: |
+      **步子大了会怎样。** 策略梯度只是当前参数处的一阶信息。监督学习里一步走过头，下一步还能用同样的数据拉回来；RL 的数据由策略自己采，一次坏的更新让策略变差，下一批数据也跟着变差，可能很久回不来。代理目标还有一个专门的毛病：它用旧策略的状态分布，步子一大就会高估（见本页「面试追问」一节的第二道概念题）。本页的图里沿自然梯度走 $\eta = 2$，代理目标说提升 0.499，真实只有 0.276。
+
+      **为什么不限制参数。** 同样大小的参数变化，对策略的影响可以差很多。softmax 的 logits 同加一个常数，策略完全不变；策略接近确定时，logits 再动很多，概率也几乎不变；概率在一半附近时，一小步就改得很明显。参数的距离还依赖参数化，同一个策略换一种参数化，欧氏距离就变了。所以信任域按策略之间的距离定义，常用 $\mathrm{KL}(\pi_\text{old}\|\pi_\theta)$，在旧策略的状态分布上取平均或取最大。
+
+      **两件事一起做。** KL 的二阶近似是 $\frac12\Delta^\top F\Delta$，在这个度量下最陡的方向是 $F^{-1}g$，就是自然梯度；它对应的策略变化在一阶近似下和参数化无关，Kakade 2001 把普通梯度叫作 non-covariant 的。TRPO 再加上 KL 的约束和线搜索，保证实际走出去的一步不超过信任域。
+
+      **追问：LLM 里策略的变化怎么量？** 和 PPO 的做法一样，在被采样的回答的每个位置上算新旧策略之间的 KL，再在 batch 上平均，和被 clip 的 token 比例一起看，见「PPO 细节：clip、GAE 与 value model」那一页。只有采样到的 token 时要用估计器，几种估计的偏差和方差见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。
+  - id: trpo-bound
+    type: 概念
+    q: 写出性能差引理，并说明 TRPO 的代理目标 $L_\pi(\pi')$ 和真实的回报差在哪里。TRPO 的下界是什么形式、要什么条件？实际的算法为什么不直接用它？
+    a: |
+      **性能差引理。** 对任意两个策略
+
+      $$
+      \begin{aligned}
+      &J(\pi') - J(\pi) \\
+      &\quad = \sum_s d^{\pi'}(s)\sum_a \pi'(a \mid s)\,A^\pi(s, a)
+      \end{aligned}
+      $$
+
+      $d^{\pi'}(s) = \sum_t \gamma^t \Pr(s_t = s \mid \pi')$，不归一化（TRPO 的式 2）。证明是裂项：$A^\pi(s_t, a_t)$ 是 $r_t + \gamma V^\pi(s_{t+1}) - V^\pi(s_t)$ 的条件期望，沿 $\pi'$ 的轨迹乘上 $\gamma^t$ 加起来，$V^\pi$ 的项两两抵消，剩下 $\pi'$ 的折扣回报减去 $V^\pi(s_0)$。Kakade & Langford 2002 的引理 6.1 和 Agarwal 等（1908.00261 v5）的引理 3.2（期刊版是引理 2）用归一化的分布，前面多一个 $1/(1-\gamma)$。
+
+      **代理目标差在哪里。** $L_\pi(\pi') = J(\pi) + \sum_s d^\pi(s)\sum_a \pi'(a \mid s)A^\pi(s, a)$ 只把 $d^{\pi'}$ 换成了旧策略的 $d^\pi$（式 3）。每个状态上用的是新策略的动作，这部分是对的；错在每个状态的权重，也就是新策略实际去这个状态的次数。$\pi' = \pi$ 时两者的值和梯度都相同（式 4），所以 $L$ 的梯度就是策略梯度。本页的图里，自然梯度走到 $\eta = 2$ 时 $s_2$ 被改好了，可 $s_0$ 同时在往 $s_1$ 移，去 $s_2$ 的折扣访问权重从 0.25 降到 0.10，代理目标还按 0.25 算，这一项高估了 0.239；去 $s_1$ 的权重从 0.25 升到 0.40，反过来低估了 0.015，合起来高估 0.224。
+
+      **下界。** TRPO 的定理 1 对任意两个策略成立：$J(\pi') \ge L_\pi(\pi') - \frac{4\gamma\max_{s,a}|A^\pi(s,a)|}{(1-\gamma)^2} D_\text{TV}^{\max}(\pi, \pi')^2$，$D_\text{TV}^{\max}$ 是各个状态上全变差的最大值。再用 $D_\text{TV}^2 \le \mathrm{KL}$ 换成 $J(\pi') \ge L_\pi(\pi') - C\,\mathrm{KL}^{\max}(\pi, \pi')$，$C = 4\gamma\max_{s,a}|A^\pi(s,a)|/(1-\gamma)^2$（式 9）。右边在 $\pi' = \pi$ 时等于 $J(\pi)$，所以每步取右边的最大值点，回报不会下降。这就是论文的算法 1，条件是优势精确、惩罚用最大 KL、系数用这个 $C$。
+
+      **为什么不直接用。** 论文第 4 节说，按理论的 $C$ 取惩罚，步长会非常小。$C$ 和 $1/(1-\gamma)^2$ 同阶，$\gamma = 0.99$ 时 $1/(1-\gamma)^2 = 10^4$。本页的图里 $\gamma = 0.5$、$C = 12.8$，下界也只在 $\eta$ 小于约 0.047（普通梯度）或 0.018（自然梯度）时是正的，滑块的第一格 0.05 上两者都已经是负的。所以实际的 TRPO 改成约束：最大化 $L$，平均 KL 不超过 $\delta$。最大 KL 要每个状态一个约束，难以求解；论文把平均 KL 叫作启发式的近似，单调改进的保证到这里就不严格成立了。
+
+      **追问：保守策略迭代和这个下界什么关系？** Kakade & Langford 2002 的保守策略迭代只考虑把旧策略和一个新策略按比例混合，给出依赖混合比例的改进下界。TRPO 把它推广到任意的随机策略，用两个策略之间的全变差代替混合比例，再换成 KL。PPO 论文里的 $L^\text{CPI}$（未 clip 的代理目标）就是这个名字的来历。
+  - id: trpo-fisher
+    type: 计算
+    q: 一个状态、两个动作，旧策略 $\pi = (0.2, 0.8)$，优势 $A = (1.6, -0.4)$（本页图里的 $s_2$）。logits 是独立参数时，写出 Fisher 矩阵、普通梯度和自然梯度。沿自然梯度走 $\eta = 0.5$ 以后的策略是什么？真实的 KL 和它的二阶近似各是多少？
+    a: |
+      **Fisher 矩阵。** softmax 对 logits 的 score 是 $\nabla_z\log\pi(a) = e_a - \pi$，所以 $F = \mathrm{diag}(\pi) - \pi\pi^\top$，代入 $\pi = (0.2, 0.8)$ 得到
+
+      $$
+      F = \begin{pmatrix}0.16 & -0.16\\ -0.16 & 0.16\end{pmatrix}
+      $$
+
+      它是奇异的，$F\mathbf 1 = 0$：两个 logits 同加一个常数，策略不变。
+
+      **普通梯度。** 这个状态的 $\mathbb E_\pi[A] = 0.2 \times 1.6 - 0.8 \times 0.4 = 0$，所以 $g = \mathbb E_{a\sim\pi}[(e_a - \pi)A(a)] = \pi \odot A = (0.32, -0.32)$。
+
+      **自然梯度。** $F$ 不可逆，取最小范数的解，共轭梯度从 0 出发得到的就是它。$F^{+}g = A - \bar A = (1, -1)$，$\bar A = 0.6$ 是两个优势的算术平均。两个动作时 $g = 2\pi_1\pi_2(A - \bar A)$，两个方向相同，只差一个系数 0.32；图里 $s_1$ 的 $\pi = (0.9, 0.1)$，这个系数只有 0.18。
+
+      **走一步。** $z \leftarrow z + 0.5 \times (1, -1)$，新策略正比于 $(0.2e^{0.5},\ 0.8e^{-0.5})$，归一化后是 $(0.405, 0.595)$：
+
+      $$
+      \begin{aligned}
+      \mathrm{KL}(\pi\|\pi') &= 0.2\ln\tfrac{0.2}{0.405} + 0.8\ln\tfrac{0.8}{0.595} \\
+      &\approx 0.095
+      \end{aligned}
+      $$
+
+      二阶近似是 $\frac12\Delta^\top F\Delta = \frac12 \times 0.16 = 0.08$，$\Delta = (0.5, -0.5)$。这一步不算小，近似已经偏低约 16%。
+
+      **多个状态时。** 普通梯度在状态 $s$ 上还要乘访问权重 $d^\pi(s)$，系数 $2\pi_1\pi_2$ 也随状态变：图里 $s_0$ 的系数是 $1 \times 0.5$，$s_2$ 是 $0.25 \times 0.32 = 0.08$，同样的 KL 大部分花在了 $s_0$ 上。自然梯度对每个状态都乘同一个常数 $\sum_s d^\pi(s) = 1.5$，把它并进步长，等于每个状态各自按优势更新，$\pi'(a \mid s) \propto \pi(a \mid s)e^{\eta A^\pi(s, a)}$（Agarwal 等 1908.00261 v5 的引理 5.1，期刊版是引理 15；无限视野时这个常数是 $1/(1-\gamma)$）。所以平均 KL 都是 0.01 时，自然梯度的真实提升是 0.082，普通梯度只有 0.051。
+
+      **追问：这一步还能怎样理解？** $\pi e^{\eta A}$ 归一化正好是 $\max_{\pi'}\ \mathbb E_{a\sim\pi'}[A(a)] - \frac1\eta\mathrm{KL}(\pi'\|\pi)$ 的解。对 $\pi'(a)$ 求导并加上归一化的约束，得到 $\log\pi'(a) = \log\pi(a) + \eta A(a) + $ 常数。这是以 KL 为距离的策略镜像下降。它的 KL 是 $\mathrm{KL}(\pi'\|\pi)$，TRPO 约束的是 $\mathrm{KL}(\pi\|\pi')$，两者在 $\pi' = \pi$ 附近的二阶展开相同。
+  - id: trpo-compare
+    type: 对比
+    q: 对照本页「图示」一节，自然策略梯度、TRPO 和 PPO 各怎样限制一步的大小？是约束还是惩罚、二阶还是一阶、怎样求解、代价各是什么？
+    a: |
+      **自然策略梯度。** 方向是 $F^{-1}g$，步长按学习率走（Kakade 2001）。它只保证方向在 KL 的度量下最陡，不保证一步的 KL 不超；要算 $F$ 或解 $Fx = g$。
+
+      **TRPO。** 约束：最大化代理目标，平均 KL 不超过 $\delta$。方向同样是 $F^{-1}g$，用共轭梯度求，只要 Fisher 乘向量。论文说迭代 10 次就很有效、再多也不更快，Fisher 乘向量可以只用 10% 的数据，这样自然梯度的一步比算一次梯度贵不了多少。最大步长 $\eta_{\max} = \sqrt{2\delta/(x^\top F x)}$（$x = F^{-1}g$）让二次近似的 KL 正好是 $\delta$，然后回溯线搜索，直到真实的 KL 不超、代理目标确实变好。论文说没有线搜索时，偶尔会走出很大的一步，性能灾难性地下降。代价是二阶的信息、每次更新只走一步。PPO 论文还说 TRPO 比较复杂，不兼容带噪声的结构（如 dropout）和参数共享（策略和价值共用网络，或者有辅助任务）。
+
+      **PPO。** 两种一阶的替代，都可以在同一批数据上做多个 epoch 的小批量 SGD。一种是 clip 的目标，论文说取 min 以后它是未 clip 的代理目标的下界；这是对代理目标的悲观估计，不是对真实回报的界。另一种是 KL 惩罚 $L - \beta\,\overline{\mathrm{KL}}$，每次更新后量一次平均 KL，低于目标的 1/1.5 就把 $\beta$ 减半，高于 1.5 倍就加倍。PPO 论文第 2.2 节解释了 TRPO 为什么用约束：很难选一个在不同问题上、甚至同一个问题的不同阶段都好用的固定系数。论文 7 个 MuJoCo 任务的平均归一化得分里，clip 的 $\epsilon = 0.2$ 是 0.82，自适应 KL（目标 0.01）是 0.74，固定系数最好的是 0.72，不 clip 也不加惩罚是 −0.39。
+
+      **对照本页的图。** 平均 KL 正好是 $\delta = 0.01$ 的一步，自然梯度 $\eta = 0.134$、真实提升 0.082，普通梯度 $\eta = 0.141$、真实提升 0.051，同样的 KL 下自然梯度的提升多六成。沿自然梯度，clip 代理在 $\eta$ 超过约 0.04 以后就和代理目标分开，最后停在 0.064 附近，策略走得再远它也不变小（普通梯度要到约 0.08 才分开）；这时 TRPO 的下界早已是很大的负数（$\eta = 1$ 时 −35.5）。
+
+      **在 LLM 里。** RLHF 的 PPO 里有两个 KL，不要混。限制一步大小的是新旧策略之间的 KL，由 clip 管、训练时监控；reward 里减去的是到参考模型的 KL 惩罚，管的是整个训练离 SFT 模型多远，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。GRPO 把后者直接加进 loss，前者仍然靠 clip。
+
+      **追问：TRPO、自然策略梯度、PPO 和策略镜像下降是什么关系？** 策略镜像下降每步在每个状态上解 $\max_{\pi'}\mathbb E_{\pi'}[A^{\pi_k}] - \frac1\eta\mathrm{KL}(\pi'\|\pi_k)$，解是 $\pi_k e^{\eta A^{\pi_k}}$ 归一化（本页「面试追问」一节的计算题）。表格型 softmax 的自然策略梯度就是这一步，TRPO 是在 KL 球里做它的二阶近似再加线搜索，PPO 再换成一阶的 clip 或惩罚。Policy Mirror Descent with Lookahead（NeurIPS 2024）的摘要说，策略镜像下降包含自然策略梯度等经典算法，并和 TRPO、PPO 有联系。Cen 等（2007.06558）研究带熵正则的自然策略梯度，说表格型的 TRPO 可以看成同一个更新加上线搜索。2026 年的 2607.11626（2 位作者，读了摘要和引言）在有限的折扣 MDP 上研究无正则、任意常数步长的策略镜像下降，镜像映射可分解、满足 Legendre 型的条件，证明策略序列收敛到一个最优策略，最优策略不唯一时也成立；摘要把负的 Shannon 熵列为 softmax 自然策略梯度对应的镜像映射。2026 年的 2609.15987（Bellman Policy Optimization，4 位作者，只看了摘要）从策略镜像下降推出一个不用 critic 的方法：只有最后奖励的自回归生成里，用 Bellman 方程把它改写成轨迹级的目标，不用估计中间状态的价值；摘要说这个目标和原来的目标有同一个唯一最优解，实际的 loss 是它的近似，数学推理上有效，没给数字。
+  - id: trpo-clip
+    type: 开放
+    q: 为什么说 PPO 的 clip 不是真正的信任域？在自回归生成里，信任域应该按 token 定义，还是按前缀定义？
+    a: |
+      **clip 管不住什么。** clip 只看被采样到的 token 的概率比 $\rho_t = \pi_\theta(y_t \mid \cdot)/\pi_\text{old}(y_t \mid \cdot)$，朝有利的方向越过边界以后（$A_t > 0$ 时超过 $1 + \epsilon$，$A_t < 0$ 时低于 $1 - \epsilon$）只是梯度为 0，没有力量把它拉回来，更新的步数多、学习率大时照样走得很远（「PPO 细节：clip、GAE 与 value model」那一页）。本页的图里 clip 代理停在 0.064 附近，策略再往前走它也不变，而最大 KL 已经超过 7；TRPO 的约束会把这样的一步挡掉。没被采到的 token 的概率只是跟着变，不在约束里。2602.04879 认为被采样的 token 的比值只是策略差异的单样本、带噪声的估计：低概率的 token 被罚得过重，高概率的 token 可能变化很大却约束不足。它提出 `DPPO`，直接约束估计出来的全变差或 KL，用 Binary 和 Top-K 两种近似省显存。
+
+      **按 token 还是按前缀。** TRPO 的约束是每个状态上的 $\mathrm{KL}(\pi_\text{old}(\cdot \mid s)\|\pi_\theta(\cdot \mid s))$，在旧策略的状态分布上取平均。LLM 里状态就是前缀，按 token 的平均 KL 正是这个形式。可代理目标的误差来自状态分布的变化，而前缀的分布由前面每个 token 的策略一起决定。整条回答的 KL 等于各个位置 token 级 KL 的和（链式法则，前缀按旧策略取期望），每个位置的 KL 都小，长回答上加起来也可以很大。token 级的比值也只修正当前 token，没有修正前缀的分布，见「重要性采样：无偏、方差与截断」那一页。2605.07331（`CTPO`）用到第 $t$ 个 token 为止的累积比值修正前缀，并按累积的对数比值随 $\sqrt t$ 增长的规律放宽 clip 的边界；GSPO 先按长度取几何平均得到序列级的比值再 clip。
+
+      **我的看法。** 按 token 的约束便宜，和现有的 PPO、GRPO 实现兼容；按前缀的约束更接近性能差引理要的东西，代价是方差和实现的复杂度。回答越长、数据越 off-policy，前缀的漂移越重要。
+
+      **追问：最近有人怎样按前缀定义信任域？** 2026 年的 2610.29999（`EPIC`，7 位作者，读了摘要和第 2、3 节）把自回归生成写成有限视野的 MDP，推出行为策略采样下的性能差恒等式，前缀的累积似然比正是每一步改进项的精确重要性权重。再从 TRPO 的单调改进出发，用 $\rho_{1:t} - 1 - \log\rho_{1:t}$（$\rho_{1:t}$ 是前缀上 $\rho_1, \dots, \rho_t$ 的连乘）构造前缀级的信任域，得到一种序列 clip 式的方法。这个量在行为策略下的期望就是前缀分布的 KL，形式上和「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页的 $k_3$ 一样。摘要说在一个稀疏 MoE 模型的 off-policy RL 上，它在数学推理的 benchmark 上一致好于标准的 clip 和序列级的 clip，和基于路由重放的方法相当，没给数字。2026 年的 2606.10968（`CPPO`，10 位作者，只看了摘要）仍是一种 token 级的 mask 规则，用按位置加权的阈值（越早的 token 越严）和累积的前缀预算，限制已经偏得很远的前缀上继续偏离；摘要只说多个模型规模上训练更稳、推理准确率显著提高，没给数字。
+related: [policy-gradient, importance-sampling, entropy-collapse]
+papers:
+  - { title: "A Natural Policy Gradient", url: "https://proceedings.neurips.cc/paper_files/paper/2001/hash/4b86abe48d358ecf194c56c69108433e-Abstract.html", year: 2001 }
+  - { title: "Approximately Optimal Approximate Reinforcement Learning", url: "https://homes.cs.washington.edu/~sham/papers/rl/aoarl.pdf", year: 2002 }
+  - { title: "Trust Region Policy Optimization", arxiv: "1502.05477", year: 2015 }
+  - { title: "Proximal Policy Optimization Algorithms", arxiv: "1707.06347", year: 2017 }
+  - { title: "On the Theory of Policy Gradient Methods: Optimality, Approximation, and Distribution Shift", arxiv: "1908.00261", year: 2019 }
+  - { title: "Fast Global Convergence of Natural Policy Gradient Methods with Entropy Regularization", arxiv: "2007.06558", year: 2020 }
+  - { title: "Policy Mirror Descent with Lookahead", url: "https://doi.org/10.52202/079017-0833", year: 2024 }
+  - { title: "Rethinking the Trust Region in LLM Reinforcement Learning", arxiv: "2602.04879", year: 2026 }
+  - { title: "Rethinking Importance Sampling in LLM Policy Optimization: A Cumulative Token Perspective", arxiv: "2605.07331", year: 2026 }
+  - { title: "Beyond Uniform Token-Level Trust Region in LLM Reinforcement Learning", arxiv: "2606.10968", year: 2026 }
+  - { title: "On the Policy Convergence of Policy Mirror Descent Methods", arxiv: "2607.11626", year: 2026 }
+  - { title: "Bellman Policy Optimization", arxiv: "2609.15987", year: 2026 }
+  - { title: "EPIC: Rethinking Trust Regions for Autoregressive LLM Policies via Exact-KL Prefix Importance-Ratio Clipping", arxiv: "2610.29999", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import TrustRegionExplorer from '@/components/viz/TrustRegionExplorer';
+
+## 直觉
+
+策略梯度（见「策略梯度定理与 REINFORCE」那一页）告诉我们在当前参数处往哪边走回报会升高，却没说能走多远。监督学习里一步走过头，下一步还能用同样的数据拉回来；RL 的数据是策略自己采的，一次坏的更新让策略变差，下一批数据也跟着变差。
+
+步子该按什么量？参数的距离不是好的尺子。softmax 的 logits 同加一个常数，策略不变；策略接近确定时 logits 动很多，概率几乎不动；概率在一半附近时，一小步就改得很明显。信任域改用新旧策略之间的 KL 来量，在这个范围里，用旧策略的数据估出来的代理目标还可信。
+
+沿着这条线有几步。性能差引理说清楚代理目标差在哪里，它用的是旧策略的状态分布。TRPO（Trust Region Policy Optimization，信任域策略优化）据此给出改进的下界，实际改成「平均 KL 不超过 $\delta$」的约束。在 KL 的二阶近似下最陡的方向就是自然梯度。PPO 把约束换成 clip 或 KL 惩罚，只用一阶优化，代价是 clip 不再是真正的信任域。
+
+<mark>真实提升是新策略的状态分布下的期望优势，代理目标把状态分布换成旧策略的，步子小时才可信。TRPO 用 KL 限制步子，理论上是最大 KL 的惩罚，实际是平均 KL 的约束加共轭梯度和线搜索；最陡的方向是自然梯度 F⁻¹g。PPO 是一阶近似，clip 不是真正的信任域。</mark>
+
+## 图示
+
+<TrustRegionExplorer client:visible />
+
+两步的玩具 MDP：在 $s_0$ 选去 $s_1$ 还是去 $s_2$，到了以后再选一个动作，拿到奖励就结束，折扣 $\gamma = 0.5$。旧策略在 $s_1$ 已经有 0.9 选对，在 $s_2$ 只有 0.2 选对，而 $s_2$ 选对的奖励是 2。上面的柱是走一步以后的三组策略，短横线是旧策略；下面四条曲线是沿选定的方向走步长 $\eta$ 以后的值，都减去了旧策略的期望折扣回报 $J(\theta) = 0.325$。两种方向都归一化到同样的 KL 尺度，小步长时平均 KL 约为 $\eta^2/2$，所以同一个 $\eta$ 下可以比较。
+
+拖动步长。$\eta = 0.05$ 时真实提升、代理目标和 clip 代理几乎重合（自然梯度上是 0.0285、0.0289、0.0258），TRPO 的下界却已经是负的（−0.053）。步长变大以后，代理目标一直往上，真实提升先升后降：自然梯度在 $\eta = 0.86$ 时最高（0.338），$\eta = 2$ 时代理目标说 0.499，真实只有 0.276。原因在 $s_0$，旧的优势说去 $s_1$ 好，策略就往 $s_1$ 移，可 $s_2$ 同时被改好了，真正去 $s_2$ 的次数却变少了，代理目标按旧策略去 $s_2$ 的次数算，看不到这一点。clip 代理在 0.064 附近变平，不再随步长变化。横轴上的短竖线是平均 KL 正好等于 $\delta = 0.01$ 的一步。切到普通梯度，同样的 KL 下真实提升从 0.082 降到 0.051，因为普通梯度在 $s_0$ 上走得多、在 $s_2$ 上走得少：$\eta = 0.5$ 时 $s_2$ 选对的概率只到 0.50，自然梯度到 0.80。这个例子是表格型的，每个状态上新策略的期望优势都不小于 0，所以真实提升不会是负的；参数共享时没有这个保证。4 条轨迹全部枚举，读数按公式精确算出，示意。电脑上把鼠标移到曲线、短竖线或读数上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+## 推导
+
+**性能差引理。** 对任意两个策略 $\pi$、$\pi'$（TRPO 的式 1、式 2，Kakade & Langford 2002）
+
+$$
+\begin{aligned}
+&J(\pi') - J(\pi) \\
+&\quad = \sum_s d^{\pi'}(s)\sum_a \pi'(a \mid s)\,A^\pi(s, a)
+\end{aligned}
+$$
+
+$d^{\pi'}(s) = \sum_t \gamma^t \Pr(s_t = s \mid \pi')$ 是新策略不归一化的折扣访问权重，$s_t$ 是第 $t$ 步的状态。证明只用裂项：$A^\pi(s_t, a_t)$ 是 $r_t + \gamma V^\pi(s_{t+1}) - V^\pi(s_t)$ 的条件期望，沿 $\pi'$ 的轨迹乘上 $\gamma^t$ 加起来，$V^\pi$ 的项两两抵消，剩下 $\pi'$ 的折扣回报减去 $V^\pi(s_0)$。TRPO 在式 2 后面指出，每个状态上的期望优势 $\sum_a \pi'(a \mid s)A^\pi(s, a)$ 都不小于 0 的更新，回报一定不降，策略迭代的单调性就是这样来的。
+
+**代理目标。** 新策略的状态分布要用新策略采样才知道，TRPO 把它换成旧策略的（式 3）
+
+$$
+\begin{aligned}
+&L_\pi(\pi') = J(\pi) \\
+&\quad + \sum_s d^\pi(s)\sum_a \pi'(a \mid s)\,A^\pi(s, a)
+\end{aligned}
+$$
+
+$\pi' = \pi$ 时 $L$ 和 $J$ 的值相同，对参数的梯度也相同（式 4），这个梯度就是策略梯度。$L$ 能用旧策略的样本估计，因为 $\sum_a \pi'(a \mid s)A^\pi(s, a) = \mathbb E_{a\sim\pi}[\rho A^\pi(s, a)]$，$\rho = \pi'(a \mid s)/\pi(a \mid s)$ 就是 PPO 的比值，见「重要性采样：无偏、方差与截断」那一页。两者的差全在状态的权重上，$J - L$ 等于 $\sum_s \big(d^{\pi'}(s) - d^\pi(s)\big)\sum_a \pi'(a \mid s)A^\pi(s, a)$，两个策略越接近，这一项越小。
+
+**TRPO 的下界。** 定理 1 对任意两个策略成立：
+
+$$
+\begin{aligned}
+J(\pi') &\ge L_\pi(\pi') - C\,D_\text{TV}^{\max}(\pi, \pi')^2 \\
+C &= \frac{4\gamma\max_{s,a}|A^\pi(s,a)|}{(1-\gamma)^2}
+\end{aligned}
+$$
+
+$D_\text{TV}^{\max}$ 是各个状态上全变差 $\frac12\sum_a|\pi(a \mid s) - \pi'(a \mid s)|$ 的最大值。再用 $D_\text{TV}^2 \le \mathrm{KL}$，得到 $J(\pi') \ge L_\pi(\pi') - C\,\mathrm{KL}^{\max}(\pi, \pi')$，$\mathrm{KL}^{\max}$ 是各个状态上 $\mathrm{KL}(\pi\|\pi')$ 的最大值（式 9）。右边在 $\pi' = \pi$ 时等于 $J(\pi)$，所以每步取右边的最大值点，回报不会下降，这是论文的算法 1。本页的图里 $\max|A| = 1.6$，$C = 12.8$。
+
+<Callout type="warn">
+单调改进的保证只属于算法 1：优势精确、惩罚用最大 KL、系数用理论的 $C$。实际的 TRPO 用估计的优势、平均 KL 的约束和线搜索，论文的摘要只说它「tends to give」单调改进；PPO 离这个保证更远。
+</Callout>
+
+**从惩罚到约束。** 论文第 4 节说，按理论的 $C$ 取惩罚，步长会非常小。实际的 TRPO 改成
+
+$$
+\max_\theta\ L_{\theta_\text{old}}(\theta)\quad \text{s.t.}\quad \overline{\mathrm{KL}}(\theta_\text{old}, \theta) \le \delta
+$$
+
+$\overline{\mathrm{KL}}$ 是在旧策略的状态分布上平均的 $\mathrm{KL}(\pi_{\theta_\text{old}}\|\pi_\theta)$。最大 KL 要每个状态一个约束，论文说难以求解，改用平均 KL 是启发式的近似，实验上和最大 KL 的约束差不多。所有实验都用 $\delta = 0.01$。
+
+**自然梯度。** 平均 KL 在 $\Delta = \theta - \theta_\text{old} = 0$ 处的值和一阶导都是 0，二阶展开是
+
+$$
+\overline{\mathrm{KL}} \approx \tfrac12\Delta^\top F\Delta
+$$
+
+$F = \mathbb E\big[\nabla\log\pi\,\nabla\log\pi^\top\big]$ 是 Fisher 矩阵，状态在旧策略的状态分布上取、动作按旧策略取。把 $L$ 线性化成 $g^\top\Delta$，在 $\frac12\Delta^\top F\Delta \le \delta$ 里取最大，用拉格朗日乘子得到
+
+$$
+\Delta^* = \sqrt{\frac{2\delta}{g^\top F^{-1}g}}\;F^{-1}g
+$$
+
+方向 $F^{-1}g$ 就是自然梯度（Kakade 2001；论文用的是平均回报的设置，$F$ 按平稳分布平均），KL 度量下最陡的方向。换一种参数化，$g$ 和 $F$ 一起变，$F^{-1}g$ 对应的策略变化在一阶近似下不变。Kakade 还证明，对指数族的策略，沿自然梯度走到无穷远，策略只剩兼容的近似价值最大的动作（定理 2）；论文接着说，换成普通梯度只会选到更好的动作，不一定是最好的，这一点它说不难证明，没有写出来。
+
+**表格型 softmax。** 每个状态一组独立的 logits $z_s$ 时，$\nabla_{z_s}\log\pi(a \mid s) = e_a - \pi_s$，$F$ 是分块对角的，第 $s$ 块是 $w(s)\big(\mathrm{diag}(\pi_s) - \pi_s\pi_s^\top\big)$，$w$ 是归一化的状态分布。普通梯度的第 $s$ 块是 $d^\pi(s)\,\pi_s \odot A^\pi(s, \cdot)$。$F$ 的每一块都把常数方向消掉（logits 同加一个常数不改变策略），伪逆乘梯度是
+
+$$
+(F^{+}g)_s = \Big(\sum_{s'} d^\pi(s')\Big)\big(A^\pi(s, \cdot) - \bar A(s)\big)
+$$
+
+$\bar A(s)$ 是这个状态上各个动作的优势的算术平均。每个状态都乘同一个常数，把它并进步长 $\eta$，自然梯度的一步就是 $\pi'(a \mid s) \propto \pi(a \mid s)\,e^{\eta A^\pi(s, a)}$，更新量里没有 $d^\pi(s)$ 和 $\pi(a \mid s)$ 的因子。Agarwal 等（1908.00261 v5）的引理 5.1（期刊版是引理 15）在无限视野下把它写成 $\theta \leftarrow \theta + \frac{\eta}{1-\gamma}A^\pi$。「熵塌缩与 clip-higher」那一页用的 $\Delta z_a = \eta A_a$ 就是它。普通梯度多出来的 $d^\pi(s)\,\pi(a \mid s)$ 让访问得少的状态、概率小的动作走得慢。
+
+**镜像下降。** $\pi e^{\eta A}$ 归一化正好是
+
+$$
+\max_{\pi'}\ \mathbb E_{a\sim\pi'}[A(a)] - \tfrac1\eta\,\mathrm{KL}(\pi'\|\pi)
+$$
+
+在每个状态上的解，这是以 KL 为距离的策略镜像下降的一步。Policy Mirror Descent with Lookahead 的摘要说，策略镜像下降包含自然策略梯度等经典的策略梯度算法，并和 TRPO、PPO 有联系。这里的 KL 是 $\mathrm{KL}(\pi'\|\pi)$，TRPO 约束的是 $\mathrm{KL}(\pi\|\pi')$，两者的二阶展开相同。
+
+**TRPO 怎样求解。** 先用共轭梯度解 $Fx = g$，只需要 Fisher 乘向量 $v \mapsto Fv$，不用存下 $F$。论文第 5 节的 $F$ 是平均 KL 的解析 Hessian（每个状态上对动作积分），不用采到的梯度的外积平均（经验 Fisher），两者的改进速度相近；附录 C 说共轭梯度迭代 10 次就很有效、再多也不更快，Fisher 乘向量可以只用 10% 的数据算。再取最大步长 $\eta_{\max} = \sqrt{2\delta/(x^\top F x)}$，让二次近似的 KL 正好是 $\delta$（论文把这个步长记作 $\beta$，本页的 $\beta$ 只给 KL 惩罚的系数）。最后回溯线搜索，从 $\eta_{\max}$ 开始指数地减小步长，直到真实的平均 KL 不超过 $\delta$、代理目标确实变好。论文说没有这一步，算法偶尔会走出很大的一步，性能灾难性地下降。
+
+**PPO 是一阶近似。** PPO 论文第 2.2 节说，TRPO 的理论其实建议用惩罚，但很难选一个在不同问题上、甚至同一个问题的不同阶段都好用的系数 $\beta$。PPO 给了两种一阶的替代，都可以在同一批数据上做多个 epoch 的小批量 SGD。一种是 clip：
+
+$$
+\begin{aligned}
+L^\text{CLIP} &= \mathbb E_t\big[\min\big(\rho_t A_t, \\
+&\quad \mathrm{clip}(\rho_t, 1-\epsilon, 1+\epsilon)A_t\big)\big]
+\end{aligned}
+$$
+
+$\rho_t = \pi_\theta(a_t \mid s_t)/\pi_{\theta_\text{old}}(a_t \mid s_t)$。论文说取 min 以后，它是未 clip 的代理目标的下界，这是对代理目标的悲观估计，不是对真实回报的界。另一种是 $L - \beta\,\overline{\mathrm{KL}}$，每次更新后量一次平均 KL，低于目标的 1/1.5 就把 $\beta$ 减半，高于 1.5 倍就加倍。clip 为什么不是真正的信任域，见「PPO 细节：clip、GAE 与 value model」那一页和本页「面试追问」一节的开放题。
+
+## 手撕
+
+NumPy：`softmax_fisher` 是一个状态上 softmax 对 logits 的 Fisher 矩阵，`fisher_vector_product` 把各个状态按权重拼成平均 KL 的 Fisher 乘向量，`conjugate_gradient` 只用它解 $Fx = g$，`mean_kl` 和 `surrogate` 是平均 KL 和代理目标，`natural_gradient_step` 是自然梯度的一步，`trpo_step` 是一步 TRPO（共轭梯度、最大步长、回溯线搜索）。例子和本页的图一样。测试检查梯度和有限差分一致，Fisher 矩阵对称半正定、常数方向在零空间里、等于 score 外积的期望，小步长时平均 KL 约等于 $\frac12\Delta^\top F\Delta$，共轭梯度的解是伪逆的最小范数解，表格型 softmax 的自然梯度在每个状态上是优势减去平均，计算题和图里的数，TRPO 的下界不超过真实提升，一步 TRPO 的 KL 不超过 $\delta$ 而且回报变好（第一次试的步长 KL 超了，退一半以后满足），以及不能改进时返回原来的参数。
+
+<AnnotatedCode src="rl-basics/trust_region.py" region="main" />

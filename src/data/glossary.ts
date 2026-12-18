@@ -696,6 +696,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '用采到的回报乘上动作的对数概率的梯度来估计期望回报的梯度，这个估计是无偏的；再减去一个不依赖于这个动作的 baseline，期望不变。Williams 1992 的论文系统地写出（部分结果更早见于他 1986 到 1988 年的报告和会议论文），名字是他起的缩写。',
       topic: 'policy-gradient',
     },
+    {
+      term: 'TRPO',
+      full: 'Trust Region Policy Optimization',
+      zh: '信任域策略优化',
+      desc: '最大化用旧策略的状态分布算的代理目标，约束新旧策略之间的平均 KL 不超过 δ；用共轭梯度求 Fisher 矩阵的逆乘梯度，再回溯线搜索。理论上的单调改进要求优势精确、用最大 KL 的惩罚，实际用的平均 KL 约束是近似。',
+      topic: 'trust-region',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
