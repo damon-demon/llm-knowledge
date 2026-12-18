@@ -119,9 +119,10 @@ test('the panels fit, and no answer or program sticks out of its row', async ({ 
   expect(over).toEqual([]);
 });
 
-test('rlvr points here twice, the page has no related pages yet, and verifiers is the second page of rl-gym', async ({ page }) => {
+test('rlvr points here twice, verifiers lists reward-shaping as related, and verifiers is the second page of rl-gym', async ({ page }) => {
   await page.goto(URL);
-  await expect(page.locator('#related a')).toHaveCount(0);
+  await expect(page.locator('#related a')).toHaveCount(1);
+  await expect(page.locator('#related a[href$="rl-gym/reward-shaping/"]')).toHaveCount(1);
   await page.goto('alignment-rl/rlvr/');
   // rlvr-hacking 的「测试用例覆盖不全」和 rlvr-verifier-impl 的末尾各一句
   const text = (await page.locator('.article').textContent()) ?? '';

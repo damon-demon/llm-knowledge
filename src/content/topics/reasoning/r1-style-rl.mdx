@@ -96,8 +96,8 @@ questions:
       - **答案只在 `</think>` 之后找**：答案框写在推理里不算，拆不开时也不判答案。答案对错复用「RLVR：可验证奖励的 RL」那一页的 `verify`。
       - **语言一致性**：论文只说是目标语言的词所占的比例，没有写怎么切词；这里一个汉字、一串连续的拉丁字母各算一个词，公式里的变量名也会被算成英文词。一个词都没有时给 0。
       - **格式检查比论文写的严**：论文只要求推理写在 `<think>` 和 `</think>` 之间；以 `<think>` 开头、标签各恰好一个、答案非空都是本页加的，为的是堵住上面这几种漏洞。
-      - **组合**：R1 的推理 RL，v1 写的是答案对错和语言一致性直接相加；R1-Zero 的两项 v1 没写怎么组合，v2 写明是等权相加，这里也直接相加。`r1_reasoning_reward` 不加格式分，但拆不开时也给 0：格式在这里是判答案、算语言一致性的前提，不是单独的一项奖励。
-related: [grpo-variants, rl-reasoning-boundary, hybrid-thinking, overthinking]
+      - **组合**：R1 的推理 RL，v1 写的是答案对错和语言一致性直接相加；R1-Zero 的两项 v1 没写怎么组合，v2 写明是等权相加，这里也直接相加。`r1_reasoning_reward` 不加格式分，但拆不开时也给 0：格式在这里是判答案、算语言一致性的前提，不是单独的一项奖励。格式奖励、语言一致性这些附加项怎样和主奖励配合，见「Reward shaping：势函数、附加奖励项与部分分」那一页。
+related: [grpo-variants, rl-reasoning-boundary, hybrid-thinking, overthinking, reward-shaping]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning", arxiv: "2501.12948", year: 2025 }
