@@ -142,16 +142,20 @@ export function impRY(log10v: number): number {
   return IMPX.Y0 - ((c - IMPX.LOG_MIN) / (IMPX.LOG_MAX - IMPX.LOG_MIN)) * (IMPX.Y0 - IMPX.Y1);
 }
 
-/** 左图的三条曲线，C 每 0.05 取一个点 */
-export function impCurves(s: number): { bias2: string; variance: string; mse: string } {
+/** 左图的三条曲线，C 每 0.05 取一个点。hit 是均方误差曲线上截断起作用的一段（C 不超过最大的权重，至少两个点）：
+ * 再往右截断不改变任何权重，曲线就是不截断的那条横线，指针留给横线 */
+export function impCurves(s: number): { bias2: string; variance: string; mse: string; hit: string } {
   const mu = impMu(s);
   const n = Math.round((IMP_C.MAX - IMP_C.MIN) / IMP_C.STEP);
   const pts = Array.from({ length: n + 1 }, (_, i) => {
     const C = +(IMP_C.MIN + i * IMP_C.STEP).toFixed(2);
-    return { x: impCX(C).toFixed(1), ...impMse(mu, C) };
+    return { C, x: impCX(C).toFixed(1), ...impMse(mu, C) };
   });
-  const path = (k: 'bias2' | 'variance' | 'mse') => pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x} ${impLY(p[k]).toFixed(1)}`).join(' ');
-  return { bias2: path('bias2'), variance: path('variance'), mse: path('mse') };
+  const path = (k: 'bias2' | 'variance' | 'mse', ps = pts) => ps.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x} ${impLY(p[k]).toFixed(1)}`).join(' ');
+  const wMax = Math.max(...IMP_PI.map((p, i) => p / mu[i]));
+  const last = pts.findIndex((p) => p.C >= wMax - 1e-9);
+  const hit = path('mse', pts.slice(0, last < 0 ? pts.length : Math.max(2, last + 1)));
+  return { bias2: path('bias2'), variance: path('variance'), mse: path('mse'), hit };
 }
 
 /** 右图的两条曲线：T 取 1 到 1000 的 61 个对数等距点 */

@@ -1543,3 +1543,5 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .isx__read b { color: var(--accent); }
 .isx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .isx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 截断的三条曲线不接指针：截断不起作用的那一段和不截断的横线重合，指针交给横线；截断的一段由透明的 isx__hit 接（D122） */
+.viz-svg .isx__trunc .isx__curve { pointer-events: none; }

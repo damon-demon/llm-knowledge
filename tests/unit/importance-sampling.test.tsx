@@ -214,7 +214,11 @@ describe('the figure', () => {
     expect(html).toContain(`<g class="isx__ord" data-hl="ord">${hline('isx__ref', impLY(impOrdinary(mu).variance / 10))}</g>`);
     expect(html).toContain(`<g class="isx__wis" data-hl="wis">${hline('isx__ref isx__ref--wis', impLY(impWeighted(mu).mse))}</g>`);
     const c = impCurves(0.5);
-    expect(html).toContain(`<g class="isx__trunc" data-hl="trunc"><path class="isx__hit" d="${c.mse}"></path><path class="isx__curve isx__curve--bias" d="${c.bias2}"></path><path class="isx__curve isx__curve--var" d="${c.variance}"></path><path class="isx__curve isx__curve--mse" d="${c.mse}"></path>`);
+    expect(html).toContain(`<g class="isx__trunc" data-hl="trunc"><path class="isx__hit" d="${c.hit}"></path><path class="isx__curve isx__curve--bias" d="${c.bias2}"></path><path class="isx__curve isx__curve--var" d="${c.variance}"></path><path class="isx__curve isx__curve--mse" d="${c.mse}"></path>`);
+    // 截断只在 C 不超过最大的权重时起作用（s = 0.5 时是 1.5，s = 1 时是 3，s = 0 时是 1）：hit 只盖这一段，再往右指针留给不截断的横线
+    expect(c.hit).toBe(c.mse.split(' L').slice(0, 11).join(' L'));
+    expect(impCurves(1).hit).toBe(impCurves(1).mse);
+    expect(impCurves(0).hit.split(' L')).toHaveLength(2);
     const hz = impHorizonPaths(impChi2(IMP_PI, mu));
     expect(html).toContain(`<g class="isx__prod" data-hl="prod"><path class="isx__hit" d="${hz.prod}"></path><path class="isx__curve isx__curve--prod" d="${hz.prod}"></path>`);
     expect(html).toContain(`<g class="isx__ess" data-hl="ess"><path class="isx__hit" d="${hz.ess}"></path><path class="isx__curve isx__curve--ess" d="${hz.ess}"></path>`);

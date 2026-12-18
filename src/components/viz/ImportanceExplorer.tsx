@@ -129,7 +129,7 @@ export function ImportancePlot({ s, C }: Props) {
           <line className="isx__ref isx__ref--wis" x1={IMPX.LX0} y1={impLY(wis.mse)} x2={IMPX.LX1} y2={impLY(wis.mse)} />
         </g>
         <g className="isx__trunc" data-hl="trunc">
-          <path className="isx__hit" d={curves.mse} />
+          <path className="isx__hit" d={curves.hit} />
           <path className="isx__curve isx__curve--bias" d={curves.bias2} />
           <path className="isx__curve isx__curve--var" d={curves.variance} />
           <path className="isx__curve isx__curve--mse" d={curves.mse} />
