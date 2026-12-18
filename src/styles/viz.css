@@ -1355,3 +1355,31 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .mdb__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 /* 横条只有 3 高，点亮时描边细一点 */
 .viz-svg [data-hl-on] .mdb__bar { stroke-width: 0.5px; }
+
+/* ---------- RandomWalkExplorer（td-q-learning 的「图示」：随机游走上的蒙特卡洛、TD(0)、TD(λ)，估计和 RMS 误差的曲线） ---------- */
+.rwx .viz-svg { max-width: 560px; margin-inline: auto; }
+.rwx__grid { stroke: var(--border); stroke-width: 1; }
+.rwx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .rwx__tick { font-size: 8px; fill: var(--text-2); }
+.viz-svg .rwx__title { font-size: 8.5px; fill: var(--text); }
+.rwx__now { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 1 3; }
+/* 左边：真值是虚线，第 1 次运行的估计是主色的点和线 */
+.rwx__true { fill: none; stroke: var(--text-2); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.rwx__line { fill: none; stroke: var(--accent); stroke-width: 1.2; }
+.rwx__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.2; }
+/* 右边：当前设置是主色，两条参照是灰色的虚线（蒙特卡洛）和实线（TD(0)） */
+.rwx__curve { fill: none; stroke-width: 2; }
+.rwx__sel .rwx__curve { stroke: var(--accent); }
+.rwx__ref .rwx__curve { stroke: var(--text-2); stroke-width: 1.2; }
+.rwx__ref--mc .rwx__curve { stroke-dasharray: 5 3; }
+.viz-svg .rwx__hit, .viz-svg [data-hl-on] .rwx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.viz-svg .rwx__legend text { font-size: 8.5px; fill: var(--text-2); }
+.rwx__key { stroke-width: 2; }
+.rwx__key--sel { stroke: var(--accent); }
+.rwx__key--mc, .rwx__key--td { stroke: var(--text-2); stroke-width: 1.2; }
+.rwx__key--mc { stroke-dasharray: 5 3; }
+.rwx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.rwx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.rwx__read b { color: var(--accent); }
+.rwx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.rwx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
