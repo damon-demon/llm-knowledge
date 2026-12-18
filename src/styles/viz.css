@@ -1545,3 +1545,27 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .isx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
 /* 截断的三条曲线不接指针：截断不起作用的那一段和不截断的横线重合，指针交给横线；截断的一段由透明的 isx__hit 接（D122） */
 .viz-svg .isx__trunc .isx__curve { pointer-events: none; }
+
+/* ---------- OnOffPanel（on-off-policy 的「图示」：8 次更新各用了哪一版策略采的数据） ---------- */
+/* 四个面板排成 2 × 2，手机上一个一列；差别看维度表，不画箭头 */
+.cmp:has(.oop) .cmp__panels { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-columns: auto; gap: 8px; }
+.cmp:has(.oop) .cmp__arrow { display: none; }
+.oop .viz-svg { max-width: 380px; margin: 4px auto 6px; }
+.viz-svg .oop__name, .viz-svg .oop__tick, .viz-svg .oop__title { font-size: 8px; fill: var(--text-2); }
+.oop__grid { stroke: var(--border); stroke-width: 0.6; }
+.oop__axis { stroke: var(--viz-muted); stroke-width: 0.8; }
+/* 虚线是当前策略：点在它上方几行，数据就落后几步 */
+.oop__now { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 3 2; }
+/* 灰点是当前策略刚采的数据（四个面板一样），主色点是旧策略或 μ 采的 */
+.oop__fresh circle { fill: var(--viz-muted); }
+.viz-svg .oop__fresh circle { pointer-events: none; }
+.oop__off circle { fill: var(--accent); }
+/* 主色点外面一圈 3.5 宽的透明描边，是电脑和手机上指得中的命中区（点本身半径只有 3.6） */
+.viz-svg .oop__off circle { stroke: transparent; stroke-width: 7; }
+.oop__read { margin: 2px 0 0; font-size: 0.75rem; line-height: 1.7; }
+.oop__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.oop__read b { color: var(--accent); }
+.oop__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+@media (max-width: 600px) {
+  .cmp:has(.oop) .cmp__panels { grid-template-columns: minmax(0, 1fr); }
+}
