@@ -1,0 +1,169 @@
+---
+title: 工具调用 RL：Search-R1、ReTool 与检索结果的掩码
+module: rl-gym
+order: 5
+summary: 工具调用 RL 让模型在推理中间调用搜索或代码解释器，工具的输出接回上下文，奖励一般只看最终答案。Search-R1 不做 SFT，用真实的检索器和精确匹配直接 RL；ReTool 先用代码增强的长推理数据做 SFT，再在真实的代码沙箱里 RL；ZeroSearch 用微调过的 LLM 模拟搜索引擎，奖励改成 F1。三者都把工具返回的 token 掩掉，只在策略写的 token 上算 loss。调用的次数一般不直接进奖励：奖励调用会被多调，惩罚调用会让模型不调
+keyPoints:
+  - 'Search-R1（2503.09516）让模型在 `<search>` 和 `</search>` 之间写查询，检索器（`E5` 在 2018 年的维基百科上取前 3 段）把结果包在 `<information>` 里接回上下文，`<answer>` 里是答案。奖励只有答案的精确匹配，不加格式奖励，也不做 SFT，在基座或指令模型上直接 RL（默认 PPO，也试了 GRPO）'
+  - 'ReTool（2504.11536）先用合成的代码增强的长推理轨迹做冷启动 SFT，再用 PPO 做多轮实时执行代码的 RL：`<code>` 里的代码交给沙箱执行，结果或报错填进 `<interpreter>`，这部分不进 loss。奖励答对 +1、答错 −1，不看代码能不能执行。§1：`Qwen2.5-32B-Instruct` 训练 400 步在 `AIME 2024` 上 67.0%，纯文本 RL 的基线训练 1080 步是 40.0%（都是重复 32 次取平均的 pass@1，§3.1）'
+  - 'ZeroSearch（2505.04588，本页的节号、表号按 v3）用一个做过轻量 SFT 的 LLM 当检索模块，提示里改几个词就能让它写有用的或带噪声的文档，训练中按课程逐步提高噪声文档的比例；§3.5 说初步实验里用精确匹配当奖励时，策略倾向于写很长的答案，所以改用 F1。摘要说 3B 的检索模块就有效，7B 的和真实搜索引擎相当，14B 的超过它'
+  - '工具返回的 token 不是策略采样的，要从 loss 里掩掉（一般的机制见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页）。检索结果尤其要掩：它往往比策略自己写的还长（本页图里 Search-R1 那条 rollout 是 23 个对 21 个），又来自外部，策略生成它的概率很低，不掩时梯度的大头落在不是策略写的文字上'
+  - '调用的次数一般不直接进奖励：按次数加分会被多调、乱调，按次数扣分会让模型干脆不调。三篇的奖励都只看结果，成本靠轮数上限来管（Search-R1 v5 附录 B 的动作预算是 4）；2510.24126 只在答对的回答里按用的轮数和搜索次数加减分。格式不对、工具报错都要有确定的处理，报错原样返回让模型自己改'
+stats:
+  - { value: "67.0% / 40.0%", label: "ReTool §1：Qwen2.5-32B-Instruct 在 AIME 2024 上，ReTool 训练 400 步，纯文本 RL 的基线训练 1080 步，都是重复 32 次取平均的 pass@1（§3.1）" }
+  - { value: "0.431 / 0.343", label: "Search-R1 v5 表 4：Qwen2.5-7B 的基座模型、PPO，掩掉和不掩检索结果的 token 时，七个问答数据集的平均精确匹配" }
+  - { value: "85% / 78%", label: "2510.24126 的摘要：作者用新加坡法院判决自建的法律文档检索基准上，RL 训练的 14B 模型对前沿模型的准确率；表 1 里 78% 是 Gemini 2.5 Pro，o3 是 81%" }
+questions:
+  - id: toolrl-compare
+    type: 对比
+    q: 对照本页「图示」一节，Search-R1、ReTool 和 ZeroSearch 在工具、环境、冷启动、奖励、掩码和代表结果上有什么不同？
+    a: |
+      - **工具和环境。** Search-R1 和 ZeroSearch 都是搜索：查询写在 `<search>` 里，文档包在 `<information>` 里接回来。Search-R1 的文档来自真实的检索器（`E5` 在 2018 年的维基百科快照上取前 3 段，v5 §4.3）。ZeroSearch 的文档由一个模拟搜索引擎的 LLM 写（默认是微调过的 `Qwen-2.5-14B-Instruct`），提示里改几个词就能让它写有用的或带噪声的文档（§3.3）。ReTool 的工具是代码解释器：`<code>` 里的代码交给异步的沙箱池执行，结果或报错填进 `<interpreter>`（§2.3）。§2.3.2 说，沙箱的 pod 组成一个池，各自按空闲程度取任务，慢的拖不住别的；生成遇到 `</code>` 就暂停，之前的 KV cache 留着，只为解释器的输出补算。
+      - **冷启动。** Search-R1 不做 SFT，在基座或指令模型上直接 RL，v5 §4.4 说两种都有效。ZeroSearch 的策略也不做 SFT（§1 说不需要单独的监督热身），但模拟器先做一次轻量的 SFT（摘要）。ReTool 先用合成的代码增强长推理轨迹做冷启动 SFT（§2.1）；表 1 里只做冷启动（推理时也用解释器）时 `AIME 2024` 是 40.9%，没训练的 `Qwen2.5-32B-Instruct` 是 26.7%。§1 说冷启动数据教模型什么时候、怎样调解释器；表 1 的消融只有不训练、不用解释器、不做 RL 三种，不做冷启动直接 RL 会怎样，论文没报。
+      - **奖励。** 三者都只看最终答案。Search-R1 是精确匹配，不加格式奖励（v5 §3.4）。ReTool 答对 +1、答错 −1，不看代码能不能执行（§2.3.1）。ZeroSearch 在初步实验里发现，用精确匹配当奖励时策略倾向于写很长的答案，所以改用 F1（§3.5，为什么见本页「推导」一节）；图里「1881 年」对「1881」拿 0.667，精确匹配会给 0。
+      - **掩码。** 三者都把工具返回的 token 从 loss 里掩掉：Search-R1 掩检索结果（v5 §3.1；讲 GRPO 的那一段说 KL loss 也用同一个掩码），ReTool 掩解释器的输出（§2.3.2），ZeroSearch 掩文档（§3.6）。图里 Search-R1 那条 rollout 有 23 个 token 来自检索器，比策略自己写的 21 个还多。
+      - **RL 算法。** Search-R1 默认 PPO，§5.1 说 GRPO 收敛更快，但训久了可能 reward 崩掉，PPO 更稳，两者最后的训练 reward 差不多。ReTool 用 PPO（v2 §2.3.2 的 KL 系数是 0）。ZeroSearch 默认 REINFORCE（v3 §4.3，v2 也一样；v1 的默认是 GRPO，表 5 只比了 PPO 和 GRPO），也试了 PPO 和 GRPO（v3 表 5，`Qwen-2.5-3B-Base` 当策略，七个数据集的平均精确匹配 34.47、32.67、33.17）。
+      - **代表结果。** Search-R1 v5 论文第一页的摘要和 §4.4：同样的设定下，相对几种检索增强的基线平均提高 24%（`Qwen2.5-7B`）和 20%（`Qwen2.5-3B`）；arXiv 摘要页和 v5 引言的贡献列表写的是 41% 和 20%。按表 2 算，41% 大致是 7B 最好的一行（0.431）相对普通的检索增强（0.304），24% 是相对表里最强的基线拒绝采样（0.348）；3B 最强的基线就是普通的检索增强，所以两种算法都是 20%（这几个对应是按表 2 算的，论文没这样写）。ReTool：`Qwen2.5-32B-Instruct` 训练 400 步在 `AIME 2024` 上 67.0%，纯文本 RL 的基线训练 1080 步是 40.0%（§1；这个基线也先做了纯文本的冷启动 SFT，见表 1 的注；两者都是重复 32 次取平均的 pass@1，§3.1）；换成 `DeepSeek-R1-Distill-Qwen-32B` 做底座是 72.5%（表 1）。ZeroSearch 的摘要：3B 的检索模块就有效，7B 的和真实搜索引擎相当，14B 的超过它。v3 §5.2 表 4 里策略是 `Qwen-2.5-3B-Base`，七个数据集的平均精确匹配，14B、7B、3B 的模拟器是 34.47、33.53、30.47，经 SerpAPI 调的 Google 搜索是 32.81（§4.3），没有 RL 的模型是 8.82。
+  - id: toolrl-search-r1
+    type: 概念
+    q: Search-R1 的 rollout 和训练是怎样的？奖励是什么，为什么不加格式奖励？
+    a: |
+      - **rollout。** 提示模板要求模型先在 `<think>` 里推理，需要外部知识时在 `<search>` 和 `</search>` 之间写查询。生成停在 `</search>`，环境拿查询去检索，把前 3 段文档包在 `<information>` 和 `</information>` 里接到上下文后面，模型接着写，直到它在 `<answer>` 里给出答案，或者动作用完（v5 附录 B 的动作预算是 4）。
+      - **数据。** 训练集是 `NQ` 和 `HotpotQA` 的训练集合在一起；在这两个上测的是同分布，在 `TriviaQA`、`PopQA`、`2WikiMultiHopQA`、`Musique`、`Bamboogle` 上测的是分布外（v5 §4.3；同分布和分布外的划分见 §4.4 和表 2）。
+      - **奖励。** 只有结果奖励：抽出 `<answer>` 里的答案，和标准答案做精确匹配，对是 1、错是 0（v5 §3.4）。没有格式奖励，§3.4 给的理由是训出来的模型已经很守格式；也没有神经网络的奖励模型。精确匹配之前一般先规范化（小写，去掉标点和冠词，合并空白），这是 `SQuAD` 评测脚本的做法，Search-R1 的论文没写细节，本页「手撕」一节的 `normalize_answer` 照这个写；标准答案有几个别名时，配上任意一个就算对（ZeroSearch v3 §4.1 评测时的说法）。
+      - **算法。** 默认 PPO（v5 附录 B：GAE 的折扣因子 $\gamma$ 和衰减系数 $\lambda$ 都取 1），也试了 GRPO（每题采 5 个回答）。检索结果的 token 不进策略梯度的 loss：§3.1 式 2 的指示函数在检索结果的 token 上记 0，按 token 平均的分母也只数模型写的 token。§3.1 讲 GRPO 的那一段说，算 KL 散度的 loss 时也用同一个掩码；默认的 PPO 怎样掩 KL，论文没单独写。
+      - **底座。** 不做 SFT：`Qwen2.5-3B`、`Qwen2.5-7B` 的基座和指令模型都直接 RL，§4.4 说两种都有效，是 `DeepSeek-R1-Zero` 那样只用结果奖励的 RL。
+
+      **追问：准确率提高了，模型就学会用检索了吗？** 2026 年的 2610.23148（10 位作者，只看了摘要）说，Search-R1 在七个问答基准上都提高了准确率，但在 `Bamboogle` 上，答对的回答里有检索到的证据支持的比例从 84.0% 降到 42.9%（摘要没说 84.0% 是在哪个模型上量的）。摘要说，它的 `GCA` 用两个可验证的子结果（证据找到没有、答案对不对）分别修正搜索和回答的 credit：答错时回答比找到证据的那次搜索受罚更多，绕开能检索到的证据而答对的回答记功更少；对找到证据的搜索，这项修正从不为负，最多占每个 token 优势的 10%，不会盖过结果奖励。不加额外的模型、rollout 或训练阶段，平均精确匹配比 Search-R1 高 5.7（`Qwen2.5-3B`）和 6.3 个点（`Qwen3-30B-A3B`），有证据支持的比例从 76.9% 提到 93.4%（摘要没说是哪个基准和模型）。
+  - id: toolrl-mask
+    type: 概念
+    q: 工具返回的 token 为什么要掩掉？检索结果和代码解释器的输出各有什么特别的地方？
+    a: |
+      - **一般的道理。** 它们不是策略采样的：对它们算 $\nabla \log \pi$，等于让策略学着自己写出工具的输出，概率比 $\pi_\theta / \pi_\text{old}$（$\pi_\text{old}$ 是采样这批 rollout 时的策略）对它们也没有意义。掩的是 loss，不是 attention，它们照样留在上下文里。细节、容易错的地方和 Search-R1 掩与不掩的对比，见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页。
+      - **检索结果长。** 一次检索取前 3 段文档（Search-R1 v5 附录 B 给检索内容的上限是 500 个 token），往往比策略自己写的还长；v5 §5.3 在 `Qwen2.5-7B` 的基座模型上看到，100 步以后模型越来越频繁地调用搜索，回答因为检索到的段落变长。本页图里 Search-R1 那条 rollout 有 23 个 token 来自检索器，策略写的是 21 个。检索结果的 token 比策略写的多、按 token 平均 loss 时又不掩，过半的权重就落在不是策略写的文字上。
+      - **不在策略的分布里。** 文档来自外部语料，策略自己写出它的概率很低，$\log \pi$ 很负，对它们求梯度就是在学着模仿语料，和怎样查、怎样用无关。优势为正时还在教模型自己编检索结果：不调检索器也能写出像样的 `<information>`。
+      - **解释器的输出。** 输出由代码决定，策略要学的是写对代码、读懂输出，不是预测输出。ReTool §2.3.2 把 `<interpreter>` 里的内容掩掉；不掩就是在教模型不经执行、直接写出一个结果。
+      - **模拟的文档也一样。** ZeroSearch 的文档是模拟器写的，对策略来说仍然是环境的观测，§3.6 只在模型自己的输出上算梯度。
+      - **掩码管到哪。** 策略梯度那一项只算策略写的 token；Search-R1 讲 GRPO 的那一段说 KL loss 也用同一个掩码（v5 §3.1）。PPO 的 value loss 在观测的位置上算不算，Search-R1 没写。它的 GAE 取 $\gamma = \lambda = 1$（v5 附录 B），这时一个 token 的优势就是从它开始往后的 reward 之和减去 critic 在这个位置的估值，后面各个位置上的估值（包括观测的位置）在求和里正好抵掉，所以 critic 在观测位置上估得准不准，不影响策略写的 token 的优势（这一步是按 GAE 的式子推的）。
+  - id: toolrl-call-reward
+    type: 开放
+    q: 工具调用的次数该不该进奖励？格式错误和工具报错怎样处理？
+    a: |
+      - **不直接奖励调用。** 按调用次数加分，策略会多调、乱调（换个说法再查一遍也算一次）；按次数扣分，策略会干脆不调，只靠参数里的知识答。Search-R1、ReTool、ZeroSearch 的奖励都只看最终答案，ReTool §2.3.1 明说不看代码能不能执行，理由是简化奖励可以减轻 reward hacking、让解法更多样。
+      - **用预算代替惩罚。** 设一个轮数上限（Search-R1 v5 附录 B 的动作预算是 4），用完还没答就截断、奖励 0；调用的成本自然进了结果。上限本身会影响学到什么：2510.24126 §4.3 里，`Qwen3-14B` 只许 2 轮训练时，答案里引用了正确文档的轨迹比例几乎没有进展，停在起始的 10% 到 15% 附近（不限轮数的训练 300 步从约 40% 涨到 85%）；作者归因于 GRPO 靠组内比较 reward，只许 2 轮时答对的样本太少。它的摘要说训练和测试时允许的轮数多，结果更好。
+      - **要的是该调时调。** 简单的题不调更快，难题要多调。调用次数、答对的题里调用的比例可以当监控指标，不进奖励；如果一定要省调用，只在答对的回答上扣一点成本，答错的不扣，「不调」才不会变成最省事的选择。2510.24126 §3.5 的奖励就是这样分档的：答对且引用正确时在 1 到 2 之间，用的轮数和搜索次数越小越高；回答「不知道」在 0 到 1 之间；答错在 −1 到 0 之间，每找到一篇正确的文档加 0.1；格式错误让工具执行不了时在 −2 到 −1 之间。论文说，要有这样的部分奖励 RL 才训得有效。
+      - **格式错误。** 标签没闭合、一轮里有两个调用、调用后面还有字，都当无效动作。本页「手撕」一节的环境回一条提示、占用一轮预算；也可以直接结束 episode、给 0。Search-R1 v5 的算法 1 也是回提示、占一轮：一轮里既没有 `<search>` 也没有 `<answer>` 时，接上「My action is not correct. Let me rethink.」，动作数照样加 1。Search-R1 不加格式奖励，v5 §3.4 的理由是训出来的模型已经很守格式；答案不在 `<answer>` 里就抽不出来、拿不到分，结果奖励本身也管着格式（这一步是推的）。2510.24126 相反，工具执行不了的格式错误单独有一档负分（−2 到 −1，§3.5）。
+      - **工具报错。** 代码报错时把错误信息原样放进 `<interpreter>`（ReTool §2.3.1：填进去的是成功的结果或报错信息），让模型自己改；ReTool §3.3 说模型学会了修改跑不通的代码，训练数据里并没有专门的自我纠错。检索没结果时返回一句提示（本页的假检索器返回「没有找到。」）。超时也按报错处理，不能让一条 rollout 卡住一整批。
+  - id: toolrl-sim-env
+    type: 开放
+    q: 真实的搜索引擎太贵或不稳定时，工具调用 RL 怎样训？
+    a: |
+      - **问题在哪。** 一步 RL 有几百个 prompt，每个几条 rollout，每条几次搜索，商业搜索接口的费用和限流都是问题；网页结果随时间变，同一条轨迹复现不出来，奖励就带上和策略无关的噪声；文档的质量也控制不了。ZeroSearch v3 附录 D 的表 8：批大小 64、每题 5 条、200 步的训练约有 64,000 次搜索，按 SerpAPI 的价格调 Google 约 586.7 美元，在 4 张 A100 上部署 14B 的模拟器约 70.8 美元（都是约 12 小时）。
+      - **本地语料。** Search-R1 用 2018 年的维基百科快照加 `E5` 检索器（v5 §4.3），便宜、确定、可复现；代价是知识停在快照那一年，和真实网页的分布也不同。
+      - **用模型模拟。** ZeroSearch 让一个做过轻量 SFT 的 LLM 根据查询写文档（摘要），提示里改几个词就能写有用的或带噪声的文档（§3.3）；提示里还放了题目和它的标准答案，用来扩大模拟器的知识范围（§3.3 和表 2），附录 E 说有用的文档都含正确答案。训练中按课程把噪声文档的比例从小调大（§3.4 式 1）。摘要说 3B 的模拟器就有效，7B 的和真实搜索引擎相当，14B 的超过它。代价是模拟器可能写出看似可信但错的文档，策略学到的是模拟器的分布，评测时要换回真实的搜索（ZeroSearch 推理时用的是 Google 搜索，v3 §4.3）；真实的搜索拿不到标准答案，有用的文档也不会总含答案。
+      - **缓存。** 同一个查询的结果缓存下来，重复的查询直接取，结果也就固定了。
+      - **合成和真实环境一起用。** Kimi K2（2507.20534）的摘要说，后训练里有一个大规模的 agentic 数据合成流水线和一个联合的 RL 阶段，模型在真实和合成的环境里交互来提升能力；§1 说它的 RL 把可验证奖励和让模型自己按评分清单打分的奖励结合起来。
+
+      **追问：工具环境能不能自动造出来？** 2026 年的 2607.15660（8 位作者，只看了摘要）提出 `ToolVerse`。摘要说，它从将近 400 个真实的 `MCP`（Model Context Protocol）服务、约 4500 个工具自动搭出可执行的训练环境，按工具之间的依赖图生成长程任务，还提出了一个按轮算相对优势的算法；摘要没有给数字。
+related: [rl-env-interface]
+papers:
+  - { title: "Search-R1: Training LLMs to Reason and Leverage Search Engines with Reinforcement Learning", arxiv: "2503.09516", year: 2025 }
+  - { title: "ReTool: Reinforcement Learning for Strategic Tool Use in LLMs", arxiv: "2504.11536", year: 2025 }
+  - { title: "ZeroSearch: Incentivize the Search Capability of LLMs without Searching", arxiv: "2505.04588", year: 2025 }
+  - { title: "Kimi K2: Open Agentic Intelligence", arxiv: "2507.20534", year: 2025 }
+  - { title: "Reinforcement Learning for Long-Horizon Multi-Turn Search Agents", arxiv: "2510.24126", year: 2025 }
+  - { title: "ToolVerse: Unlocking Massive Environments and Long-Horizon Tasks for Agentic Reinforcement Learning", arxiv: "2607.15660", year: 2026 }
+  - { title: "Grounded Credit Assignment in Reinforcement Learning for Multi-Turn Search Agents", arxiv: "2610.23148", year: 2026 }
+reviewed: false
+updated: 2026-12-18
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import ToolRlPanel from '@/components/viz/ToolRlPanel';
+
+## 直觉
+
+单轮的 RL 里，模型只能用参数里的知识答题。工具调用 RL 让它在推理中间停下来调用工具：写一个搜索查询，或者写一段代码，环境执行它，把结果接回上下文，模型读了结果接着写。一个回答于是变成多轮的交互（接口见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页）。奖励一般仍然只看最终答案，模型自己学什么时候调、怎样写查询、怎样用返回的结果。
+
+<mark>工具调用 RL 的 rollout 是策略写的 token 和工具返回的 token 交替拼起来的一串，只有策略写的进 loss。奖励只看最终答案时，什么时候调、调几次全靠模型自己学，调用的成本交给轮数上限。</mark>
+
+三篇代表性的工作各换了一个环节：Search-R1 用真实的检索器、不做 SFT；ReTool 换成代码解释器，并先做冷启动 SFT；ZeroSearch 把检索器换成一个模拟搜索引擎的 LLM，省掉真实搜索的费用。
+
+## 图示
+
+<Compare
+  label="三条示意的 rollout：Search-R1 和 ZeroSearch 答同一道题，一个的文档来自检索器、一个来自模拟器；ReTool 写代码数数"
+  legend={[{ tone: 'accent', label: '策略写的段，进 loss' }]}
+  legendNote="虚线框是工具返回的段，掩掉；每行右边是这段的 token 数"
+  corner="方法"
+  columns={[
+    { label: '工具', hl: 'call' },
+    { label: '环境', hl: 'env' },
+    { label: '冷启动' },
+    { label: '奖励', hl: 'reward' },
+    { label: '掩码', hl: 'mask' },
+    { label: '代表结果' },
+  ]}
+  rows={[
+    { name: 'Search-R1', cells: ['搜索', '维基百科检索器', '不做 SFT', '精确匹配', '检索结果', '平均高 24%'] },
+    { name: 'ReTool', cells: ['代码解释器', '异步的沙箱池', '先做 SFT', '+1 或 −1', '解释器输出', 'AIME 2024 67.0%'] },
+    { name: 'ZeroSearch', cells: ['搜索', 'LLM 模拟', '策略不做', 'F1', '模拟的文档', '14B 超过真搜索'] },
+  ]}
+  mobile="stack"
+>
+  <ComparePanel name="Search-R1" note="真实的检索器，精确匹配">
+    <ToolRlPanel kind="search" />
+  </ComparePanel>
+  <ComparePanel name="ReTool" note="代码解释器，先做冷启动">
+    <ToolRlPanel kind="retool" />
+  </ComparePanel>
+  <ComparePanel name="ZeroSearch" note="模型模拟搜索，F1 奖励">
+    <ToolRlPanel kind="zero" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到一段带工具调用的文本、工具返回那一行的「谁写的」或「掩掉」、或者奖励那一行上（手机上点一下），三个面板里同一类的部分、维度表里对应的一列和本页「手撕」一节里对应的一行一起高亮。
+
+示意：三条 rollout 是本页写的。Search-R1 和 ZeroSearch 的标签照论文的模板；ReTool 的模板（论文的图 7）要求代码写成 `<code>` 里的一个 Python 代码块，最后写 `<answer>\boxed{…}</answer>`，图里省掉了代码块的围栏和外面的 `<answer>`，`<think>` 是本页加的（模板里没有）。每行右边的 token 数按本页的规则数：一个标签算 1 个 token，连续的英文字母、数字或下划线算 1 个，其余每个非空白字符算 1 个，和 `tool_use_rl.py` 的 `tokenize` 一样，不是哪个真实分词器的数。奖励按各自论文的规则算：精确匹配和 F1 都先规范化，ReTool 的 +1 和 −1 只看答案。维度表的代表结果是各自摘要或正文里的数，设定见本页「面试追问」一节里对比这三种方法的那道题。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**掩码以后的策略梯度。** 把一条 rollout 看成一串 token $x_1, \dots, x_K$，$m_k$ 是第 $k$ 个 token 的 loss mask（策略写的是 1，工具返回的是 0），$\hat A_k$ 是它的优势，$M = \sum_k m_k$ 是策略写的 token 数，$\pi_\theta$ 是参数为 $\theta$ 的策略。按 token 平均的策略梯度 loss 是
+
+$$
+L(\theta) = -\frac{1}{M} \sum_{k=1}^{K} m_k\, \hat A_k \log \pi_\theta(x_k \mid x_{<k})
+$$
+
+$m_k = 0$ 的 token 对 $L$ 的偏导是 0，它们只出现在后面 token 的条件 $x_{<k}$ 里。策略梯度里求和的是策略采样出来的动作的 $\nabla \log \pi_\theta$（见「策略梯度定理与 REINFORCE」那一页）；工具返回的 token 是环境给的观测，不是动作，掩掉它们就是只对动作求和。分母 $M$ 只数 $m_k = 1$ 的 token；把分母换成 $K$，检索结果越长、策略写的 token 的权重越小。
+
+**精确匹配和 F1。** 两者都先把答案和标准答案规范化（小写，去掉标点和冠词，合并空白），再按空格切成词。精确匹配是两串完全相同记 1、否则记 0。F1 数两边共有的词 $c$（重复的词按次数配对），预测有 $n_p$ 个词、标准答案有 $n_g$ 个：
+
+$$
+P = \frac{c}{n_p}, \quad R = \frac{c}{n_g}, \quad F_1 = \frac{2PR}{P + R}
+$$
+
+图里 ZeroSearch 的答案「1881 年」是两个词、和标准答案共有一个，$P = 1/2$、$R = 1$，$F_1 = 2/3$。ZeroSearch v3 §3.5 把 F1 写成 $2c / (n_p + n_g)$，和上式是同一个数。和本页的精确匹配比，F1 给部分分：标准答案是一个词时，答案多写一个词，奖励从 1 降到 2/3，而不是直接变成 0；多写的词越多，$P$ 越小。本页的规范化只去掉英文标点、按空格切词，中文答案要先按字切开，否则「1881年」整个是一个词，F1 是 0。ZeroSearch v3 §3.5 说，初步实验里用精确匹配当奖励常常被钻：策略倾向于写很长的答案，好让里面包含正确答案的机会大一些，所以改用 F1。按本页「规范化以后完全相同」的精确匹配，多写的字只会拿 0，长答案占不到便宜；论文没写它的精确匹配怎样判。F1 的 $P$ 让每个多写的词都扣分，长答案就不划算了。
+
+**ZeroSearch 的课程。** 第 $i$ 步生成噪声文档的概率 $p_i$ 从起点 $p_s$ 涨到终点 $p_e$，$S$ 是总步数（论文写作 $m$，本页的 $m_k$ 是 loss mask），$b$ 是指数的底（默认 4，v3 §3.4 式 1）：
+
+$$
+p_i = p_s + \frac{b^{i/S} - 1}{b - 1}\,(p_e - p_s)
+$$
+
+$b > 1$ 时前期涨得慢、后期涨得快：先让策略在干净的文档上学会用检索，再逐渐加难。v3 附录 F 里，`Qwen-2.5-7B` 当策略时 $p_s = 0$、$p_e = 0.75$，`Qwen-2.5-3B` 时是 0 和 0.25。
+
+<Callout type="warn">
+工具返回的 token 留在上下文里，只是不进 loss；最后一轮的答案要进 loss。格式不对的一轮、没结果的检索和工具报错都要返回确定的观测，轮数用完时按截断给奖励，不能让一条 rollout 卡住。
+</Callout>
+
+## 手撕
+
+Python 加 NumPy：`parse_turn` 解析一轮回答，要以一个完整的 `<search>…</search>` 或 `<answer>…</answer>` 结尾，否则是无效动作；`rollout` 按脚本化的策略逐轮执行，调一个字典做的假检索器 `FakeRetriever`，把结果包在 `<information>` 里接回上下文，格式不对的一轮回一条提示，轮数用完还没答就给 0；`loss_mask` 给策略写的 token 记 1、检索结果记 0；`masked_pg_loss` 只在 mask 为 1 的 token 上求平均。`normalize_answer`、`exact_match` 和 `f1` 是奖励。分词函数 `tokenize` 也在 `tool_use_rl.py` 里，本页「手撕」一节没有列出，规则和图里一样。测试检查图里三个面板的 token 数和掩码、`rollout` 重建出 Search-R1 那个面板的五段并拿到 1、没闭合或两个调用的一轮是无效动作、轮数上限截断以后奖励 0、规范化和 F1 的几个例子，以及数值梯度在检索结果的 token 上是 0、在策略写的 token 上是 $-\hat A / M$（测试里每个 token 的优势都是同一个 $\hat A$，$M$ 是策略写的 token 数）。
+
+<AnnotatedCode src="rl-gym/tool_use_rl.py" region="main" />

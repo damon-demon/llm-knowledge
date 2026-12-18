@@ -65,7 +65,7 @@ questions:
       - rollout 直接把采样的 id 接上去，不解码再分词；策略写的 token 记 mask 1 和 logprob，观测单独分词、mask 0。截断时最后的观测也留着，价值目标要用它。
       - `replay_logprobs` 按记下的 id 重算，等于采样时记下的；`value_target` 终止时只用 $r_t$，否则接上 $\gamma V(s_{t+1})$。
       - 测试查观测的 mask 全是 0、最后一轮的 mask 是 1、上限 2 轮时 `truncated` 为真而 `terminated` 为假、单轮提交就终止、按 id 重放的 logprob 不变而重新分词的会变，以及图里的读数（14 个、$-3.9$，截断时 10 个、$-2.2$，单轮 $-3.0$）。
-related: [mdp-bellman, code-env-hacking]
+related: [mdp-bellman, code-env-hacking, tool-use-rl]
 papers:
   - { title: "OpenAI Gym", arxiv: "1606.01540", year: 2016 }
   - { title: "Gymnasium: A Standard Interface for Reinforcement Learning Environments", arxiv: "2407.17032", year: 2024 }
@@ -103,7 +103,7 @@ LLM 的环境套的是同一套接口。单轮的 RLVR 是最简单的情形，�
 - **状态转移靠不靠得住。** Agent World Model（2602.10090）的摘要说，它的合成环境由代码驱动、背后是数据库，状态转移比 LLM 模拟的环境可靠、一致。
 - **用户也是环境。** 对话类的任务里，用户由一个 LLM 模拟器扮演，`MUA-RL`（2508.18669）的摘要说，它把模拟的用户放进了 RL 的循环。
 
-工具调用 RL 的具体做法和多轮的 credit assignment 在本模块后面的页面讲。
+工具调用 RL 的具体做法见「工具调用 RL：Search-R1、ReTool 与检索结果的掩码」那一页。多轮的 credit assignment 在本模块后面的页面讲。
 
 ## 图示
 
