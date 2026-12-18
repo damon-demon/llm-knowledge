@@ -63,6 +63,10 @@ def test_the_slow_program_fails_only_because_of_the_budget():
     # 被测的代码写 except Exception 也接不住超时
     sneaky = "def sum_to(n):\n    try:\n        for _ in range(200_000):\n            pass\n    except Exception:\n        pass\n    return n * (n + 1) // 2\n"
     assert code_reward(sneaky, TESTS) == (F(0), False)
+    # 数的是执行的行数：3 行的代码，预算 3 正好够，预算 2 就超出
+    run_with_budget("x = 1\n" * 3, 3)
+    with pytest.raises(OutOfSteps):
+        run_with_budget("x = 1\n" * 3, 2)
 
 
 def test_a_crash_a_syntax_error_and_exit_0_are_failures():
