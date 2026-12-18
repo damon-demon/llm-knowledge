@@ -1,0 +1,187 @@
+---
+title: MDP、回报与 Bellman 方程
+module: rl-basics
+order: 1
+summary: '强化学习的问题先写成 MDP：状态、动作、转移、reward 和折扣。价值函数满足 Bellman 方程，这一步的 reward 加上折扣以后的下一个状态的价值；求最优策略时把对策略的平均换成取最大。模型已知时用动态规划解，策略评估是解一组线性方程，值迭代反复做最优备份、误差每轮至少乘上折扣，策略迭代交替评估和贪心改进。LLM 生成回答也是一个 MDP，状态是前缀，动作是下一个 token，转移是确定的，reward 多在写完时才给'
+keyPoints:
+  - 'MDP 由状态集合 $\mathcal S$、动作集合 $\mathcal A$、转移 $P(s'' \mid s, a)$、reward $r(s, a)$ 和折扣 $\gamma$ 组成，下一个状态只依赖当前的状态和动作。回报 $R_t = \sum_{k \ge 0} \gamma^k r_{t+k}$；$V^\pi(s)$、$Q^\pi(s, a)$ 是从 $s$ 出发（先做 $a$）、之后按 $\pi$ 走的期望回报，优势 $A^\pi = Q^\pi - V^\pi$'
+  - 'Bellman 期望方程 $V^\pi = r^\pi + \gamma P^\pi V^\pi$ 是线性的，$\gamma < 1$ 时 $V^\pi = (I - \gamma P^\pi)^{-1} r^\pi$；最优方程把对 $\pi$ 的平均换成 $\max_a$。$\gamma < 1$ 时最优备份在 $\|\cdot\|_\infty$ 下是 $\gamma$-压缩，所以值迭代收敛到唯一的 $V^*$，$\|V_k - V^*\|_\infty \le \gamma^k \|V_0 - V^*\|_\infty$'
+  - '策略迭代交替做完整的策略评估和对 $V^\pi$ 贪心的改进，策略改进定理保证每一步都不变差，有限 MDP 上（并列时按固定的规则取动作）有限轮就停；值迭代每轮只做一次备份，便宜但要更多轮。本页的网格上，值迭代要 24 轮残差才小于 $10^{-6}$，对 $V_5$ 贪心的策略却已经是最优的；策略迭代解 3 次线性方程就停了'
+  - 'LLM 生成回答是一个 MDP，状态是题目 $x$ 加上写出的前缀 $y_{<t}$，动作是下一个 token $y_t$，转移是确定的（接在后面），reward 多在写完时给一次，$\gamma = 1$、长度有上限。ReMax（2310.10505）把快速模拟、确定的转移和轨迹级的 reward 列为 RLHF 的三个性质，并说 PPO 没有利用它们'
+  - '把整条回答当成一个动作，就是以题目为上下文的 bandit，2312.11456 的摘要把带 reverse KL 正则的上下文 bandit 称作 RLHF 的标准数学写法，并在这个写法下分析。只有结果奖励、baseline 不随前缀变（或者不减）、没有概率比时，token 级和序列级的策略梯度一样，因为 $\log \pi(y \mid x) = \sum_t \log \pi(y_t \mid x, y_{<t})$；差别来自每个 token 的 KL 惩罚、依赖前缀的 value、token 级的概率比和 clip，以及 loss 的聚合'
+stats:
+  - { value: "24 轮 / 3 次", label: "本页的网格上，值迭代要 24 轮残差才小于百万分之一，策略迭代解 3 次线性方程就停（示意）" }
+  - { value: "约 46%", label: "ReMax 的 v4 摘要说训练 7B 模型时比 PPO 省下的 GPU 显存，脚注说这是 value model 和它的训练状态占的份额；v1 到 v3 的摘要写约 50%" }
+  - { value: "+7.5 / +4.1", label: "用 DPO 给出 token 级 reward 再做 PPO 的方法（2404.18922 v4），以 Llama-3-8B 为底座、在 UltraFeedback 上训练，比标准 PPO 高的百分点：AlpacaEval 2（长度控制的胜率）和 Arena-Hard（风格控制的胜率）" }
+questions:
+  - id: mdp-bellman-eq
+    type: 概念
+    q: 从回报的定义推出 Bellman 期望方程和最优方程。写成矩阵是什么样？$\gamma < 1$ 时为什么 $V^\pi$ 唯一，$\gamma = 1$ 时要什么条件？
+    a: |
+      **回报的递推。** 回报 $R_t = r_t + \gamma r_{t+1} + \gamma^2 r_{t+2} + \cdots$，提出一个 $\gamma$ 就是 $R_t = r_t + \gamma R_{t+1}$。价值是回报的条件期望：$V^\pi(s) = \mathbb E_\pi[R_t \mid s_t = s]$，$Q^\pi(s, a) = \mathbb E_\pi[R_t \mid s_t = s, a_t = a]$。
+
+      **期望方程。** 在 $s_t = s$、$a_t = a$ 下对 $R_t = r_t + \gamma R_{t+1}$ 取期望。马尔可夫性让 $R_{t+1}$ 只通过 $s_{t+1}$ 依赖过去，$s_{t+1} = s'$ 时它的期望就是 $V^\pi(s')$，其中 $s' \sim P(\cdot \mid s, a)$：
+
+      $$
+      Q^\pi(s, a) = r(s, a) + \gamma\, \mathbb E_{s'}\big[V^\pi(s')\big]
+      $$
+
+      再按 $a \sim \pi(\cdot \mid s)$ 平均，得到 $V^\pi(s) = \sum_a \pi(a \mid s)\, Q^\pi(s, a)$。
+
+      **最优方程。** 最优策略在每个状态选 $Q^*$ 最大的动作，平均换成取最大：$V^*(s) = \max_a Q^*(s, a)$，其中 $Q^*(s, a) = r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)\, V^*(s')$。期望方程对 $V^\pi$ 是线性的；最优方程里有 $\max$，不是线性的，要迭代（值迭代）或者交替评估和改进（策略迭代）。
+
+      **矩阵形式。** 记 $r^\pi(s) = \sum_a \pi(a \mid s)\, r(s, a)$、$P^\pi(s, s') = \sum_a \pi(a \mid s)\, P(s' \mid s, a)$，期望方程就是 $V^\pi = r^\pi + \gamma P^\pi V^\pi$，所以 $V^\pi = (I - \gamma P^\pi)^{-1} r^\pi$。$P^\pi$ 每行加起来是 1，特征值 $\lambda$ 的模都不超过 1，$I - \gamma P^\pi$ 的特征值 $1 - \gamma\lambda$ 的模至少是 $1 - \gamma$；$\gamma < 1$ 时它可逆，解唯一。展开 $(I - \gamma P^\pi)^{-1} = \sum_{k \ge 0} \gamma^k (P^\pi)^k$，就是把第 $k$ 步的期望 reward 乘上 $\gamma^k$ 再加起来。
+
+      **$\gamma = 1$ 的时候。** 回报要有定义，就得保证一定会结束。Sutton & Barto 第 2 版 §4.1 说，只要 $\gamma < 1$，或者按 $\pi$ 走、从每个状态出发都一定会终止，$V^\pi$ 就存在而且唯一。LLM 的回答有长度上限，最多 $T$ 步就停，回报是有限项的和，可以取 $\gamma = 1$；这时从最后一步往回算一遍就解出 Bellman 方程（本页「图示」一节的第 ⑦ 步）。
+  - id: mdp-vi-calc
+    type: 计算
+    q: 值迭代每轮的误差至少乘上 $\gamma$。本页「图示」一节的网格上 $\gamma = 0.9$、$\|V_0 - V^*\|_\infty \approx 0.928$，要保证 $\|V_k - V^*\|_\infty \le 10^{-3}$，按这个界最多要几轮？$\gamma = 0.99$ 呢？不知道 $V^*$ 的时候，看残差 $\|V_k - V_{k-1}\|_\infty$ 怎么判断可以停？
+    a: |
+      **按 $\gamma^k$ 的界。** 要 $0.928\,\gamma^k \le 10^{-3}$。两边取对数，$\ln\gamma < 0$，除过去不等号反向：
+
+      $$
+      k \ge \frac{\ln(10^{-3} / 0.928)}{\ln \gamma}
+      $$
+
+      - $\gamma = 0.9$：$\ln(10^{-3}/0.928) \approx -6.833$，$\ln 0.9 \approx -0.1054$，$k \ge 64.9$，取 65 轮。
+      - $\gamma = 0.99$：$\ln 0.99 \approx -0.01005$，$k \ge 679.9$，取 680 轮。
+
+      $-\ln\gamma \approx 1 - \gamma$，所以轮数大约和 $1/(1 - \gamma)$ 成正比，$\gamma$ 从 0.9 换成 0.99，轮数多了约 10 倍。
+
+      **实际用不了这么多。** 这个界对哪个 MDP 都成立，偏保守。本页的网格上第 15 轮误差就不到 $10^{-3}$（用本页「手撕」一节的解法算的）；图里第 5 轮的误差是 0.461，界是 0.548。
+
+      **看残差。** 不知道 $V^*$ 时只能看相邻两轮差多少。由三角不等式，$\|V_k - V^*\|_\infty \le \|V_k - V_{k+1}\|_\infty + \|V_{k+1} - V^*\|_\infty$；两项各用一次压缩，分别不超过 $\gamma \|V_{k-1} - V_k\|_\infty$ 和 $\gamma \|V_k - V^*\|_\infty$，移项得到：
+
+      $$
+      \|V_k - V^*\|_\infty \le \frac{\gamma}{1 - \gamma}\, \|V_k - V_{k-1}\|_\infty
+      $$
+
+      要误差不超过 $\varepsilon$，就等残差小于 $\varepsilon(1 - \gamma)/\gamma$ 再停：$\gamma = 0.9$、$\varepsilon = 10^{-3}$ 时是 $1.1 \times 10^{-4}$，网格上第 18 轮满足，那时真正的误差约 $6.9 \times 10^{-5}$。$\gamma$ 接近 1 时 $\gamma/(1 - \gamma)$ 很大，残差小不代表离 $V^*$ 近。真正要用的常常是对 $V_k$ 贪心的策略，它的价值和 $V^*$ 差不超过 $\frac{2\gamma}{1-\gamma}\|V_k - V^*\|_\infty$（标准结论，书里没有这样写）；这个界也很松，网格上对 $V_5$ 贪心的策略已经最优。
+  - id: mdp-pi-vi
+    type: 对比
+    q: 对照本页「图示」一节，值迭代和策略迭代各怎样走到最优策略？每轮的代价、要几轮、中间得到的是什么？什么时候用哪个？
+    a: |
+      - **值迭代（图里第 ② 到 ⑤ 步）。** 每轮对所有状态做一次最优备份，$V_{k+1}(s) = \max_a [r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)\, V_k(s')]$，代价是 $O(|\mathcal S|^2 |\mathcal A|)$（转移稀疏时更少）。从 $V_0 = 0$ 出发，$V_k$ 正好是只走 $k$ 步的最优价值，一般不是哪个策略的价值。网格上要 24 轮残差才小于 $10^{-6}$。
+      - **策略迭代。** 每轮先解 $(I - \gamma P^\pi) V = r^\pi$，得到当前策略的精确价值（代价 $O(|\mathcal S|^3)$，也可以迭代到收敛），再对它贪心。中间的每个 $V$ 都是一个真实策略的价值，按策略改进定理一轮比一轮不差。网格上从「全部往上」出发，第 1 次评估以后改了 10 格，第 2 次改了 5 格，第 3 次评估以后策略不再变，一共解 3 次线性方程（本页「手撕」一节的 `policy_iteration`）。
+      - **为什么策略迭代轮数少。** 看图里第 ④ 步的读数，对 $V_5$ 贪心已经是最优策略，误差却还有 0.461。对 $V_k$ 贪心的策略要是最优的，只要求每个状态里 $Q$ 最大的那个动作和 $Q^*$ 最大的一致，不要求值精确，也不要求其余动作的顺序对；值迭代花了很多轮把值磨准，策略早就不变了。策略迭代每轮直接跳到当前策略的精确价值，只要很少几次改进。
+      - **怎么选。** 状态少、解得动线性方程时，策略迭代轮数少；状态多时一次精确评估太贵，值迭代或者每次只做几轮评估的修正策略迭代（modified policy iteration）更划算。两者都是广义策略迭代（Sutton & Barto 第 2 版 §4.6），评估和改进交替进行，只是每次评估做得多深不同，值迭代相当于每次只做一步评估。
+      - **LLM 里。** 状态是所有可能的前缀，哪种都没法精确做。actor-critic 是近似的策略迭代，critic 近似地评估，actor 往优势大的方向改。PPO 的 value model 就是在做近似的评估，见「PPO 细节：clip、GAE 与 value model」那一页。
+  - id: mdp-llm
+    type: 概念
+    q: LLM 生成回答怎样写成 MDP（状态、动作、转移、reward、$\gamma$）？和一般的 RL 环境比有什么特殊？把整条回答当成一个动作的 bandit 写法和 token 级的 MDP 有什么区别，策略梯度什么时候一样？
+    a: |
+      **五个部分。**
+
+      - 状态 $s_t = (x, y_{<t})$ 是题目加上已经写出的 token。
+      - 动作 $y_t$ 是下一个 token，动作空间就是词表，有十几万个。
+      - 转移是确定的，把 $y_t$ 接在后面；写出结束符或者到了长度上限就终止。
+      - reward 常见的是写完以后给一次，可以是 reward model 的分，也可以是答案对不对。
+      - $\gamma = 1$，长度有上限；回报就是那一个 reward，加上每个 token 的 KL 惩罚时是它们的和。
+
+      **特殊之处。** ReMax（2310.10505）列了三条：模拟很快（采样就是生成），转移确定，reward 在轨迹级。确定的转移让状态连成一棵树（本页「图示」一节的第 ⑥ 步），Bellman 方程从叶子往回倒推就解完；可树的规模是词表大小的长度次方，没法展开，只能采样。环境的「模型」完全已知，所以推理时可以直接在树上搜索，见「Best-of-N、PRM 引导的 beam search 与 MCTS」那一页。ReMax 的摘要说 PPO 没有利用这三条性质；它直接按整条回答的 reward 算策略梯度，用贪心解码出的回答的 reward 当 baseline，不用 value model，v4 的摘要说训练 7B 模型时比 PPO 省约 46% 的 GPU 显存（脚注说这是 7B 时 value model 和它的训练状态占的份额，没写是哪个模型；v1 到 v3 的摘要写的是约 50%）。
+
+      **token 级和序列级。** 把整条回答 $y$ 当成一个动作，题目 $x$ 是上下文，就是上下文 bandit（contextual bandit）：没有状态转移，一轮就结束。2312.11456 的摘要把带 reverse KL 正则的上下文 bandit 称作 RLHF 的标准数学写法，并在这个写法下分析离线、在线和混合三种设定。两种写法的梯度由下面这个等式连起来：
+
+      $$
+      \nabla \log \pi(y \mid x) = \sum_t \nabla \log \pi(y_t \mid x, y_{<t})
+      $$
+
+      所以只有结果奖励 $R$、没有概率比时，序列级的 $R\, \nabla \log \pi(y \mid x)$ 和 token 级每一步都乘同一个 $R$ 再加起来完全一样；减去一个不随前缀变的 baseline（比如 GRPO 的组平均、ReMax 的贪心回答的 reward）也一样，每个 token 乘的还是同一个数。差别来自四处：每个 token 的 KL 惩罚让中间也有 reward；依赖前缀的 baseline（value model 的 $V(s_t)$）让每个 token 的优势不同；PPO 的概率比和 clip 按 token 算；loss 怎么在 token 和回答之间平均，见「token 级与序列级 loss 聚合」那一页。GRPO、RLOO、ReMax 的优势按整条回答算，PPO 加 GAE 按 token 算。`RTO`（2404.18922 v4）反过来把 RLHF 写成 token 级 MDP，用 DPO 给出 token 级的 reward（再加一个 1B 的句子级 reward model）再做 PPO；以 `Llama-3-8B` 为底座、在 UltraFeedback 上训练，比只用句子级 reward（8B 的 reward model）的标准 PPO 高 7.5 个百分点（AlpacaEval 2，长度控制的胜率）和 4.1 个百分点（Arena-Hard，风格控制的胜率）。
+
+      **追问：LLM 的 MDP 还有哪些定义法？** 2026 年的综述 2606.21943（21 位作者，只看了摘要）按构造一个 RL 算法的三个阶段来组织 LLM 的 RL，第一个阶段就是 MDP 怎么定义，讲 reward、状态空间、动作空间、终止条件和折扣在 LLM 训练里是怎么取的、还可以怎么取，后两个阶段是探索和学习。常见的取法有动作取一个 token、一步推理或者一整条回答，reward 只在最后给或者按步给（过程奖励，见「PRM vs ORM」那一页）；这几个例子是本页举的，摘要里没有。摘要还说，主导现在训练流程的 PPO 和 GRPO 只是 RL 能提供的一小部分。
+
+      **追问：只有终止奖励时，Bellman 方程还能帮上什么？** 2026 年的 Bellman Policy Optimization（2609.15987，4 位作者，只看了摘要）从策略镜像下降（一类每步都限制新旧策略差多远的策略更新）出发，在只有终止奖励的自回归生成里用 Bellman 方程把它改写成轨迹级的目标，不用估计中间状态的价值；摘要说这个目标和原来的有同一个唯一最优解。实用的 loss 是近似出来的，摘要只说在数学推理的 benchmark 上做了实验，没给数字。
+  - id: mdp-model-based
+    type: 开放
+    q: model-based 和 model-free 的 RL 区别在哪？Dyna 和 MuZero 各学了什么模型？LLM 里谁扮演「模型」，MCTS 算不算 model-based？
+    a: |
+      **区别。** model-free 直接从和环境交互的数据里学价值或策略，比如 TD、Q-learning 和策略梯度。model-based 先学到（或者本来就知道）转移和 reward 的模型，再用模型规划：动态规划、树搜索，或者用模型生成模拟的经验。好处是省真实的交互；代价是模型有误差，规划会钻模型的空子，误差在多步里累积。
+
+      **Dyna（Sutton 1990 年提出，本页引的是他 1991 年的简介）。** 把学习、规划和行动放进一个结构：每一条真实的转移既直接用来更新价值，也用来学模型；然后从模型里抽若干条模拟的转移，用同样的规则再更新价值（Sutton & Barto 第 2 版 §8.2 的 Dyna-Q）。
+
+      **MuZero（1911.08265）。** 学的是隐空间里的模型，只预测 reward、策略和价值，不重建观测；论文说没有要求隐状态包含重建原来观测所需的全部信息，也没有要求它和环境真实的状态一致。选动作时在这个学出来的模型上做 MCTS，在 Atari、围棋、国际象棋和将棋上不知道规则也能规划。
+
+      **LLM 里的「模型」。** 拼接 token 的转移是已知的、确定的，不用学；不知道的是 reward（答案对不对、人喜不喜欢），学的是 reward model、PRM 和 value。推理时用它们在 token 的树或者推理步骤的树上搜索，这是在已知的转移上规划，所以 MCTS 是 model-based 的规划，见「Best-of-N、PRM 引导的 beam search 与 MCTS」那一页。训练用的 PPO、GRPO 是 model-free 的，只用采样出的回答和 reward，不在树上规划。
+
+      **还开放的地方。** 多轮的 agent 任务里，工具、网页、用户这些环境不再已知，学一个世界模型来规划才成了真问题；树搜索的代价也要和多采几条回答比，见「Test-time compute scaling：顺序、并行与搜索」那一页。
+  - id: mdp-code
+    type: 手撕
+    q: 用 NumPy 实现策略评估（解线性方程）、值迭代和策略迭代，再写 LLM 确定树上的倒推。怎么测它们写对了？
+    a: |
+      实现见本页「手撕」一节的 `mdp_bellman.py`，要点：
+
+      - **策略评估**：按 $\pi$ 把转移和 reward 平均成 $P^\pi$、$r^\pi$，用 `np.linalg.solve` 解 $(I - \gamma P^\pi) V = r^\pi$，不求逆。
+      - **值迭代**：每轮对 `q_values` 的结果取 `max(axis=1)`，右边整个用上一轮的 `V`（同步）；残差小于 `tol` 就停，同时记下每一轮的 $V_k$。
+      - **贪心和策略迭代**：`argmax` 取 $Q$ 最大的动作（并列取编号小的）；评估、贪心，策略不再变就停。
+      - **倒推**：叶子返回 reward，内部节点取子节点里最大的，同时把 token 拼成最优的回答。
+
+      **测试要查的。** 值迭代和策略迭代得到同一个 $V^*$ 和同一个策略，策略迭代正好 3 轮；每一轮的误差不超过上一轮的 $\gamma$ 倍，也不超过 $\gamma^k$ 乘第 0 轮的误差；策略评估等于把 Bellman 期望方程迭代到收敛的结果；从均匀策略起每次贪心改进，没有哪个状态变差；树上倒推等于穷举所有回答取最大；图里的读数，以及 $V_1$、$V_2$ 的几个格子（in-place 的写法过不了）。
+papers:
+  - { title: "Dyna, an Integrated Architecture for Learning, Planning, and Reacting", url: "https://doi.org/10.1145/122344.122377", year: 1991 }
+  - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }
+  - { title: "Mastering Atari, Go, Chess and Shogi by Planning with a Learned Model", arxiv: "1911.08265", year: 2019 }
+  - { title: "ReMax: A Simple, Effective, and Efficient Reinforcement Learning Method for Aligning Large Language Models", arxiv: "2310.10505", year: 2023 }
+  - { title: "Iterative Preference Learning from Human Feedback: Bridging Theory and Practice for RLHF under KL-Constraint", arxiv: "2312.11456", year: 2023 }
+  - { title: "DPO Meets PPO: Reinforced Token Optimization for RLHF", arxiv: "2404.18922", year: 2024 }
+  - { title: "Modularized Reinforcement Learning on LLMs: From MDP Creation to Exploration and Learning", arxiv: "2606.21943", year: 2026 }
+  - { title: "Bellman Policy Optimization", arxiv: "2609.15987", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import MdpBellmanStepper from '@/components/viz/MdpBellmanStepper';
+
+## 直觉
+
+强化学习（RL）里，智能体每一步看到一个状态、选一个动作、拿到一个 reward，环境转到下一个状态。要最大化的是以后一长串 reward 的和，不是这一步的 reward：现在多走一步可能是为了以后拿到更大的。把问题写成 MDP（Markov Decision Process，马尔可夫决策过程）：状态、动作、转移概率、reward 和折扣 $\gamma$，而且下一个状态只依赖当前的状态和动作。
+
+从一个状态出发能拿到的期望回报叫价值。价值有一个递推：这一步的 reward，加上 $\gamma$ 乘下一个状态的价值，这就是 Bellman 方程。转移和 reward 都已知时可以直接解（动态规划）；都不知道时只能从采样的经验里估计。
+
+<mark>价值满足 Bellman 方程，这一步的 reward 加上折扣以后的下一个状态的价值；最优价值把对策略的平均换成取最大。值迭代反复套这个方程，误差每轮至少乘上 $\gamma$。LLM 写回答也是一个 MDP，转移是确定的，所以状态连成一棵树，reward 多在叶子上。</mark>
+
+## 图示
+
+<MdpBellmanStepper client:visible />
+
+前 5 步是一个 4×4 的网格世界，走路会打滑：第 ① 步说明状态、动作、转移和 reward，第 ② 到 ④ 步是值迭代的 $V_1$、$V_2$、$V_5$，读数是 Bellman 残差、离 $V^*$ 的误差和 $\gamma^k$ 的界，第 ⑤ 步是 $V^*$ 和对它贪心的策略。第 ⑥、⑦ 步换成 LLM：词表只有 a、b，回答长 3 个 token，reward 是编的，从叶子往根倒推。图里的数都按公式精确算出，网格和树都是示意。电脑上把鼠标移到图里的格子、箭头或节点上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+## 推导
+
+**MDP 和回报。** MDP 是 $(\mathcal S, \mathcal A, P, r, \gamma)$：在状态 $s$ 做动作 $a$，拿到期望 reward $r(s, a)$，以概率 $P(s' \mid s, a)$ 转到 $s'$。策略 $\pi(a \mid s)$ 是在每个状态选动作的分布。从第 $t$ 步起的回报和它的递推：
+
+$$
+R_t = \sum_{k \ge 0} \gamma^k r_{t+k} = r_t + \gamma R_{t+1}
+$$
+
+$V^\pi(s) = \mathbb E_\pi[R_t \mid s_t = s]$，$Q^\pi(s, a) = \mathbb E_\pi[R_t \mid s_t = s, a_t = a]$，优势 $A^\pi(s, a) = Q^\pi(s, a) - V^\pi(s)$ 是先做 $a$ 比按 $\pi$ 平均好多少。
+
+**Bellman 方程。** 对回报的递推取条件期望，马尔可夫性让下一步只通过 $s_{t+1}$ 依赖过去：
+
+$$
+Q^\pi(s, a) = r(s, a) + \gamma\, \mathbb E_{s' \sim P(\cdot \mid s, a)}\big[V^\pi(s')\big]
+$$
+
+而 $V^\pi(s) = \sum_a \pi(a \mid s)\, Q^\pi(s, a)$。最优价值把对 $\pi$ 的平均换成取最大：$V^*(s) = \max_a Q^*(s, a)$，$Q^*$ 的式子和上面一样，只是右边换成 $V^*$。记 $r^\pi(s) = \sum_a \pi(a \mid s)\, r(s, a)$、$P^\pi(s, s') = \sum_a \pi(a \mid s)\, P(s' \mid s, a)$，期望方程写成矩阵就是 $V^\pi = r^\pi + \gamma P^\pi V^\pi$，$\gamma < 1$ 时解出 $V^\pi = (I - \gamma P^\pi)^{-1} r^\pi$，这就是策略评估。
+
+**值迭代为什么收敛。** 最优备份 $\mathcal T$ 把 $V$ 变成 $(\mathcal T V)(s) = \max_a [r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)\, V(s')]$。两个函数的最大值之差不超过它们差的最大值，$|\max_a f(a) - \max_a g(a)| \le \max_a |f(a) - g(a)|$；同一个 $(s, a)$ 下两边只差 $\gamma \sum_{s'} P(s' \mid s, a)\, (V(s') - U(s'))$，绝对值不超过 $\gamma \|V - U\|_\infty$。于是对任意的 $V$、$U$：
+
+$$
+\|\mathcal T V - \mathcal T U\|_\infty \le \gamma\, \|V - U\|_\infty
+$$
+
+$\gamma < 1$ 时 $\mathcal T$ 是 $\gamma$-压缩，有唯一的不动点 $V^*$（$\gamma = 1$ 时这个论证不成立；回答长度有上限时，从最后一步往回算一遍就够了，见下面讲 LLM 的确定树的那一段）。值迭代 $V_{k+1} = \mathcal T V_k$ 每轮把离 $V^*$ 的距离至少乘上 $\gamma$：$\|V_k - V^*\|_\infty \le \gamma^k \|V_0 - V^*\|_\infty$。图里第 ② 到 ④ 步的读数就是这两边（0.789 ≤ 0.835、0.673 ≤ 0.752、0.461 ≤ 0.548）。Sutton & Barto 第 2 版 §4.4 只说从任意的 $V_0$ 出发、在保证 $V^*$ 存在的同样条件下「可以证明」值迭代收敛到 $V^*$，正文没有给出这个证明；还说要无穷多轮才精确收敛，实际在一轮里 $V$ 变化很小时就停，也就是按残差停。
+
+**策略迭代。** 对 $V^\pi$ 贪心得到 $\pi'(s) = \arg\max_a Q^\pi(s, a)$，于是每个状态 $Q^\pi(s, \pi'(s)) \ge V^\pi(s)$。策略改进定理（Sutton & Barto 第 2 版 §4.2）说，这时 $V^{\pi'}(s) \ge V^\pi(s)$ 对每个状态都成立，某个状态严格大于时那里也严格大于。确定的策略只有有限个；只要并列时按固定的规则取动作（本页的代码取编号小的），策略就不会在一样好的几个之间来回换（不算数值误差时），所以「评估、贪心」交替下去，有限轮内停在一个满足最优方程的策略上。Sutton & Barto 第 2 版练习 4.4 指出，并列随便取时，策略可能在一样好的几个之间一直换下去、停不下来。
+
+**LLM 的确定树。** 状态是 $(x, y_{<t})$，动作是 $y_t$，转移把 $y_t$ 接在后面，所以每个状态只有一个来路，状态连成一棵树。$\gamma = 1$、长度上限是 $T$、只有写完时有 reward 时，最优方程从叶子往回算一遍就解完：叶子的价值是它的 reward，内部节点 $V^*(x, y_{<t}) = \max_{y_t} V^*(x, y_{\le t})$。图里第 ⑦ 步就是这样从 8 个叶子倒推到根的。树有 $|\mathcal V|^T$ 个叶子（$\mathcal V$ 是词表），没法展开，所以实际是采样回答、估计梯度或价值，或者只在一小部分树上搜索。
+
+<Callout type="warn">
+从 $V_0 = 0$ 起，$V_k$ 是只走 $k$ 步的最优价值，一般不是哪个策略的价值；对 $V_k$ 贪心得到的策略可能早就是最优的了（图里对 $V_5$ 贪心就已经是）。另外，边算边把新值写回去的 in-place 值迭代也收敛：Sutton & Barto 第 2 版 §4.1 讲策略评估时说 in-place 通常比两个数组的同步版本收敛得快，§4.4 值迭代的伪代码也是 in-place 的；但中间的 $V_k$ 和同步的不一样，和图里的读数对不上。
+</Callout>
+
+## 手撕
+
+NumPy：`policy_evaluation` 解 Bellman 期望方程这组线性方程，`value_iteration` 从 $V_0 = 0$ 起同步地做最优备份，`greedy` 对一个 $V$ 取 $Q$ 最大的动作，`policy_iteration` 交替评估和贪心，`backward_induction` 在 LLM 的确定树上倒推。网格（`gridworld`）和树（`token_tree`）都和本页的图一样。测试检查值迭代和策略迭代得到同一个 $V^*$、误差满足 $\gamma^k$ 的界、策略评估等于迭代到收敛、贪心改进不让任何状态变差、倒推等于穷举，以及图里的读数。
+
+<AnnotatedCode src="rl-basics/mdp_bellman.py" region="main" />

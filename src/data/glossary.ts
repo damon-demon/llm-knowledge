@@ -215,7 +215,7 @@ export const GLOSSARY: GlossaryData = {
       zh: '监督微调',
       desc: '在人工写好的「指令 → 回答」数据上继续用下一个 token 的交叉熵训练；RLHF 一般从 SFT 模型出发。',
     },
-    { term: 'RL', full: 'Reinforcement Learning', zh: '强化学习', desc: '策略和环境交互、根据 reward 更新策略。LLM 里一个回答就是一条轨迹，每个 token 是一步动作。' },
+    { term: 'RL', full: 'Reinforcement Learning', zh: '强化学习', desc: '策略和环境交互、根据 reward 更新策略。LLM 里一个回答就是一条轨迹，每个 token 是一步动作。', topic: 'mdp-bellman' },
     {
       term: 'RLHF',
       full: 'Reinforcement Learning from Human Feedback',
@@ -660,6 +660,13 @@ export const GLOSSARY: GlossaryData = {
       zh: '专家并行',
       desc: '把一层 MoE 的 expert 分到多张卡上，每张卡只放其中几个；每个 MoE 层前后各做一次 all-to-all，把 token 送到它选的 expert 所在的卡，再把结果收回来。',
       topic: 'moe-inference',
+    },
+    {
+      term: 'MDP',
+      full: 'Markov Decision Process',
+      zh: '马尔可夫决策过程',
+      desc: '状态、动作、转移概率、reward 和折扣五部分，下一个状态只依赖当前的状态和动作。LLM 写回答时，状态是题目加上写出的前缀，动作是下一个 token，转移是确定的。',
+      topic: 'mdp-bellman',
     },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
