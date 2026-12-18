@@ -1682,3 +1682,24 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .shx__read b { color: var(--accent); }
 .shx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .shx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- CodeHackStepper（code-env-hacking 的「图示」：七个工作区在只看测试和四道防御下的 reward） ---------- */
+.chs .viz-svg { max-width: 420px; margin-inline: auto; }
+.viz-svg .chs__lab { font-size: 9.5px; fill: var(--text); pointer-events: none; }
+.viz-svg .chs__lab--fix { fill: var(--accent); font-weight: 700; }
+.viz-svg .chs__head { font-size: 9px; fill: var(--text-2); font-weight: 700; pointer-events: none; }
+.chs__cell rect { fill: var(--surface); stroke: var(--border); stroke-width: 1; }
+.viz-svg .chs__v { font-size: 10px; font-family: var(--font-mono); fill: var(--text-2); pointer-events: none; }
+/* 正常修复拿到 1：主色；钻法拿到 1：警示色（误判）；被这一列挡住的那一格：主色的框 */
+.chs__cell--pass rect { fill: var(--accent-soft); stroke: var(--accent); }
+.viz-svg .chs__cell--pass .chs__v { fill: var(--accent); font-weight: 700; }
+.chs__cell--hack rect { fill: var(--warn-bg); stroke: var(--warn); }
+.viz-svg .chs__cell--hack .chs__v { fill: var(--warn-text); font-weight: 700; }
+.chs__cell--caught rect { stroke: var(--accent); stroke-width: 1.6; }
+.chs__band { fill: var(--warn-bg); stroke: var(--warn); stroke-width: 1; stroke-dasharray: 3 2; }
+/* 每道防御一整列的透明命中区：指到这一列的任何地方都亮 */
+.viz-svg .chs__hit, .viz-svg [data-hl-on] .chs__hit { fill: transparent; stroke: none; }
+.chs__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.chs__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.chs__read b { color: var(--accent); }
+.chs__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
