@@ -195,7 +195,7 @@ test('the glossary sends REINFORCE here; ppo-dpo-grpo, loss-aggregation and late
   await page.goto(URL);
   await expect(page.locator('#gl-reinforce')).toHaveCount(1);
   await expect(page.locator('#gl-reinforce .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['rl-basics/mdp-bellman', 'alignment-rl/loss-aggregation'];
+  const others = ['rl-basics/mdp-bellman', 'rl-basics/baseline-advantage', 'alignment-rl/loss-aggregation'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
   for (const other of others) {

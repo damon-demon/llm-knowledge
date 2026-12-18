@@ -1,0 +1,177 @@
+---
+title: baseline、优势与方差缩减
+module: rl-basics
+order: 5
+summary: '策略梯度的估计减去一个 baseline，期望不变，因为 score 按策略的期望是 0；只要 baseline 不随这一步采到的动作变，它可以依赖状态、题目、同组的其余回答，甚至 actor 看不到的信息。方差是 baseline 的二次函数，方差最小的常数 baseline 按 score 的平方范数加权，一般不是平均 reward。用状态价值当 baseline 就得到优势。一道题采一组回答时，留一的 baseline 不改变期望，减组均值的优势正好是它的 (G − 1)/G 倍；再除以组内 std 是缩放，不是 baseline'
+keyPoints:
+  - 'score 按策略的期望是 0，$\mathbb E_{y \sim \pi}[\nabla \log \pi(y)] = \nabla \sum_y \pi(y) = 0$，所以对任何不随这一步动作变的 $b$，$\mathbb E[(R - b)\nabla \log \pi] = \nabla J$：对当前策略下期望回报的梯度无偏，按每个状态成立'
+  - 'baseline 依赖这一步的动作时期望一般会变，对 softmax 多出 $-\pi \odot (b - \mathbb E_\pi b)$。组均值里有这条回答自己的 reward，减组均值的估计的期望是 $\nabla J$ 的 $(G - 1)/G$ 倍；留一（Kool 等 2019）减其余 $G - 1$ 条的平均，不改变期望'
+  - '方差（协方差矩阵的迹）是 $b$ 的二次函数，最小在 $b^* = \mathbb E[\|\nabla \log \pi\|^2 R] / \mathbb E[\|\nabla \log \pi\|^2]$（Greensmith 等 2004），只有 $\|\nabla \log \pi\|^2$ 和 $R$ 不相关时才等于 $\mathbb E[R]$。两个动作时 $b^* = \pi_2 R_1 + \pi_1 R_2$，平均 reward 可能比不减还差'
+  - '用状态价值 $V^\pi(s)$ 当 baseline，权重就是优势 $A^\pi(s, a) = Q^\pi(s, a) - V^\pi(s)$，按 $\pi$ 的期望是 0；它不是方差最小的那个，但不用算 score 的范数。Mei 等（2301.06276）对 on-policy 的随机自然策略梯度证明，有没有 baseline，估计的方差都无界，据此认为状态价值 baseline 主要的作用是让更新没那么激进，不是降方差'
+  - '留一的 baseline 自己有噪声：$G$ 条回答的方差乘上 $G$，比减去真的 $\mathbb E[R]$ 多 $(\mathrm{Var}(R)\, \mathbb E\|\nabla \log \pi\|^2 + \|\nabla J\|^2)/(G - 1)$，本页的例子里 $G = 2$ 时比不减还大。除以组内 std 是乘一个随机的倍数，改的是每道题的分量，不是 baseline'
+stats:
+  - { value: "0.4143 ≠ 0.3", label: "本页的例子里方差最小的常数 baseline 是 0.4143，平均 reward 是 0.3；两者的方差 0.1229 和 0.1320 差得不多，不减是 0.2430（示意）" }
+  - { value: "(G − 1)/G", label: "一组 G 条回答里减组均值的优势正好是留一的这么多倍，所以期望是真实梯度的 (G − 1)/G 倍（Kool 等 2019 的附录 B 用这个关系证明，减组均值以后除以 G − 1 而不是 G 就无偏）" }
+  - { value: "4 和 32", label: "The Optimal Token Baseline（2602.07078）的摘要说训练稳定，组大小 4 就达到组大小 32 的表现，token 消耗降低 65% 以上（单轮和用工具的推理任务）" }
+questions:
+  - id: baseline-unbiased
+    type: 概念
+    q: 为什么减去一个 baseline 不改变策略梯度的期望？这里的「无偏」是对什么无偏？baseline 可以依赖哪些信息，不能依赖哪些？
+    a: |
+      **为什么期望不变。** 一个状态（LLM 里是题目 $x$ 加已经生成的前缀）下，score 按策略的期望是 0：
+
+      $$
+      \mathbb E_{y \sim \pi}\big[\nabla \log \pi(y)\big] = \textstyle\sum_y \nabla \pi(y) = \nabla 1 = 0
+      $$
+
+      所以只要 $b$ 不随这次采到的 $y$ 变，$\mathbb E[b\, \nabla \log \pi(y)] = 0$，减去 baseline 以后 $\mathbb E[(R - b)\nabla \log \pi(y)] = \nabla J$。
+
+      **对什么无偏。** 对当前策略 $\pi_\theta$ 下期望回报 $J(\theta)$ 的梯度无偏。它按状态成立：每个状态上减去的那一项期望都是 0，所以每道题、每个前缀上都一样，不用对所有状态取平均才抵消。前提是 $y$ 真的从 $\pi_\theta$ 采，数据来自别的分布时见下面的追问。
+
+      **可以依赖的。** 不随这一步动作变的东西都可以：状态、题目、生成到第几步；同一道题的其余回答（它们和这条回答独立）；actor 看不到的信息，比如参考答案。Williams 1992 写的条件是，给定参数和输入时 baseline 和这一步的输出条件独立。value model $V(s_t)$ 依赖前缀 $y_{<t}$，对第 $t$ 个 token 也可以当 baseline。
+
+      **不能依赖的。** 这一步的动作本身，以及受它影响的东西（之后的 token、这条回答自己的 reward）。$b(y)$ 依赖 $y$ 时多出一项 $-\sum_y b(y)\nabla \pi(y)$，对 softmax 是 $-\pi \odot (b - \mathbb E_\pi b)$，一般不是 0。最常见的例子是组均值：均值里有这条回答自己的 reward，期望变成 $\nabla J$ 的 $(G - 1)/G$ 倍（本页「推导」一节）。动作有几个独立的分量时，Wu 等（1803.07246）让第 $i$ 个分量的 baseline 依赖其余的分量，因为给定状态时各分量条件独立，期望仍然不变；Tucker 等（1802.10031）在常用的 benchmark 上数值地比较，发现学到的依赖动作的 baseline 并没有比只依赖状态的降低方差，之前报告的收益来自代码实现和论文写法的出入。
+
+      **追问：数据不是当前策略采的时候呢？** 训练引擎和推理引擎算出的概率不一样（量化、异步训练时策略已经更新了几步），回答实际上从采样分布 $\mu$ 来，$\mathbb E_\mu[\nabla \log \pi] = \sum_y \mu(y)\nabla \log \pi(y)$ 一般不是 0，减常数就不再无害。2026 年的 2609.20807（2 位作者，只看了摘要）说这种不一致下 RL 不稳定主要来自漂移，也就是训练和推理引擎之间每一步都在累积的持续偏差；它推出一个加性的「score centering」修正项来抵消漂移，在 0.6B 到 30B 的模型上、量化的设置下，单用它就和基于重要性采样的方法持平或更好，不一致越严重差距越大，而且能和重要性采样叠加（摘要没写修正项的具体形式）。2026 年的 2610.22263（2 位作者，自称一篇 note，只看了摘要）指出，重要性权重被截断、mask 或 clip 以后，加权的策略梯度对 reward 的常数平移不再不变，把估计的目标换成 reward 和加权 score 的协方差可以恢复这一点；组均值 baseline 和 score centering 都是在估协方差时做中心化，一个减样本均值、一个减总体均值，两者都是无偏的协方差估计，方差不同。它说序列级的重要性权重下用了组均值，score centering 就没有额外的好处；token 级的权重被正则化（截断、mask 或 clip）时，只用组均值、不做 score centering 一般会带来偏差。
+  - id: baseline-optimal
+    type: 计算
+    q: 两个动作的 softmax 策略，$\pi = (0.8, 0.2)$，reward 是 $R = (1, 0)$。只采一个动作，估计 $(R - b)\nabla_z \log \pi$。分别算 $b = 0$、$b = \mathbb E[R]$ 和方差最小的常数 $b^*$ 时的方差（协方差矩阵的迹）。为什么 $b^*$ 不是 $\mathbb E[R]$？
+    a: |
+      **score。** $\nabla_z \log \pi_1 = (1, 0) - (0.8, 0.2) = (0.2, -0.2)$，$\nabla_z \log \pi_2 = (-0.8, 0.8)$，平方范数是 0.08 和 1.28。精确的梯度 $\nabla J = 0.8 \times 1 \times (0.2, -0.2) = (0.16, -0.16)$，$\|\nabla J\|^2 = 0.0512$。方差是 $\mathbb E\|\hat g\|^2 - \|\nabla J\|^2$，$\hat g$ 是这一个样本的估计。
+
+      - $b = 0$：$0.8 \times 0.08 \times 1^2 - 0.0512 = 0.0128$（第 2 个动作的 $R - b = 0$）。
+      - $b = \mathbb E[R] = 0.8$：$0.8 \times 0.08 \times 0.2^2 + 0.2 \times 1.28 \times 0.8^2 - 0.0512 = 0.1152$，是不减的 9 倍。
+      - $b^*$：方差是 $b$ 的二次函数，求导令它为 0，得到下式。这时两个动作的估计都是 $(0.16, -0.16)$，方差是 0。
+
+      $$
+      b^* = \frac{\mathbb E[\|\nabla \log \pi\|^2 R]}{\mathbb E[\|\nabla \log \pi\|^2]} = \frac{0.064}{0.32} = 0.2
+      $$
+
+      **为什么不是 $\mathbb E[R]$。** 方差里每个动作的 $(R - b)^2$ 要乘它的 $\|\nabla \log \pi\|^2$，所以 $b^*$ 是按 $\pi(a)\|\nabla \log \pi(a)\|^2$ 加权的平均 reward，概率小的动作 score 的范数大，权重相对它的概率更大。两个动作时这个权重正好把概率对调，$b^* = \pi_2 R_1 + \pi_1 R_2$，这是 Greensmith 等 2004 的 Example 1（他们说和 Dayan 1990 的结果一致）。只有 $\|\nabla \log \pi\|^2$ 和 $R$ 不相关时 $b^* = \mathbb E[R]$。这个例子里 $b = 0.8$ 把常见、本来就对的动作的系数压到 0.2，却给少见的动作 $-0.8$ 的系数，而它的 score 最大。
+
+      **方差指什么。** 梯度是向量，这里的方差是协方差矩阵的迹（各分量的方差之和），Greensmith 等就这样定义。按单个分量最小化时，权重换成那一个分量的平方，最优的 $b$ 一般又不一样。两个动作时 score 都在一条直线上，选对 $b$ 能让方差变成 0；动作多了一般做不到，本页的图里 $b^*$ 处的方差是 0.1229。
+
+      **值不值得算。** $b$ 偏离 $b^*$ 多出来的方差是 $\mathbb E\|\nabla \log \pi\|^2 (b - b^*)^2$（Greensmith 等 2004 的定理 16；他们的定理 11 是没有策略、转移概率本身带参数时的同一个结论）。本页的图里 $b = \mathbb E[R]$ 只比 $b^*$ 多 0.0091。神经网络里 $\|\nabla_\theta \log \pi\|^2$ 要每个样本单独算梯度，而且按上面的式子，$b^*$ 取决于对哪组参数求梯度（对 logits 和对网络的全部权重算出来的一般不一样）；2602.07078 的摘要也说经典的最优 baseline 要用梯度来算、代价太高；实践里大多用平均 reward 或学到的价值。
+  - id: baseline-compare
+    type: 对比
+    q: 对照本页「图示」一节，不减 baseline、减去 $\mathbb E[R]$、留一和减组均值四种做法，估计的期望和方差各是多少？组的大小 $G = 2$ 时留一为什么比不减还差？
+    a: |
+      图里一道题、4 个候选回答，$\mathbb E[R] = 0.3$，$\nabla J = (-0.12, -0.09, 0.14, 0.07)$。右边的纵轴是 $G$ 条回答的方差乘上 $G$，和单条回答放在同一个尺度上比。
+
+      - **不减 baseline。** 期望是 $\nabla J$，方差乘上 $G$ 是 0.2430，和 $G$ 无关。
+      - **减去 $\mathbb E[R]$。** 一道题只有一个状态，$\mathbb E[R]$ 就是状态价值 $V^\pi$，减去它得到优势 $A^\pi(y) = R(y) - V^\pi$。期望不变，方差 0.1320。它假设事先知道 $V^\pi$，实际要么学一个 critic，要么用组里的回答去估。
+      - **留一。** 每条减去其余 $G - 1$ 条的平均，baseline 和这条回答独立，期望仍是 $\nabla J$。方差乘上 $G$ 正好是 $0.1320 + 0.194/(G - 1)$，$G = 4$ 时 0.1967，$G$ 越大越接近减去 $\mathbb E[R]$；多出来的一项是 baseline 自己的噪声。
+      - **减组均值。** 每条的优势正好是留一的 $(G - 1)/G$ 倍，所以期望是 $\nabla J$ 的 $(G - 1)/G$ 倍，方差是留一的 $((G - 1)/G)^2$ 倍。$G = 4$ 时是 0.1106，比留一小，只是因为整个估计乘了 3/4，标准差和期望的长度之比和留一一样。$G$ 固定时这个倍数可以并进学习率，方向不变。
+      - **$G = 2$ 时。** 留一的 baseline 就是另一条回答的 reward，它离 $\mathbb E[R]$ 的偏差全部进了估计。多出来的 0.194 比减去 $\mathbb E[R]$ 省下的 0.111 还多，所以 0.3260 比不减的 0.2430 还大；$G = 3$ 起留一才更好（0.2290）。这是这个例子的数，换一个策略和 reward 未必如此。
+      - **0.194 怎么来的。** 记 $\kappa = \mathbb E\|\nabla \log \pi\|^2 = 0.7$、$\sigma^2 = \mathrm{Var}(R) = 0.21$，多出来的是 $(\sigma^2 \kappa + \|\nabla J\|^2)/(G - 1) = (0.147 + 0.047)/(G - 1)$，推导见本页「推导」一节。
+  - id: baseline-std
+    type: 开放
+    q: GRPO 把组内的优势再除以组内 reward 的 std。这算不算 baseline？它改变了什么，什么时候可能有用？
+    a: |
+      **不是 baseline。** baseline 是减一个数，除以 std 是乘一个数：同一组回答的优势都乘上 $1/\mathrm{std}$，符号和相对大小不变，改的是这道题这一次更新的长短。std 是从这一组 reward 算出来的，所以这个倍数是随机的，而且和这一组采到了什么有关。
+
+      **一道题上。** reward 只有 0 和 1 时，std 只取决于组里对了几条；给定对了几条，减组均值的估计的条件期望和 $\nabla J$ 同向，所以除以 std 以后期望仍和 $\nabla J$ 同向，只是长短变了。本页的例子里（除以无偏的 std）$G = 2$ 时期望是 $\nabla J$ 的 0.7071 倍，$G = 4$ 时是 1.4156 倍。reward 有更多种取值时连方向也不保证：把例子的 reward 换成 $(0.2, 0.5, 0.8, 1.5)$，$G = 2$ 时期望和 $\nabla J$ 的夹角余弦是 0.948。这几个数是本页「手撕」一节的代码精确算的。
+
+      **多道题一起训时。** 每道题乘上自己的 $1/\mathrm{std}$，std 小的题（几乎全对或几乎全错）权重大。Dr. GRPO（2503.20783）把这叫作题目难度上的偏差，把除以 std 去掉了，具体的数见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。这是用偏差换方差，期望已经不是每道题等权的 $\nabla J$。
+
+      **可能有用的时候。** 2601.23135（4 位作者，v2）把 std 归一化看成按局部曲率的自适应梯度，证明在温和的条件下 GRPO 的收敛速率比不归一化的 REINFORCE 好，增益由各题组内 reward 的标准差（对题目和迭代取平均）刻画。v2 的摘要说 1.5B 上按题归一化比不归一化和全局归一化都好，7B 上几种做法在统计上分不出差别，和它的理论说增益需要各题的方差参差不齐一致。正文里 1.5B 是 `Qwen2.5-Math-1.5B`（在 GSM8K 上训练），7B 是 `Qwen2.5-Math-7B`；分不出差别的是训练题大多已经做对的那一次运行（MATH Level 1–5），在更难的 MATH Level 3–5 上训练的那一次（只跑了 1 个种子）和 1.5B 的走向一样。另一条路是按梯度的大小重新加权：`OTB`（2602.07078，13 位作者）从第一性原理推出更新应按累计梯度范数的倒数加权，用只需前向概率的代理去近似，摘要说它训练稳定，组大小 4 就达到组大小 32 的表现，token 消耗降低 65% 以上（单轮和用工具的推理任务）。
+
+      **怎么组织回答。** 分开三件事：减什么（baseline，决定期望变不变）、乘什么（std、长度归一化，决定每道题、每个 token 的分量）、怎么汇总（见「token 级与序列级 loss 聚合」那一页）。ReMax（2310.10505）属于第一件，它减的是贪心解码那条回答的 reward，命题 1 证明对期望 reward 的梯度无偏；降方差只在两个动作的老虎机上、最优动作的概率不超过一个界时证明了（命题 3），论文也承认最坏情况下可能增大方差。
+  - id: baseline-code
+    type: 手撕
+    q: 用 NumPy 写单条回答减去常数 baseline 时估计的精确期望和方差、方差最小的常数 baseline、留一和减组均值的优势，以及 G 条回答时按次数枚举的精确期望和方差。怎么测它们写对了？
+    a: |
+      实现见本页「手撕」一节的 `baseline_advantage.py`，要点：
+
+      - **score 和单条的矩**：softmax 的 score 是 one-hot 减 $\pi$；估计 $(R(a) - b)\nabla \log \pi(a)$ 按 $\pi$ 加权求期望，再按 $\pi$ 加权求它到期望的距离的平方。
+      - **最优 baseline**：按 $\pi(a)\|\nabla \log \pi(a)\|^2$ 加权的平均 reward。
+      - **留一和减组均值**：$r_i - (\sum_j r_j - r_i)/(G - 1)$ 和 $r_i - \bar r$。
+      - **$G$ 条的枚举**：估计对组里回答的顺序是对称的，所以不枚举 $4^G$ 个有序的组，只枚举每个回答被采到的次数（$G = 8$ 时 165 种），概率是多项分布 $G! \prod_a \pi_a^{n_a} / n_a!$。
+
+      **测试要查的。** 任何常数 $b$ 下期望都是 $\nabla J$；方差减去 $b^*$ 处的方差等于 $0.7(b - b^*)^2$，网格上没有比 $b^*$ 更小的；两个动作时 $b^* = \pi_2 R_1 + \pi_1 R_2$，$\pi = (0.8, 0.2)$ 时那里的方差是 0；依赖回答的 baseline 改变期望；减组均值正好是留一的 $(G - 1)/G$ 倍；不减 baseline 时 $G$ 条的方差是单条的 $1/G$；留一对每个 $G$ 都无偏，方差乘上 $G$ 等于闭式；用 `mulberry32` 固定种子采 20000 组、每组 4 条，样本平均离精确的期望不到 0.01；图里的读数；除以 std 的两个例子。
+related: [policy-gradient, rlhf-rlaif]
+papers:
+  - { title: "Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning", url: "https://doi.org/10.1007/BF00992696", year: 1992 }
+  - { title: "Variance Reduction Techniques for Gradient Estimates in Reinforcement Learning", url: "https://www.jmlr.org/papers/v5/greensmith04a.html", year: 2004 }
+  - { title: "The Mirage of Action-Dependent Baselines in Reinforcement Learning", arxiv: "1802.10031", year: 2018 }
+  - { title: "Variance Reduction for Policy Gradient with Action-Dependent Factorized Baselines", arxiv: "1803.07246", year: 2018 }
+  - { title: "Buy 4 REINFORCE Samples, Get a Baseline for Free!", url: "https://openreview.net/forum?id=r1lgTGL5DE", year: 2019 }
+  - { title: "The Role of Baselines in Policy Gradient Optimization", arxiv: "2301.06276", year: 2023 }
+  - { title: "ReMax: A Simple, Effective, and Efficient Reinforcement Learning Method for Aligning Large Language Models", arxiv: "2310.10505", year: 2023 }
+  - { title: "Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs", arxiv: "2402.14740", year: 2024 }
+  - { title: "Understanding R1-Zero-Like Training: A Critical Perspective", arxiv: "2503.20783", year: 2025 }
+  - { title: "Why GRPO Needs Normalization: A Local-Curvature Perspective on Adaptive Gradients", arxiv: "2601.23135", year: 2026 }
+  - { title: "The Optimal Token Baseline: Variance Reduction for Long-Horizon LLM-RL", arxiv: "2602.07078", year: 2026 }
+  - { title: "Score Centering Stabilizes Off-policy Reinforcement Learning", arxiv: "2609.20807", year: 2026 }
+  - { title: "Baselines and Score Centering in Policy Gradient Estimation", arxiv: "2610.22263", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import BaselineExplorer from '@/components/viz/BaselineExplorer';
+
+## 直觉
+
+「策略梯度定理与 REINFORCE」那一页的估计是 reward 乘上对数概率的梯度。reward 都是正数时，每条采到的回答都被往上推，好坏只体现在推多推少，靠「采到得多的推得少」在期望上抵消，单次的估计噪声很大。
+
+减去一个 baseline $b$，权重变成 $R - b$：比 $b$ 好的回答往上推，比 $b$ 差的往下压。score 按策略的期望是 0，所以只要 $b$ 不随这次采到的动作变，减了它期望不变，方差却可以小很多。$b$ 取「这个状态下平均能拿多少」，$R - b$ 就是优势：这个动作比平均好多少。
+
+LLM 的 RL 里，baseline 有三种来源：学一个 value model（PPO），同一道题采一组回答、用组里的回答估（RLOO 用其余的回答，GRPO 用连自己在内的组均值），或者用一条特别的回答的 reward（ReMax 用贪心解码的那条）。
+
+<mark>baseline 不随这一步的动作变，就不改变策略梯度的期望，只改变方差。方差最小的常数 baseline 一般不是平均 reward。组里减均值的优势是留一的 (G − 1)/G 倍，除以 std 是缩放，不是 baseline。</mark>
+
+## 图示
+
+<BaselineExplorer client:visible />
+
+一道题、4 个候选回答，一步就生成完，所以期望和方差都能枚举出精确值。左边只采一条回答，拖动常数 baseline $b$：期望一直是 $\nabla J$，方差是一条抛物线，最低点 $b^*$ 在平均 reward 的右边。右边一道题采 $G$ 条回答，看留一和减组均值两种组内 baseline：纵轴是方差乘上 $G$，两条灰线是不减和减去真的 $\mathbb E[R]$（假设知道）。策略和 reward 是编的，读数按公式精确算出，示意。电脑上把鼠标移到曲线或读数上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+## 推导
+
+**减去 baseline 不改变期望。** 一个状态下（LLM 里是题目加前缀），score 按策略的期望是 0：
+
+$$
+\mathbb E_{y \sim \pi}\big[\nabla \log \pi(y)\big] = \textstyle\sum_y \nabla \pi(y) = 0
+$$
+
+所以对不随 $y$ 变的 $b$，$\mathbb E[(R - b)\nabla \log \pi] = \nabla J$，对当前策略下期望回报的梯度无偏，按每个状态成立。$b$ 可以依赖状态、题目、同组的其余回答，也可以依赖 actor 看不到的信息；不能依赖这一步的动作和它之后的东西。$b(y)$ 随 $y$ 变时多出 $-\sum_y b(y) \nabla \pi(y)$，一般不是 0。
+
+**方差和最优的常数 baseline。** 一条回答的估计是 $\hat g = (R(y) - b)\nabla \log \pi(y)$，方差取协方差矩阵的迹（各分量的方差之和，Greensmith 等 2004 的定义）。期望不随 $b$ 变，所以方差就是 $\mathbb E[\|\nabla \log \pi\|^2 (R - b)^2]$ 减去一个常数，是 $b$ 的二次函数，最小在
+
+$$
+b^* = \frac{\mathbb E[\|\nabla \log \pi\|^2 R]}{\mathbb E[\|\nabla \log \pi\|^2]}
+$$
+
+偏离它多出来的方差是 $\mathbb E\|\nabla \log \pi\|^2 (b - b^*)^2$。$b^*$ 是按 $\pi \cdot \|\nabla \log \pi\|^2$ 加权的平均 reward，只有 $\|\nabla \log \pi\|^2$ 和 $R$ 不相关时才等于 $\mathbb E[R]$。图里 softmax 的 $\|\nabla \log \pi(y)\|^2 = 1 - 2\pi(y) + \sum \pi^2$，概率小的回答更大，它们正好是对的，所以 $b^* = 0.4143$ 在 $\mathbb E[R] = 0.3$ 右边；两者的方差 0.1229 和 0.1320 差得不多，都远小于不减时的 0.2430。
+
+**优势。** 多个状态时，baseline 取状态价值 $V^\pi(s)$，权重就是优势：
+
+$$
+A^\pi(s, a) = Q^\pi(s, a) - V^\pi(s)
+$$
+
+$\mathbb E_{a \sim \pi}[A^\pi(s, a)] = 0$，好于平均的动作得正的权重。实际采样时没有 $Q^\pi$，用采到的回报减去 $V^\pi(s)$，它在给定 $s$、$a$ 时的期望就是 $A^\pi(s, a)$，是优势的无偏估计。$V^\pi$ 也不是方差最小的状态 baseline，Greensmith 等给出的最优状态 baseline 同样要按 $\|\nabla \log \pi\|^2$ 加权；用 $V^\pi$ 是因为它可以学出来。学 $V$ 的那个模型叫 critic，见「PPO 细节：clip、GAE 与 value model」那一页。Mei 等（2301.06276）对 on-policy 的随机自然策略梯度证明，用状态价值当 baseline 时以 $O(1/t)$ 的速度收敛到全局最优，而有没有 baseline，自然策略梯度的估计的方差都无界，所以他们认为 baseline 的主要作用是让更新没那么激进，不是降方差。
+
+**一组回答里的 baseline。** 同一道题采 $G$ 条回答、reward 是 $r_1, \dots, r_G$。留一（Kool 等 2019；2402.14740 把它用到 LLM 的 RLHF 上，叫 RLOO）给第 $i$ 条减去其余 $G - 1$ 条的平均 $\bar r_{-i}$，它和第 $i$ 条独立，所以无偏。减组均值 $\bar r$ 时均值里有 $r_i$ 自己，而
+
+$$
+r_i - \bar r = \tfrac{G - 1}{G}\big(r_i - \bar r_{-i}\big)
+$$
+
+所以 GRPO 不除以 std 时的估计正好是留一的 $(G - 1)/G$ 倍，期望是 $\nabla J$ 的 $(G - 1)/G$ 倍，方向不变。Kool 等的附录 B 就是用这个关系证明减均值、再除以 $G - 1$ 而不是 $G$ 的估计无偏。
+
+**留一的代价。** 记 $\kappa = \mathbb E\|\nabla \log \pi\|^2$、$\sigma^2 = \mathrm{Var}(R)$，$\mathrm{Var}_b$ 是单条回答减去常数 $b$ 时的方差。把留一的估计拆成「减去真的 $\mathbb E[R]$」和「$\bar r_{-i}$ 离 $\mathbb E[R]$ 的偏差」两部分，两部分不相关，后一部分按独立性逐项求期望，只有配对的项留下：
+
+$$
+G \cdot \mathrm{Var}_\text{留一} = \mathrm{Var}_{\mathbb E[R]} + \frac{\sigma^2 \kappa + \|\nabla J\|^2}{G - 1}
+$$
+
+图里 $\kappa = 0.7$、$\sigma^2 = 0.21$、$\|\nabla J\|^2 = 0.047$，所以 $G = 2$ 时多出的 0.194 比减去 $\mathbb E[R]$ 省下的 0.111 还多，留一比不减还差；$G$ 变大时它趋于 $\mathrm{Var}_{\mathbb E[R]} = 0.1320$。
+
+**除以 std 不是 baseline。** GRPO 把 $r_i - \bar r$ 再除以组内 std，是给整组的优势乘同一个随机的倍数。reward 只有 0 和 1 时，一道题上期望仍和 $\nabla J$ 同向，只是长短变了；reward 有更多种取值时方向也会变，本页的例子里把 reward 换成 $(0.2, 0.5, 0.8, 1.5)$、$G = 2$ 时，期望和 $\nabla J$ 的夹角余弦是 0.948。多道题一起训时它改变每道题的权重，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
+
+## 手撕
+
+NumPy：`score` 是 softmax 的 score，`moments` 按策略精确地算单条回答减去常数 $b$ 时估计的期望和方差，`optimal_baseline` 是方差最小的常数 baseline，`loo_advantages` 和 `mean_advantages` 是两种组内 baseline，`group_moments` 按每个回答被采到的次数枚举 $G$ 条回答，算精确的期望和方差。策略和 reward 都和本页的图一样。测试检查常数 baseline 不改变期望、方差的最小点、两个动作的例子、依赖回答的 baseline 改变期望、留一无偏而减组均值是它的 $(G - 1)/G$ 倍、留一方差的闭式、固定种子采样和枚举一致、除以 std 的两个例子，以及图里的读数。
+
+<AnnotatedCode src="rl-basics/baseline_advantage.py" region="main" />

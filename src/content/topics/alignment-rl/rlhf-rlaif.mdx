@@ -45,7 +45,7 @@ questions:
     type: 对比
     q: 对照本页「图示」一节，RLHF、RLAIF、Constitutional AI 三条流程哪几步一样、哪几步不一样？人工分别花在哪里？
     a: |
-      采两个回答、训练偏好模型、带 KL 惩罚的 RL 这三步，三者一样（InstructGPT 和 CAI 用 PPO，RLAIF 论文用的是带基线的策略梯度）。不同的只有两处：
+      采两个回答、训练偏好模型、带 KL 惩罚的 RL 这三步，三者一样（InstructGPT 和 CAI 用 PPO，RLAIF 论文用的是带基线的策略梯度，baseline 为什么不改变梯度的期望见「baseline、优势与方差缩减」那一页）。不同的只有两处：
 
       - **第 3 步，偏好标签从哪来**：RLHF 由人比较两个回答；RLAIF 换成一个现成的 LLM 来比较，人只写标注用的提示词和少量示例；CAI 也让 LLM 比较，但每次比较都附上一条从原则清单里随机抽的原则。
       - **第 1 步，RL 从哪个模型开始**：RLHF 和 RLAIF 从 SFT 模型开始。CAI 先做一轮 SL：让只训练过有用性的模型回答有害的 prompt，按原则批评、修改自己的回答，在修改后的回答上做 SFT，RL 从这个模型开始。
@@ -85,7 +85,7 @@ questions:
       - **一种理论解释**：2603.03000 提出「潜在价值」假说：预训练已经把人的价值判断编码成表示空间里的方向，原则清单的作用是把这些方向投影出来。在它的线性模型下，RLAIF 能达到的对齐程度有一个上限，由表示把价值编码得多好决定；如果编码质量随模型规模提高，这个上限也随之提高（论文把这当作待检验的预测）。也存在能激活有害方向的对抗性原则。这是单篇论文在简化模型下的分析，不是实验结论。
 
       追问：可以连 reward model 也不训练。RLAIF 论文的 d-RLAIF 在 RL 时直接让 LLM（PaLM 2 Extra-Small）给每个回答打 1 到 10 分，按概率加权、缩放到 $[-1, 1]$ 当 reward。摘要任务上它对 SFT 的胜率是 74%，同样大小标注模型的普通 RLAIF 是 68%，两者直接比较时 60% 更喜欢 d-RLAIF；有用性对话上没有和普通 RLAIF 直接比较。
-related: [ppo-dpo-grpo, reward-models, rlvr, reward-hacking]
+related: [ppo-dpo-grpo, reward-models, rlvr, reward-hacking, baseline-advantage]
 papers:
   - { title: "Deep reinforcement learning from human preferences", arxiv: "1706.03741", year: 2017 }
   - { title: "Fine-Tuning Language Models from Human Preferences", arxiv: "1909.08593", year: 2019 }
