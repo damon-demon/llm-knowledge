@@ -1,0 +1,182 @@
+---
+title: 熵正则、soft Bellman 与 KL 正则的最优策略
+module: rl-basics
+order: 10
+summary: '只最大化回报时，最优策略往往是确定的；在回报上加熵奖励或减去对参考策略的 KL，最优策略就保持随机。一步时 KL 正则的最优策略是 Gibbs 分布 π_ref·e^{r/β}/Z，最大值是 soft 价值 β log Z，等于期望 reward 减去 β 倍的 KL。多步时每个状态上都是这样一个一步问题，下一步的 soft 价值并进 Q，就是 soft Bellman 方程，β 趋于 0 时回到 Bellman 最优方程。参考策略均匀时 KL 正则就是熵正则。LLM 的 RLHF 目标正是 KL 正则：整条回答上的闭式解是 DPO 的出发点，逐 token 看是确定转移上的 soft Bellman，logits 可以看成 soft Q。SAC 把熵正则用在连续控制上，是 off-policy 的 actor-critic'
+keyPoints:
+  - '一步：在所有分布 $\pi$ 里（不限制在某个参数化的策略族里）最大化 $\mathbb E_\pi[r] - \beta\,\mathrm{KL}(\pi\|\pi_\text{ref})$，解是 $\pi^*(y) = \pi_\text{ref}(y)e^{r(y)/\beta}/Z$，$Z = \sum_y \pi_\text{ref}(y)e^{r(y)/\beta}$，$\pi_\text{ref}$ 给 0 的回答 $\pi^*$ 也给 0。目标恒等于 $\beta\log Z - \beta\,\mathrm{KL}(\pi\|\pi^*)$，所以最大值是 soft 价值 $\beta\log Z = \mathbb E_{\pi^*}[r] - \beta\,\mathrm{KL}(\pi^*\|\pi_\text{ref})$。$\beta \to 0$ 时趋于 $\pi_\text{ref}$ 给得出的最大 reward，$\beta \to \infty$ 时趋于 $\pi_\text{ref}$ 下的期望 reward'
+  - '熵正则 $\mathbb E[r] + \alpha H(\pi)$ 是参考策略取均匀分布 $U$ 时的 KL 正则：$\mathrm{KL}(\pi\|U) = \log|\mathcal A| - H(\pi)$，两者只差常数 $\alpha\log|\mathcal A|$，最优策略都是 $\pi^* \propto e^{r/\alpha}$。两项一起加时 $\pi^* \propto \pi_\text{ref}^{\beta/(\alpha+\beta)}e^{r/(\alpha+\beta)}$，熵奖励相当于先把参考策略摊平'
+  - 'soft Bellman：$Q(s, a) = r(s, a) + \gamma\,\mathbb E_{s''}[V(s'')]$，$V(s) = \beta\log\sum_a \pi_\text{ref}(a \mid s)e^{Q(s, a)/\beta}$，最优策略是 $\pi_\text{ref}(a \mid s)e^{(Q(s, a) - V(s))/\beta}$。log-sum-exp 对 $Q$ 是 1-Lipschitz 的，soft 值迭代和值迭代一样是 $\gamma$-压缩。$\beta \to 0$ 回到 Bellman 最优方程，均匀参考时两者的价值差在 0 和 $\beta\log|\mathcal A|/(1-\gamma)$ 之间；$\beta \to \infty$ 回到 $\pi_\text{ref}$ 的价值'
+  - 'LLM：RLHF 的目标 $\mathbb E[R] - \beta\,\mathrm{KL}(\pi\|\pi_\text{ref})$ 在整条回答上的闭式解是 DPO 的出发点。序列的 KL 是沿着回答逐 token 的 log 比值之和的期望，所以把 $-\beta\log(\pi/\pi_\text{ref})$ 放进每个 token 的 reward，就是确定转移上的 soft Bellman，逐 token 的最优策略一路乘下来正好是整条回答的闭式解。From r to Q*（2404.12358）据此把语言模型的 logits 看成某个 token 级 reward 的最优 soft Q'
+  - 'SAC（1801.01290）是 off-policy 的最大熵 actor-critic：soft Q 用回放缓冲区里的转移按 soft Bellman 回归，策略用重参数化的梯度往 $e^{Q/\alpha}$ 归一化的方向做 KL 投影，两个 Q 取较小的那个（v2，即 ICML 2018 版）。1801.01290（v1、v2 都是）靠调 reward 的尺度（温度的倒数）控制随机性；1812.05905 把平均熵写成约束，对偶变量就是 $\alpha$，自动调温度，目标熵在附录里取 $-\dim(\mathcal A)$'
+stats:
+  - { value: "0.546", label: "本页的图里 β = 0.2 时的 soft 价值 β log Z，等于期望 reward 0.691 减去 0.2 乘 KL 0.725；参考策略下的期望 reward 只有 0.384（示意）" }
+  - { value: "0.370 → 0.533", label: "图里两步的树上第一步选 a 分支的概率：β = 0.2 时偏向有一条 1 分回答的 b 分支，β = 1 时偏向两条回答都不错的 a 分支（示意）" }
+  - { value: "−dim(A)", label: "1812.05905 自动调温度时的目标熵，只写在附录 D 的超参数表里（HalfCheetah 是 −6）" }
+questions:
+  - id: maxent-closed
+    type: 计算
+    q: 一道题有 3 个回答，reward 是 $r = (2, 1, 0)$，参考策略 $\pi_\text{ref} = (0.2, 0.3, 0.5)$。求 $\beta = 1$ 时 $\mathbb E_\pi[r] - \beta\,\mathrm{KL}(\pi\|\pi_\text{ref})$ 的最优策略 $\pi^*$、最大值，以及 $\pi^*$ 下的期望 reward 和 KL。$\beta$ 取 0.5 和 2 时又怎样？
+    a: |
+      **闭式解。** 加上 $\sum_y \pi(y) = 1$ 的乘子 $\lambda$，对 $\pi(y)$ 求导得 $r(y) - \beta\big(\log\frac{\pi(y)}{\pi_\text{ref}(y)} + 1\big) - \lambda = 0$，所以 $\pi^*(y) \propto \pi_\text{ref}(y)e^{r(y)/\beta}$。$\beta = 1$ 时三个权重是 $0.2e^2 = 1.4778$、$0.3e = 0.8155$ 和 $0.5$，$Z = 2.7933$，
+
+      $$
+      \pi^* = (0.529,\ 0.292,\ 0.179)
+      $$
+
+      **最大值。** 把 $\log\pi^* = \log\pi_\text{ref} + r/\beta - \log Z$ 代进去，目标可以改写成 $\beta\log Z - \beta\,\mathrm{KL}(\pi\|\pi^*)$，所以最大值是 $\beta\log Z = \ln 2.7933 = 1.0272$，只在 $\pi = \pi^*$ 时取到。期望 reward 是 $2 \times 0.529 + 1 \times 0.292 = 1.350$，KL 是 $1.350 - 1.0272 = 0.3228$，直接按 $\sum_y \pi^*(y)\log\frac{\pi^*(y)}{\pi_\text{ref}(y)}$ 算也是这个数。参考策略下的期望 reward 是 0.7，最优策略多拿了 0.65，代价是 0.32 的 KL。
+
+      **改变 $\beta$。** $\beta = 0.5$ 时权重是 $0.2e^4$、$0.3e^2$ 和 $0.5$，$\pi^* = (0.801, 0.163, 0.037)$，期望 reward 1.764，KL 0.915，最大值 $0.5\ln 13.636 = 1.306$。$\beta = 2$ 时 $\pi^* = (0.353, 0.322, 0.325)$，期望 reward 1.028，KL 0.084，最大值 $2\ln 1.538 = 0.861$。$\beta$ 越小越贪 reward，越大越接近 $\pi_\text{ref}$。参考策略给 0 的回答，$\pi^*$ 也给 0，所以 KL 正则不会让模型生成参考模型从不生成的回答。
+
+      **追问：整条回答的 $Z(x)$ 算不出来，闭式解怎么用来训练？** DPO 把 reward 写成 $\beta\log\frac{\pi^*(y \mid x)}{\pi_\text{ref}(y \mid x)} + \beta\log Z(x)$，同一道题的两条回答相减时 $\log Z(x)$ 抵消，见「PPO、DPO 与 GRPO」那一页。2026 年的 `GVPO`（2609.21432，7 位作者，只看了摘要；arXiv 页面注明它是 NeurIPS 2025 的 `GVPO` 论文的扩展版）把 KL 约束下 reward 最大化的解析解放进梯度的权重。它的摘要说梯度对应隐式 reward 的中心化距离和真实 reward 的中心化距离之间的均方误差，唯一的最优解正是 KL 约束下 reward 最大化的解，采样分布也可以灵活选，不需要重要性采样。按式子推，同一道题的几条回答的隐式 reward $\beta\log(\pi_\theta/\pi_\text{ref})$ 和真实 reward 都减去组内的平均时，$\beta\log Z(x)$ 也消掉了（这一步是按式子推的，摘要没写）。
+  - id: maxent-bellman
+    type: 概念
+    q: 多步时，KL 正则（或熵正则）的最优策略满足什么方程？$\beta \to 0$ 和 $\beta \to \infty$ 两端各是什么？放到 LLM 的 token 级 MDP 上，它说明了什么？
+    a: |
+      **soft Bellman。** 目标是 $\mathbb E\big[\sum_t \gamma^t\big(r(s_t, a_t) - \beta\log\frac{\pi(a_t \mid s_t)}{\pi_\text{ref}(a_t \mid s_t)}\big)\big]$，$t$ 是第几步。每个状态上都是一个一步问题：这一步的 reward 加上下一步的 soft 价值当作 $Q$，对动作取 Gibbs 分布。
+
+      $$
+      \begin{aligned}
+      Q(s, a) &= r(s, a) + \gamma\,\mathbb E_{s'}[V(s')] \\
+      V(s) &= \beta\log\sum_a \pi_\text{ref}(a \mid s)\,e^{Q(s, a)/\beta}
+      \end{aligned}
+      $$
+
+      最优策略是 $\pi^*(a \mid s) = \pi_\text{ref}(a \mid s)\,e^{(Q(s, a) - V(s))/\beta}$。soft Q-learning（1702.08165）的定理 1、定理 2 是熵正则的版本，系数写成 $\alpha$，$V = \alpha\log\int e^{Q/\alpha}$。
+
+      **两端。** $\beta \to 0$ 时 log-sum-exp 趋于 $\max_a Q(s, a)$，回到 Bellman 最优方程（「MDP、回报与 Bellman 方程」那一页）。每个状态上 $\max_a Q + \beta\log\pi_\text{ref}(a^* \mid s) \le V(s) \le \max_a Q$，$a^*$ 是 $Q$ 最大的动作，误差按 $\gamma$ 累加，所以均匀参考时，不加正则的最优价值 $V^*$ 和 soft 价值 $V$ 之差 $V^* - V$ 在 0 和 $\beta\log|\mathcal A|/(1-\gamma)$ 之间。$\beta \to \infty$ 时 $V(s) \approx \mathbb E_{\pi_\text{ref}}[Q(s, \cdot)] + \mathrm{Var}_{\pi_\text{ref}}(Q(s, \cdot))/(2\beta)$，回到参考策略的价值，最优策略就是 $\pi_\text{ref}$。
+
+      **LLM。** token 级 MDP 的状态是题目加上已经生成的前缀，动作是下一个 token $y_t$，转移是确定的，reward 只在回答结束时给，记作 $R(y)$。这时 $Q(s_t, y_t) = V(s_{t+1})$，结束时 $V = R(y)$。逐 token 的最优策略一路乘下来，中间的 $V$ 两两抵消，得到 $\pi^*(y) = \pi_\text{ref}(y)e^{R(y)/\beta}/Z$，正好是整条回答上的闭式解（本页「图示」一节的「两步」和「手撕」一节的 `sequence_probs`）。反过来，$\beta\log\frac{\pi^*(y_t \mid s_t)}{\pi_\text{ref}(y_t \mid s_t)} = Q(s_t, y_t) - V(s_t)$，对数概率相对参考模型的差乘上 $\beta$ 就是 soft 优势（logits 和对数概率只差每个状态上的一个常数）。From r to Q*（2404.12358）的正文由此说，DPO 训练隐式地学了一个 token 级的 reward，语言模型的 logits 定义了它的最优 Q 函数；摘要的说法是 DPO 可以在 token 级 MDP 里推成一个满足 Bellman 方程的 inverse Q-learning 算法。
+
+      **追问：KL 正则让学习变容易了吗？** 在上下文 bandit（整条回答当一个动作）上，2411.04625 的摘要说，以前对 KL 正则 RLHF 的分析得到的样本复杂度和不加正则时一样是 $O(1/\epsilon^2)$，它证明 $\epsilon$ 足够小时只要 $O(1/\epsilon)$。2026 年的 2611.13480（1 位作者，只看了摘要）研究折扣 MDP，把 KL 正则的最优策略看成「控制即推断」里轨迹上的后验，一个策略的次优程度是 $\beta$ 乘两个路径测度之间的 KL。摘要给的结论是，有生成模型（可以在任意状态和动作上采样）时，plug-in 估计用 $\widetilde O\big(KH^3/(\epsilon\max\{\epsilon, \beta\}) + KH\big)$ 个样本就从每个初始状态都 $\epsilon$-最优，$K$ 是状态动作对的个数，$H$ 是有效视野（这一段的 $H$ 不是熵；摘要说以前的 $1/\epsilon$ 保证随 $H^5$ 增长）；$\epsilon \lesssim \min\{H, H^2/\beta\}$ 时没有算法能用得更少。$\epsilon < \beta$ 时这是 $1/\epsilon$ 的速率，对视野的依赖和不加正则时相同。
+  - id: maxent-vs
+    type: 对比
+    q: 对照本页「图示」一节，熵正则和对参考策略的 KL 正则各是什么目标，最优策略各长什么样？LLM 的 RLHF 为什么常用对参考模型的 KL，很少用熵奖励？两项同时加会怎样？
+    a: |
+      **两个目标。** 熵正则（soft Q-learning、SAC 的写法）是 $\mathbb E\big[\sum_t r_t + \alpha H(\pi(\cdot \mid s_t))\big]$，$r_t$ 是第 $t$ 步的 reward。一步时最优策略是 $\pi^* \propto e^{r/\alpha}$，$\alpha \to \infty$ 时趋于均匀分布。KL 正则（RLHF 的写法）是 $\mathbb E[R] - \beta\,\mathrm{KL}(\pi\|\pi_\text{ref})$，最优策略是 $\pi_\text{ref}e^{r/\beta}/Z$，$\beta \to \infty$ 时趋于 $\pi_\text{ref}$。因为 $\mathrm{KL}(\pi\|U) = \log|\mathcal A| - H(\pi)$，熵正则就是参考策略取均匀分布 $U$ 的 KL 正则，两者只差常数 $\alpha\log|\mathcal A|$。
+
+      **KL 正则不一定让策略更随机。** 本页「图示」一节的例子里，参考策略把 0.4 给了 reward 只有 0.3 的回答，$\beta = 0.2$ 时 $\pi^*$ 的熵是 1.350，反而比 $\pi_\text{ref}$ 的 1.330 大；滑块从 $\beta = 0.5$ 往右拖，$\pi^*$ 回到 $\pi_\text{ref}$，熵从 1.392 一档档降回 1.330，这一段 $\beta$ 越大反而越不随机。KL 拉住的是离参考策略的距离，不是熵，熵正则的 $\alpha \to \infty$ 才趋于均匀分布。reverse KL $\mathrm{KL}(\pi\|\pi_\text{ref})$ 在 $\pi_\text{ref} = 0$ 的地方不许 $\pi$ 有概率，所以 $\pi^*$ 只在 $\pi_\text{ref}$ 的支撑里，参考模型从不生成的回答，KL 正则也给不出来。参考模型给得很少的回答要靠 $e^{r/\beta}$ 放大，图里 $y_1$ 的 0.02 在 $\beta = 0.2$ 时变成 0.19，$\beta = 0.01$ 时几乎是 1。反过来的 forward KL $\mathrm{KL}(\pi_\text{ref}\|\pi)$ 要求 $\pi$ 盖住 $\pi_\text{ref}$ 的每一个回答，最优解是 $\pi(y) = \beta\pi_\text{ref}(y)/(\lambda - r(y))$，$\lambda$ 是让概率加起来等于 1 的乘子（大于每个 $r(y)$），不是 Gibbs 分布（这一步是按式子推的）。
+
+      **LLM 为什么用 KL。** 参考模型（SFT 之后的模型）本身就是很强的先验，词表上的均匀分布不是，对整个词表加熵奖励，等于把概率往从不该出现的 token 上推。KL 还让策略留在 reward model 见过的分布附近，能减轻过度优化，但不能保证消除 reward hacking，见「Reward hacking 与 RM 过优化」那一页。熵奖励的系数也很难调，「熵塌缩与 clip-higher」那一页引的 2505.22617 的实验里，系数 0.0001 和 0.001 对熵影响很小，0.01 让熵爆炸，0.005 稳住了熵，成绩却没有超过基线。同一节里也试了对参考模型的 KL 惩罚（系数 0.001 到 0.1），熵稳住了，成绩却下降，这篇论文因此两种正则都不用，改为只管协方差高的少数 token 的更新。此外，DAPO 认为训练长链推理时模型可能明显偏离初始模型，干脆去掉了 KL 项，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
+
+      **两项一起加。** 对 $\mathbb E[r] - \beta\,\mathrm{KL}(\pi\|\pi_\text{ref}) + \alpha H(\pi)$ 求导，得到 $(\alpha + \beta)\log\pi = r + \beta\log\pi_\text{ref} + c$，$c$ 和回答无关，所以
+
+      $$
+      \pi^* \propto \pi_\text{ref}^{\beta/(\alpha+\beta)}\,e^{r/(\alpha+\beta)}
+      $$
+
+      熵奖励相当于先把参考策略摊平（指数小于 1），再用温度 $\alpha + \beta$ 取 Gibbs 分布。
+
+      **追问：KL 放进 reward 和放进 loss 一样吗？** 把 $-\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$ 加进每个 token 的 reward，后面 token 的 KL 也算进前面 token 的回报，优化的正是本页的序列级目标，最优策略满足 soft Bellman。把 KL 当作每个 token 自己的一项加进 loss，梯度只是序列 KL 梯度的一部分，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。2505.17508 的第 2.1 节把这两种放法当作背景介绍，它的摘要讨论的是 KL 的方向、是否归一化和用哪个估计器。
+  - id: maxent-sac
+    type: 概念
+    q: SAC 由哪几部分组成？为什么它能 off-policy 地用回放缓冲区？温度 $\alpha$ 怎样自动调？
+    a: |
+      **目标和理论。** SAC（1801.01290）最大化 $\sum_t \mathbb E\big[r(s_t, a_t) + \alpha H(\pi(\cdot \mid s_t))\big]$（式 1），$\alpha \to 0$ 时回到普通的目标；论文后面把 $\alpha$ 并进 reward 的尺度，这里写出来。表格情况下交替做两步。soft 策略评估按 $Q(s, a) \leftarrow r(s, a) + \gamma\,\mathbb E_{s'}[V(s')]$、$V(s) = \mathbb E_{a\sim\pi}[Q(s, a) - \alpha\log\pi(a \mid s)]$ 迭代到当前策略的 soft Q（引理 1）。soft 策略改进把新策略取成 $e^{Q(s, \cdot)/\alpha}$ 归一化以后在策略族里的 KL 投影（式 4），引理 2 保证 $Q$ 不降。两步交替，收敛到策略族里 soft Q 最大的策略（定理 1）。
+
+      **实际的算法。** soft Q 网络按 $r + \gamma V(s')$ 回归，目标里用慢更新的目标网络；1801.01290 还单独训了一个 $V$ 网络，1812.05905 发现不需要，去掉了。策略用重参数化 $a = f_\phi(\varepsilon; s)$ 求 $\mathbb E\big[\alpha\log\pi(a \mid s) - Q(s, a)\big]$ 的梯度，论文说方差比似然比的估计小。两个 Q 网络独立训练，取较小的那个，压住策略改进时的正向偏差，做法来自 Fujimoto 等（2018）。这一条在 1801.01290 的 v2（ICML 2018 版）里，v1 没有；v2 把较小的那个用在 $V$ 网络的梯度和策略梯度里，1812.05905 去掉 $V$ 网络以后用在 Q 的目标和策略梯度里。
+
+      **为什么能 off-policy。** soft Bellman 的目标只要一个转移 $(s, a, r, s')$，$V(s')$ 用当前策略在 $s'$ 上重新算，所以数据是哪个策略采的都可以，不需要重要性权重。策略更新只用缓冲区里的状态，动作由当前策略重新采样。这和 DQN 能用回放缓冲区是同一个道理，见「on-policy、off-policy 与 offline RL」那一页。
+
+      **温度。** 1801.01290（v1、v2 都是）的温度固定。论文第 5.2 节说 SAC 对 reward 的尺度特别敏感，因为它就是温度的倒数，这是唯一需要调的超参数，最好的值因任务而异。1812.05905 改成约束优化，最大化回报，同时要求每一步的期望熵不低于 $\bar H$。对偶变量就是 $\alpha$，用 $J(\alpha) = \mathbb E_{a\sim\pi}\big[-\alpha\log\pi(a \mid s) - \alpha\bar H\big]$ 做对偶梯度下降，熵低于 $\bar H$ 时 $\alpha$ 变大，高于时变小。附录 D 的超参数表里目标熵取 $-\dim(\mathcal A)$，HalfCheetah 是 −6。
+
+      **追问：SAC 的熵和 PPO 的熵奖励有什么不同？** PPO 论文把熵奖励和 clip 目标、value 的 loss 加在一起，系数是 $c_2$，只奖励当前访问到的状态上的熵，不进回报。SAC 的熵进了回报，soft Q 里含有以后各步的熵，策略会为了以后还能保持随机而选动作。本页「图示」一节的两步例子就是这样，$\beta$ 大时第一步偏向两条回答都不错的 a 分支。
+  - id: maxent-code
+    type: 手撕
+    q: 用 NumPy 写 KL 正则的 Gibbs 策略、soft 价值和表格 MDP 上的 soft 值迭代，再写 LLM 确定树上的 soft 回传。怎么测它们写对了？
+    a: |
+      实现见本页「手撕」一节的 `maxent_rl.py`，要点：
+
+      - **Gibbs 策略**：在 log 空间里算 $\log\pi_\text{ref} + q/\beta$，减去最大值再 softmax。最后一维是动作，一批 $q$ 可以一起算。
+      - **soft 价值**：$\max q + \beta\log\sum \pi_\text{ref}\,e^{(q - \max q)/\beta}$。不减最大值时，$q/\beta$ 超过 709 就在 float64 里溢出，比如 $q = 1$、$\beta = 0.001$。
+      - **soft 值迭代**：$Q = r + \gamma PV$，$V$ 换成 $Q$ 每一行的 soft 价值，残差小于 tol 就停，返回 $V$、$Q$ 和 Gibbs 策略。
+      - **树上的回传**：叶子返回 reward，内部节点对子节点的价值取 soft 价值（参考策略均匀）。每个节点按子节点的价值取 Gibbs 策略，一路乘下来就是每条回答的概率。
+
+      **测试要查的。** 闭式解和图里的数。随机抽 400 个分布，目标都比 $\pi^*$ 的小，最大值等于 $\beta\log Z$。$\beta = 0.01$ 和 100 两端的极限，$\beta = 0.001$ 不溢出。均匀参考时 KL 正则和熵正则只差 $\beta\log 5$。在「MDP、回报与 Bellman 方程」那一页的网格上，$\beta$ 取 0.1、0.01、0.001 时 不加正则的最优价值 $V^*$（`value_iteration` 算的）和 soft 价值 $V$ 满足 $0 \le V^* - V < \beta\log 4/(1-\gamma)$，对 soft Q 贪心就是对 $V^*$ 贪心；$\beta = 10^4$ 时等于均匀策略的策略评估。不动点满足 soft Bellman 方程，而且每个动作上都有 $V(s) = Q(s, a) - \beta\log\frac{\pi^*(a \mid s)}{\pi_\text{ref}(a \mid s)}$。树上 $\beta \to 0$ 时趋于 `backward_induction` 的 1（回答 ba），逐 token 一路乘的概率等于整条回答的闭式解。最后是计算题的数。
+related: [mdp-bellman, exploration-bandits, trust-region, kl-estimators, entropy-collapse]
+papers:
+  - { title: "Reinforcement Learning with Deep Energy-Based Policies", arxiv: "1702.08165", year: 2017 }
+  - { title: "Equivalence Between Policy Gradients and Soft Q-Learning", arxiv: "1704.06440", year: 2017 }
+  - { title: "Soft Actor-Critic: Off-Policy Maximum Entropy Deep Reinforcement Learning with a Stochastic Actor", arxiv: "1801.01290", year: 2018 }
+  - { title: "Reinforcement Learning and Control as Probabilistic Inference: Tutorial and Review", arxiv: "1805.00909", year: 2018 }
+  - { title: "Soft Actor-Critic Algorithms and Applications", arxiv: "1812.05905", year: 2018 }
+  - { title: "Fast Global Convergence of Natural Policy Gradient Methods with Entropy Regularization", arxiv: "2007.06558", year: 2020 }
+  - { title: "Iterative Preference Learning from Human Feedback: Bridging Theory and Practice for RLHF under KL-Constraint", arxiv: "2312.11456", year: 2023 }
+  - { title: "From r to Q*: Your Language Model is Secretly a Q-Function", arxiv: "2404.12358", year: 2024 }
+  - { title: "Sharp Analysis for KL-Regularized Contextual Bandits and RLHF", arxiv: "2411.04625", year: 2024 }
+  - { title: "On the Design of KL-Regularized Policy Gradient Algorithms for LLM Reasoning", arxiv: "2505.17508", year: 2025 }
+  - { title: "The Entropy Mechanism of Reinforcement Learning for Reasoning Language Models", arxiv: "2505.22617", year: 2025 }
+  - { title: "GVPO++: Group Variance Policy Optimization for LLM Post-Training and On-Policy Distillation", arxiv: "2609.21432", year: 2026 }
+  - { title: "Sharp Sample Complexity of KL-Regularized Reinforcement Learning", arxiv: "2611.13480", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import MaxEntExplorer from '@/components/viz/MaxEntExplorer';
+
+## 直觉
+
+只最大化回报时，最优策略往往是确定的，每个状态选 $Q$ 最大的动作（见「MDP、回报与 Bellman 方程」那一页）。很多时候我们想让策略保持随机，为了继续探索（见「探索与多臂老虎机：ε-greedy、UCB 与 Thompson sampling」那一页），或者为了不离开一个已经不错的参考模型太远。办法是在目标里加一项正则。熵正则加上 $\alpha H(\pi)$，奖励随机性；KL 正则减去 $\beta\,\mathrm{KL}(\pi\|\pi_\text{ref})$，拉住和参考策略的距离。参考策略是均匀分布时，两者只差一个常数。
+
+加了正则以后，一步的问题有闭式解。最优策略是 $\pi_\text{ref}$ 乘上 $e^{r/\beta}$ 再归一化（$r$ 是 reward），$\beta$ 像温度：小时集中到参考策略给得出的动作里 reward 最高的那个上，大时回到参考策略。最大值是 soft 价值 $\beta\log Z$，它是 max 的光滑版本。多步时把下一步的 soft 价值并进这一步的 $Q$，每个状态上又是一个一步问题，这就是 soft Bellman 方程。
+
+LLM 的 RLHF 目标 $\mathbb E[R] - \beta\,\mathrm{KL}(\pi\|\pi_\text{ref})$ 正是 KL 正则的 RL，$R$ 是整条回答的 reward。整条回答当一个动作时，闭式解就是 DPO 的出发点；逐 token 看是一棵确定的树上的 soft Bellman，logits 可以看成 soft Q。连续控制里的 SAC（Soft Actor-Critic，软演员-评论家）用的是熵正则，是 off-policy 的 actor-critic。
+
+<mark>KL 正则的最优策略是 π_ref·exp(r/β)/Z，最大值是 soft 价值 β log Z = E[r] − β·KL；多步时每个状态都这样做一次，就是 soft Bellman，β → 0 回到 Bellman 最优方程。熵正则是参考策略均匀时的特例。LLM 的 RLHF 目标就是它，整条回答上的闭式解和逐 token 的 soft 最优是同一个策略。</mark>
+
+## 图示
+
+<MaxEntExplorer client:visible />
+
+一步的例子是一道题的 5 个回答，reward 是 1、0.8、0.6、0.3、0，参考策略把 0.4 给了 reward 0.3 的 $y_4$，reward 最高的 $y_1$ 只有 0.02。空心柱是 $\pi_\text{ref}$，实心柱是 KL 正则的最优策略 $\pi^*$。$\beta = 0.2$ 时概率从 $y_4$ 和 $y_5$ 挪到 $y_1$、$y_2$、$y_3$（$y_4$ 从 0.4 降到 0.12，$y_5$ 从 0.2 降到 0.01），期望 reward 从 0.384 升到 0.691，代价是 0.725 的 KL，soft 价值 $0.691 - 0.2 \times 0.725 = 0.546$。这时 $\pi^*$ 的熵 1.350 比 $\pi_\text{ref}$ 的 1.330 还大，因为 KL 拉住的是离参考策略的距离，不是熵。把 $\beta$ 拖到最左边的 0.01，$\pi^*$ 几乎全给 $y_1$，KL 是 $-\log 0.02 = 3.912$，soft 价值 $1 + 0.01\log 0.02 = 0.961$；拖到最右边的 100，$\pi^*$ 回到 $\pi_\text{ref}$，soft 价值回到 0.384。
+
+切到「两步」。词表是 $\{a, b\}$，回答长度 2，4 条回答 aa、ab、ba、bb 的 reward $R$ 是 0.8、0.7、1、0，只在结束时给；每个节点的参考策略都是 ½、½，所以每一步的 KL 正则就是熵正则（$\alpha = \beta$，只差常数 $\beta\log 2$）。节点里是从叶子往上回传的 soft 价值，右边的灰字是不加正则时的 max，边上是 $\pi^*$，叶子下面是这条回答的概率。$\beta = 0.2$ 时 $V(s_a) = 0.756$、$V(s_b) = 0.863$，第一步选 a 的概率是 0.370；$\beta = 1$ 时 $V(s_a) = 0.751$ 比 $V(s_b) = 0.620$ 大，选 a 的概率变成 0.533。b 分支一好一坏，a 分支两条都不错，$\beta$ 小时 soft 价值接近 max，看的是最好的那条回答；$\beta$ 大时接近平均，所以滑块从 0.2 挪到 0.5 时第一步改为偏向 a。叶子的概率是逐 token 的 $\pi^*$ 一路乘下来的，和整条回答上的闭式解 $\frac14 e^{R/\beta}/Z$ 一样。全部按公式精确算出，示意。电脑上把鼠标移到柱、节点、叶子或读数上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+## 推导
+
+**一步的闭式解。** 在所有分布 $\pi$ 里（不限制在某个参数化的策略族里）最大化 $\mathbb E_\pi[r] - \beta\,\mathrm{KL}(\pi\|\pi_\text{ref})$。令 $\pi^*(y) = \pi_\text{ref}(y)e^{r(y)/\beta}/Z$，$Z = \sum_y \pi_\text{ref}(y)e^{r(y)/\beta}$，则 $r(y) = \beta\log\frac{\pi^*(y)}{\pi_\text{ref}(y)} + \beta\log Z$，代进目标得到
+
+$$
+\begin{aligned}
+&\mathbb E_\pi[r] - \beta\,\mathrm{KL}(\pi\|\pi_\text{ref}) \\
+&\quad = \beta\log Z - \beta\,\mathrm{KL}(\pi\|\pi^*)
+\end{aligned}
+$$
+
+KL 不小于 0，只在 $\pi = \pi^*$ 时为 0，所以 $\pi^*$ 是唯一的最大值点，最大值是 soft 价值 $V = \beta\log Z$。取 $\pi = \pi^*$ 又得到 $\beta\log Z = \mathbb E_{\pi^*}[r] - \beta\,\mathrm{KL}(\pi^*\|\pi_\text{ref})$，就是图里最后一行读数验算的等式。
+
+<Callout type="warn">
+soft 价值 $\beta\log Z$ 不是 $\pi^*$ 下的期望 reward，要再减去 $\beta$ 倍的 KL，图里 $\beta = 0.2$ 时是 0.546 对 0.691。$r/\beta$ 加在 $\log\pi_\text{ref}$ 上再取 softmax，$\beta$ 小时 $e^{r/\beta}$ 会溢出，要先减去最大值。
+</Callout>
+
+**两端。** $\beta \to 0$ 时，$\beta\log Z$ 趋于 $\pi_\text{ref}(y) > 0$ 的回答里最大的 $r(y)$，$\pi^*$ 集中到这些回答上；更精确地，$V = \max r + \beta\log\pi_\text{ref}(y^*) + o(\beta)$，$y^*$ 是 reward 最高的回答（只有一个时）。$\beta \to \infty$ 时把 $\log\mathbb E_{\pi_\text{ref}}[e^{r/\beta}]$ 按累积量展开，$V = \mathbb E_{\pi_\text{ref}}[r] + \mathrm{Var}_{\pi_\text{ref}}(r)/(2\beta) + O(1/\beta^2)$，$\pi^*$ 回到 $\pi_\text{ref}$。图里 $\mathrm{Var}_{\pi_\text{ref}}(r) = 0.0677$，$\beta = 100$ 时第二项只有 0.0003。reverse KL 在 $\pi_\text{ref} = 0$ 的地方不许 $\pi$ 有概率，$\pi^*$ 只在 $\pi_\text{ref}$ 的支撑里。
+
+**熵正则和 KL 正则。** 有限的动作集 $\mathcal A$ 上，均匀分布 $U$ 满足 $\mathrm{KL}(\pi\|U) = \log|\mathcal A| - H(\pi)$，所以 $\mathbb E[r] + \alpha H(\pi) = \mathbb E[r] - \alpha\,\mathrm{KL}(\pi\|U) + \alpha\log|\mathcal A|$。熵正则是参考策略取均匀分布的 KL 正则，最优策略是 $e^{r/\alpha}$ 归一化，最大值是 $\alpha\log\sum_y e^{r(y)/\alpha}$。SAC 和 soft Q-learning 的目标都是在第 $t$ 步加 $\alpha H(\pi(\cdot \mid s_t))$（$s_t$ 是第 $t$ 步的状态），RLHF 的目标是对参考模型的 KL。两项同时加时，最优策略是 $\pi_\text{ref}^{\beta/(\alpha+\beta)}e^{r/(\alpha+\beta)}$ 归一化（本页「面试追问」一节的对比题）。
+
+**soft Bellman。** 多步时目标是 $\mathbb E\big[\sum_t \gamma^t\big(r(s_t, a_t) - \beta\log\frac{\pi(a_t \mid s_t)}{\pi_\text{ref}(a_t \mid s_t)}\big)\big]$，$a_t$ 是第 $t$ 步的动作，$\gamma$ 是折扣。固定以后各步的最优策略，状态 $s$ 上的问题就是一步的问题，reward 换成 $Q(s, a)$：
+
+$$
+\begin{aligned}
+Q(s, a) &= r(s, a) + \gamma\,\mathbb E_{s'}[V(s')] \\
+V(s) &= \beta\log\sum_a \pi_\text{ref}(a \mid s)\,e^{Q(s, a)/\beta}
+\end{aligned}
+$$
+
+最优策略是 $\pi^*(a \mid s) = \pi_\text{ref}(a \mid s)\,e^{(Q(s, a) - V(s))/\beta}$。soft Q-learning（1702.08165）的定理 1、定理 2 给的是熵正则的版本，定理 3 说反复做这两步的不动点迭代收敛。原因和值迭代一样：soft 价值对 $Q$ 在 sup 范数下是 1-Lipschitz 的，所以 soft Bellman 备份是 $\gamma$-压缩。每个状态上 $\max_a Q + \beta\log\pi_\text{ref}(a^* \mid s) \le V(s) \le \max_a Q$，均匀参考时两个不动点（Bellman 最优方程的解 $V^*$ 和 soft Bellman 方程的解 $V$）的差满足 $0 \le V^* - V \le \beta\log|\mathcal A|/(1-\gamma)$，$\beta \to 0$ 回到 Bellman 最优方程。「手撕」一节在「MDP、回报与 Bellman 方程」那一页的网格上验证：$\beta = 0.001$ 时差最多 0.0075，界是 0.0139。
+
+**每个动作上的一致性。** 对最优策略取 log，$Q(s, a) - \beta\log\frac{\pi^*(a \mid s)}{\pi_\text{ref}(a \mid s)} = V(s)$ 对每个动作都成立，不只是期望。转移确定时 $Q(s, a) = r(s, a) + \gamma V(s')$，于是 reward 可以写成 $\beta\log\frac{\pi^*}{\pi_\text{ref}}$ 加上 $V(s) - \gamma V(s')$，沿着轨迹加起来 $V$ 的项裂项抵消。$\gamma = 1$ 时一条轨迹上的 reward 之和就是 $\sum_t \beta\log\frac{\pi^*(a_t \mid s_t)}{\pi_\text{ref}(a_t \mid s_t)} + V(s_0)$（结束以后的价值记 0），From r to Q*（2404.12358）就是这样在 token 级推出 DPO 的隐式 reward，$V(s_0)$ 在同一道题的两条回答相减时抵消。
+
+**LLM 的 token 级和序列级。** 2312.11456 的摘要把带 reverse KL 正则的上下文 bandit 称作 RLHF 的标准数学写法。这个写法里整条回答 $y$ 是一个动作，闭式解是 $\pi^*(y \mid x) = \pi_\text{ref}(y \mid x)e^{R(x, y)/\beta}/Z(x)$，$R(x, y)$ 是整条回答的 reward（见「PPO、DPO 与 GRPO」那一页）。按链式法则，序列的 KL 等于 $\mathbb E_\pi\big[\sum_t \log\frac{\pi(y_t \mid x, y_{<t})}{\pi_\text{ref}(y_t \mid x, y_{<t})}\big]$，所以把 $-\beta\log\frac{\pi}{\pi_\text{ref}}$ 放进每个 token 的 reward（PPO 的做法，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页），得到的是一个确定转移、$\gamma = 1$ 的 token 级 MDP 上的 KL 正则 RL。它的 soft 最优策略逐 token 乘起来，$V$ 两两抵消，正好是序列级的闭式解，本页「图示」一节的「两步」画的就是这件事。反过来读，$\beta\log\frac{\pi^*(y_t \mid s_t)}{\pi_\text{ref}(y_t \mid s_t)} = Q(s_t, y_t) - V(s_t)$。From r to Q*（2404.12358）的正文说，DPO 训练隐式地学了一个 token 级的 reward，语言模型的 logits 定义了它的最优 Q 函数，所以 DPO 也能做一定的信用分配（论文只给了定性的例子）。
+
+**SAC。** 1801.01290 把熵正则的策略迭代做成 off-policy 的 actor-critic：soft Q 网络从回放缓冲区里的转移按 soft Bellman 回归，策略用重参数化的梯度朝 $e^{Q/\alpha}$ 归一化的方向做 KL 投影。表格情况下 soft 策略评估和 soft 策略改进交替，收敛到策略族里最好的策略（定理 1）。两个 Q 取较小的那个、去掉单独的 $V$ 网络、按目标熵自动调 $\alpha$ 这几条的出处见本页「面试追问」一节的 SAC 那道题。
+
+**和策略梯度、自然梯度的关系。** 1704.06440 的摘要说，在熵正则的设定下，soft Q-learning 和一种策略梯度方法精确等价，Q-learning 方法和自然策略梯度也有联系。Cen 等（2007.06558）研究带熵正则的自然策略梯度，论文用 $\tau$ 表示熵系数，这里写成 $\alpha$，$\eta$ 是步长。表格型 softmax 时一步是 $\pi_{k+1} \propto \pi_k^{1-\eta\alpha/(1-\gamma)}\,e^{\eta Q_\alpha^{\pi_k}/(1-\gamma)}$，$k$ 是迭代的轮数，$Q_\alpha^{\pi_k}$ 是 $\pi_k$ 的 soft Q。精确的策略评估下，步长 $0 < \eta \le (1-\gamma)/\alpha$ 时按 $(1-\eta\alpha)^k$ 线性收敛，$\eta = (1-\gamma)/\alpha$ 时一步就是 soft 策略迭代 $\pi_{k+1} \propto e^{Q_\alpha^{\pi_k}/\alpha}$。不加正则的那一步见「TRPO、自然梯度与 PPO 的由来」那一页。
+
+**控制即推断。** Levine 的综述（1805.00909）给每一步加一个二值的「最优」变量，令它为 1 的概率是 $e^{r(s_t, a_t)}$（要求 $r \le 0$），再求轨迹的后验，log 空间里的消息就是 soft 价值 $V = \log\int e^{Q}$。转移随机时精确的后验给出 $Q = r + \log\mathbb E_{s'}[e^{V(s')}]$，对下一个状态也取 soft max，偏乐观、冒险；固定真实的转移做变分推断，才回到上面期望形式的 soft Bellman。LLM 的转移是确定的，两种回传一样。
+
+## 手撕
+
+NumPy：`gibbs_policy` 是 KL 正则的最优策略，`soft_value` 是 soft 价值（先减最大值），`soft_value_iteration` 是表格 MDP 上的 soft 值迭代，`soft_backup` 和 `sequence_probs` 是 LLM 确定树上的 soft 回传和每条回答的概率。一步的例子和本页的图一样，网格用「MDP、回报与 Bellman 方程」那一页的。测试检查闭式解和图里的数，随机分布都不超过 $\pi^*$ 的目标，最大值等于 $\beta\log Z$，两端的极限和不溢出，均匀参考时和熵正则只差常数，网格上 $\beta \to 0$ 趋于 `mdp_bellman.value_iteration`（差在 0 和 $\beta\log 4/(1-\gamma)$ 之间）、$\beta$ 很大时等于均匀策略的 `policy_evaluation`，不动点的 soft Bellman 方程和每个动作上的一致性，树上 $\beta \to 0$ 趋于 `backward_induction`，逐 token 一路乘的概率等于整条回答的闭式解，以及计算题的数。
+
+<AnnotatedCode src="rl-basics/maxent_rl.py" region="main" />

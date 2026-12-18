@@ -65,7 +65,7 @@ questions:
       **探索靠什么。**
 
       - 采样本身。温度大于 0 时每次生成都是从策略里抽样，GRPO、RLOO 每道题采一组回答，组里回答的差别就是探索。
-      - 保住熵。熵塌缩以后一组回答几乎一样，组内的优势都接近 0，也就学不到东西，见「熵塌缩与 clip-higher」那一页。
+      - 保住熵。熵塌缩以后一组回答几乎一样，组内的优势都接近 0，也就学不到东西，见「熵塌缩与 clip-higher」那一页。把熵或对参考模型的 KL 直接写进目标，最优策略本身就保持随机，见「熵正则、soft Bellman 与 KL 正则的最优策略」那一页。
       - 能力的边界。「RL 能否扩展推理能力：pass@k 之争」那一页讨论 RL 是在已有的路径上挪概率，还是真的采到了新路径；把 pass@k 当训练目标（2508.10751）是直接奖励一组回答里至少有一个对。
 
       **按次数给的奖励为什么用不上。** 经典的探索奖励按访问次数给，次数越少奖励越大，UCB 也是按次数。回答的空间大到几乎每条回答只出现一次，次数全是 1，奖励区分不了谁更新；要换成能泛化的「新颖度」，比如在嵌入空间里比距离，可新颖的回答不一定对，奖励它会把模型往奇怪的方向推。Sutton & Barto 第 2 版 §2.7 也说，UCB 很难推广到非平稳的问题和很大的状态空间（尤其要用函数逼近时），在这些更一般的设定里按 UCB 选动作的想法通常不实用。
@@ -91,6 +91,7 @@ related:
   - mdp-bellman
   - bon-beam-mcts
   - rl-reasoning-boundary
+  - maxent-rl
 papers:
   - { title: "On the Likelihood that One Unknown Probability Exceeds Another in View of the Evidence of Two Samples", url: "https://doi.org/10.1093/biomet/25.3-4.285", year: 1933 }
   - { title: "Asymptotically efficient adaptive allocation rules", url: "https://doi.org/10.1016/0196-8858(85)90002-8", year: 1985 }

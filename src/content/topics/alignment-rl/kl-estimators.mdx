@@ -71,7 +71,7 @@ questions:
     type: 开放
     q: KL 放在 reward 里还是直接加进 loss？惩罚 reverse KL 还是 forward KL？为什么很多 RLVR 的配方干脆不要 KL？数据变成 off-policy 以后，KL 应该锚在哪个策略上？
     a: |
-      **放在哪里。** PPO（InstructGPT 的做法）把 $-\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$ 加进每个 token 的 reward，经过 GAE 进入优势：后面 token 的 KL 惩罚也算进了前面 token 的回报，对应的是整条序列的 KL。GRPO 把 $\beta k_3$ 直接加进 loss，每个 token 只管自己那一项。2506.09477 指出，序列级 KL 的梯度要算上当前 token 对后面 token 的影响，不考虑序列结构只得到部分梯度。2512.21852 在 `Qwen2.5-7B`、`Llama-3.1-8B-Instruct`、`Qwen3-4B-Instruct-2507` 上比较了各种组合：on-policy 时梯度有偏的配置可能导致训练不稳定，梯度无偏的配置在分布内外的任务上都更好；off-policy（异步）时，KL 正则能帮助稳住训练。
+      **放在哪里。** PPO（InstructGPT 的做法）把 $-\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$ 加进每个 token 的 reward，经过 GAE 进入优势：后面 token 的 KL 惩罚也算进了前面 token 的回报，对应的是整条序列的 KL。这就是 KL 正则的 RL，它的最优策略和 soft Bellman 方程见「熵正则、soft Bellman 与 KL 正则的最优策略」那一页。GRPO 把 $\beta k_3$ 直接加进 loss，每个 token 只管自己那一项。2506.09477 指出，序列级 KL 的梯度要算上当前 token 对后面 token 的影响，不考虑序列结构只得到部分梯度。2512.21852 在 `Qwen2.5-7B`、`Llama-3.1-8B-Instruct`、`Qwen3-4B-Instruct-2507` 上比较了各种组合：on-policy 时梯度有偏的配置可能导致训练不稳定，梯度无偏的配置在分布内外的任务上都更好；off-policy（异步）时，KL 正则能帮助稳住训练。
 
       **reverse 还是 forward。** 常见的直觉是 reverse KL 偏向「找一个峰」，forward KL 偏向「覆盖所有峰」。2510.20817 认为这个直觉不一定能搬到 RL 的 KL 正则上：KL 的类型决定了最优目标分布属于哪一族，系数 $\beta$ 只是在族里选一个；能不能覆盖多个峰，主要取决于正则的强度、奖励和 reference 概率的相对大小。正则很弱、几个正确答案的奖励又相同这类常见设置，往往给出单峰的最优目标，也就是说这个目标按设计就不追求多样。它的修正只对奖励的大小做很小的改动。
 
@@ -111,7 +111,7 @@ questions:
       - $k_3$ 当 loss：等于 forward KL 的梯度；离 reference 近时和 reverse KL 的梯度的相对误差只是一阶小量，测试里距离缩小到十分之一，相对误差也缩小到十分之一左右。
 
       另外两个测试锁定本页「图示」在 $s = 1$ 时的数字，并用 20 万个样本的蒙特卡洛均值验证 $k_3$ 无偏；还有一个测试检查 reference 收不到梯度。
-related: [ppo-dpo-grpo, ppo-clip-gae, train-inference-mismatch, importance-sampling]
+related: [ppo-dpo-grpo, ppo-clip-gae, train-inference-mismatch, importance-sampling, maxent-rl]
 papers:
   - { title: "Approximating KL Divergence (John Schulman's blog)", url: "http://joschu.net/blog/kl-approx.html", year: 2020 }
   - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }

@@ -65,7 +65,7 @@ questions:
     type: 开放
     q: 防止熵过早塌缩有哪些办法？各有什么问题？
     a: |
-      - **熵奖励**（loss 里减去 $\alpha H$）：系数难调。2505.22617 的实验里，系数 0.0001 和 0.001 对熵影响很小，0.01 让熵爆炸，0.005 能稳住熵，但成绩没有超过基线。
+      - **熵奖励**（loss 里减去 $\alpha H$）：系数难调。2505.22617 的实验里，系数 0.0001 和 0.001 对熵影响很小，0.01 让熵爆炸，0.005 能稳住熵，但成绩没有超过基线。熵奖励的最优策略长什么样、和对参考模型的 KL 有什么不同，见「熵正则、soft Bellman 与 KL 正则的最优策略」那一页。
       - **对 reference 的 KL**：同一篇发现它能让熵稳定，但成绩不升反降。
       - **clip-higher**（DAPO）：放宽上界，熵下降得慢一些；2505.22617 观察到它在训练后期逐渐不稳定，成绩饱和后下降。
       - **Clip-Cov 和 KL-Cov**（2505.22617）：只管协方差项很高的一小部分 token。Clip-Cov 在协方差项落在一个很高的区间里的 token 中（论文取 1 到 5，远高于平均值：`Qwen2.5-7B` 第 1 步全体 token 的平均是 0.003）随机挑出全部 token 数的 $2\times10^{-4}$ 那么多个，不让它们产生梯度；KL-Cov 对协方差项最大的一部分 token（7B 取 $2\times10^{-3}$，32B 取 $2\times10^{-4}$）加一项到采样策略的 KL 惩罚。在 `Qwen2.5-7B` 和 `Qwen2.5-32B` 上（DAPO 的数学数据），KL-Cov 的 7 个 benchmark 平均分分别比 GRPO 高 2.0 和 6.4 个点（Clip-Cov 是 1.8 和 4.5）；基线的熵降到底以后，KL-Cov 的熵仍是它的 10 倍以上；32B 上 KL-Cov 把 AIME 2024 从 21.8 提到 36.8，只用 clip-higher 也到了 35.6。不是每个 benchmark 都提高。
@@ -95,7 +95,7 @@ questions:
       4. **协方差项的均值只在有效 token 上算**，padding 不进分子也不进分母。
       5. **Clip-Cov 挑的个数不能超过候选的个数**；挑中的 token 只是这一步不产生梯度，不是从数据里删掉。
       6. **怎么测机制**：表格型 softmax 策略（每个 logit 是独立参数）沿优势走一小步 $z \leftarrow z + \eta A$，熵的变化应当约等于 $-\eta\,\mathrm{Cov}(\log\pi, A)$，测试用有限差分核对。
-related: [grpo-variants, ppo-clip-gae, rl-reasoning-boundary, trust-region]
+related: [grpo-variants, ppo-clip-gae, rl-reasoning-boundary, trust-region, maxent-rl]
 papers:
   - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
   - { title: "The Entropy Mechanism of Reinforcement Learning for Reasoning Language Models", arxiv: "2505.22617", year: 2025 }

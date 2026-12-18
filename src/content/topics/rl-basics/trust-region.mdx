@@ -103,7 +103,7 @@ questions:
       **我的看法。** 按 token 的约束便宜，和现有的 PPO、GRPO 实现兼容；按前缀的约束更接近性能差引理要的东西，代价是方差和实现的复杂度。回答越长、数据越 off-policy，前缀的漂移越重要。
 
       **追问：最近有人怎样按前缀定义信任域？** 2026 年的 2610.29999（`EPIC`，7 位作者，读了摘要和第 2、3 节）把自回归生成写成有限视野的 MDP，推出行为策略采样下的性能差恒等式，前缀的累积似然比正是每一步改进项的精确重要性权重。再从 TRPO 的单调改进出发，用 $\rho_{1:t} - 1 - \log\rho_{1:t}$（$\rho_{1:t}$ 是前缀上 $\rho_1, \dots, \rho_t$ 的连乘）构造前缀级的信任域，得到一种序列 clip 式的方法。这个量在行为策略下的期望就是前缀分布的 KL，形式上和「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页的 $k_3$ 一样。摘要说在一个稀疏 MoE 模型的 off-policy RL 上，它在数学推理的 benchmark 上一致好于标准的 clip 和序列级的 clip，和基于路由重放的方法相当，没给数字。2026 年的 2606.10968（`CPPO`，10 位作者，只看了摘要）仍是一种 token 级的 mask 规则，用按位置加权的阈值（越早的 token 越严）和累积的前缀预算，限制已经偏得很远的前缀上继续偏离；摘要只说多个模型规模上训练更稳、推理准确率显著提高，没给数字。
-related: [policy-gradient, importance-sampling, entropy-collapse]
+related: [policy-gradient, importance-sampling, entropy-collapse, maxent-rl]
 papers:
   - { title: "A Natural Policy Gradient", url: "https://proceedings.neurips.cc/paper_files/paper/2001/hash/4b86abe48d358ecf194c56c69108433e-Abstract.html", year: 2001 }
   - { title: "Approximately Optimal Approximate Reinforcement Learning", url: "https://homes.cs.washington.edu/~sham/papers/rl/aoarl.pdf", year: 2002 }
@@ -218,7 +218,7 @@ $$
 \max_{\pi'}\ \mathbb E_{a\sim\pi'}[A(a)] - \tfrac1\eta\,\mathrm{KL}(\pi'\|\pi)
 $$
 
-在每个状态上的解，这是以 KL 为距离的策略镜像下降的一步。Policy Mirror Descent with Lookahead 的摘要说，策略镜像下降包含自然策略梯度等经典的策略梯度算法，并和 TRPO、PPO 有联系。这里的 KL 是 $\mathrm{KL}(\pi'\|\pi)$，TRPO 约束的是 $\mathrm{KL}(\pi\|\pi')$，两者的二阶展开相同。
+在每个状态上的解，这是以 KL 为距离的策略镜像下降的一步。它和 KL 正则的最优策略 $\pi_\text{ref}e^{r/\beta}/Z$ 是同一个形式（$\pi$ 当参考策略，$A$ 当 reward，$\beta = 1/\eta$），见「熵正则、soft Bellman 与 KL 正则的最优策略」那一页。Policy Mirror Descent with Lookahead 的摘要说，策略镜像下降包含自然策略梯度等经典的策略梯度算法，并和 TRPO、PPO 有联系。这里的 KL 是 $\mathrm{KL}(\pi'\|\pi)$，TRPO 约束的是 $\mathrm{KL}(\pi\|\pi')$，两者的二阶展开相同。
 
 **TRPO 怎样求解。** 先用共轭梯度解 $Fx = g$，只需要 Fisher 乘向量 $v \mapsto Fv$，不用存下 $F$。论文第 5 节的 $F$ 是平均 KL 的解析 Hessian（每个状态上对动作积分），不用采到的梯度的外积平均（经验 Fisher），两者的改进速度相近；附录 C 说共轭梯度迭代 10 次就很有效、再多也不更快，Fisher 乘向量可以只用 10% 的数据算。再取最大步长 $\eta_{\max} = \sqrt{2\delta/(x^\top F x)}$，让二次近似的 KL 正好是 $\delta$（论文把这个步长记作 $\beta$，本页的 $\beta$ 只给 KL 惩罚的系数）。最后回溯线搜索，从 $\eta_{\max}$ 开始指数地减小步长，直到真实的平均 KL 不超过 $\delta$、代理目标确实变好。论文说没有这一步，算法偶尔会走出很大的一步，性能灾难性地下降。
 

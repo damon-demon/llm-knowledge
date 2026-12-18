@@ -703,6 +703,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '最大化用旧策略的状态分布算的代理目标，约束新旧策略之间的平均 KL 不超过 δ；用共轭梯度求 Fisher 矩阵的逆乘梯度，再回溯线搜索。理论上的单调改进要求优势精确、用最大 KL 的惩罚，实际用的平均 KL 约束是近似。',
       topic: 'trust-region',
     },
+    {
+      term: 'SAC',
+      full: 'Soft Actor-Critic',
+      zh: '软演员-评论家',
+      desc: '最大熵 RL 的 off-policy actor-critic，目标是回报加上 α 倍的策略熵。soft Q 网络从回放缓冲区按 soft Bellman 回归，两个 Q 取较小的那个；策略用重参数化的梯度朝 exp(Q/α) 归一化的方向做 KL 投影。后来的版本按目标熵自动调温度 α。',
+      topic: 'maxent-rl',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

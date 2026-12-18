@@ -37,7 +37,7 @@ questions:
 
       $$\max_{\pi}\ \mathbb{E}_{x,\, y\sim\pi}\big[r(x,y)\big] - \beta\, \mathbb{D}_\text{KL}\big[\pi(y|x)\,\|\,\pi_\text{ref}(y|x)\big]$$
 
-      1. 这个问题有闭式解：$\pi^*(y|x) = \frac{1}{Z(x)}\pi_\text{ref}(y|x)\exp\big(r(x,y)/\beta\big)$。$Z(x)$ 要对所有可能的回答求和，算不出来。
+      1. 这个问题有闭式解：$\pi^*(y|x) = \frac{1}{Z(x)}\pi_\text{ref}(y|x)\exp\big(r(x,y)/\beta\big)$。$Z(x)$ 要对所有可能的回答求和，算不出来。推导和逐 token 的 soft Bellman 写法见「熵正则、soft Bellman 与 KL 正则的最优策略」那一页。
       2. 反过来，把 reward 用策略表示：$r(x,y) = \beta\log\frac{\pi^*(y|x)}{\pi_\text{ref}(y|x)} + \beta\log Z(x)$。
       3. 偏好用 Bradley-Terry 模型：$p(y_w \succ y_l \mid x) = \sigma\big(r(x,y_w) - r(x,y_l)\big)$。两个回答的 reward 相减，$\beta\log Z(x)$ 正好抵消。
       4. 把 $\pi^*$ 换成要训练的 $\pi_\theta$，在偏好数据上做最大似然：

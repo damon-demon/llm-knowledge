@@ -206,19 +206,19 @@ test('the figure fits, and every label fits the board, at both ends of the step 
   await expectFiguresFit(page);
 });
 
-test('the glossary sends TRPO here; four pages point here, and policy-gradient, importance-sampling and entropy-collapse are related both ways', async ({ page }) => {
+test('the glossary sends TRPO here; five pages point here, and policy-gradient, importance-sampling, entropy-collapse and maxent-rl are related both ways', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   await expect(page.locator('#gl-trpo')).toHaveCount(1);
   await expect(page.locator('#gl-trpo .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['rl-basics/policy-gradient', 'rl-basics/importance-sampling', 'alignment-rl/entropy-collapse'];
+  const others = ['rl-basics/policy-gradient', 'rl-basics/importance-sampling', 'alignment-rl/entropy-collapse', 'rl-basics/maxent-rl'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
   for (const other of others) {
     await page.goto(`${other}/`);
     await expect(page.locator('#related a[href$="rl-basics/trust-region/"]'), other).toHaveCount(1);
   }
-  for (const other of ['alignment-rl/entropy-collapse', 'alignment-rl/ppo-clip-gae', 'rl-basics/policy-gradient', 'rl-basics/importance-sampling']) {
+  for (const other of ['alignment-rl/entropy-collapse', 'alignment-rl/ppo-clip-gae', 'rl-basics/policy-gradient', 'rl-basics/importance-sampling', 'rl-basics/maxent-rl']) {
     await page.goto(`${other}/`);
     await expect(page.locator('.article'), other).toContainText(TITLE);
   }
