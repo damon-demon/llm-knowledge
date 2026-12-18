@@ -18,7 +18,7 @@ test('module with content is a link with stats', async ({ page }) => {
 
 test('module without content is greyed out and not a link', async ({ page }) => {
   await page.goto('./');
-  const tile = page.locator('[data-module="rl-gym"]');
+  const tile = page.locator('[data-module="papers"]');
   await expect(tile).toContainText('待补充');
-  await expect(page.locator('a[data-module="rl-gym"]')).toHaveCount(0);
+  await expect(page.locator('a[data-module="papers"]')).toHaveCount(0);
 });

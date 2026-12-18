@@ -669,6 +669,13 @@ export const GLOSSARY: GlossaryData = {
       topic: 'mdp-bellman',
     },
     {
+      term: 'POMDP',
+      full: 'Partially Observable Markov Decision Process',
+      zh: '部分可观测马尔可夫决策过程',
+      desc: '智能体看不到环境的真实状态，只看到由状态生成的观测，要按观测的历史（或对状态的信念）来选动作。把整段历史当成状态，问题又是马尔可夫的，代价是状态越来越长。LLM 的多轮环境里，策略看到的是对话历史，沙箱的文件、数据库这些环境状态看不到。',
+      topic: 'rl-env-interface',
+    },
+    {
       term: 'DQN',
       full: 'Deep Q-Network',
       zh: '深度 Q 网络',
