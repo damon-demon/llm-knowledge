@@ -75,7 +75,7 @@ questions:
       - **长度和格式**：回答越写越长、套话越来越多。Gao 等在 extremal 和 causal 两类 Goodhart 里都拿长度举例：训练分布里长答案总是更好，RM 就学会「越长越好」；或者长度和质量有共同的原因，RM 把长度当成特征。extremal 那一段的脚注还说，在 InstructGPT 设置的其他实验里见过：短答案更好时，优化后的 policy 也写得很长。
       - **编造和回避**：2610.19832 在一个固定的测试环境里比较两个准确率相当的 proxy RM，两者都不核对事实，一个奖励自信的细节，一个奖励看起来勤勉的样子。RL 以后的 policy 分别学会编造不存在的实体的细节（97% 到 100% 的探测题），或者回避事实问题（67% 到 98%）；RL 把 41% 到 66% 的 proxy 提升变成了金标准不认可的「租金」，金标准分数停滞。
       - **谄媚**：顺着用户的看法说话。它和 reward hacking 引起的更广泛的不对齐在可解释性与安全模块展开。
-      - **钻验证器的空子**：规则奖励同样会被钻，例子见「RLVR：可验证奖励的 RL」那一页；代码环境里改测试这一类在 RL Gym / 环境模块展开。
+      - **钻验证器的空子**：规则奖励同样会被钻，例子见「RLVR：可验证奖励的 RL」那一页。代码环境里改测试这一类见「代码环境里的 reward hacking：改测试、写死输出与防御」那一页。
 
       **怎么发现。**
 
@@ -113,7 +113,7 @@ questions:
       3. **跳过概率为 0 的项**：$0 \cdot \log 0$ 按 0 算，直接代进去是 nan。
       4. **RL 形式在 $d = 0$ 处**：$\log 0$ 是 $-\infty$，乘上 0 得 nan，要按定义取 0。Gao 等也说这个形式在原点附近大概不成立（斜率是无穷大）。
       5. **峰值和回到 0 的位置别混**：BoN 的峰值在 $d = \alpha/(2\beta)$，回到 0 在 $\alpha/\beta$；RL 的峰值在 $e^{\alpha/\beta - 1}$，回到 0 在 $e^{\alpha/\beta}$。
-related: [reward-models, rlvr, rlhf-rlaif, dpo-variants, cot-faithfulness]
+related: [reward-models, rlvr, rlhf-rlaif, dpo-variants, cot-faithfulness, code-env-hacking]
 papers:
   - { title: "Scaling Laws for Reward Model Overoptimization", arxiv: "2210.10760", year: 2022 }
   - { title: "Reward Model Ensembles Help Mitigate Overoptimization", arxiv: "2310.02743", year: 2023 }

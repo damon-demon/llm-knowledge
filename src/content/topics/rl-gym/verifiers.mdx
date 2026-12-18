@@ -38,7 +38,7 @@ questions:
     type: 开放
     q: 用单元测试给代码 RL 打分，沙箱和测试要考虑哪些问题？
     a: |
-      - **隔离。** 每个回答一个干净的容器，禁网，文件系统只读或用完就丢；policy 写的代码可能删文件、起进程、改测试（改测试见本模块讲代码环境里 reward hacking 的那一页）。
+      - **隔离。** 每个回答一个干净的容器，禁网，文件系统只读或用完就丢；policy 写的代码可能删文件、起进程、改测试。改测试这类钻法和环境侧的防御见「代码环境里的 reward hacking：改测试、写死输出与防御」那一页。
       - **资源限制。** 时间、内存、进程数和输出长度都要设上限。按墙钟时间限时会受机器负载影响，同一个程序这次过、下次不过；按执行的步数（本页「手撕」一节的做法）或 CPU 时间更稳，但时限太紧会把对的慢程序判错。
       - **确定性。** 固定随机种子、依赖的版本和测试的顺序，浮点比较用容差；并发的测试按固定顺序跑。不确定的 reward 等于额外的噪声。
       - **吞吐。** 每步几千个回答、每个回答若干条测试，要几百个容器并行；镜像缓存、复用容器、先跑便宜的测试（编译不过就不用跑后面的）。
@@ -75,7 +75,7 @@ questions:
       - 级联先调 `rlvr.verify`，判对就不调判定模型；漏判 $af$、误判 $b + (1-b)e$，$f$、$e$ 在规则判成错的回答上量。
       - 测试查图里的每一行、写死输出多一条测试就被抓到、慢程序在预算够时能过、3 行的代码预算 3 正好跑完而预算 2 就超出、判对的回答不调判定模型，以及在一批标好真值的回答上量出来的四个率能精确地算出级联的结果。
       - 这不是安全沙箱：不隔离文件和网络，也数不到在 C 里跑的循环；被测代码写不带类型的 `except:` 或 `except BaseException` 照样接得住超时，而 tracer 抛出异常时 Python 会把它撤掉，接住以后就不再计数，自己调 `sys.settrace(None)` 或另开一个线程也躲得开。真实的代码 RL 一般把代码放进容器里跑，再限时间、内存和进程数。
-related: [reward-shaping]
+related: [reward-shaping, code-env-hacking]
 papers:
   - { title: "Training Software Engineering Agents and Verifiers with SWE-Gym", arxiv: "2412.21139", year: 2024 }
   - { title: "R2E-Gym: Procedural Environments and Hybrid Verifiers for Scaling Open-Weights SWE Agents", arxiv: "2504.07164", year: 2025 }
