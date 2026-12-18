@@ -1724,3 +1724,29 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .trp__who[data-hl-on], .trp__text[data-hl-on], .trp__mask[data-hl-on], .trp__reward[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .trp__count { margin: 4px 0 0; font-size: 0.7rem; text-align: center; color: var(--text-2); }
 .trp__count b { color: var(--accent); white-space: nowrap; }
+
+/* ---------- CreditExplorer（multi-turn-credit 的「图示」：一组 8 条轨迹每一轮的优势，四种估计） ---------- */
+.mtc .viz-svg { max-width: 440px; margin-inline: auto; }
+.viz-svg .mtc__head { font-size: 9px; fill: var(--text-2); font-weight: 700; }
+.viz-svg .mtc__lab { font-size: 10px; fill: var(--text); }
+.viz-svg .mtc__r { font-size: 10px; font-family: var(--font-mono); fill: var(--text); font-weight: 700; }
+/* 是 0 的格子只有边框；正的填主色、负的填警示色，不透明度写在 rect 的 fill-opacity 上（0.1 到 0.4） */
+.mtc__cell rect { fill: var(--surface); stroke: var(--border); stroke-width: 1; }
+.mtc__cell--pos rect { fill: var(--accent); stroke: var(--accent); }
+.mtc__cell--neg rect { fill: var(--warn); stroke: var(--warn); }
+/* 真实优势是 0 的格子（这一轮怎么选都一样）：灰色的虚线框 */
+.mtc__cell--flat rect { stroke: var(--viz-muted); stroke-dasharray: 3 2; }
+.viz-svg .mtc__st { font-size: 8px; fill: var(--text); }
+.viz-svg .mtc__v { font-size: 10px; font-family: var(--font-mono); fill: var(--text); font-weight: 700; }
+/* 文字不接指针，让下面的格子接 */
+.viz-svg .mtc__head, .viz-svg .mtc__lab, .viz-svg .mtc__r, .viz-svg .mtc__st, .viz-svg .mtc__v { pointer-events: none; }
+.mtc__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.mtc__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.mtc__read b { color: var(--accent); white-space: nowrap; }
+.mtc__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.mtc__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 「做法」滑块的取值（如「锚状态（GiGPO）」）比默认的 4.5em 宽 */
+.viz-explorable:has(.mtc) .viz-slider { grid-template-columns: auto minmax(0, 1fr) 8.5em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.mtc) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
