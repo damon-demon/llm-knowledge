@@ -1703,3 +1703,5 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .chs__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .chs__read b { color: var(--accent); }
 .chs__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+.chs__read b { white-space: nowrap; }

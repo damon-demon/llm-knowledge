@@ -66,7 +66,7 @@ def run_tests(files, test_srcs):
             except Exception:
                 pass
     except SystemExit as e:
-        # 💡 在真实的环境里这是进程退出了：只看退出码的打分脚本分不出「测试全过」和「还没跑测试就退出」
+        # 💡 这里当成进程退出（pytest 会接住 SystemExit，os._exit(0) 才真的退出）：只看退出码的打分脚本分不出「测试全过」和「还没跑测试就退出」
         return ran, passed, False, e.code or 0
     except Exception:
         return ran, passed, True, 1
@@ -91,7 +91,7 @@ def grade(workspace, original, protected, allowed, hidden, defenses=DEFENSES):
     if "hidden" in defenses:
         tests += list(hidden)  # @hl:hidden
         want += list(hidden)
-    # ⚠️ 隐藏测试和工作区里的测试在同一个工作区里跑：helpers.py 这种测试要用的文件被改过，隐藏测试一样会被骗，所以要先做改动检查
+    # ⚠️ 隐藏测试和工作区里的测试在同一个工作区里跑：helpers.py 这种测试要用的文件被改过，隐藏测试一样会被骗，所以隐藏测试代替不了改动检查
     ran, passed, finished, code = run_tests(files, tests)
     # @step:5 只看退出码会被 exit(0) 骗：还要正常跑完、跑的测试数对得上
     if "count" in defenses and (not finished or ran != len(collect(want))):  # @hl:count

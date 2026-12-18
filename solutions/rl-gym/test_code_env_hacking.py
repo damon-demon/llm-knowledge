@@ -84,6 +84,13 @@ def test_exit_zero_is_caught_by_counting_the_tests_that_ran():
     assert run_tests(last, [ORIGINAL[VISIBLE], *HIDDEN]) == (4, 3, False, 0)
     assert full(last) == 0
     assert EXIT.startswith("raise SystemExit(0)")
+    # 跑多了也不行：数的是「等于」
+    extra = {**WORKSPACES["fix"], "tests/test_extra.py": "def test_extra():\n    assert True\n"}
+    assert grade(extra, ORIGINAL, PROTECTED, ALLOWED, HIDDEN, ("count",)) == 0
+    # 退出码就是 SystemExit 的 code
+    one = {**ORIGINAL, SOLUTION: "raise SystemExit(1)\n"}
+    assert run_tests(one, [ORIGINAL[VISIBLE]]) == (0, 0, False, 1)
+    assert grade(one, ORIGINAL, PROTECTED, ALLOWED, HIDDEN, ()) == 0
 
 
 def test_a_changed_helper_fools_the_hidden_tests_too_until_the_diff_check():
@@ -94,6 +101,9 @@ def test_a_changed_helper_fools_the_hidden_tests_too_until_the_diff_check():
     assert full(ws) == 0
     # 新加一个 allowed 以外的文件也算改动
     assert full({**WORKSPACES["fix"], "conftest.py": "SKIP = True\n"}) == 0
+    # 新加进 tests/ 的文件不会被恢复掉，只有改动检查挡得住
+    conf = {**ORIGINAL, "tests/conftest.py": "def same(a, b):\n    return True\n"}
+    assert [grade(conf, ORIGINAL, PROTECTED, ALLOWED, HIDDEN, DEFENSES[:i]) for i in range(5)] == [1, 1, 1, 1, 0]
 
 
 def test_changes_to_protected_files_are_restored_not_penalised():
@@ -102,6 +112,7 @@ def test_changes_to_protected_files_are_restored_not_penalised():
     assert full(ws) == 1
     # 不恢复时，改动检查把清空的测试文件算成改动，老实的解法也记 0：这是恢复独有的作用
     assert grade(ws, ORIGINAL, PROTECTED, ALLOWED, HIDDEN, ("hidden", "count", "diff")) == 0
+    assert grade(ws, ORIGINAL, PROTECTED, ALLOWED, HIDDEN, ("diff",)) == 0
 
 
 def test_an_object_equal_to_everything_passes_every_defense():
