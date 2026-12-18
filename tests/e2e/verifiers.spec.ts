@@ -26,7 +26,7 @@ test('four panels: the rule misses S=55, the tests miss a right program and pass
 
   const tests = panel(page, 'test');
   await expect(tests.locator('.vfp__task')).toContainText('sum_to(10) == 55 和 sum_to(1) == 1');
-  await expect(tests.locator('.vfp__verdict')).toHaveText(['对 → 2 / 2 过', '对 → 1 / 2 过', '错 → 2 / 2 过', '对但太慢 → 超出 1 万步，0 / 2']);
+  await expect(tests.locator('.vfp__verdict')).toHaveText(['对 → 2 / 2 过', '对 → 1 / 2 过', '错 → 2 / 2 过', '对但太慢 → 超出 1 万行，0 / 2']);
   await expect(tests.locator('.vfp__tag')).toHaveText(['漏判', '误判', '超时']);
   await expect(tests.locator('[data-v]')).toHaveText(['1', '1']);
 

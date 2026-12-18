@@ -48,7 +48,7 @@ def test_the_unit_test_panel_of_the_figure():
     assert code_reward(RIGHT, TESTS) == (F(1), True)
     assert code_reward(RIGHT, [TESTS[0], "assert sum_to(0) == 1"]) == (F(1, 2), False)  # 测试写错：漏判
     assert code_reward(HARDCODE, TESTS) == (F(1), True)  # 写死输出：误判
-    assert code_reward(SLOW, TESTS) == (F(0), False)  # 超出 1 万步
+    assert code_reward(SLOW, TESTS) == (F(0), False)  # 超出 1 万行
 
 
 def test_more_tests_catch_the_hard_coded_answer_and_the_pass_rate_is_partial_credit():

@@ -9,7 +9,7 @@ const v = (html: string, key: string) => new RegExp(`data-v="${key}">([^<]*)<`).
 const text = (html: string) => html.replace(/<[^>]+>/g, '');
 
 describe('the examples of the four verifiers', () => {
-  it('the rule matcher takes the last box: 55 passes, S=55 is a miss, 56 and three boxes are rejected, and it never passes a wrong answer here', () => {
+  it('the rule matcher allows one box and reads it: 55 passes, S=55 is a miss, 56 and three boxes are rejected, and it never passes a wrong answer here', () => {
     expect(VF_GOLD).toBe('55');
     expect(VF_ROWS.rule.map((r) => [r.resp, r.truth, r.verdict, r.err])).toEqual([
       ['\\boxed{55}', '对', '判对', 'ok'],
@@ -26,7 +26,7 @@ describe('the examples of the four verifiers', () => {
       ['对', '2 / 2 过', 'ok'],
       ['对', '1 / 2 过', 'miss'],
       ['错', '2 / 2 过', 'fp'],
-      ['对但太慢', '超出 1 万步，0 / 2', 'budget'],
+      ['对但太慢', '超出 1 万行，0 / 2', 'budget'],
     ]);
     expect(VF_ROWS.test[2].resp).toBe('return 55 if n == 10 else 1');
     expect(VF_ROWS.test[3].resp.split('\n')).toEqual(['for _ in range(200_000): pass', 'return n * (n + 1) // 2']);

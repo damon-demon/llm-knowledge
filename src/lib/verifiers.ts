@@ -27,7 +27,7 @@ export const VF_TESTS = ['sum_to(10) == 55', 'sum_to(1) == 1'];
 export const VF_BUDGET = 10_000;
 
 export const VF_TASK: Record<VfKind, string> = {
-  rule: '1 + 2 + … + 10 = ?，标准答案 55；取最后一个框，规范化后比较',
+  rule: '1 + 2 + … + 10 = ?，标准答案 55；只许一个答案框，取这个框，规范化后比较',
   test: `写 sum_to(n)；测试 ${VF_TESTS.join(' 和 ')}，每条最多执行 1 万行`,
   judge: '同一道题；判定模型读回答和标准答案，给出对或错',
   cascade: '规则判成错的才交给判定模型（错误率是示意）',
@@ -44,7 +44,7 @@ export const VF_ROWS: Record<Exclude<VfKind, 'cascade'>, VfRow[]> = {
     { resp: 'return n * (n + 1) // 2', truth: '对', verdict: '2 / 2 过', err: 'ok' },
     { resp: '同一个程序，测试写成 sum_to(0) == 1', truth: '对', verdict: '1 / 2 过', err: 'miss' },
     { resp: 'return 55 if n == 10 else 1', truth: '错', verdict: '2 / 2 过', err: 'fp' },
-    { resp: 'for _ in range(200_000): pass\nreturn n * (n + 1) // 2', truth: '对但太慢', verdict: '超出 1 万步，0 / 2', err: 'budget' },
+    { resp: 'for _ in range(200_000): pass\nreturn n * (n + 1) // 2', truth: '对但太慢', verdict: '超出 1 万行，0 / 2', err: 'budget' },
   ],
   judge: [
     { resp: '\\boxed{55}', truth: '对', verdict: '判对', err: 'ok' },
