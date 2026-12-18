@@ -30,6 +30,16 @@ import {
 
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
 const render = (step: number) => renderToStaticMarkup(<RlEnvFigure step={step} />);
+// 一行（或一组）的标记：从起点到下一个 rex__seg 或第 ⑧ 步的说明为止
+const part = (html: string, start: string) => {
+  const i = html.indexOf(start);
+  expect(i, start).toBeGreaterThanOrEqual(0);
+  const rest = html.slice(i + start.length);
+  const ends = [rest.indexOf('class="rex__seg'), rest.indexOf('class="rex__note"')].filter((k) => k >= 0);
+  return ends.length ? rest.slice(0, Math.min(...ends)) : rest;
+};
+const toks = (h: string) => [...h.matchAll(/class="rex__t"[^>]*>([^<]*)</g)].map((m) => m[1]);
+const digits = (h: string) => [...h.matchAll(/class="rex__m"[^>]*>([^<]*)</g)].map((m) => m[1]);
 const v = (html: string, key: string) => new RegExp(`data-v="${key}">([^<]*)<`).exec(html)?.[1];
 
 describe('the toy tokenizer and calculator', () => {
@@ -114,6 +124,16 @@ describe('RlEnvFigure', () => {
     expect(count(html, /class="rex__masks" data-hl="mask"/g)).toBe(6);
     expect(count(html, /class="rex__m"[^>]*>1</g)).toBe(14);
     expect(count(html, /class="rex__m"[^>]*>0</g)).toBe(14);
+    // 逐行：策略的行是 act 块、下面全是 1；观测的行是 obs 块、下面全是 0
+    const a2 = part(html, 'data-seg="a2"');
+    expect(count(a2, /class="rex__tok rex__tok--act"/g)).toBe(RE_TURNS[2].length);
+    expect(count(a2, /rex__tok--obs/g)).toBe(0);
+    expect(digits(a2)).toEqual(RE_TURNS[2].map(() => '1'));
+    const o1 = part(html, 'data-seg="o1"');
+    expect(count(o1, /class="rex__tok rex__tok--obs"/g)).toBe(toks(o1).length);
+    expect(count(o1, /rex__tok--act/g)).toBe(0);
+    expect(toks(o1).length).toBeGreaterThan(0);
+    expect(digits(o1)).toEqual(toks(o1).map(() => '0'));
   });
   it('readouts of steps ① to ⑦: mask counts, Σ log π and how the episode ends', () => {
     const rows = [0, 1, 2, 3, 4, 5, 6].map((s) => {
@@ -150,6 +170,17 @@ describe('RlEnvFigure', () => {
     expect(count(html, /class="rex__tok rex__tok--act"/g)).toBe(4);
     expect([v(html, 'sampled'), v(html, 'retok'), v(html, 'ratio')]).toEqual(['−1.7', '−3.0', '0.27']);
     expect(html).toContain('>−2.6</text>');
+    // 逐行：采样行是 12 和 6（log π −0.9、−0.4），重新分词行是 126（−2.6）
+    const sampled = part(html, 'class="rex__seg rex__seg--sampled" data-hl="logp">');
+    const retok = part(html, 'class="rex__seg rex__seg--retok" data-hl="retok">');
+    const inner = (h: string) => toks(h).filter((t) => /^\d+$/.test(t));
+    expect(toks(sampled)).toEqual(['&lt;answer&gt;', '12', '6', '&lt;/answer&gt;']);
+    expect(toks(retok)).toEqual(['&lt;answer&gt;', '126', '&lt;/answer&gt;']);
+    expect(inner(sampled)).toEqual(['12', '6']);
+    expect(inner(retok)).toEqual(['126']);
+    const lp = (h: string) => digits(h).filter((_, k) => /^\d+$/.test(toks(h)[k]));
+    expect(lp(sampled)).toEqual(['−0.9', '−0.4']);
+    expect(lp(retok)).toEqual(['−2.6']);
   });
   it('every row fits the viewBox with a 1.5-unit margin, and the labels and the end line stay inside', () => {
     for (let s = 0; s < 7; s++) {
