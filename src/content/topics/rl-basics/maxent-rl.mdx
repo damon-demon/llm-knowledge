@@ -144,7 +144,7 @@ $$
 \end{aligned}
 $$
 
-KL 不小于 0，只在 $\pi = \pi^*$ 时为 0，所以 $\pi^*$ 是唯一的最大值点，最大值是 soft 价值 $V = \beta\log Z$。取 $\pi = \pi^*$ 又得到 $\beta\log Z = \mathbb E_{\pi^*}[r] - \beta\,\mathrm{KL}(\pi^*\|\pi_\text{ref})$，就是图里最后一行读数验算的等式。
+KL 不小于 0，只在 $\pi = \pi^*$ 时为 0，所以 $\pi^*$ 是唯一的最大值点，最大值是 soft 价值 $V = \beta\log Z$。取 $\pi = \pi^*$ 又得到 $\beta\log Z = \mathbb E_{\pi^*}[r] - \beta\,\mathrm{KL}(\pi^*\|\pi_\text{ref})$，图里最后一行读数写的就是这个等式。读数只留三位小数，等号右边按没有舍入的数算，所以 $\beta$ 大时用显示的三个数手算会差几个千分位，比如 $\beta = 10$ 时 KL 显示成 0.000，右边却是 0.387，不是 0.391。
 
 <Callout type="warn">
 soft 价值 $\beta\log Z$ 不是 $\pi^*$ 下的期望 reward，要再减去 $\beta$ 倍的 KL，图里 $\beta = 0.2$ 时是 0.546 对 0.691。$r/\beta$ 加在 $\log\pi_\text{ref}$ 上再取 softmax，$\beta$ 小时 $e^{r/\beta}$ 会溢出，要先减去最大值。
