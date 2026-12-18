@@ -682,6 +682,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '按 (s, a, r, s′, a′) 更新动作价值，目标 r + γQ(s′, a′) 里的 a′ 是行为策略真正选出的下一个动作，所以学的是正在执行的策略。Q-learning 把它换成 max。',
       topic: 'td-q-learning',
     },
+    {
+      term: 'UCB',
+      full: 'Upper Confidence Bound',
+      zh: '置信上界',
+      desc: '多臂老虎机里拉样本均值加探索项最大的手臂，探索项随拉的次数变小，对拉得少的手臂乐观。探索项是 √(2 ln t / N) 时就是 Auer 等的版本；MCTS 里的 UCT 在每个节点上把子节点当手臂用它。',
+      topic: 'exploration-bandits',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

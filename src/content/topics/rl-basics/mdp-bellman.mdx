@@ -80,7 +80,7 @@ questions:
 
       **特殊之处。** ReMax（2310.10505）列了三条：模拟很快（采样就是生成），转移确定，reward 在轨迹级。确定的转移让状态连成一棵树（本页「图示」一节的第 ⑥ 步），Bellman 方程从叶子往回倒推就解完；可树的规模是词表大小的长度次方，没法展开，只能采样。环境的「模型」完全已知，所以推理时可以直接在树上搜索，见「Best-of-N、PRM 引导的 beam search 与 MCTS」那一页。ReMax 的摘要说 PPO 没有利用这三条性质；它直接按整条回答的 reward 算策略梯度，用贪心解码出的回答的 reward 当 baseline，不用 value model，v4 的摘要说训练 7B 模型时比 PPO 省约 46% 的 GPU 显存（脚注说这是 7B 时 value model 和它的训练状态占的份额，没写是哪个模型；v1 到 v3 的摘要写的是约 50%）。
 
-      **token 级和序列级。** 把整条回答 $y$ 当成一个动作，题目 $x$ 是上下文，就是上下文 bandit（contextual bandit）：没有状态转移，一轮就结束。2312.11456 的摘要把带 reverse KL 正则的上下文 bandit 称作 RLHF 的标准数学写法，并在这个写法下分析离线、在线和混合三种设定。两种写法的梯度由下面这个等式连起来：
+      **token 级和序列级。** 把整条回答 $y$ 当成一个动作，题目 $x$ 是上下文，就是上下文 bandit（contextual bandit）：没有状态转移，一轮就结束。这时只剩探索和利用的取舍，见「探索与多臂老虎机：ε-greedy、UCB 与 Thompson sampling」那一页。2312.11456 的摘要把带 reverse KL 正则的上下文 bandit 称作 RLHF 的标准数学写法，并在这个写法下分析离线、在线和混合三种设定。两种写法的梯度由下面这个等式连起来：
 
       $$
       \nabla \log \pi(y \mid x) = \sum_t \nabla \log \pi(y_t \mid x, y_{<t})
@@ -118,6 +118,7 @@ questions:
       **测试要查的。** 值迭代和策略迭代得到同一个 $V^*$ 和同一个策略，策略迭代正好 3 轮；每一轮的误差不超过上一轮的 $\gamma$ 倍，也不超过 $\gamma^k$ 乘第 0 轮的误差；策略评估等于把 Bellman 期望方程迭代到收敛的结果；从均匀策略起每次贪心改进，没有哪个状态变差；树上倒推等于穷举所有回答取最大；图里的读数，以及 $V_1$、$V_2$ 的几个格子（in-place 的写法过不了）。
 related:
   - td-q-learning
+  - exploration-bandits
 papers:
   - { title: "Dyna, an Integrated Architecture for Learning, Planning, and Reacting", url: "https://doi.org/10.1145/122344.122377", year: 1991 }
   - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }

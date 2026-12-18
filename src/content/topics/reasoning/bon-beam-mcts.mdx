@@ -30,7 +30,7 @@ questions:
     type: 计算
     q: 按本页「图示」一节的 MCTS 面板：根访问过 5 次，左子节点访问 3 次、平均价值约 0.733，右子节点访问 2 次、平均价值 0.70，$c = 1$。UCT 选哪个？$c = 0$ 呢？右边新展开的节点估值 0.3，回传以后右子节点的平均价值是多少？
     a: |
-      UCT 是平均价值加上探索项：
+      UCT 来自多臂老虎机的 UCB，把一个节点的子节点当成一组手臂，见「探索与多臂老虎机：ε-greedy、UCB 与 Thompson sampling」那一页。UCT 是平均价值加上探索项：
 
       $$
       \text{UCT}(v) = Q(v) + c\sqrt{\frac{\ln N(u)}{N(v)}}
@@ -101,7 +101,7 @@ questions:
       - 改大一个被剪掉的分支最后一步的分，取 min 的 beam search 仍然不选它。
       - UCT 先选没访问过的子节点；同样的访问统计，$c = 0$ 选平均价值高的，$c = 1$ 选访问少的；迭代 200 次时，$c$ 越大，较差的分支分到的访问越多。
       - 第 6 次迭代展开新节点、回传后的访问次数和平均价值和图里一致；迭代 1000 次后，访问最多的叶子就是最优解。
-related: [test-time-scaling, self-consistency, prm-orm]
+related: [test-time-scaling, self-consistency, prm-orm, exploration-bandits]
 papers:
   - { title: "Tree of Thoughts: Deliberate Problem Solving with Large Language Models", arxiv: "2305.10601", year: 2023 }
   - { title: "Let's Verify Step by Step", arxiv: "2305.20050", year: 2023 }
