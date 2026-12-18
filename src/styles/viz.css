@@ -1603,3 +1603,18 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .trx__read b { color: var(--accent); }
 .trx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .trx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* maxent-rl：一步的 5 组柱（π_ref 空心、π* 主色）和两步的树（节点是 soft 价值） */
+.mex__ref { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.2; }
+.mex__pi { fill: var(--accent); }
+.mex__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .mex__tick, .viz-svg .mex__prob, .viz-svg .mex__elabel, .viz-svg .mex__hard { font-size: 8px; fill: var(--text-2); }
+.viz-svg .mex__title { font-size: 8.5px; fill: var(--text); }
+.mex__edge { stroke: var(--viz-muted); stroke-width: 1; }
+.mex__node { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.viz-svg .mex__v { font-size: 8px; fill: var(--text); }
+.mex__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.mex__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.mex__read b { color: var(--accent); }
+.mex__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.mex__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
