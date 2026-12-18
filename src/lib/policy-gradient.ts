@@ -138,6 +138,7 @@ export function pgSurrogate(th: PgGrad, samples: string[], shift = 0): number {
 /** 只在 reward 为 1 的样本上做 SFT：score 的平均 */
 export function pgSft(th: PgGrad, samples: string[]): PgGrad {
   const keep = samples.filter((y) => pgReward(y) === 1);
+  if (keep.length === 0) return zeros(); // 一条都不对就不更新
   return scale(
     keep.reduce((g, y) => axpy(g, 1, pgScore(th, y)), zeros()),
     1 / keep.length,

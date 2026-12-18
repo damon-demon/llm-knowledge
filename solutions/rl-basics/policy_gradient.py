@@ -118,6 +118,8 @@ def sft_on_correct(z1, z2, samples, R=reward):
     # @step:6 只在 reward 为 1 的样本上做 SFT：方向是 REINFORCE 的估计除以对的比例 Ĵ，样本多时在估 ∇log J
     keep = [y for y in samples if R(y) == 1.0]
     g1, g2 = np.zeros(3), np.zeros((3, 3))
+    if not keep:
+        return g1, g2  # 一条都不对就不更新
     for y in keep:
         s1, s2 = score(z1, z2, y)
         g1, g2 = g1 + s1, g2 + s2  # @hl:sft

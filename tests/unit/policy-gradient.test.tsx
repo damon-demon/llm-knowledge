@@ -116,10 +116,11 @@ describe('the estimators', () => {
     }
   });
 
-  it('SFT on the correct samples is the estimate over p̂ = 0.5, and the grey bars of step 6 are ∇J / J', () => {
+  it('SFT on the correct samples is the estimate over Ĵ = 0.5, and the grey bars of step 6 are ∇J / J', () => {
     const sft = flat(pgSft(th, PG_SAMPLES));
     flat(pgReinforce(th, PG_SAMPLES)).forEach((v, k) => expect(sft[k]).toBeCloseTo(v / 0.5, 12));
     expect(r3(pgSft(th, PG_SAMPLES).z1)).toEqual([-0.5, 0.2, 0.3]);
+    expect(flat(pgSft(th, ['AA', 'AC']))).toEqual(new Array(12).fill(0)); // 一条都不对就不更新，不是 NaN
     expect(r3(pgPanel(5).exact)).toEqual([-0.296, 0.129, 0.167]);
   });
 });

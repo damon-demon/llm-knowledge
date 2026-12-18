@@ -148,6 +148,7 @@ def test_sft_on_the_correct_samples_is_reinforce_over_the_pass_rate():
     g = flat(*sft_on_correct(Z1, Z2, SAMPLES))
     assert np.allclose(g, flat(*reinforce(Z1, Z2, SAMPLES)) / 0.5, atol=1e-12)
     assert r3(sft_on_correct(Z1, Z2, SAMPLES)[0]) == [-0.5, 0.2, 0.3]
+    assert not flat(*sft_on_correct(Z1, Z2, ["AA", "AC"])).any()  # 一条都不对就不更新，不是 NaN
     # 灰色的柱子：∇log J = ∇J / J
     assert r3(exact_gradient(Z1, Z2)[0] / objective(Z1, Z2)) == [-0.296, 0.129, 0.167]
 
