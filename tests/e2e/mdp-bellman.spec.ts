@@ -211,7 +211,7 @@ test('the glossary sends MDP and RL here, also from the pages that already used 
     await expect(page.locator(`#gl-${id}`), id).toHaveCount(1);
     await expect(page.locator(`#gl-${id} .gl-pop__link`), id).toHaveCount(0); // 当前页就是详解
   }
-  await expect(page.locator('#related a')).toHaveCount(0);
+  await expect(page.locator('#related a[href$="rl-basics/td-q-learning/"]')).toHaveCount(1);
   await page.goto('alignment-rl/rlvr/');
   await expect(page.locator('#gl-rl .gl-pop__link')).toHaveAttribute('href', /\/rl-basics\/mdp-bellman\/$/);
 });

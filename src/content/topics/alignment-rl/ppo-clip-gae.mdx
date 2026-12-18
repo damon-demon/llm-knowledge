@@ -187,7 +187,7 @@ $$
 
 PPO 论文在 7 个连续控制任务上比较了 $\varepsilon = 0.1$、0.2、0.3，0.2 最好。$\hat A_t < 0$ 时 dual-clip 再加一个下界：目标是 $\max(\cdot,\ c\hat A_t)$，$\rho_t > c$ 时梯度也为 0。
 
-**GAE。** 一步的 TD 误差 $\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)$，回答的最后一个 token 之后 $V = 0$。优势是 TD 误差的加权和，从后往前递推：
+**GAE。** 一步的 TD 误差 $\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)$，回答的最后一个 token 之后 $V = 0$。TD 误差、λ-回报和资格迹的来历见「TD 学习、Q-learning 与 DQN」那一页。优势是 TD 误差的加权和，从后往前递推：
 
 $$
 \hat A_t = \sum_{l \ge 0} (\gamma\lambda)^l\,\delta_{t+l} = \delta_t + \gamma\lambda\,\hat A_{t+1}

@@ -116,6 +116,8 @@ questions:
       - **倒推**：叶子返回 reward，内部节点取子节点里最大的，同时把 token 拼成最优的回答。
 
       **测试要查的。** 值迭代和策略迭代得到同一个 $V^*$ 和同一个策略，策略迭代正好 3 轮；每一轮的误差不超过上一轮的 $\gamma$ 倍，也不超过 $\gamma^k$ 乘第 0 轮的误差；策略评估等于把 Bellman 期望方程迭代到收敛的结果；从均匀策略起每次贪心改进，没有哪个状态变差；树上倒推等于穷举所有回答取最大；图里的读数，以及 $V_1$、$V_2$ 的几个格子（in-place 的写法过不了）。
+related:
+  - td-q-learning
 papers:
   - { title: "Dyna, an Integrated Architecture for Learning, Planning, and Reacting", url: "https://doi.org/10.1145/122344.122377", year: 1991 }
   - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }
@@ -136,7 +138,7 @@ import MdpBellmanStepper from '@/components/viz/MdpBellmanStepper';
 
 强化学习（RL）里，智能体每一步看到一个状态、选一个动作、拿到一个 reward，环境转到下一个状态。要最大化的是以后一长串 reward 的和，不是这一步的 reward：现在多走一步可能是为了以后拿到更大的。把问题写成 MDP（Markov Decision Process，马尔可夫决策过程）：状态、动作、转移概率、reward 和折扣 $\gamma$，而且下一个状态只依赖当前的状态和动作。
 
-从一个状态出发能拿到的期望回报叫价值。价值有一个递推：这一步的 reward，加上 $\gamma$ 乘下一个状态的价值，这就是 Bellman 方程。转移和 reward 都已知时可以直接解（动态规划）；都不知道时只能从采样的经验里估计。
+从一个状态出发能拿到的期望回报叫价值。价值有一个递推：这一步的 reward，加上 $\gamma$ 乘下一个状态的价值，这就是 Bellman 方程。转移和 reward 都已知时可以直接解（动态规划）；都不知道时只能从采样的经验里估计，见「TD 学习、Q-learning 与 DQN」那一页。
 
 <mark>价值满足 Bellman 方程，这一步的 reward 加上折扣以后的下一个状态的价值；最优价值把对策略的平均换成取最大。值迭代反复套这个方程，误差每轮至少乘上 $\gamma$。LLM 写回答也是一个 MDP，转移是确定的，所以状态连成一棵树，reward 多在叶子上。</mark>
 

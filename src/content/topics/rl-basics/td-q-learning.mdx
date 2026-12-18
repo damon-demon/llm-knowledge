@@ -1,0 +1,197 @@
+---
+title: TD 学习、Q-learning 与 DQN
+module: rl-basics
+order: 2
+summary: 'TD 学习不等回合结束，用这一步的 reward 加上下一个状态当前的价值估计当目标，方差比蒙特卡洛小，但有偏。TD(λ) 用 λ-回报在两端之间插值，前向看法是 λ-回报，后向看法是（累积的）资格迹，离线更新时两者给出同一个更新量。SARSA 的目标用真正选出的下一个动作，是 on-policy 的；Q-learning 取 max，学的是贪心策略，是 off-policy 的。对带噪声的估计取 max 会高估，Double Q-learning 和 Double DQN 把挑动作和估值分开。DQN 用经验回放和目标网络让神经网络上的 Q-learning 稳定下来。LLM 的 RL 以策略梯度为主，value-based 的方法还少。'
+keyPoints:
+  - '蒙特卡洛的目标是回报 $R_t$，是 $V^\pi(s_t)$ 的无偏估计，但方差大，要等回合结束；TD(0) 的目标是 $r_t + \gamma V(s_{t+1})$，用当前的估计自举，有偏、方差小，每走一步就能更新。TD 误差 $\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)$，更新是 $V(s_t) \leftarrow V(s_t) + \eta\, \delta_t$'
+  - 'λ-回报 $R^\lambda_t$ 把 n 步回报按 $(1 - \lambda)\lambda^{n-1}$ 加权，$\lambda = 0$ 是 TD(0) 的目标，$\lambda = 1$ 是蒙特卡洛的回报。后向看法用累积的资格迹把每一步的 $\delta_t$ 分给最近访问过的状态；回合内不改 $V$、更新攒到回合结束时，两种看法给出同一个更新量。GAE 的 $\lambda$ 就是这个 λ'
+  - 'SARSA 的目标 $r + \gamma Q(s'', a'')$ 用行为策略真正选出的 $a''$，学的是带着探索的那个策略；Q-learning 的目标 $r + \gamma \max_{a''} Q(s'', a'')$ 学的是贪心策略，和数据是谁采的无关，一步的目标不用重要性权重。悬崖上 Q-learning 学到贴着悬崖的最短路，SARSA 学到绕开悬崖的路，ε = 0.1 探索时 SARSA 每回合拿到的 reward 反而更多'
+  - '对带噪声的估计取 max 期望偏高，两个真值都是 0、噪声独立 $\mathcal N(0, \sigma^2)$ 时 max 的期望是 $\sigma/\sqrt\pi$。Double Q-learning 用一组估计挑动作、另一组估值，Double DQN 用在线网络挑、目标网络估。DQN 用经验回放打破样本的相关性、复用数据，用隔一段时间才同步的目标网络固定回归的目标'
+  - '函数逼近、自举和 off-policy 训练同时出现时可能发散（deadly triad）。LLM 的 RL 以策略梯度为主：动作是十几万个 token，reward 多在回答结束时才给，自举的误差要沿几千个 token 传回去，而预训练模型本身就是一个好的初始策略。`ILQL`（2206.11871）、ReVal（2603.23355）是 value-based 的反例'
+stats:
+  - { value: "0.054 / 0.081", label: "本页的随机游走上第 100 回合的 RMS 误差：TD(0)（步长 0.1）和蒙特卡洛（步长 0.02），固定种子、100 次运行的平均（示意）" }
+  - { value: "约 0.564σ", label: "两个真值都是 0、估计各带独立的正态噪声（标准差 σ）时，取 max 的期望，也就是 σ/√π" }
+  - { value: "+2.7% / +4.5%", label: "ReVal 的摘要：在 DeepSeek-R1-Distill-1.5B 上比 GRPO 高多少，AIME 2024 和分布外的 GPQA（摘要写的是百分数，没说是百分点还是相对的提升）" }
+questions:
+  - id: tdq-mc-td
+    type: 对比
+    q: 对照本页「图示」一节，蒙特卡洛和 TD(0) 的更新目标各是什么？偏差、方差、能不能每步更新各有什么不同？图里谁的误差降得快，步长又怎样影响两者？
+    a: |
+      - **目标。** 蒙特卡洛把 $V(s_t)$ 朝回报 $R_t$ 挪：$V(s_t) \leftarrow V(s_t) + \eta\,(R_t - V(s_t))$。TD(0) 把 $R_t$ 换成 $r_t + \gamma V(s_{t+1})$，括号里就是 TD 误差 $\delta_t$。
+      - **偏差和方差。** $R_t$ 是 $V^\pi(s_t)$ 的无偏样本，但累加了后面每一步的随机性，方差大。TD 的目标只含一步的随机性，方差小；可它用的是当前的估计 $V(s_{t+1})$，估计不准时目标有偏，这叫自举（bootstrapping）。
+      - **能不能每步更新。** 蒙特卡洛要等回合结束才知道 $R_t$。TD 每走一步就能更新，不会结束的任务也能用。
+      - **对马尔可夫性。** TD 的目标假设下一个状态概括了以后的一切。在一批固定的数据上反复更新到收敛时，TD(0) 得到的是按这批数据估出来的马尔可夫模型下的价值（certainty-equivalence 估计），蒙特卡洛得到的是在这批数据上均方误差最小的估计（Sutton & Barto 第 2 版 §6.3）。环境真是马尔可夫的时候，前者对以后的数据通常更准。
+      - **图里。** 默认的 TD(0)、$\eta = 0.1$ 第 100 回合的 RMS 误差是 0.054，蒙特卡洛参照（$\eta = 0.02$）是 0.081。把做法切到蒙特卡洛：$\eta = 0.05$ 第 10 回合比 $\eta = 0.02$ 低（0.177 对 0.196），第 100 回合反而高（0.126 对 0.081）；$\eta = 0.1$ 时误差只降到 0.2 左右就停住（第 10 到 100 回合都在 0.17 到 0.22 之间），从头到尾都没有低于 $\eta = 0.02$ 的那条。步长大学得快，但常数步长下估计会一直围着真值抖，目标的方差越大抖得越厉害，所以蒙特卡洛只能用小步长。TD(0) 也有同样的取舍，$\eta = 0.15$ 第 10 回合最低（0.094），第 100 回合是 0.069，不如 $\eta = 0.05$ 的 0.035。书里说 TD 在随机的任务上通常比常数步长的蒙特卡洛收敛得快，但还没有人证明哪一种一定更快（Sutton & Barto 第 2 版 §6.2）。
+      - **LLM 里。** GRPO 用整条回答的 reward 减去同一题那组回答的平均（再除以标准差），RLOO 减去其余回答的平均，都是蒙特卡洛式的估计；PPO 的 value model 和 GAE 用 TD 误差，见「PPO 细节：clip、GAE 与 value model」那一页。
+  - id: tdq-lambda
+    type: 概念
+    q: n 步回报和 λ-回报是什么？TD(λ) 的前向看法和后向看法（资格迹）各怎么算，什么时候两者相等？$\lambda = 0$ 和 $\lambda = 1$ 各是什么？
+    a: |
+      **n 步回报。** $R^{(n)}_t = r_t + \gamma r_{t+1} + \cdots + \gamma^{n-1} r_{t+n-1} + \gamma^n V(s_{t+n})$。$n = 1$ 是 TD(0) 的目标，$n$ 一直到回合结束就是 $R_t$。
+
+      **λ-回报（前向看法）。** 把所有 n 步回报按 $(1 - \lambda)\lambda^{n-1}$ 加权，回合结束以后剩下的权重全给 $R_t$（Sutton & Barto 第 2 版 §12.1）。它可以倒着递推：
+
+      $$
+      R^\lambda_t = r_t + \gamma\big[(1 - \lambda) V(s_{t+1}) + \lambda R^\lambda_{t+1}\big]
+      $$
+
+      $\lambda = 0$ 时是 $r_t + \gamma V(s_{t+1})$，$\lambda = 1$ 时是 $R_t$。前向看法要等后面的 reward 都到了才能算，和蒙特卡洛一样要等回合结束。
+
+      **资格迹（后向看法）。** 每一步先算 $\delta_t$，把迹 $e$ 乘上 $\gamma\lambda$、再给当前状态加 1，然后所有状态都按 $\eta\, \delta_t\, e(s)$ 更新。迹记着最近、最常访问的状态，这一步的 TD 误差按它分回去，每步都能更新。$\lambda = 0$ 时迹只剩当前状态，就是 TD(0)：图里把 λ 拖到 0，TD(λ) 的曲线和 TD(0) 一模一样。
+
+      **什么时候相等。** 一个回合内 $V$ 不变、更新量攒到回合结束一起加（离线），迹又是累积的时，后向看法给每个状态攒出的量，正好等于每次访问都朝 $R^\lambda_t$ 挪 $\eta$ 的量。把上面的递推一步步展开，得到 $R^\lambda_t - V(s_t) = \sum_k (\gamma\lambda)^k \delta_{t+k}$；把 $\sum_t \delta_t\, e_t(s)$ 按访问的时刻重排，每次访问正好分到这样一个和。本页「手撕」一节的测试逐个回合检查了这件事。每步就更新（在线）时普通的 TD(λ) 只是近似，图里的 TD(λ) 是在线的：$\lambda = 1$、$\eta = 0.1$ 第 100 回合是 0.180，同样步长的蒙特卡洛是 0.197，接近但不相等。Sutton & Barto 第 2 版 §12.5 的 true online TD(λ) 换了一种迹（dutch trace），书里说它在线时也和在线的 λ-回报算法逐步相同（那里讲的是线性函数逼近，表格是它的特例）。
+
+      **和 GAE。** GAE 的 $\lambda$ 就是这个 λ，把 $\gamma\lambda$ 加权的 TD 误差加起来当优势，按上面展开的式子，它就是 $R^\lambda_t - V(s_t)$，$\lambda = 0$ 是一步的 TD 误差，$\lambda = 1$ 是回报减 $V(s_t)$。推导见「PPO 细节：clip、GAE 与 value model」那一页。
+
+      **追问：没有 critic 的 GRPO 能用上 λ 吗？** GRPO-λ（2510.00194）用 token 的对数概率重写资格迹，在每条回答生成完以后近似 λ-回报的学习，TD 误差也用不要 critic 的近似。摘要说在 1.5B 到 7B 的模型上（摘要提到 `LLaMA-3.1` 和 `Qwen-2.5` 两个系列，没说 7B 是哪一个），AIME 2024 等五个数学 benchmark 的平均分比 GRPO 高 3 分以上，7B 上高 4.5 分。
+  - id: tdq-sarsa-q
+    type: 概念
+    q: SARSA 和 Q-learning 的更新差在哪？为什么一个是 on-policy、一个是 off-policy？悬崖上两者各学到什么，边探索边走时哪个拿到的 reward 多？
+    a: |
+      **两个目标。** 都在看到 $(s, a, r, s')$ 以后做 $Q(s, a) \leftarrow Q(s, a) + \eta\,(y - Q(s, a))$，差别只在 $y$：
+
+      - SARSA：$y = r + \gamma Q(s', a')$，$a'$ 是行为策略（比如 ε-greedy）在 $s'$ 真正选出、下一步真的要做的动作。名字就来自这五个量 $(s, a, r, s', a')$。
+      - Q-learning：$y = r + \gamma \max_{a'} Q(s', a')$，不管下一步实际做什么。
+
+      **Expected SARSA（Sutton & Barto 第 2 版 §6.6）。** 把 $Q(s', a')$ 换成按目标策略的期望 $\sum_{a'} \pi(a' \mid s')\, Q(s', a')$，去掉了随机选 $a'$ 带来的方差；$\pi$ 取贪心策略、数据由更爱探索的行为策略采时，它就是 Q-learning。
+
+      **on-policy 和 off-policy。** SARSA 的目标是按行为策略往后走的期望，学到的是行为策略本身（带着探索）的 $Q$；要它收敛到最优，探索要慢慢减到 0（Sutton & Barto 第 2 版 §6.4）。Q-learning 的目标是 Bellman 最优方程的一次采样，学的是贪心策略的价值，和数据是哪个策略采的无关，只要每个状态动作对都被无穷次访问，所以是 off-policy 的。一步的目标里不出现行为策略的概率，不需要重要性权重。表格型的 Q-learning 在 reward 有界、每个状态动作对都被无穷次更新，而且每一对自己的步长序列都在 $[0, 1)$ 里、满足 $\sum \eta = \infty$ 和 $\sum \eta^2 < \infty$ 时，以概率 1 收敛到 $Q^*$（Watkins & Dayan 1992 第 282 页的定理）。
+
+      **悬崖（Sutton & Barto 第 2 版例 6.6）。** 4 × 12 的格子，起点和终点在底边的两头，中间 10 格是悬崖，掉下去 −100 并回到起点，其余每步 −1，用 ε = 0.1 的 ε-greedy。用本页「手撕」一节的解法跑 500 个回合（步长 0.5，种子 1）：
+
+      - Q-learning 的贪心路线贴着悬崖走，13 步到终点，这是最短路。
+      - SARSA 的贪心路线绕到最上面一行，走 17 步。这一条和种子有关：步长 0.5 时估计一直在变，种子 1 到 30 里有 6 个在第 500 回合按贪心走会在格子里打转；Q-learning 的 13 步和下面在线 reward 的高低在这 30 个种子上都成立。
+      - 可边探索边走时，Q-learning 的路线偶尔被 ε 推下悬崖：第 101 到 500 回合平均每回合 −53.2，SARSA 是 −32.6。
+
+      SARSA 学的是「我会以 0.1 的概率乱走」时的价值，所以离悬崖远一点；Q-learning 学的是不再乱走时的最优价值，执行时却还在乱走。
+
+      **LLM 里。** PPO、GRPO 用当前策略刚采的回答更新，基本是 on-policy 的，PPO 用概率比修正同一批数据多更新几步带来的偏差。off-policy 的方法能反复用旧数据，ReVal 就是这样做的，见本页的开放题。
+  - id: tdq-overest
+    type: 计算
+    q: Q-learning 为什么会高估？两个动作的真值都是 0、估计各带独立的 $\mathcal N(0, \sigma^2)$ 噪声时，max 的期望是多少？Double Q-learning 和 Double DQN 怎么修？
+    a: |
+      **为什么高估。** 目标里的 $\max_{a'} \hat Q(s', a')$ 用同一组带噪声的估计既挑动作、又给挑出来的动作估值。max 是凸函数，由 Jensen 不等式 $\mathbb E[\max_a \hat Q(a)] \ge \max_a \mathbb E[\hat Q(a)]$，噪声越大、动作越多，偏得越多；自举又把偏高的值传给前面的状态。
+
+      **两个动作。** 设 $X_1, X_2$ 独立、都是 $\mathcal N(0, \sigma^2)$。$\max(X_1, X_2) = \tfrac{1}{2}(X_1 + X_2) + \tfrac{1}{2}|X_1 - X_2|$，第一项期望是 0。$X_1 - X_2 \sim \mathcal N(0, 2\sigma^2)$，而 $\mathcal N(0, s^2)$ 的绝对值的期望是 $s\sqrt{2/\pi}$，所以：
+
+      $$
+      \mathbb E[\max(X_1, X_2)] = \tfrac{1}{2} \sqrt{2}\, \sigma \sqrt{2/\pi} = \sigma / \sqrt{\pi}
+      $$
+
+      约 $0.564\sigma$。$\sigma = 0.1$ 时平均高估约 0.056。这个偏差会经过自举传给前面的状态：前面的状态如果还有一条真值在 0 和 0.056 之间的路，按 max 算出的目标平均来看反而会让它选这边（例 6.7 是同一回事）。
+
+      **Double Q-learning（van Hasselt 2010）。** 维护两组估计，每步随机挑一组更新，用它挑动作、用另一组估值：$y = r + \gamma \hat Q_2(s', \arg\max_{a'} \hat Q_1(s', a'))$。两组的噪声独立时，挑出来的动作在另一组里的估值是无偏的，期望就是那个动作的真值（Sutton & Barto 第 2 版 §6.7）。挑错动作时这个真值比最大的真值低，所以拿它估最大值，平均来看只会偏低、不会偏高，van Hasselt 2010 也说这种 double estimator 有时会低估。
+
+      **例子（Sutton & Barto 第 2 版例 6.7）。** A 往右直接结束，往左到 B，B 有很多个动作（书里没写几个），都直接结束，reward 是 $\mathcal N(-0.1, 1)$，所以往左的真值是 −0.1，最优的做法只在探索时往左（ε = 0.1 时比例是 5%）。书里的图 6.5 是 ε、步长都是 0.1、$\gamma = 1$，10000 次运行的平均，并列时随机挑：Q-learning 往左的比例一直明显高于 5%，渐近时仍比最优多约 5%；Double Q-learning 基本不受影响。用本页「手撕」一节的解法跑 100 次、各 100 个回合（B 取 10 个动作，ε 和步长都是 0.1；并列时取编号小的，A 上不探索时一开始总往右，所以前 100 个回合的形状和图 6.5 不一样）：第 26 到 100 回合，Q-learning 平均 54% 的回合往左，Double Q-learning 是 13%。
+
+      **Double DQN（1509.06461）。** DQN 的目标 $r + \gamma \max_{a'} Q_{\bar\theta}(s', a')$ 里挑和估都用目标网络 $\bar\theta$。Double DQN 改成在线网络 $\theta$ 挑、目标网络估：$y = r + \gamma Q_{\bar\theta}(s', a^*)$，其中 $a^* = \arg\max_{a'} Q_\theta(s', a')$。只改目标这一行，不多加网络。论文也说这样挑和估并没有完全分开（目标网络是在线网络隔一段时间的副本），这大概是朝 Double Q-learning 靠近的最小改动。
+  - id: tdq-dqn-llm
+    type: 开放
+    q: DQN 的经验回放和目标网络各解决什么问题？什么是 deadly triad？LLM 的 RL 为什么以策略梯度为主，value-based 的方法有没有机会？
+    a: |
+      **DQN。** 用卷积网络 $Q_\theta(s, a)$ 近似 Q，按 Q-learning 的目标做回归。1312.5602 用经验回放：把转移存进缓冲区，随机抽小批量来训练，打破相邻样本之间的相关性，一条经验也能用很多次。Nature 2015 的版本再加目标网络：目标里的 $Q_{\bar\theta}$ 每隔 C 步才从在线网络复制一次，回归的目标在这段时间里不动，不会因为网络刚更新过就跟着变。
+
+      **deadly triad（Sutton & Barto 第 2 版 §11.3）。** 函数逼近、自举和 off-policy 训练三者同时出现时，学习可能不稳定甚至发散；书里说只有其中两样时不稳定是可以避免的，而且问题不出在控制上：三样都占时，只做预测、甚至环境完全已知的动态规划也会不稳定。DQN 三样都有（这是常见的说法，书里这一节没讲 DQN）。回放的数据是旧的参数采的，1312.5602 和 Nature 2015 都说因此只能 off-policy 地学，这也是它们选 Q-learning 的原因；两篇都说回放让数据的分布变平滑，有助于避免振荡和发散。Nature 2015 还说目标网络让一次更新要过一段时间才影响到目标，发散和振荡就不太可能出现。
+
+      **LLM 里为什么以策略梯度为主。**
+
+      - 动作是十几万个 token，每个状态都要给所有 token 估 Q，max 和它带来的高估都更难处理。
+      - reward 多在回答结束时才给一次，自举要把它沿几千个 token 一步步传回去，每一步的估计误差都会累积；整条回答的 reward 是蒙特卡洛式的信号，简单，也没有自举的偏差。
+      - 预训练模型本身就是一个好策略，策略梯度直接从它出发，再用 KL 拉着别走太远；value-based 的方法要先学出一个准的 Q，才有好的策略。
+
+      **反例。** `ILQL`（2206.11871）在语言模型上做 offline 的 Q-learning，学价值函数时用保守的估计和隐式的数据支撑约束，再用学到的价值引导生成。ReVal（2603.23355）是基于 Bellman 更新的 value-based 方法，把逐步的信号和结果验证给出的轨迹级信号结合起来，支持用回放缓冲区复用旧的轨迹；摘要说在 `DeepSeek-R1-Distill-1.5B` 上比 GRPO 收敛得快，AIME 2024 高 2.7%，分布外的 GPQA 高 4.5%（摘要没说是百分点还是相对的提升）。
+
+      **追问：现在的研究是不是都挤在策略梯度上？** 2026 年的综述 2606.21943（21 位作者，只看了摘要）把 LLM 的 RL 按经典的几个维度归类，说没有 critic 的策略梯度和蒙特卡洛式的信用分配很密集，value-based 的方法、off-policy 的 actor-critic 和自举式的信用分配大多还没人做，并把这些当成可以从经典 RL 搬过来的方向。
+  - id: tdq-code
+    type: 手撕
+    q: 用 NumPy 实现随机游走上常数步长的蒙特卡洛、TD(0) 和在线的 TD(λ)，λ-回报的前向看法和离线的后向看法，悬崖上的 SARSA 和 Q-learning，以及 Double Q-learning。怎么测它们写对了？
+    a: |
+      实现见本页「手撕」一节的 `td_q_learning.py`，要点：
+
+      - **蒙特卡洛**：`np.cumsum` 倒着求每一步之后的回报；更新量用回合开始时的 `V` 算，每次访问都加。
+      - **TD(0)**：按顺序每步更新，终止状态的 `V` 一直是 0。
+      - **TD(λ)**：迹先乘 `lam`、再给当前状态加 1（累积的迹），然后 `V += eta * delta * e`。
+      - **λ-回报**：倒着递推，最后一步就是那一步的 reward；离线的后向看法照算迹，TD 误差都用回合开始时的 `V`。
+      - **SARSA 和 Q-learning**：同一个循环，`a2` 都先按 ε-greedy 选出来，目标里一个取 `Q[s2][a2]`、一个取 `Q[s2].max()`。
+      - **Double Q-learning**：每步随机挑一组更新，用它的 `argmax` 挑动作、用另一组估值。
+
+      **测试要查的。** 种子 1 的第一个回合上三种更新的结果能手算；图里的曲线和第 1 次运行的估计，和 `src/lib/td-q-learning.ts` 的单元测试锁同样的数；λ = 0 的 TD(λ) 和 TD(0) 一模一样；λ-回报在 λ = 1 时是回报、λ = 0 时是一步的目标；离线时前向和后向的更新量相等，λ = 1 时等于蒙特卡洛；悬崖上 Q-learning 的贪心路线 13 步、SARSA 的 17 步，探索时 SARSA 每回合的 reward 更多；两个真值为 0、带独立正态噪声的估计取 max，平均约 $0.564\sigma$，Q-learning 往左的比例远高于 Double Q-learning。目标写反、迹先加 1 再衰减、λ-回报错一步，这些都过不了测试。
+related:
+  - mdp-bellman
+papers:
+  - { title: "Learning to Predict by the Methods of Temporal Differences", url: "https://doi.org/10.1007/BF00115009", year: 1988 }
+  - { title: "Technical Note: Q-Learning", url: "https://doi.org/10.1007/BF00992698", year: 1992 }
+  - { title: "Double Q-learning", url: "https://proceedings.neurips.cc/paper/2010/hash/091d584fced301b442654dd8c23b3fc9-Abstract.html", year: 2010 }
+  - { title: "Playing Atari with Deep Reinforcement Learning", arxiv: "1312.5602", year: 2013 }
+  - { title: "Human-level control through deep reinforcement learning", url: "https://doi.org/10.1038/nature14236", year: 2015 }
+  - { title: "Deep Reinforcement Learning with Double Q-learning", arxiv: "1509.06461", year: 2015 }
+  - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }
+  - { title: "Offline RL for Natural Language Generation with Implicit Language Q Learning", arxiv: "2206.11871", year: 2022 }
+  - { title: "GRPO-λ: Credit Assignment improves LLM Reasoning", arxiv: "2510.00194", year: 2025 }
+  - { title: "Off-Policy Value-Based Reinforcement Learning for Large Language Models", arxiv: "2603.23355", year: 2026 }
+  - { title: "Modularized Reinforcement Learning on LLMs: From MDP Creation to Exploration and Learning", arxiv: "2606.21943", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RandomWalkExplorer from '@/components/viz/RandomWalkExplorer';
+
+## 直觉
+
+「MDP、回报与 Bellman 方程」那一页里，转移和 reward 都已知，价值可以直接解出来。真实的问题里两样都不知道，只能一边和环境交互一边估计。最直接的办法是蒙特卡洛：等回合结束，看实际拿到了多少回报，把价值往那个数挪一点。TD（时序差分）不等回合结束：走一步，看这一步的 reward 加上下一个状态当前估计的价值，用它当目标。目标里用了自己的估计，这叫自举。Sutton 1988 系统地分析了这类时序差分方法，在几种特殊情形下证明了它们的收敛和最优性。
+
+同样的想法用在动作价值 $Q$ 上就是 SARSA（名字是一次更新用到的五个量：状态、动作、reward、下一个状态、下一个动作）和 Q-learning，两者只差目标里下一个状态的值怎么取。Q 换成神经网络就是 DQN（Deep Q-Network，深度 Q 网络），要靠经验回放和目标网络才稳得住。
+
+<mark>蒙特卡洛等回合结束，用真实的回报，对 $V^\pi$ 无偏但方差大；TD 每步用 reward 加下一个状态的估计，方差小但有偏。λ 在两者之间插值。SARSA 学的是正在执行的策略，Q-learning 学的是贪心策略；对带噪声的估计取 max 会高估。</mark>
+
+## 图示
+
+<RandomWalkExplorer client:visible />
+
+默认是 TD(0)、步长 0.1：右边主色的曲线是 100 次运行平均的 RMS 误差，两条灰线是参照。把做法切到蒙特卡洛，再把步长从 0.02 拖到 0.03、0.05，能看到误差前期降得快、后期停在更高的地方；拖到 0.1、0.15，前期也不比 0.02 降得快，从头到尾都没有低于 0.02 那条；切到 TD(λ) 拖 λ，λ = 0 和 TD(0) 重合。左边是第 1 次运行的估计，回合拖到 1，只有 E 变了（第一个回合从右边出去，TD(0) 只更新了最后一步）。
+
+## 推导
+
+**TD(0)。** 走一步得到 $(s_t, r_t, s_{t+1})$，TD 误差和更新是：
+
+$$
+\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)
+$$
+
+$V(s_t) \leftarrow V(s_t) + \eta\, \delta_t$，$\eta$ 是步长（Sutton & Barto 把它写成 $\alpha$）。终止状态的 $V$ 定义成 0。蒙特卡洛的更新把 $\delta_t$ 换成 $R_t - V(s_t)$。回合内 $V$ 不变时，两者由一个恒等式连起来：
+
+$$
+R_t - V(s_t) = \sum_{k \ge 0} \gamma^k \delta_{t+k}
+$$
+
+右边每一项代入 $\delta$ 的定义，相邻的 $V$ 两两抵消，最后一步的 $V$ 是终止状态的 0。所以蒙特卡洛的误差就是以后所有 TD 误差的折扣和，TD(0) 只取了第一项。
+
+**步长。** 步长随访问次数变小、满足 $\sum_t \eta_t = \infty$ 和 $\sum_t \eta_t^2 < \infty$ 时，表格型的 TD(0) 以概率 1 收敛到 $V^\pi$（Sutton & Barto 第 2 版 §6.2，条件是式 2.7）。图里用的是常数步长，估计最后围着真值抖，不收敛到一个点，抖动的大小随步长变大；书里也说常数步长足够小时，TD(0) 在均值的意义上收敛到 $V^\pi$。
+
+**λ-回报和资格迹。** λ-回报是 n 步回报的加权平均，前向看法朝它更新；后向看法每步维护迹：
+
+$$
+e(s) \leftarrow \gamma\lambda\, e(s) + \mathbb 1[s = s_t]
+$$
+
+再让所有状态做 $V(s) \leftarrow V(s) + \eta\, \delta_t\, e(s)$。回合内 $V$ 不变时，上面的恒等式有带 λ 的版本 $R^\lambda_t - V(s_t) = \sum_{k \ge 0} (\gamma\lambda)^k \delta_{t+k}$，$\lambda = 1$ 时就是上面那个（这一步是按 λ-回报的定义推的）。离线时把每个状态攒出的 $\sum_t \delta_t\, e_t(s)$ 按访问的时刻重排，每次访问正好分到这样一个和，加起来就是前向看法的 $\sum (R^\lambda_t - V(s_t))$，两种看法给出同一个更新量。
+
+**Q-learning。** 把 Bellman 最优方程 $Q^*(s, a) = r(s, a) + \gamma\, \mathbb E_{s'}[\max_{a'} Q^*(s', a')]$ 里的期望换成一次采样，就得到 Q-learning 的目标：
+
+$$
+y = r + \gamma \max_{a'} Q(s', a')
+$$
+
+SARSA 把 $\max_{a'}$ 换成下一步真正做的 $a'$，是 Bellman 期望方程的一次采样，学的是行为策略的 $Q^\pi$。
+
+<Callout type="warn">
+Q-learning 不需要重要性权重，只对一步的目标成立。n 步回报、λ-回报里有行为策略选出的后续动作，用别的策略采的数据学贪心策略时要乘重要性权重，或者把迹截断。另外，Q-learning 的收敛定理是表格型的；换成神经网络以后没有这个保证，见本页的开放题。
+</Callout>
+
+## 手撕
+
+NumPy：`mc_episode`、`td0_episode`、`td_lambda_episode` 是随机游走上的三种更新，和本页的图用同一套规则和种子（随机数是 `mulberry32.py`，和图里的逐位相同）；`lambda_returns` 是前向看法，`offline_td_lambda` 是离线的后向看法；`td_control` 在悬崖上跑 SARSA 或 Q-learning；`max_bias` 是例 6.7 上的 Q-learning 和 Double Q-learning。测试检查图里的读数、两种看法相等、悬崖上的两条路线和高估。
+
+<AnnotatedCode src="rl-basics/td_q_learning.py" region="main" />
