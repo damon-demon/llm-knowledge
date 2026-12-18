@@ -82,6 +82,7 @@ describe('the grid world', () => {
     expect(mbGreedy(MB_VSTAR)).toEqual([3, 3, 3, -1, 0, 0, 0, -1, 0, 0, 0, 2, 0, 0, 0, 2]);
     expect(mbPolicyCounts()).toEqual([9, 0, 2, 3]);
     expect(mbPolicyDiff(5)).toBe(0); // 对 V₅ 贪心已经是最优策略，误差还有 0.461
+    expect(mbGreedy(new Array(MB_CELLS).fill(0))[0]).toBe(0); // V = 0 时四个 Q 都是 −0.04，并列取编号小的（往上）
   });
   it('the cell labels: two decimals, a real minus sign, and 0 for tiny values', () => {
     expect(mbCell(0.792)).toBe('0.79');
