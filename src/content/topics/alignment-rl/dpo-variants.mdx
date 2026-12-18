@@ -20,7 +20,7 @@ questions:
     a: |
       IPO 的论文（2310.12036）把 RLHF 和 DPO 放进同一个目标：最大化 $\mathbb E[\Psi(p^*(y \succ y'))] - \tau\,\mathbb{D}_\text{KL}[\pi\|\pi_\text{ref}]$。$\Psi$ 取 logit（$\log\frac{p}{1-p}$）、偏好服从 Bradley-Terry 时就是 RLHF 和 DPO 的目标；$\Psi$ 取恒等函数就是 IPO。
 
-      **问题出在偏好确定的时候。** 同一对总是 $y$ 赢（$p^* = 1$）时，logit 是无穷大。论文指出，这时 DPO 的最优解让 $\pi^*(y') = 0$，不管 $\tau$ 取多少；偏好越确定，KL 正则的作用越弱。实际数据里每一对通常只标注一次，经验偏好就是 0 或 1，正好落在这个情形，所以有限数据上 DPO 容易过拟合。论文还解释了实践中 RLHF 为什么可能没那么容易出这个问题：经验偏好是 0 或 1 时，最优 reward 是无穷大，实际训练会避开这些值，reward model 欠拟合；这份欠拟合正好起正则的作用，把 policy 拴在 $\pi_\text{ref}$ 附近。DPO 不训练 reward model，也就丢掉了这层正则。
+      **问题出在偏好确定的时候。** 同一对总是 $y$ 赢（$p^* = 1$）时，logit 是无穷大。论文指出，这时 DPO 的最优解让 $\pi^*(y') = 0$，不管 $\tau$ 取多少；偏好越确定，KL 正则的作用越弱。论文的推理用的是 KL 正则目标的闭式解，最优策略是 $\pi_\text{ref}$ 乘上 $\exp(\text{reward}/\tau)$ 再归一化（推导见「熵正则、soft Bellman 与 KL 正则的最优策略」那一页）；$p^* = 1$ 时 Bradley-Terry 要求 $y$ 和 $y'$ 的 reward 之差趋于无穷大，代进闭式解就得到 $\pi^*(y')/\pi^*(y) = 0$。实际数据里每一对通常只标注一次，经验偏好就是 0 或 1，正好落在这个情形，所以有限数据上 DPO 容易过拟合。论文还解释了实践中 RLHF 为什么可能没那么容易出这个问题：经验偏好是 0 或 1 时，最优 reward 是无穷大，实际训练会避开这些值，reward model 欠拟合；这份欠拟合正好起正则的作用，把 policy 拴在 $\pi_\text{ref}$ 附近。DPO 不训练 reward model，也就丢掉了这层正则。
 
       **IPO 的 loss** 是平方回归：
 
