@@ -1,0 +1,169 @@
+---
+title: 重要性采样：无偏、方差与截断
+module: rl-basics
+order: 7
+summary: '用行为策略 μ 采的样本估计目标策略 π 下的期望，每个样本乘上 ρ = π/μ：只要 π·f 不为 0 的地方 μ 都大于 0，这个估计对 E_π[f] 无偏。代价是方差：一步的权重的二阶矩是 1 + χ²(π‖μ)，T 步互相独立、每步一样的比值连乘以后是 (1 + χ²)^T，有效样本量按同样的速度掉下去。行为策略覆盖目标策略时，加权（自归一化）的估计有偏但一致，截断用偏差换方差，逐步的权重让每一步的奖励只乘到这一步为止的比值。LLM 里 token 级的比值只修正这一个 token，没有修正前缀的分布'
+keyPoints:
+  - '$\mathbb E_\mu[\rho f] = \sum_a \mu(a)\frac{\pi(a)}{\mu(a)} f(a) = \mathbb E_\pi[f]$，$\rho = \pi/\mu$：普通重要性采样对目标策略下的期望无偏，对任意样本数都成立，条件是 $\pi(a) f(a) \ne 0$ 的地方 $\mu(a) > 0$（Owen 的定理 9.1）；行为策略从不采的动作，估计永远看不到它'
+  - '一个样本的方差是 $\mathbb E_\mu[\rho^2 f^2] - (\mathbb E_\pi f)^2$，权重的二阶矩 $\mathbb E_\mu[\rho^2] = 1 + \chi^2(\pi\|\mu)$。$T$ 步互相独立、每步一样的比值连乘以后二阶矩是 $(1+\chi^2)^T$，样本很多时有效样本量占样本数的比例约为 $(1+\chi^2)^{-T}$；每个 token 的 $\log\rho$ 是均值 $-\sigma^2/2$、标准差 $\sigma = 0.05$ 的正态、互相独立时，1000 个 token 只剩约 8%'
+  - '加权（自归一化）的估计除以权重之和：有偏、一致（Precup 等 2000；Owen 的定理 9.2 要求 $\pi > 0$ 的地方 $\mu > 0$），一个样本时就是 $f$ 本身，偏差随样本数变小，单个回报的权重不超过 1。截断到 $C$ 以后期望少了 $\mathbb E_\mu[(\rho - C)_+ f]$，用偏差换方差；Retrace 把迹系数截到 $\lambda\min(1, \rho)$，V-trace 分别截断 TD 误差的权重和迹系数'
+  - '逐步（per-decision）重要性采样让第 $t$ 步的奖励只乘到第 $t$ 步为止的累积比值，仍然对 $\pi$ 下的期望回报无偏（Precup 等 2000 的定理 1）。LLM 只有最后的奖励时，每个 token 要乘的就是整条回答的比值'
+  - 'PPO、GRPO 的 token 级比值只修正第 $t$ 个 token，没有修正前缀的分布。2605.07331（`CTPO`）的摘要说，在 token 级策略梯度的写法下可以证明，到第 $t$ 个 token 为止的累积比值对每个 token 的梯度项是无偏的前缀修正，方差严格小于整条回答的比值；2601.22718（MinPRO）v2 的摘要说累积比值不稳定，改用前缀里最小的 token 级比值，自称有偏'
+stats:
+  - { value: "(1 + χ²)^T", label: "T 步互相独立、每步一样的比值连乘以后，权重的二阶矩；连乘的方差是它减 1，样本很多时有效样本量占样本数的比例约为它的倒数" }
+  - { value: "约 8%", label: "每个 token 的 log ρ 是均值 −σ²/2、标准差 σ = 0.05 的正态、互相独立时，1000 个 token 的回答：有效样本量约为样本数的 e^−2.5 ≈ 8.2%，整条回答的比值的方差是 e^2.5 − 1 ≈ 11.2（示意）" }
+  - { value: "C = 1.3", label: "本页的图里偏移 s = 0.5、10 个样本取平均时，截断的均方误差在这里最小（0.0470），不截断是 0.0540，加权的估计是 0.0286（示意）" }
+questions:
+  - id: isamp-unbiased
+    type: 概念
+    q: 用行为策略 $\mu$ 采的样本估计目标策略 $\pi$ 下的期望，重要性采样为什么无偏？这里的「无偏」是对什么无偏，需要什么条件？条件不满足时会怎样？
+    a: |
+      **为什么无偏。** 记 $\rho(a) = \pi(a)/\mu(a)$，一个样本 $a \sim \mu$ 的估计是 $\rho(a) f(a)$：
+
+      $$
+      \mathbb E_\mu[\rho f] = \sum_a \mu(a)\frac{\pi(a)}{\mu(a)}f(a) = \mathbb E_\pi[f]
+      $$
+
+      $N$ 个样本的平均期望不变。这叫普通重要性采样。
+
+      **对什么无偏。** 对目标策略下 $f$ 的期望无偏，对任意样本数都成立，不是样本很多时才成立。强化学习里 $f$ 可以是回报，也可以是 $\nabla \log \pi \cdot A$ 这样的梯度项（这时 $\rho$ 只改对给定状态下动作的分布，状态的分布要另外修正，见本页「面试追问」一节的第二道概念题）：PPO 的比值 $\pi_\theta/\pi_\text{old}$ 就是这里的 $\rho$，行为策略是采样时的旧策略。
+
+      **条件。** $\pi(a) f(a) \ne 0$ 的地方要有 $\mu(a) > 0$（Owen 的 Monte Carlo 教材第 9 章，定理 9.1）。Sutton & Barto 第 2 版 5.5 节把对所有 $f$ 都适用的版本叫作 coverage：$\pi(a|s) > 0$ 的地方 $b(a|s) > 0$，他们把行为策略记作 $b$。加权的估计（见本页「面试追问」一节的对比题）需要这个更强的条件，Owen 在第 9.2 节指出了这一点。
+
+      **不满足时。** $\mu(a) = 0$ 的动作永远采不到，它在 $\mathbb E_\pi[f]$ 里的那一份 $\pi(a) f(a)$ 整个丢掉，样本再多也补不回来。本页「手撕」一节的测试里，行为策略从不采唯一对的回答 $y_3$，估计的期望是 0，真值是 0.6。采样时用 top-p、top-k 截掉的 token 也是这样：采样分布在那里是 0，训练时的策略在那里不是 0。
+
+      **追问：$\mu$ 很小但不是 0 呢？** 仍然对 $\mathbb E_\pi[f]$ 无偏，但那个动作一旦被采到，权重 $\pi/\mu$ 很大。一个样本的方差是 $\sum_a \pi(a)^2 f(a)^2/\mu(a) - (\mathbb E_\pi f)^2$，$\mu(a) \to 0$ 而 $\pi(a) f(a) \ne 0$ 时发散。所以重要性采样的麻烦通常不在偏差，而在方差，见本页「面试追问」一节的计算题。
+  - id: isamp-horizon
+    type: 计算
+    q: 每个 token 的比值 $\rho_t = \pi_\theta(y_t|\cdot)/\mu(y_t|\cdot)$ 的对数是均值 $-\sigma^2/2$、标准差 $\sigma = 0.05$ 的正态，各个 token 互相独立。一条 1000 个 token 的回答，整条回答的比值的方差是多少？用这样的权重，有效样本量约为样本数的多少？
+    a: |
+      **一个 token。** 对数正态的矩是 $\mathbb E[e^{kX}] = e^{k m + k^2\sigma^2/2}$（$X$ 的均值是 $m$）。取 $m = -\sigma^2/2$，$\mathbb E[\rho] = 1$，$\mathbb E[\rho^2] = e^{\sigma^2}$，所以每个 token 的 $1 + \chi^2 = e^{\sigma^2} \approx 1.0025$。均值取 $-\sigma^2/2$ 正是为了让权重的期望是 1。
+
+      **1000 个 token。** 整条回答的比值是 $\prod_t \rho_t$。各个 token 独立，所以 $\mathbb E[\prod_t \rho_t] = 1$，二阶矩是每个 token 的乘积 $e^{T\sigma^2} = e^{2.5}$：
+
+      $$
+      \mathrm{Var}\Big(\prod_t \rho_t\Big) = e^{2.5} - 1 \approx 11.2
+      $$
+
+      一个 token 的方差只有约 0.0025，连乘 1000 次以后是它的四千多倍。
+
+      **有效样本量。** $N$ 个权重 $w_i$ 的有效样本量是 $(\sum_i w_i)^2/\sum_i w_i^2$（Owen 第 9.3 节的式 9.13）。样本很多时它占 $N$ 的比例趋于 $(\mathbb E w)^2/\mathbb E[w^2]$，Owen 把 $N$ 乘上这个比例叫作总体版本的有效样本量（式 9.14），这里是 $e^{-2.5} \approx 0.082$：1000 条回答大约只顶 82 条。
+
+      **和训推不一致对上。** 这样的噪声下每个 token 的 $\mathrm{KL}(\mu\|\pi) = \mathbb E_\mu[-\log\rho] = \sigma^2/2 = 1.25\times10^{-3}$，「训推不一致与修正」那一页把它和实测的训推 KL 放在一起比。$\chi^2 = e^{\sigma^2} - 1 \approx \sigma^2$，约是这个 KL 的两倍，两个分布接近时一般都是这样。整条回答的 $\log$ 比值的标准差是 $\sigma\sqrt T \approx 1.58$，大多数回答的权重离 1 很远，少数权重大的回答占了大部分的分量。那一页的测试用的是均值为 0 的噪声，算的是落在 $[0.5, 2]$ 之外的比例，结论一样。那一页按 2512.01374 把每个 token 的比值写成 $1 + \delta_t$（那里的 $\delta_t$ 是比值减 1，不是 TD 误差），只留一阶项时 token 级的目标才近似等于序列级的目标，大致要 $\sigma\sqrt T \ll 1$；这里 $\sigma\sqrt T \approx 1.58$，已经不满足。
+
+      **追问：比值之间有依赖、分布也各不相同呢？** $(1+\chi^2)^T$ 只在每步独立、而且一样时精确。一般情况下按前缀逐步取条件期望：只要每一步在任何前缀下的 $1 + \chi^2$ 都不小于 $1 + c$，整条回答的二阶矩就不小于 $(1 + c)^T$。随长度指数增长并不依赖独立性。
+  - id: isamp-compare
+    type: 对比
+    q: 对照本页「图示」一节，普通、加权（自归一化）和截断三种重要性采样，偏差和方差各是什么样？LLM 的 RL 里有哪些对应的做法？
+    a: |
+      图里一道题、3 个回答，只有 $y_3$ 对，要估计的是 $\mathbb E_\pi[R] = 0.6$。下面的数是偏移 $s = 0.5$、10 个样本取平均时的。
+
+      - **普通。** $\frac1N\sum_i \rho_i f_i$，任意样本数下都对 $\mathbb E_\pi[f]$ 无偏。方差一般没有上界（Sutton & Barto 第 2 版 5.5 节），图里行为策略偏得越远越大；图里 10 个样本的均方误差就是方差，0.0540。
+      - **加权（自归一化）。** $\sum_i \rho_i f_i / \sum_i \rho_i$。Precup 等 2000 引 Rubinstein 1981，说它一致、有偏，又说它在实践中往往比普通的快、稳定；Owen 的定理 9.2 在 $\pi > 0$ 的地方都有 $\mu > 0$ 时证明一致。一个样本时它就是 $f$ 本身，期望是 $\mathbb E_\mu[f]$（图里是 0.4），偏差随样本数变小，10 个样本时期望 0.583。分母里也有大的权重，单个回报的分量不超过 1，方差通常小得多：图里均方误差 0.0286，三种里最小。
+      - **截断。** 权重换成 $\min(\rho, C)$，期望少了 $\mathbb E_\mu[(\rho - C)_+ f]$，$f \ge 0$ 时偏低。$C$ 太小偏差主导，太大方差主导，图里均方误差在 $C = 1.3$ 最小（0.0470）。$C$ 不小于最大的 $\rho$ 时就是普通的估计。
+
+      **LLM 的 RL 里。** 截断最常见。TIS 把 token 级的权重截到 $C$，MIS 把比值出界的 token 或整条回答 mask 掉（权重取 0，同样用偏差换方差），见「训推不一致与修正」那一页；CISPO 截断权重并 stop-gradient，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。PPO 的 clip 不一样，它不改权重的值，比值越界、而且还在朝有利的方向走时让梯度为 0，见「PPO 细节：clip、GAE 与 value model」那一页。
+
+      **追问：除了截断和 mask，还能怎样控制权重的方差？** 2026 年的 `SIS`（2607.04728，7 位作者，只看了摘要）借鉴拒绝采样：把 off-policy 的模型当作提议分布，对每个 token 做一次接受检验，接受的 token 当作 on-policy、权重记为 1，拒绝的保留标准的重要性修正。摘要说理论上让 token 级和序列级 off-policy 梯度估计之间的差距变小了，没说这样得到的梯度估计对目标策略的梯度是否无偏。
+  - id: isamp-prefix
+    type: 概念
+    q: PPO 的 token 级比值修正了什么、漏了什么？前缀的累积比值、逐步重要性采样和 Retrace 各怎样处理多步的权重？
+    a: |
+      **修正了什么。** 第 $t$ 个 token 的梯度项是 $\nabla \log \pi_\theta(y_t|x, y_{<t}) \cdot A_t$，它的期望要对新策略下的前缀 $y_{<t}$ 和 $y_t$ 取。数据来自 $\pi_\text{old}$，比值 $\rho_t = \pi_\theta(y_t|\cdot)/\pi_\text{old}(y_t|\cdot)$ 只把 $y_t$ 这一步的分布改对了。
+
+      **漏了什么。** 前缀仍然按 $\pi_\text{old}$ 出现，少了 $\pi_\theta(y_{<t})/\pi_\text{old}(y_{<t}) = \prod_{k<t}\rho_k$。这个偏差在 $\pi_\theta = \pi_\text{old}$ 时是 0：那里每个 $\rho_k$ 都是 1，token 级比值给出的梯度就是旧策略处的策略梯度；新旧策略差得越远，漏掉的前缀比值离 1 越远，这也是 PPO 要把新策略留在旧策略附近的一个原因。`CTPO`（2605.07331）的摘要说，PPO、GRPO 的 token 级比值因此有偏；整条回答的比值是精确的轨迹级修正，但连乘使方差高；GSPO 的长度归一化提高了数值稳定性，代价是偏离了精确的修正。它证明在 token 级策略梯度的写法下，到第 $t$ 个 token 为止的累积比值 $\prod_{k \le t}\rho_k$ 对每个 token 的梯度项是无偏的前缀修正，方差严格小于整条回答的比值。MinPRO（2601.22718）v2 的摘要也说，对前缀边缘分布下的策略梯度，精确的修正是前缀的累积比值；它改用前缀里最小的 token 级比值，替换摘要说不稳定的累积比值，自称有偏。
+
+      **逐步重要性采样。** 经典 RL 里的同一个想法：第 $t$ 步的奖励只依赖到第 $t$ 步为止的历史，只乘 $\prod_{k \le t}\rho_k$，后面的比值在 $\mu$ 下的条件期望是 1，不乘也还是对 $\pi$ 下的期望回报无偏（Precup 等 2000 的定理 1）。论文只说它可能更高效，本页「手撕」一节的例子里方差确实更小（2 步时 1.65 对 2.4）。区别在 $A_t$ 是什么：把它当成给定的、对新策略的优势估计时，乘到第 $t$ 个 token 就够了；它就是旧策略续写出来的最终 reward 时，后面的 token 也要修正，只有最后的奖励时逐步权重就是整条回答的比值。
+
+      **Retrace。** 多步的 off-policy 学习里，Retrace（1606.02647）把每一步的迹系数取成 $c_s = \lambda\min(1, \rho_s)$：比值截在 1，连乘不会爆；on-policy 时 $c_s = \lambda$，不截断迹。论文的表 1 拿它和另外几种迹系数比：不截断的重要性采样 $c_s = \rho_s$，方差高；Precup 等 2000 的 tree backup 取 $\lambda$ 乘上目标策略选这个动作的概率，对任何策略都收敛、方差低，但接近 on-policy 时也在截迹，用不上完整的回报。论文的定理 1 证明，迹系数在 $[0, \rho_s]$ 里的时候，对任何行为策略，期望形式的更新都收敛到 $Q^\pi$。`IMPALA`（1802.01561）的 V-trace 截两处：TD 误差的权重截到 $\bar\rho$，决定收敛到哪个策略的价值（介于 $\mu$ 和 $\pi$ 之间）；迹系数截到 $\bar c$，只影响收敛的快慢。
+
+      **追问：为什么实际不用精确的累积比值？** 2026 年的 `PNPO`（2608.01418，12 位作者，只看了摘要）说累积比值的乘积形式动态范围太大，改用每个前缀上似然比的几何平均，保留对前缀的依赖、压缩对数权重的尺度。摘要说在受控的长上下文数学推理实验里（每批 rollout 更新 1 个或 4 个 epoch，摘要没写是哪个模型），1 个 epoch 时它并不稳定地好于 GSPO，4 个 epoch 时它在每个 benchmark 上的 Avg@32 都是观察到的最高；作者把这称作「训练越 off-policy 它可能越有利」的初步证据。
+  - id: isamp-code
+    type: 手撕
+    q: 用 NumPy 写普通、加权和截断的重要性采样，有效样本量和 $\chi^2$，以及一条轨迹上整条权重和逐步的估计。怎么测它们写对了？
+    a: |
+      实现见本页「手撕」一节的 `importance_sampling.py`，要点：
+
+      - **普通和加权**：`np.mean(rho * f)` 和 `np.sum(rho * f) / np.sum(rho)`，区别只在分母。
+      - **截断**：`np.minimum(rho, C)`，只动大于 $C$ 的权重。
+      - **有效样本量**：$(\sum w)^2/\sum w^2$，对权重整体乘一个常数不变。
+      - **逐步**：`np.cumprod` 得到每一步的累积权重，第 $t$ 步的奖励乘第 $t$ 列；整条轨迹的估计只用最后一列。
+
+      **测试要查的。** 估计只和每个回答被采到的次数有关，按次数枚举（多项分布）就能得到精确的期望和方差：普通的估计在每个偏移、每个样本数下都对 $\mathbb E_\pi[R]$ 无偏，方差等于闭式；行为策略不采 $y_3$ 时漏掉它的那一份；$\mu = \pi$ 时几种估计都等于样本平均，有效样本量等于样本数；加权的估计一个样本时期望是 $\mathbb E_\mu[R]$，偏差随样本数单调变小；截断少掉的正好是 $\mathbb E_\mu[(\rho - C)_+ R]$，$C$ 很大时等于普通的估计，10 个样本时最好的 $C$ 和图里一样；3 步轨迹上枚举 27 条序列，连乘的二阶矩是 $(1+\chi^2)^3$；逐步和整条的估计都对 $\pi$ 下的期望回报无偏，2 步和 3 步的例子里逐步的方差更小，只有最后一步有奖励时两者在每条轨迹上相等；固定种子的模拟只查范围。
+related: [td-q-learning, kl-estimators]
+papers:
+  - { title: "Eligibility Traces for Off-Policy Policy Evaluation", url: "https://hdl.handle.net/20.500.14394/10401", year: 2000 }
+  - { title: "Monte Carlo theory, methods and examples, Chapter 9: Importance sampling", url: "https://artowen.su.domains/mc/Ch-var-is.pdf", year: 2013 }
+  - { title: "Safe and Efficient Off-Policy Reinforcement Learning", arxiv: "1606.02647", year: 2016 }
+  - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }
+  - { title: "IMPALA: Scalable Distributed Deep-RL with Importance Weighted Actor-Learner Architectures", arxiv: "1802.01561", year: 2018 }
+  - { title: "Stabilizing Reinforcement Learning with LLMs: Formulation and Practices", arxiv: "2512.01374", year: 2025 }
+  - { title: "Stabilizing Off-policy LLM Optimization with Prefix Importance Ratio", arxiv: "2601.22718", year: 2026 }
+  - { title: "Rethinking Importance Sampling in LLM Policy Optimization: A Cumulative Token Perspective", arxiv: "2605.07331", year: 2026 }
+  - { title: "Turning Off-Policy Tokens On-Policy: A Plug-in Approach for Improving LLM Alignment", arxiv: "2607.04728", year: 2026 }
+  - { title: "Reusing Rollouts under Policy Lag: Prefix-Normalized Policy Optimization for LLM Reinforcement Learning", arxiv: "2608.01418", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import ImportanceExplorer from '@/components/viz/ImportanceExplorer';
+
+## 直觉
+
+策略梯度、价值的估计，都是对某个策略下的期望。数据却常常来自另一个策略：PPO 在同一批回答上更新第二步时，策略已经不是采样时的那个；推理引擎和训练引擎算出的概率也不完全一样。要估计的策略叫目标策略 $\pi$，实际采样的叫行为策略 $\mu$。
+
+重要性采样的做法是给每个样本乘上 $\rho = \pi/\mu$：$\pi$ 更喜欢、$\mu$ 采得少的样本权重大，反过来权重小，这样加权以后的平均就是 $\pi$ 下的期望。只要 $\mu$ 不漏掉 $\pi$ 会去的地方，它就对 $\pi$ 下的期望无偏。
+
+麻烦在方差。$\mu$ 和 $\pi$ 差得越远，少数样本的权重越大；一条回答有很多 token，比值一连乘，权重的方差随长度指数增长，有效的样本很快只剩几个。所以实际的做法都在偏差和方差之间取舍：归一化、截断、只乘到前缀为止。
+
+<mark>重要性采样对目标策略下的期望无偏，前提是行为策略覆盖目标策略会去的地方。代价是方差：每步的二阶矩是 1 + χ²，T 步互相独立、每步一样的比值连乘以后是 (1 + χ²)^T。加权的估计有偏但一致，截断用偏差换方差。</mark>
+
+## 图示
+
+<ImportanceExplorer client:visible />
+
+一道题、3 个回答，只有 $y_3$ 对，目标策略 $\pi$ 更喜欢它。拖动「偏移」$s$，行为策略 $\mu$ 从 $\pi$ 移向一个少采 $y_3$ 的分布，上面的柱和 $\rho$ 跟着变。左下拖动截断阈值 $C$：截得越狠偏差越大、方差越小；偏移 $s$ 不小于 0.2 时均方误差在中间某个 $C$ 最小，$s$ 在 0.01 到 0.15 之间时最好的 $C$ 就是左端的 1（$s = 0$ 时所有的 $\rho$ 都是 1，$C$ 不起作用）；两条横线是不截断和加权（自归一化）的估计。右下假设 $T$ 步里每一步都是同样的 $\pi$ 和 $\mu$、互相独立，看连乘以后权重的方差和有效样本量的比例；把 $s$ 拖到 0.05 附近，$\chi^2$ 只有约 0.004，到 1000 步时有效样本量也只剩约 2%。策略和 reward 是编的，读数按公式精确算出，示意。电脑上把鼠标移到柱、曲线或读数上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+## 推导
+
+**无偏和支撑条件。** 一个样本 $a \sim \mu$ 的估计是 $\rho(a) f(a)$，$\rho = \pi/\mu$：
+
+$$
+\mathbb E_\mu[\rho f] = \sum_{a:\, \mu(a) > 0} \pi(a) f(a)
+$$
+
+它等于 $\mathbb E_\pi[f]$，当且仅当 $\mu(a) = 0$ 的地方 $\pi(a) f(a) = 0$。这里的 $f$ 可以是任何函数：回报、某个状态的指示、梯度的一个分量。
+
+**方差和 $\chi^2$。** 一个样本的方差是 $\mathbb E_\mu[\rho^2 f^2] - (\mathbb E_\pi f)^2$。权重本身的期望是 1，二阶矩是
+
+$$
+\mathbb E_\mu[\rho^2] = \sum_a \frac{\pi(a)^2}{\mu(a)} = 1 + \chi^2(\pi\|\mu)
+$$
+
+$\chi^2(\pi\|\mu) = \sum_a (\pi(a) - \mu(a))^2/\mu(a)$，所以权重的方差就是 $\chi^2$。偏差小的时候 $\chi^2$ 约为 $\mathrm{KL}$ 的两倍。Owen 第 9 章说，各维独立时 $d$ 维的乘积权重的二阶矩是每一维的 $1 + \mathrm{Var}(w_j)$ 的乘积，不加控制会随 $d$ 指数增长；这里每一维的 $\mathrm{Var}(w_j)$ 就是那一维的 $\chi^2$。不过一个样本的方差还取决于 $f$。Owen 第 9.1 节指出，$f \ge 0$ 时取 $\mu \propto \pi f$ 方差是 0（归一化要用到 $\mathbb E_\pi[f]$ 本身，所以只是理论上的最优），所以 $\mu$ 在 $\pi f$ 大的地方采得更多时，方差可以比直接从 $\pi$ 采还小；本页的图里 $\mu$ 在唯一对的 $y_3$ 上概率更低，方差才随偏移变大。
+
+**随长度指数增长。** $T$ 步的比值连乘 $W = \prod_t \rho_t$。每步独立、而且一样时，$\mathbb E_\mu[W] = 1$，$\mathbb E_\mu[W^2] = (1+\chi^2)^T$，连乘的方差是 $(1+\chi^2)^T - 1$。有效样本量 $(\sum_i w_i)^2/\sum_i w_i^2$ 在样本很多时占样本数的比例趋于 $1/\mathbb E_\mu[W^2] = (1+\chi^2)^{-T}$（Owen 的式 9.14 把样本数乘上这个比例，叫作总体版本的有效样本量）。图里 $s = 0.05$ 时 $\chi^2 = 0.0040$，1000 步时比例是 1.8%，172.6 步时降到一半。
+
+**加权（自归一化）。** $\hat f_\text{w} = \sum_i \rho_i f_i / \sum_i \rho_i$。分子分母都除以 $N$，各自收敛到 $\mathbb E_\pi[f]$ 和 1（分母要求 $\pi > 0$ 的地方都有 $\mu > 0$），所以它一致；但比值的期望不是期望的比值，有限样本下有偏。一个样本时 $\hat f_\text{w} = f$，期望是 $\mathbb E_\mu[f]$。Sutton & Barto 第 2 版 5.5 节对 first-visit 的方法给出同样的结论（every-visit 时普通和加权的估计都有偏，偏差随样本数趋于 0），还说回报有界时，即使比值的方差是无穷大，加权估计的方差也会趋于 0；实践中加权的方差通常小得多，所以更常用。Owen 第 9.2 节给出它的近似方差 $\mathbb E_\mu[\rho^2(f - \mathbb E_\pi f)^2]/N$（式 9.8），相当于先把 $f$ 减去均值再做普通的重要性采样，所以 $f$ 接近常数时它好得多；但它不总是更小，Owen 也指出，行为策略选得再好，它的方差也到不了 0。
+
+**截断。** 把权重换成 $\min(\rho, C)$：
+
+$$
+\mathbb E_\mu[\min(\rho, C) f] = \mathbb E_\pi[f] - \mathbb E_\mu[(\rho - C)_+ f]
+$$
+
+$f \ge 0$ 时估计偏低，少掉的是 $\pi$ 在 $C\mu$ 之上的那部分概率质量带来的贡献，「训推不一致与修正」那一页把这部分概率质量叫作 leak。权重有上界 $C$，一个样本的方差不超过 $C\,\mathbb E_\pi[f^2]$。用偏差换方差：$N$ 个样本取平均时方差除以 $N$，偏差不变，所以样本越多，最好的 $C$ 越靠近不截断。
+
+**多步：逐步权重和截断的迹。** 一条轨迹的奖励是 $r_0, \dots, r_{T-1}$。第 $t$ 步的奖励只依赖到第 $t$ 步为止的动作，后面的比值在 $\mu$ 下的条件期望都是 1：
+
+$$
+\mathbb E_\mu\Big[\textstyle\prod_{k \le T-1}\rho_k \cdot r_t\Big] = \mathbb E_\mu\Big[\textstyle\prod_{k \le t}\rho_k \cdot r_t\Big]
+$$
+
+所以每个奖励只乘到它为止的累积比值，仍然对 $\pi$ 下的期望回报无偏，这就是逐步重要性采样（Precup 等 2000；Sutton & Barto 第 2 版 5.9 节的式 5.14 是同一步推导，书里只说可以期望它「有时」方差更小）。Retrace 走得更远：多步的 TD 学习里，每一步的迹系数取 $\lambda\min(1, \rho_s)$，牺牲一部分多步信息换来不会爆的方差。LLM 里同样的问题出现在 token 级：PPO 的比值只修正当前 token，前缀的分布没有修正，见本页「面试追问」一节的第二道概念题。
+
+## 手撕
+
+NumPy：`chi2` 是 $\chi^2(\pi\|\mu)$，`ordinary_is`、`weighted_is`、`truncated_is` 是三种估计（截断由 `truncate_weights` 做），`ess` 是有效样本量，`trajectory_weights` 是一条轨迹上每一步的累积权重，`full_trajectory_is` 和 `per_decision_is` 是整条权重和逐步的估计。策略和 reward 都和本页的图一样。测试按每个回答被采到的次数枚举，检查普通的估计对 $\mathbb E_\pi[R]$ 无偏、支撑条件、加权的估计有偏但偏差随样本数变小、截断少掉的那一项、连乘的二阶矩、逐步和整条的估计，以及图里的读数。
+
+<AnnotatedCode src="rl-basics/importance_sampling.py" region="main" />

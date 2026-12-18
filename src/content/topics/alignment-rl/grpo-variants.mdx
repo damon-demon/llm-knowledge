@@ -88,7 +88,7 @@ questions:
       其中 $\hat r_{i,t} = \text{clip}\big(r_{i,t},\ 1-\varepsilon^{IS}_\text{low},\ 1+\varepsilon^{IS}_\text{high}\big)$，$r_{i,t}$ 就是上面的 $\rho_{i,t}$。
 
       - 动机：PPO 和 GRPO 的 clip 让越过边界、而且朝有利方向走的 token（$\hat A > 0$ 时 $\rho > 1+\varepsilon$，$\hat A < 0$ 时 $\rho < 1-\varepsilon$）梯度为 0。论文在它的混合架构上做 zero-RL 时发现，However、Recheck、Wait、Aha 这类在推理里起转折作用的 token 概率低、比值大，第一次 on-policy 更新以后就被 clip 掉，不再参与之后的 off-policy 更新。每批数据做 16 轮 off-policy 更新时，DAPO 的 clip-higher 效果有限。
-      - 做法：截断重要性权重本身并 stop-gradient，再乘上 $\log\pi$ 的梯度：所有 token 都有梯度，只是权重被截断。论文不设下界（$\varepsilon^{IS}_\text{low}$ 取得很大），只调 $\varepsilon^{IS}_\text{high}$；不加 KL，用组内优势和 token 级 loss，也用了 DAPO 的 dynamic sampling 和长度惩罚。
+      - 做法：截断重要性权重本身并 stop-gradient，再乘上 $\log\pi$ 的梯度：所有 token 都有梯度，只是权重被截断。截断是用偏差换方差，见「重要性采样：无偏、方差与截断」那一页。论文不设下界（$\varepsilon^{IS}_\text{low}$ 取得很大），只调 $\varepsilon^{IS}_\text{high}$；不加 KL，用组内优势和 token 级 loss，也用了 DAPO 的 dynamic sampling 和长度惩罚。
       - 结果：在 `Qwen2.5-32B` 的预训练模型和 DAPO 的数学数据上，相同步数下 CISPO 的 AIME 2024 高于 DAPO 和 GRPO，用一半的步数追平 DAPO。
 
       **区别。** GSPO 换的是比值的粒度，clip 仍然把整条回答的梯度丢掉；CISPO 保留 token 级的比值，把 clip 从「丢梯度」改成「截权重」。ScaleRL（2510.13786）在 8B dense 模型的数学 RL 上比较 loss 类型时，两者的渐近性能都明显高于 DAPO，训练后期 CISPO 略好于 GSPO，最终的 recipe 用了 CISPO。

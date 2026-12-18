@@ -120,6 +120,7 @@ questions:
 related:
   - mdp-bellman
   - actor-critic
+  - importance-sampling
 papers:
   - { title: "Learning to Predict by the Methods of Temporal Differences", url: "https://doi.org/10.1007/BF00115009", year: 1988 }
   - { title: "Technical Note: Q-Learning", url: "https://doi.org/10.1007/BF00992698", year: 1992 }
@@ -188,7 +189,7 @@ $$
 SARSA 把 $\max_{a'}$ 换成下一步真正做的 $a'$，是 Bellman 期望方程的一次采样，学的是行为策略的 $Q^\pi$。
 
 <Callout type="warn">
-Q-learning 不需要重要性权重，只对一步的目标成立。n 步回报、λ-回报里有行为策略选出的后续动作，用别的策略采的数据学贪心策略时要乘重要性权重，或者把迹截断。另外，Q-learning 的收敛定理是表格型的；换成神经网络以后没有这个保证，见本页「面试追问」一节里讲 deadly triad 的那道题。
+Q-learning 不需要重要性权重，只对一步的目标成立。n 步回报、λ-回报里有行为策略选出的后续动作，用别的策略采的数据学贪心策略时要乘重要性权重，或者把迹截断，两种做法见「重要性采样：无偏、方差与截断」那一页。另外，Q-learning 的收敛定理是表格型的；换成神经网络以后没有这个保证，见本页「面试追问」一节里讲 deadly triad 的那道题。
 </Callout>
 
 ## 手撕

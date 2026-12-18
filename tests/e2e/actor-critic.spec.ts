@@ -197,6 +197,6 @@ test('ppo-clip-gae, mdp-bellman, td-q-learning and baseline-advantage point here
 test('the rl-basics module lists actor-critic sixth, with code', async ({ page }) => {
   await page.goto('rl-basics/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
-  expect(ids).toEqual(['mdp-bellman', 'td-q-learning', 'exploration-bandits', 'policy-gradient', 'baseline-advantage', 'actor-critic']);
+  expect(ids.slice(0, 6)).toEqual(['mdp-bellman', 'td-q-learning', 'exploration-bandits', 'policy-gradient', 'baseline-advantage', 'actor-critic']);
   await expect(page.locator('article[data-topic="actor-critic"]')).toContainText('5 道面试题 · 含手撕');
 });

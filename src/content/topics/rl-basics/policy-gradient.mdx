@@ -32,7 +32,7 @@ questions:
 
       **转移概率为什么消失。** 取对数以后连乘变成相加，$\log p(s_0)$ 和每一项 $\log P(s_{t+1} \mid s_t, a_t)$ 都不含 $\theta$，导数是 0，只剩 $\nabla \log p_\theta(\tau) = \sum_t \nabla \log \pi_\theta(a_t \mid s_t)$。所以估计梯度只要能按策略采样、能算采到的动作的对数概率，不需要知道 $P$，也不需要 $R$ 对动作可导（reward 可以是 0/1 的判对）。代价是方差大：只用回报的大小给整条轨迹打分。对照之下，重参数化（路径导数）的估计要求样本能写成参数的可微函数、reward 对样本可导，方差常常更小（不总是）；token 是离散的、verifier 的判对不可导，所以 LLM 的 RL 用 score function（这是标准结论）。
 
-      **期望要对当前的策略取。** 式子里的期望是 $\tau \sim \pi_\theta$，用别的策略采的数据就要乘重要性权重；PPO、GRPO 在同一批数据上多更新几步时用概率比 $\rho_t$ 修正，见「PPO 细节：clip、GAE 与 value model」那一页。
+      **期望要对当前的策略取。** 式子里的期望是 $\tau \sim \pi_\theta$，用别的策略采的数据就要乘重要性权重；PPO、GRPO 在同一批数据上多更新几步时用概率比 $\rho_t$ 修正，见「PPO 细节：clip、GAE 与 value model」那一页。乘上整条轨迹的重要性权重为什么无偏、它的方差为什么随回答长度指数增长、token 级的 $\rho_t$ 又漏了什么，见「重要性采样：无偏、方差与截断」那一页。
 
       **LLM 的两种写法。** 状态是 $(x, y_{<t})$，动作是 $y_t$，转移把 $y_t$ 接在后面，所以 $\log \pi_\theta(y \mid x) = \sum_t \log \pi_\theta(y_t \mid x, y_{<t})$。只有结果奖励、没有逐 token 的 reward 和 baseline 时，「每个 token 乘 $R$ 再加起来」和「整条回答的 $\nabla \log \pi_\theta(y \mid x)$ 乘 $R$」是同一个式子。Back to Basics（2402.14740）§2.2 说 reward 只在整条回答写完时给，把整条回答当成一个动作（bandit 的写法）可能更合适。两种写法分开的地方：每个 token 都有 KL 惩罚（reward-to-go 才起作用）、baseline 随前缀变（value model）、token 级的概率比和 clip，以及 loss 怎么在 token 之间汇总（见「token 级与序列级 loss 聚合」那一页）。
 

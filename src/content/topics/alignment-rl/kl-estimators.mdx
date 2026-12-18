@@ -66,7 +66,7 @@ questions:
 
       2510.01555 把整条回答当成一个动作（用序列级的概率推导），把这几种组合整理成：on-policy 时 $k_1$ 放进 reward 是 reverse KL 有原则的做法，$k_2$ 当 loss 与它梯度等价，$k_3$ 当 loss 是有偏的一阶近似。按 token 各算一个 $k_2$ 再求和当 loss 并不等价，它漏掉了当前 token 对后面 token 的 KL 的影响。2506.09477 也指出，把 KL 的估计值直接当 loss 求导一般是错的，不考虑序列结构最多只得到部分梯度。
 
-      再往下一层是 off-policy：token 是从 $\pi_\text{old}$ 采的，只有 $\pi_\theta = \pi_\text{old}$ 时上面的结论才成立，否则要乘上重要性权重 $\pi_\theta/\pi_\text{old}$。DeepSeekMath 每轮采样后只更新一次，比值恒为 1；多步更新、复用数据时，2510.01555 指出「KL 当 loss」的常见 off-policy 实现漏了这个权重，2505.17508 指出 GRPO 的 KL 惩罚漏了一个必要的重要性权重，两篇都给出修正。2510.01555 还指出，$k_1$ 放进 reward 时惩罚和奖励合在一起，和 PPO 一起用时，这个修正随 clip 目标里的概率比 $\pi_\theta/\pi_\text{old}$ 自动带上；KL 直接当 loss 时，要给 KL 项自己补上。
+      再往下一层是 off-policy：token 是从 $\pi_\text{old}$ 采的，只有 $\pi_\theta = \pi_\text{old}$ 时上面的结论才成立，否则要乘上重要性权重 $\pi_\theta/\pi_\text{old}$。乘上它为什么就无偏、代价是什么，见「重要性采样：无偏、方差与截断」那一页（那一页把行为策略记作 $\mu$，这里是 $\pi_\text{old}$）。DeepSeekMath 每轮采样后只更新一次，比值恒为 1；多步更新、复用数据时，2510.01555 指出「KL 当 loss」的常见 off-policy 实现漏了这个权重，2505.17508 指出 GRPO 的 KL 惩罚漏了一个必要的重要性权重，两篇都给出修正。2510.01555 还指出，$k_1$ 放进 reward 时惩罚和奖励合在一起，和 PPO 一起用时，这个修正随 clip 目标里的概率比 $\pi_\theta/\pi_\text{old}$ 自动带上；KL 直接当 loss 时，要给 KL 项自己补上。
   - id: kl-placement
     type: 开放
     q: KL 放在 reward 里还是直接加进 loss？惩罚 reverse KL 还是 forward KL？为什么很多 RLVR 的配方干脆不要 KL？数据变成 off-policy 以后，KL 应该锚在哪个策略上？
@@ -111,7 +111,7 @@ questions:
       - $k_3$ 当 loss：等于 forward KL 的梯度；离 reference 近时和 reverse KL 的梯度的相对误差只是一阶小量，测试里距离缩小到十分之一，相对误差也缩小到十分之一左右。
 
       另外两个测试锁定本页「图示」在 $s = 1$ 时的数字，并用 20 万个样本的蒙特卡洛均值验证 $k_3$ 无偏；还有一个测试检查 reference 收不到梯度。
-related: [ppo-dpo-grpo, ppo-clip-gae, train-inference-mismatch]
+related: [ppo-dpo-grpo, ppo-clip-gae, train-inference-mismatch, importance-sampling]
 papers:
   - { title: "Approximating KL Divergence (John Schulman's blog)", url: "http://joschu.net/blog/kl-approx.html", year: 2020 }
   - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
