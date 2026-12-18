@@ -90,7 +90,7 @@ questions:
       - **逐步**：`np.cumprod` 得到每一步的累积权重，第 $t$ 步的奖励乘第 $t$ 列；整条轨迹的估计只用最后一列。
 
       **测试要查的。** 估计只和每个回答被采到的次数有关，按次数枚举（多项分布）就能得到精确的期望和方差：普通的估计在每个偏移、每个样本数下都对 $\mathbb E_\pi[R]$ 无偏，方差等于闭式；行为策略不采 $y_3$ 时漏掉它的那一份；$\mu = \pi$ 时几种估计都等于样本平均，有效样本量等于样本数；加权的估计一个样本时期望是 $\mathbb E_\mu[R]$，偏差随样本数单调变小；截断少掉的正好是 $\mathbb E_\mu[(\rho - C)_+ R]$，$C$ 很大时等于普通的估计，10 个样本时最好的 $C$ 和图里一样；3 步轨迹上枚举 27 条序列，连乘的二阶矩是 $(1+\chi^2)^3$；逐步和整条的估计都对 $\pi$ 下的期望回报无偏，2 步和 3 步的例子里逐步的方差更小，只有最后一步有奖励时两者在每条轨迹上相等；固定种子的模拟只查范围。
-related: [td-q-learning, kl-estimators]
+related: [on-off-policy, td-q-learning, kl-estimators]
 papers:
   - { title: "Eligibility Traces for Off-Policy Policy Evaluation", url: "https://hdl.handle.net/20.500.14394/10401", year: 2000 }
   - { title: "Monte Carlo theory, methods and examples, Chapter 9: Importance sampling", url: "https://artowen.su.domains/mc/Ch-var-is.pdf", year: 2013 }
@@ -110,7 +110,7 @@ import ImportanceExplorer from '@/components/viz/ImportanceExplorer';
 
 ## 直觉
 
-策略梯度、价值的估计，都是对某个策略下的期望。数据却常常来自另一个策略：PPO 在同一批回答上更新第二步时，策略已经不是采样时的那个；推理引擎和训练引擎算出的概率也不完全一样。要估计的策略叫目标策略 $\pi$，实际采样的叫行为策略 $\mu$。
+策略梯度、价值的估计，都是对某个策略下的期望。数据却常常来自另一个策略：PPO 在同一批回答上更新第二步时，策略已经不是采样时的那个；推理引擎和训练引擎算出的概率也不完全一样。要估计的策略叫目标策略 $\pi$，实际采样的叫行为策略 $\mu$。哪些设置算 off-policy、哪些不用乘比值，见「on-policy、off-policy 与 offline RL」那一页。
 
 重要性采样的做法是给每个样本乘上 $\rho = \pi/\mu$：$\pi$ 更喜欢、$\mu$ 采得少的样本权重大，反过来权重小，这样加权以后的平均就是 $\pi$ 下的期望。只要 $\mu$ 不漏掉 $\pi$ 会去的地方，它就对 $\pi$ 下的期望无偏。
 

@@ -186,17 +186,17 @@ test('the figure fits, and every label fits the board, at both ends of both slid
   await expectFiguresFit(page);
 });
 
-test('six pages point here, and td-q-learning and kl-estimators are related both ways', async ({ page }) => {
+test('seven pages point here, and td-q-learning, kl-estimators and on-off-policy are related both ways', async ({ page }) => {
   test.slow();
   await page.goto(URL);
-  const others = ['rl-basics/td-q-learning', 'alignment-rl/kl-estimators'];
+  const others = ['rl-basics/td-q-learning', 'alignment-rl/kl-estimators', 'rl-basics/on-off-policy'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
   for (const other of others) {
     await page.goto(`${other}/`);
     await expect(page.locator('#related a[href$="rl-basics/importance-sampling/"]'), other).toHaveCount(1);
   }
-  for (const other of ['alignment-rl/train-inference-mismatch', 'alignment-rl/kl-estimators', 'alignment-rl/grpo-variants', 'rl-basics/td-q-learning', 'rl-basics/policy-gradient', 'rl-basics/baseline-advantage']) {
+  for (const other of ['alignment-rl/train-inference-mismatch', 'alignment-rl/kl-estimators', 'alignment-rl/grpo-variants', 'rl-basics/td-q-learning', 'rl-basics/policy-gradient', 'rl-basics/baseline-advantage', 'rl-basics/on-off-policy']) {
     await page.goto(`${other}/`);
     await expect(page.locator('.article'), other).toContainText(TITLE);
   }

@@ -56,7 +56,7 @@ questions:
 
       **Expected SARSA（Sutton & Barto 第 2 版 §6.6）。** 把 $Q(s', a')$ 换成按目标策略的期望 $\sum_{a'} \pi(a' \mid s')\, Q(s', a')$，去掉了随机选 $a'$ 带来的方差；$\pi$ 取贪心策略、数据由更爱探索的行为策略采时，它就是 Q-learning。
 
-      **on-policy 和 off-policy。** SARSA 的目标是按行为策略往后走的期望，学到的是行为策略本身（带着探索）的 $Q$；要它收敛到最优，探索要慢慢减到 0（Sutton & Barto 第 2 版 §6.4）。Q-learning 的目标是 Bellman 最优方程的一次采样，学的是贪心策略的价值，和数据是哪个策略采的无关，只要每个状态动作对都被无穷次访问，所以是 off-policy 的。一步的目标里不出现行为策略的概率，不需要重要性权重。表格型的 Q-learning 在 reward 有界、每个状态动作对都被无穷次更新，而且每一对自己的步长序列都在 $[0, 1)$ 里、满足 $\sum \eta = \infty$ 和 $\sum \eta^2 < \infty$ 时，以概率 1 收敛到 $Q^*$（Watkins & Dayan 1992 第 282 页的定理）。
+      **on-policy 和 off-policy。** SARSA 的目标是按行为策略往后走的期望，学到的是行为策略本身（带着探索）的 $Q$；要它收敛到最优，探索要慢慢减到 0（Sutton & Barto 第 2 版 §6.4）。Q-learning 的目标是 Bellman 最优方程的一次采样，学的是贪心策略的价值，和数据是哪个策略采的无关，只要每个状态动作对都被无穷次访问，所以是 off-policy 的。一步的目标里不出现行为策略的概率，不需要重要性权重。表格型的 Q-learning 在 reward 有界、每个状态动作对都被无穷次更新，而且每一对自己的步长序列都在 $[0, 1)$ 里、满足 $\sum \eta = \infty$ 和 $\sum \eta^2 < \infty$ 时，以概率 1 收敛到 $Q^*$（Watkins & Dayan 1992 第 282 页的定理）。PPO 的多步更新、经验回放和 offline 各算哪一种、各要什么修正，见「on-policy、off-policy 与 offline RL」那一页。
 
       **悬崖（Sutton & Barto 第 2 版例 6.6）。** 4 × 12 的格子，起点和终点在底边的两头，中间 10 格是悬崖，掉下去 −100 并回到起点，其余每步 −1，用 ε = 0.1 的 ε-greedy。用本页「手撕」一节的解法跑 500 个回合（步长 0.5，种子 1）：
 
@@ -121,6 +121,7 @@ related:
   - mdp-bellman
   - actor-critic
   - importance-sampling
+  - on-off-policy
 papers:
   - { title: "Learning to Predict by the Methods of Temporal Differences", url: "https://doi.org/10.1007/BF00115009", year: 1988 }
   - { title: "Technical Note: Q-Learning", url: "https://doi.org/10.1007/BF00992698", year: 1992 }

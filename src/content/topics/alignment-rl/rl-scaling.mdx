@@ -87,7 +87,7 @@ questions:
       4. **数据要越过 $C_\text{mid}$**：测试里，同样的噪声下只用 $C_\text{mid}$ 以前的点，十次拟合的 $A$ 最小 0.45、最大 0.995，正好撞到网格的两端；用到 50k 的点，十次都在 0.65 附近。拟合出的 $A$ 落在网格边界上，说明数据定不住上限，不能拿去外推。
       5. **幂律会高估上限**：对同样的点拟合 $R = A - D/C^B$，测试里得到 $A = 0.70$、$B \approx 0.61$，真实是 0.65 和 1.5：幂律对 $\log C$ 处处是凹的，只能用更小的 $B$ 和更高的 $A$ 去贴近 $C_\text{mid}$ 附近接近直线的一段。ScaleRL 在 8B 的 100k GPU 小时训练里用 1.5k–50k 的点，幂律得到 1.0。
       6. **外推别太远**：ScaleRL 报告的几次外推是 8B 从 50k 到 100k、留一法从 8k 到 16k、`Llama-4 Scout` 从 16k 到 45k，终点最多是拟合终点的 3 倍左右；`scaling_curve` 不检查外推的倍数，外推越远，拟合的误差影响越大。
-related: [loss-aggregation, rlvr, rl-reasoning-boundary]
+related: [loss-aggregation, rlvr, rl-reasoning-boundary, on-off-policy]
 papers:
   - { title: "ProRL: Prolonged Reinforcement Learning Expands Reasoning Boundaries in Large Language Models", arxiv: "2505.24864", year: 2025 }
   - { title: "BroRL: Scaling Reinforcement Learning via Broadened Exploration", arxiv: "2510.01180", year: 2025 }
@@ -144,7 +144,7 @@ $$
 
 **ScaleRL 的 recipe。** 它没有发明新方法，而是把已有的选择组合起来，每一项都做了留一法（leave-one-out）的消融：异步的 PipelineRL、强制中断过长的生成、CISPO 的 loss、按题平均的 loss（见「token 级与序列级 loss 聚合」那一页）、batch 级的优势归一化、输出层用 FP32 计算、过滤 batch 里全对或全错的题、历史通过率不低于 0.9 的题在之后的 epoch 里不再采样。留一法的实验训练 16k GPU 小时，用前 8k 的点拟合、外推剩下的部分；多数变体的 $A$ 相近，都在 ±0.02 的误差范围内，差别主要在 $B$：论文把各个变体的 $A$ 取平均、固定以后重新拟合，再比斜率 $B$。例如在完整的 recipe 上把 CISPO 换回 DAPO，渐近值相近，$B$ 从 2.01 降到 1.77。
 
-**异步的设置。** PipelineRL-$k$：生成端一直在生成，trainer 每更新一次就把新权重推给生成端，生成端用新权重和旧的 KV cache 接着生成；trainer 比生成端领先 $k$ 步时就等。和 PPO 式的 off-policy 相比，渐近值相近，效率高得多。生成端和训练端用不同的 kernel，两边的 token 概率有微小差别，会直接影响重要性权重，这也是输出层用 FP32 的原因（见「训推不一致与修正」那一页）。
+**异步的设置。** PipelineRL-$k$：生成端一直在生成，trainer 每更新一次就把新权重推给生成端，生成端用新权重和旧的 KV cache 接着生成；trainer 比生成端领先 $k$ 步时就等。和 PPO 式的 off-policy 相比，渐近值相近，效率高得多。生成端和训练端用不同的 kernel，两边的 token 概率有微小差别，会直接影响重要性权重，这也是输出层用 FP32 的原因（见「训推不一致与修正」那一页）。生成端落后几步，训练用的数据就来自旧策略，是轻微的 off-policy，见「on-policy、off-policy 与 offline RL」那一页。
 
 ## 手撕
 

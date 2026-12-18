@@ -86,7 +86,7 @@ questions:
       - 控制长度：2403.19159 发现 DPO 会利用长度，并把它和分布外的自举联系起来；加一个长度正则后，在摘要和对话上、控制长度的胜率最多提高 20%。
       - 留意过度优化：没有单独的 RM 也会过度优化，2406.02900 发现直接对齐方法常常不到一个 epoch 就开始退步，见「Reward hacking 与 RM 过优化」那一页。
 
-      **离线和在线的差距。** DPO 只在固定的数据上训练，数据往往由别的模型生成，和当前 policy 的分布不一致，模型也无法在自己的回答上得到反馈。
+      **离线和在线的差距。** DPO 只在固定的数据上训练，数据往往由别的模型生成，和当前 policy 的分布不一致，模型也无法在自己的回答上得到反馈。offline 训练为什么难、和 off-policy 有什么不同，见「on-policy、off-policy 与 offline RL」那一页。
 
       - 2312.11456 把 RLHF 写成带 reverse KL 正则的上下文赌博机，分析离线、在线和混合三种设置，提出在线的迭代 DPO：每一轮用当前 policy 生成回答、重新标注偏好、再训练，实验里超过了 DPO 等强基线。
       - 2505.19770 把 RLHF 和 DPO 的差距拆成两部分：精确优化下的显式表示差距和有限样本下的隐式表示差距。哪种方法更好取决于模型类怎样设定错误；reward 和 policy 的模型类同构、又都设定错误时，在线 DPO 能同时胜过 RLHF 和标准 DPO；在论文构造的一个真实 reward 稀疏的例子里，两阶段的 RLHF 恢复出有效 reward model 所需的样本比 DPO 少得多。
@@ -118,7 +118,7 @@ questions:
       3. **SimPO 的平均只算回答部分**：用回答的 mask 求和再除以回答长度，prompt 和 padding 不能算进去；序列 log-prob 复用「PPO、DPO 与 GRPO」那一页的 `sequence_logprob`。
       4. **$\gamma$ 减在 sigmoid 里面**；SimPO 的 $\beta$ 比 DPO 大得多（论文建议 $\beta$ 取 2.0 到 2.5、$\gamma$ 取 0.5 到 1.5），因为平均 log-prob 之差本身很小。
       5. 和 DPO 一样用 `logsigmoid`，不要写 `log(sigmoid(·))`。
-related: [ppo-dpo-grpo, reward-models, reward-hacking]
+related: [ppo-dpo-grpo, reward-models, reward-hacking, on-off-policy]
 papers:
   - { title: "Direct Preference Optimization: Your Language Model is Secretly a Reward Model", arxiv: "2305.18290", year: 2023 }
   - { title: "A General Theoretical Paradigm to Understand Learning from Human Preferences", arxiv: "2310.12036", year: 2023 }
