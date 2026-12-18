@@ -60,6 +60,8 @@ def test_normalisation_exact_match_and_f1():
     assert f1("1881 1881", "1881 1881") == 1.0
     assert f1("1882", "1881") == 0.0
     assert f1("1881", "1881") == 1.0
+    assert f1("The 1881!", "1881") == 1.0  # F1 也先规范化
+    assert exact_match("lu xun", "Lu Xun.") == 1  # 标准答案也规范化
 
 
 def test_parse_turn_needs_one_closed_call_at_the_end():
