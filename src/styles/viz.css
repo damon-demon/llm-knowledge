@@ -1471,3 +1471,38 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .blx__read b { color: var(--accent); }
 .blx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .blx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- ActorCriticExplorer（actor-critic 的「图示」：8 步的链，n 步回报的偏差平方、方差和 MSE 随 n 的曲线） ---------- */
+.acx .viz-svg { max-width: 560px; margin-inline: auto; }
+.acx__edge { stroke: var(--viz-muted); stroke-width: 1.2; }
+.acx__edge--on { stroke: var(--accent); stroke-width: 2.5; }
+.acx__node { fill: var(--surface); stroke: var(--viz-muted); stroke-width: 1.2; }
+.acx__node--end { stroke-dasharray: 2 2; }
+.viz-svg .acx__slab { font-size: 7.5px; fill: var(--text); }
+.acx__critic { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.2; }
+.viz-svg .acx__clab { font-size: 7.5px; fill: var(--accent); font-weight: 700; }
+/* 链上的一组和两条细线外面都套一层透明的，接得到指针 */
+.viz-svg .acx__hitbox, .viz-svg [data-hl-on] .acx__hitbox { fill: transparent; stroke: none; }
+.viz-svg .acx__hit, .viz-svg [data-hl-on] .acx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.acx__grid { stroke: var(--border); stroke-width: 1; }
+.acx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .acx__tick { font-size: 8px; fill: var(--text-2); }
+.acx__curve { fill: none; stroke-width: 1.5; }
+.acx__bias .acx__curve, .acx__var .acx__curve { stroke: var(--text-2); }
+.acx__var .acx__curve { stroke-dasharray: 4 3; }
+.acx__mse { stroke: var(--accent); stroke-width: 2.2; }
+.acx__now { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 2 2; }
+.acx__ring { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.5; }
+.viz-svg .acx__lab { font-size: 8px; fill: var(--accent); font-weight: 700; }
+.acx__best { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.acx__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.2; }
+.viz-svg .acx__legend text { font-size: 8.5px; fill: var(--text-2); }
+.acx__key { stroke-width: 1.5; }
+.acx__key--bias, .acx__key--var { stroke: var(--text-2); }
+.acx__key--var { stroke-dasharray: 4 3; }
+.acx__key--mse { stroke: var(--accent); stroke-width: 2.2; }
+.acx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.acx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.acx__read b { color: var(--accent); }
+.acx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.acx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
