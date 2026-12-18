@@ -12,6 +12,7 @@ import {
   blGradient,
   blGroup,
   blGroupCurves,
+  blGroupPath,
   blGX,
   blLoo,
   blMean,
@@ -142,6 +143,9 @@ describe('the figure', () => {
     expect(read(html, 'loo')).toBe('0.1967');
     expect(read(html, 'f')).toBe('3/4');
     expect(read(html, 'meanv')).toBe('0.1106');
+    // 两条灰线：虚线是不减 baseline，实线是减去 E[R]
+    expect(html).toContain(`<line class="blx__ref blx__ref--none" x1="${BLX.RX0}" y1="${blY(blMoments(0).variance)}"`);
+    expect(html).toContain(`<line class="blx__ref blx__ref--er" x1="${BLX.RX0}" y1="${blY(blMoments(0.3).variance)}"`);
   });
 
   it('moves the dot with b and the readouts with G', () => {
@@ -152,8 +156,11 @@ describe('the figure', () => {
     expect(read(html, 'meanv')).toBe('0.0815');
     expect(html).toContain(`<circle class="blx__dot" cx="${blBX(0.3)}" cy="${blY(blMoments(0.3).variance)}"`);
     const c = blGroupCurves();
-    expect(html).toContain(`<circle class="blx__gdot" cx="${blGX(2)}" cy="${blY(c.loo[0])}"`);
-    expect(html).toContain(`<circle class="blx__gdot" cx="${blGX(2)}" cy="${blY(c.mean[0])}"`);
+    // 每一组画自己的折线和点：留一和减组均值不能对调
+    for (const k of ['loo', 'mean'] as const) {
+      const d = blGroupPath(c[k]);
+      expect(html, k).toContain(`<g class="blx__grp blx__grp--${k}" data-hl="${k}"><path class="blx__hit" d="${d}"></path><path class="blx__curve" d="${d}"></path><circle class="blx__gdot" cx="${blGX(2)}" cy="${blY(c[k][0])}"`);
+    }
     expect(renderToStaticMarkup(<BaselinePlot b={-0.2} G={8} />)).toContain('data-b="−0.20"');
   });
 

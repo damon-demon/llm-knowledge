@@ -1506,3 +1506,6 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .acx__read b { color: var(--accent); }
 .acx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .acx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+.viz-svg .blx__dot, .viz-svg .blx__pt--er { pointer-events: none; }
+.viz-svg .acx__dot, .viz-svg .acx__best { pointer-events: none; }

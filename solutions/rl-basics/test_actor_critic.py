@@ -14,6 +14,7 @@ from actor_critic import (
     chain_error,
     critic_step,
     n_step_advantages,
+    pick,
     softmax,
     td0_critic,
     td_errors,
@@ -129,6 +130,9 @@ def test_critic_step_moves_v_towards_the_td_target():
 
 
 def test_td0_with_a_fixed_policy_converges_to_policy_evaluation():
+    # 抽动作：u 落在累积概率的边界上取右边那一档，超出最后一档（概率之和因浮点误差略小于 1）时取最后一个
+    assert pick(np.array([0.25, 0.25, 0.5]), 0.25) == 1
+    assert pick(np.array([0.3, 0.3]), 0.7) == 1
     P, r = gridworld()
     uniform = np.full((16, 4), 0.25)
     exact = policy_evaluation(P, r, uniform, GAMMA)

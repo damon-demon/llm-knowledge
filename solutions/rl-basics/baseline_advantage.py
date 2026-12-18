@@ -37,7 +37,7 @@ def optimal_baseline(pi, R):
 
 
 def loo_advantages(r):
-    # @step:4 留一：减去其余 G − 1 条的平均，baseline 和这条回答无关，估计无偏
+    # @step:4 留一：减去其余 G − 1 条的平均，baseline 和这条回答无关，估计对 ∇J 无偏
     G = len(r)
     return r - (r.sum() - r) / (G - 1)  # @hl:loo
 

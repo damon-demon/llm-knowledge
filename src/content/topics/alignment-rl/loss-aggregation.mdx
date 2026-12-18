@@ -103,7 +103,7 @@ import AggWeightsExplorer from '@/components/viz/AggWeightsExplorer';
 
 ## 直觉
 
-GRPO 这一族方法的 loss，是很多 token 的 loss 汇总成的一个数（每个 token 的那一项是带概率比和 clip 的代理 loss，概率比为 1 时它的梯度就是策略梯度，见「策略梯度定理与 REINFORCE」那一页）。汇总的方式决定了每个 token 在梯度里占多大分量：
+GRPO 这一族方法的 loss，是很多 token 的 loss 汇总成的一个数（每个 token 的那一项是带概率比和 clip 的代理 loss，概率比为 1 时它的梯度取负号就是策略梯度，见「策略梯度定理与 REINFORCE」那一页）。汇总的方式决定了每个 token 在梯度里占多大分量：
 
 - **按回答平均**（GRPO，也叫序列级聚合）：先在每条回答内平均，再对回答平均。每条回答分量相同，长回答里的每个 token 分得少。
 - **按 token 平均**（DAPO，也叫 token 级聚合）：同一道题的所有 token 一起平均。每个 token 分量相同，长回答整体分得多。

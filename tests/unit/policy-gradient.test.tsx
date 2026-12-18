@@ -175,6 +175,12 @@ describe('the figure', () => {
       expect(count(html, /class="pgs__row[ "]/g)).toBe(9);
       expect(count(html, /pgs__bar--exact/g)).toBe(3);
       expect(count(html, /pgs__bar--est/g)).toBe(s >= 2 ? 3 : 0);
+      // 灰色的柱子画精确值，主色的柱子画这一步的估计，不能对调
+      const bar = (kind: 'exact' | 'est', k: number, v: number) =>
+        `<rect class="pgs__bar pgs__bar--${kind}" data-k="${k}" x="${kind === 'exact' ? PG.BAR_CX[k] - PG.BAR_W - 1 : PG.BAR_CX[k] + 1}" y="${pgBar(v).y}" width="${PG.BAR_W}" height="${pgBar(v).h}"`;
+      const panel = pgPanel(s);
+      panel.exact.forEach((v, k) => expect(html, `step ${s} exact ${k}`).toContain(bar('exact', k, v)));
+      panel.est?.forEach((v, k) => expect(html, `step ${s} est ${k}`).toContain(bar('est', k, v)));
       for (const [k, v] of Object.entries(want[s])) expect(html, `step ${s} ${k}`).toContain(`data-v="${k}">${v}</b>`);
     }
   });

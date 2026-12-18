@@ -693,7 +693,7 @@ export const GLOSSARY: GlossaryData = {
       term: 'REINFORCE',
       full: 'REward Increment = Nonnegative Factor × Offset Reinforcement × Characteristic Eligibility',
       zh: '用采样回报的策略梯度',
-      desc: '用采到的回报乘上动作的对数概率的梯度来估计期望回报的梯度，这个估计是无偏的；再减去一个不依赖于这个动作的 baseline，期望不变。Williams 1992 的论文系统地写出（部分结果更早见于他 1986 到 1988 年的报告），名字是他起的缩写。',
+      desc: '用采到的回报乘上动作的对数概率的梯度来估计期望回报的梯度，这个估计是无偏的；再减去一个不依赖于这个动作的 baseline，期望不变。Williams 1992 的论文系统地写出（部分结果更早见于他 1986 到 1988 年的报告和会议论文），名字是他起的缩写。',
       topic: 'policy-gradient',
     },
   ],

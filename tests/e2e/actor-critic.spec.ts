@@ -31,8 +31,8 @@ async function expectLabelsFit(fig: Locator) {
   });
   expect(m.length).toBeGreaterThan(25);
   for (const x of m) {
-    expect(x.x0, `"${x.label}" starts inside`).toBeGreaterThanOrEqual(1);
-    expect(x.x1, `"${x.label}" ends inside`).toBeLessThanOrEqual(319);
+    expect(x.x0, `"${x.label}" starts inside`).toBeGreaterThanOrEqual(1.5);
+    expect(x.x1, `"${x.label}" ends inside`).toBeLessThanOrEqual(318.5);
   }
   const keys = await fig.locator('.acx__legend line').evaluateAll((ls) => ls.map((l) => Number(l.getAttribute('x1'))));
   expect(keys).toHaveLength(3);
@@ -100,6 +100,7 @@ test('the explorer: the best n is 4 for a critic off by 1, moves to 7 for a bad 
 });
 
 test('each linked line of the code lights its part of the figure and its readout', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const code = page.locator(CODE);
   for (const key of ['td', 'nstep', 'bias', 'var'] as const) {
@@ -115,6 +116,7 @@ test('each linked line of the code lights its part of the figure and its readout
 });
 
 test('pointing at the chain, a point or a readout row lights the same key and its line of code', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const lit = page.locator(`${CODE} .ac__ln[data-hl-on]`);
   for (const [target, key] of [

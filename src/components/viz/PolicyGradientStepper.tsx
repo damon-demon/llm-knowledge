@@ -46,7 +46,7 @@ export const PG_STEP_DEFS: StepDef[] = [
   {
     title: '④ reward-to-go：每个 token 只乘它之后的 reward',
     caption:
-      '只有结果奖励时，每个 token 之后的 reward 加起来都是 R，reward-to-go 什么也不改。这一步给每个 token 加上 KL 惩罚 −β log(π / π_ref) 当 reward（β = 0.5，π_ref 是均匀分布，惩罚不求导），目标变成 J_β，灰色的柱子换成它的精确梯度。reward-to-go 让第 2 个 token 的 score 只乘它自己的 reward，去掉第 1 个 token 的惩罚 r₁（表里那一列）。z₁ 的部分两种做法一样，主色的柱子只有一组；两种做法的期望也一样，在这个例子里单条样本的估计的方差从 0.755 降到 0.732。',
+      '只有结果奖励时，每个 token 之后的 reward 加起来都是 R，reward-to-go 什么也不改。这一步给每个 token 加上 KL 惩罚 −β log(π / π_ref) 当 reward（β = 0.5，π_ref 是均匀分布，惩罚不求导），目标变成 J_β，灰色的柱子换成它的精确梯度。reward-to-go 让第 2 个 token 的 score 只乘它自己的 reward，去掉第 1 个 token 的惩罚 r₁（表里那一列）。z₁ 的部分两种做法一样，所以主色的柱子只画一组；两种做法的期望也一样，在这个例子里单条样本的估计的方差从 0.755 降到 0.732。',
   },
   {
     title: '⑤ 代理 loss',

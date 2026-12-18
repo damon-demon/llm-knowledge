@@ -15,6 +15,7 @@ from policy_gradient import (
     log_softmax,
     objective,
     per_token,
+    pick,
     reinforce,
     reward,
     sample,
@@ -92,6 +93,9 @@ def test_reinforce_on_the_four_samples_of_the_figure():
 
 
 def test_reinforce_approaches_the_exact_gradient_with_many_samples():
+    # 抽样：u 落在累积概率的边界上取右边那一档，超出最后一档（概率之和因浮点误差略小于 1）时取最后一个
+    assert pick(np.array([0.25, 0.25, 0.5]), 0.25) == 1
+    assert pick(np.array([0.3, 0.3]), 0.7) == 1
     rng = mulberry32(2026)
     ys = [sample(Z1, Z2, rng) for _ in range(20000)]
     # 采到的频率接近 π
@@ -139,8 +143,8 @@ def test_torch_autograd_on_the_surrogate_loss_gives_the_same_gradient():
     loss = -(R * torch.stack(logp)).mean()
     loss.backward()
     g1, g2 = reinforce(Z1, Z2, SAMPLES)
-    assert np.allclose(z1.grad.numpy(), -g1, atol=1e-12)
-    assert np.allclose(z2.grad.numpy(), -g2, atol=1e-12)
+    assert np.allclose(z1.grad.numpy(), -g1, rtol=0, atol=1e-12)
+    assert np.allclose(z2.grad.numpy(), -g2, rtol=0, atol=1e-12)
     assert loss.item() == pytest.approx(surrogate_loss(Z1, Z2, SAMPLES), abs=1e-12)
 
 

@@ -12,7 +12,7 @@ keyPoints:
 stats:
   - { value: "1992", label: "Williams 在 Machine Learning 第 8 卷系统地写出 REINFORCE（部分结果先见于他 1986 到 1988 年的报告和会议论文），名字是 REward Increment = Nonnegative Factor × Offset Reinforcement × Characteristic Eligibility 的缩写" }
   - { value: "0.755 → 0.732", label: "本页的玩具策略上每个 token 加 KL 惩罚（系数 0.5、参考策略是均匀分布）以后，reward-to-go 让单条样本的估计在 12 个参数上的方差之和从 0.755 降到 0.732（示意）" }
-  - { value: "最多 20 倍", label: "MaxRL（2602.02710，v3）的摘要说它测试时扩展的效率最多是 GRPO 的 20 倍，在所有测过的模型和任务上 Pareto 占优" }
+  - { value: "最多 20 倍", label: "MaxRL（2602.02710，v3）的摘要说它测试时扩展的效率最多是 GRPO 的 20 倍（摘要没写是哪个模型和任务上的数），在所有测过的模型和任务上 Pareto 占优" }
 questions:
   - id: pg-log-derivative
     type: 概念
@@ -30,7 +30,7 @@ questions:
       \nabla J = \mathbb E_\tau\big[R(\tau)\, \nabla \log p_\theta(\tau)\big]
       $$
 
-      **转移概率为什么消失。** 取对数以后连乘变成相加，$\log p(s_0)$ 和每一项 $\log P(s_{t+1} \mid s_t, a_t)$ 都不含 $\theta$，导数是 0，只剩 $\nabla \log p_\theta(\tau) = \sum_t \nabla \log \pi_\theta(a_t \mid s_t)$。所以估计梯度只要能按策略采样、能算采到的动作的对数概率，不需要知道 $P$，也不需要 $R$ 对动作可导（reward 可以是 0/1 的判对）。代价是方差大：只用回报的大小给整条轨迹打分。对照重参数化（路径导数）的估计，它要求样本能写成参数的可微函数、reward 对样本可导，方差常常更小（不总是）；token 是离散的、verifier 的判对不可导，所以 LLM 的 RL 用 score function（这是标准结论）。
+      **转移概率为什么消失。** 取对数以后连乘变成相加，$\log p(s_0)$ 和每一项 $\log P(s_{t+1} \mid s_t, a_t)$ 都不含 $\theta$，导数是 0，只剩 $\nabla \log p_\theta(\tau) = \sum_t \nabla \log \pi_\theta(a_t \mid s_t)$。所以估计梯度只要能按策略采样、能算采到的动作的对数概率，不需要知道 $P$，也不需要 $R$ 对动作可导（reward 可以是 0/1 的判对）。代价是方差大：只用回报的大小给整条轨迹打分。对照之下，重参数化（路径导数）的估计要求样本能写成参数的可微函数、reward 对样本可导，方差常常更小（不总是）；token 是离散的、verifier 的判对不可导，所以 LLM 的 RL 用 score function（这是标准结论）。
 
       **期望要对当前的策略取。** 式子里的期望是 $\tau \sim \pi_\theta$，用别的策略采的数据就要乘重要性权重；PPO、GRPO 在同一批数据上多更新几步时用概率比 $\rho_t$ 修正，见「PPO 细节：clip、GAE 与 value model」那一页。
 
@@ -47,7 +47,7 @@ questions:
 
       **reward-to-go。** 写成期望，$\nabla J = \mathbb E\big[\sum_t \gamma^t Q^\pi(s_t, a_t)\, \nabla \log \pi(a_t \mid s_t)\big]$；用采到的回报代替 $Q^\pi$ 就是 REINFORCE。直接用对数导数技巧时，每个 $\nabla \log \pi(a_t \mid s_t)$ 乘的是整条的回报，里面也有 $t$ 之前的 reward。对 $k < t$，$r_k$ 在选 $a_t$ 之前已经定了，给定到 $s_t$ 为止的历史，$\mathbb E[\nabla \log \pi(a_t \mid s_t)] = \sum_a \nabla \pi(a \mid s_t) = \nabla 1 = 0$，所以 $\mathbb E[r_k\, \nabla \log \pi(a_t \mid s_t)] = 0$。去掉这些项期望不变，只剩 $t$ 之后的回报 $R_t$。
 
-      **不一定降低方差。** 去掉的是期望为 0 的项，但它们和留下的项可能相关。本页「推导」一节的反例里，每个 token 固定扣 0.2，reward-to-go 反而让方差从 0.278 升到 0.330；去掉的那一份代价恰好起了 baseline 的作用。加 KL 惩罚时（「图示」第 ④ 步）它从 0.755 降到 0.732。一般说它常常降方差，并不总是。
+      **不一定降低方差。** 去掉的是期望为 0 的项，但它们和留下的项可能相关。本页「推导」一节的反例里，每个 token 固定扣 0.2，reward-to-go 反而让方差从 0.278 升到 0.330；去掉的那一份代价恰好起了 baseline 的作用。加 KL 惩罚时（本页「图示」一节第 ④ 步）它从 0.755 降到 0.732。一般说它常常降方差，并不总是。
 
       **收敛。** Agarwal 等（1908.00261）证明表格型的 softmax 参数化下，用精确梯度、步长不超过 $(1 - \gamma)^3 / 8$、起始分布处处为正时，策略梯度得到的价值收敛到 $V^*$，但只证了渐近的收敛，没有给速度（他们猜测在状态数这类量上可能指数地慢）；同一篇论文里，加 log barrier 正则以后证出了多项式的迭代次数，自然策略梯度的迭代次数和状态数、动作数都无关（都是表格型、精确梯度）。他们还指出，最优策略是确定的，softmax 要把参数推到无穷远才达到它，而接近确定的策略梯度接近 0。
   - id: pg-softmax-calc
@@ -79,7 +79,7 @@ questions:
 
       **为什么 $R$ 要当常数。** $R_i$ 是采样的结果：采到哪条回答、verifier 判对没有，不是 $\theta$ 的可微函数。推导里 $\nabla J = \mathbb E[R\, \nabla \log p_\theta]$ 的 $R$ 就是一个数。$R$ 要是带着连到 $\theta$ 的计算图（例如 reward 里每个 token 的 KL 惩罚 $-\beta \log(\pi_\theta / \pi_{\text{ref}})$ 直接用当前策略的对数概率算，$\beta$ 是系数、$\pi_{\text{ref}}$ 是参考策略），不 detach 的话自动求导也会对它求导，多出一项，结果就不是这个目标的梯度了。同理，baseline 和优势也要 detach。
 
-      **loss 的值不说明好坏。** 它的值依赖于这一批采到了什么，换一批样本、或者给每个 $R$ 加一个常数，值就变了，期望的梯度却不变（$\mathbb E[\nabla \log \pi] = 0$）。本页「图示」第 ⑤ 步里，$R$ 都加 1，$L$ 从 1.004 变成 2.885。策略变好时，对的回答的 $\log \pi$ 变大，$L$ 可能变小，也可能因为对的回答变多、更多的项进了求和而变大。看训练要看 reward 的曲线和验证集上的准确率，不看这个 loss。
+      **loss 的值不说明好坏。** 它的值依赖于这一批采到了什么，换一批样本、或者给每个 $R$ 加一个常数，值就变了，期望的梯度却不变（$\mathbb E[\nabla \log \pi] = 0$）。本页「图示」一节第 ⑤ 步里，$R$ 都加 1，$L$ 从 1.004 变成 2.885。策略变好时，对的回答的 $\log \pi$ 变大，$L$ 可能变小，也可能因为对的回答变多、更多的项进了求和而变大。看训练要看 reward 的曲线和验证集上的准确率，不看这个 loss。
 
       **汇总的方式也会改梯度。** $N$ 条回答、每条很多 token 时，$\log \pi_\theta(y_i \mid x)$ 是 token 的对数概率之和；按回答平均、按 token 平均还是除以常数，会改变每个 token 的分量，见「token 级与序列级 loss 聚合」那一页。
 
@@ -175,7 +175,7 @@ $$
 
 采到的 token 的 logit 往上推 $1 - \pi_a$，其余的按自己的概率往下压。图里第 1 个 token 是 A 的回答，$z_1$ 那一部分是 $(0.5, -0.3, -0.2)$。乘上 $R$ 以后，reward 为 0 的回答对梯度没有贡献；reward 都是正数时，每个采到的 token 都被推高，靠「采到得多的推得少」在期望上抵消。
 
-**代理 loss。** 实现时写 $L(\theta) = -\frac1N \sum_i \mathrm{sg}(R_i) \log \pi_\theta(y_i \mid x)$，自动求导给出 $-\hat g$。$R$ 要当常数，它是采样的结果，不是 $\theta$ 的可微函数。$L$ 的值和回报的高低没有固定的关系：图里第 ⑤ 步给 $R$ 都加 1，$L$ 从 1.004 变成 2.885，期望的梯度不变。
+**代理 loss。** 实现时写 $L(\theta) = -\frac1N \sum_i \mathrm{sg}(R_i) \log \pi_\theta(y_i \mid x)$（$x$ 是题目，$y_i$ 是采到的第 $i$ 条回答，$R_i$ 是它的 reward），自动求导给出 $-\hat g$。$R$ 要当常数，它是采样的结果，不是 $\theta$ 的可微函数。$L$ 的值和回报的高低没有固定的关系：图里第 ⑤ 步给 $R$ 都加 1，$L$ 从 1.004 变成 2.885，期望的梯度不变。
 
 **和 SFT 的关系。** 一道题的 reward 只有 0 和 1 时，$J$ 就是这道题的通过率，它的梯度是 $\nabla J = J\, \mathbb E[\nabla \log \pi(y) \mid R = 1]$，所以只在对的回答上做 SFT，样本多时估计的是 $\nabla \log J = \nabla J / J$：同一道题上和策略梯度同向，长短是它的 $1/J$ 倍。样本数 $N$ 有限、一条都不对就不更新时，SFT 方向的期望是 $\nabla J$ 乘 $(1 - (1 - J)^N)/J$，方向一样，长短要 $N$ 大时才接近 $1/J$ 倍；MaxRL（2602.02710）v3 的定理 2 说这个估计对截断到 $N$ 阶的目标 $-\sum_{k \le N} (1 - J)^k / k$ 的梯度无偏（单题时的这个倍数是按式子推的）。图里用的是 4 条样本，按 $\pi$ 随机采 4 条时这个倍数是 $(1 - 0.51^4)/0.49 \approx 1.90$，不是 $1/0.49 \approx 2.04$。图里第 ⑥ 步的 SFT 方向是第 ③ 步的估计除以对的比例 0.5。多道题一起训时，记题目 $x$ 的通过率为 $J(x)$，每道题的 $\nabla J(x)$ 在期望上乘上 $(1 - (1 - J(x))^N)/J(x)$，样本多时就是 $1/J(x)$；这个权重随 $J(x)$ 变小而变大，所以难题的分量更大，但不超过 $N$。这就是拒绝采样微调和期望 reward 的 RL 的差别。
 

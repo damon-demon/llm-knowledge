@@ -45,7 +45,7 @@ questions:
     type: 对比
     q: 对照本页「图示」一节，RLHF、RLAIF、Constitutional AI 三条流程哪几步一样、哪几步不一样？人工分别花在哪里？
     a: |
-      采两个回答、训练偏好模型、带 KL 惩罚的 RL 这三步，三者一样（InstructGPT 和 CAI 用 PPO，RLAIF 论文用的是带基线的策略梯度，baseline 为什么不改变梯度的期望见「baseline、优势与方差缩减」那一页）。不同的只有两处：
+      采两个回答、训练偏好模型、带 KL 惩罚的 RL 这三步，三者一样（InstructGPT 和 CAI 用 PPO，RLAIF 论文用的是带基线的策略梯度，基线为什么不改变梯度的期望见「baseline、优势与方差缩减」那一页）。不同的只有两处：
 
       - **第 3 步，偏好标签从哪来**：RLHF 由人比较两个回答；RLAIF 换成一个现成的 LLM 来比较，人只写标注用的提示词和少量示例；CAI 也让 LLM 比较，但每次比较都附上一条从原则清单里随机抽的原则。
       - **第 1 步，RL 从哪个模型开始**：RLHF 和 RLAIF 从 SFT 模型开始。CAI 先做一轮 SL：让只训练过有用性的模型回答有害的 prompt，按原则批评、修改自己的回答，在修改后的回答上做 SFT，RL 从这个模型开始。

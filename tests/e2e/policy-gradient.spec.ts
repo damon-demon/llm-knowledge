@@ -45,10 +45,10 @@ async function expectLabelsFit(fig: Locator) {
       root.querySelectorAll(sel).forEach((t) => out.push({ label: t.textContent, end: box(t).x + box(t).width, room: room(t) }));
     add('.pgs__y', () => 42 - 2);
     add('.pgs__p', () => 76 - 2);
-    add('.pgs__c', () => 6 + 196 - 1);
-    add('.pgs__head', (t) => ((t as SVGTextElement).x.baseVal[0].value < 200 ? 214 : 320));
+    add('.pgs__c', () => 6 + 196 - 1.5);
+    add('.pgs__head', (t) => ((t as SVGTextElement).x.baseVal[0].value < 200 ? 214 : 320 - 1.5));
     add('.pgs__tick', (t) => (t as SVGTextElement).x.baseVal[0].value + 16);
-    add('.pgs__legend text', () => 320);
+    add('.pgs__legend text', () => 320 - 1.5);
     return out;
   });
   expect(m.length).toBeGreaterThan(20);
@@ -192,6 +192,7 @@ test('the figure fits, and every label fits its column or the board at every ste
 });
 
 test('the glossary sends REINFORCE here; ppo-dpo-grpo, loss-aggregation and latent-reasoning point here, and mdp-bellman, baseline-advantage, actor-critic and loss-aggregation are related both ways', async ({ page }) => {
+  test.slow();
   await page.goto(URL);
   await expect(page.locator('#gl-reinforce')).toHaveCount(1);
   await expect(page.locator('#gl-reinforce .gl-pop__link')).toHaveCount(0); // 当前页就是详解

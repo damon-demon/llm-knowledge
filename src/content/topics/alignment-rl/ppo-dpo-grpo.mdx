@@ -55,7 +55,7 @@ questions:
 
       $$\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t), \qquad \hat A_t = \sum_{l\ge 0}(\gamma\lambda)^l\,\delta_{t+l}$$
 
-      $\lambda$ 在偏差和方差之间折中：$\lambda = 0$ 只看一步，方差小，但准不准全看 $V$；$\lambda = 1$ 就是蒙特卡洛回报减去 $V(s_t)$，无偏但方差大。
+      $\lambda$ 在偏差和方差之间折中：$\lambda = 0$ 只看一步，方差小，但准不准全看 $V$；$\lambda = 1$ 就是蒙特卡洛回报减去 $V(s_t)$，代进策略梯度无偏，但方差大。
 
       代价是 value model 一般和 policy 差不多大，也要训练，显存和计算都多一份；它还要从只在结尾出现的 reward 里学会给每个前缀打分，本身就不好训。
 

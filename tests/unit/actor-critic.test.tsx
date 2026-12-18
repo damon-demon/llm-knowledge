@@ -10,6 +10,7 @@ import {
   acCX,
   acError,
   acFmt,
+  acPath,
   acReturnText,
   acValue,
   acX,
@@ -67,7 +68,7 @@ describe('the n-step return on the chain', () => {
     expect(acBest(2, 2)).toBe(7);
     // critic 差时 TD 目标比蒙特卡洛回报还差：Δ = σ = 2 时 6.375 对 2
     expect(acError(1, 2, 2).mse).toBeCloseTo(6.375, 12);
-    // Δ² + σ² = c 时 MSE 最小在 n = 8(1 − 1/c) 附近；c = 3.2 时 n = 5 和 6 一样（1.7），取小的
+    // Δ² + σ² = c 时 MSE 最小在 n = 8(1 − 1/c) 附近（c ≤ 16/13 时最好的是 n = 1）；c = 3.2 时 n = 5 和 6 一样（1.7），取小的
     expect(acError(5, 0.8, 1.6).mse).toBeCloseTo(1.7, 12);
     expect(acError(6, 0.8, 1.6).mse).toBeCloseTo(1.7, 12);
     expect(acBest(0.8, 1.6)).toBe(5);
@@ -132,6 +133,12 @@ describe('the figure', () => {
     for (const key of ['td', 'nstep', 'bias', 'var']) expect(count(html, new RegExp(`data-hl="${key}"`, 'g')), key).toBe(2);
     expect(count(html, /class="acx__hit"/g)).toBe(2);
     expect(count(html, /class="acx__hitbox"/g)).toBe(1);
+    // 哪条曲线是哪条：偏差平方、方差、均方误差各画自己的值（Δ = σ = 1 时纵轴上限是 2）
+    const c = acCurves(1, 1);
+    const d = (v: number[]) => `<path class="acx__hit" d="${acPath(v, 2)}"></path><path class="acx__curve" d="${acPath(v, 2)}"></path>`;
+    expect(html).toContain(`<g class="acx__bias" data-hl="bias">${d(c.bias2)}`);
+    expect(html).toContain(`<g class="acx__var" data-hl="var">${d(c.variance)}`);
+    expect(html).toContain(`<path class="acx__curve acx__mse" d="${acPath(c.mse, 2)}"`);
     expect(acFmt(-0.0004)).toBe('0.000');
     expect(acFmt(1.5, 1)).toBe('1.5');
   });

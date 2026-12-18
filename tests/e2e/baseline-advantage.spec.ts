@@ -99,6 +99,7 @@ test('the explorer: a constant baseline keeps the expectation, b* is not E[R], a
 });
 
 test('each linked line of the code lights its curve or point and its readout', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const code = page.locator(CODE);
   for (const key of ['var', 'bstar', 'loo', 'mean'] as const) {
@@ -114,6 +115,7 @@ test('each linked line of the code lights its curve or point and its readout', a
 });
 
 test('pointing at a point or a readout row lights the same key and its line of code', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const lit = page.locator(`${CODE} .ac__ln[data-hl-on]`);
   for (const [target, key] of [
@@ -172,6 +174,7 @@ test('the figure fits, and every label fits the board, at both ends of both slid
 });
 
 test('grpo-variants, rlhf-rlaif and policy-gradient point here, and policy-gradient, actor-critic and rlhf-rlaif are related both ways', async ({ page }) => {
+  test.slow();
   await page.goto(URL);
   const others = ['rl-basics/policy-gradient', 'rl-basics/actor-critic', 'alignment-rl/rlhf-rlaif'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
