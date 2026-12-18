@@ -98,7 +98,7 @@ questions:
 
       - 动作是十几万个 token，每个状态都要给所有 token 估 Q，max 和它带来的高估都更难处理。
       - reward 多在回答结束时才给一次，自举要把它沿几千个 token 一步步传回去，每一步的估计误差都会累积；整条回答的 reward 是蒙特卡洛式的信号，简单，也没有自举的偏差。
-      - 预训练模型本身就是一个好策略，策略梯度直接从它出发，再用 KL 拉着别走太远；value-based 的方法要先学出一个准的 Q，才有好的策略。
+      - 预训练模型本身就是一个好策略，策略梯度直接从它出发，再用 KL 拉着别走太远；value-based 的方法要先学出一个准的 Q，才有好的策略。PPO 也学一个价值函数，但只拿它当 critic 给策略梯度估优势，见「Actor-critic：critic、TD 误差与 n 步回报」那一页。
 
       **反例。** `ILQL`（2206.11871）在语言模型上做 offline 的 Q-learning，学价值函数时用保守的估计和隐式的数据支撑约束，再用学到的价值引导生成。ReVal（2603.23355）是基于 Bellman 更新的 value-based 方法，把逐步的信号和结果验证给出的轨迹级信号结合起来，支持用回放缓冲区复用旧的轨迹；摘要说在 `DeepSeek-R1-Distill-1.5B` 上比 GRPO 收敛得快，AIME 2024 高 2.7%，分布外的 GPQA 高 4.5%（摘要没说是百分点还是相对的提升）。
 
@@ -119,6 +119,7 @@ questions:
       **测试要查的。** 种子 1 的第一个回合上三种更新的结果能手算；图里的曲线和第 1 次运行的估计，和 `src/lib/td-q-learning.ts` 的单元测试锁同样的数；λ = 0 的 TD(λ) 和 TD(0) 一模一样；λ-回报在 λ = 1 时是回报、λ = 0 时是一步的目标；离线时前向和后向的更新量相等，λ = 1 时等于蒙特卡洛；悬崖上 Q-learning 的贪心路线 13 步、SARSA 的 17 步，探索时 SARSA 每回合的 reward 更多；两个真值为 0、带独立正态噪声的估计取 max，平均约 $0.564\sigma$，Q-learning 往左的比例远高于 Double Q-learning。目标写反、迹先加 1 再衰减、λ-回报错一步，这些都过不了测试。
 related:
   - mdp-bellman
+  - actor-critic
 papers:
   - { title: "Learning to Predict by the Methods of Temporal Differences", url: "https://doi.org/10.1007/BF00115009", year: 1988 }
   - { title: "Technical Note: Q-Learning", url: "https://doi.org/10.1007/BF00992698", year: 1992 }

@@ -170,13 +170,14 @@ test('the explorer, its legend and its labels fit on desktop and mobile', async 
   await expectFiguresFit(page);
 });
 
-test('the glossary sends TD, DQN and SARSA here; ppo-clip-gae and mdp-bellman point here, and mdp-bellman is related both ways', async ({ page }) => {
+test('the glossary sends TD, DQN and SARSA here; ppo-clip-gae and mdp-bellman point here, mdp-bellman is related both ways, and actor-critic is related', async ({ page }) => {
   await page.goto(URL);
   for (const id of ['td', 'dqn', 'sarsa']) {
     await expect(page.locator(`#gl-${id}`), id).toHaveCount(1);
     await expect(page.locator(`#gl-${id} .gl-pop__link`), id).toHaveCount(0); // 当前页就是详解
   }
-  await expect(page.locator('#related a')).toHaveCount(1);
+  await expect(page.locator('#related a')).toHaveCount(2);
+  await expect(page.locator('#related a[href$="rl-basics/actor-critic/"]')).toHaveCount(1);
   await expect(page.locator('#related a[href$="rl-basics/mdp-bellman/"]')).toHaveCount(1);
   await page.goto('alignment-rl/ppo-clip-gae/');
   await expect(page.locator('.article')).toContainText(TITLE);

@@ -171,9 +171,9 @@ test('the figure fits, and every label fits the board, at both ends of both slid
   await expectFiguresFit(page);
 });
 
-test('grpo-variants, rlhf-rlaif and policy-gradient point here, and policy-gradient and rlhf-rlaif are related both ways', async ({ page }) => {
+test('grpo-variants, rlhf-rlaif and policy-gradient point here, and policy-gradient, actor-critic and rlhf-rlaif are related both ways', async ({ page }) => {
   await page.goto(URL);
-  const others = ['rl-basics/policy-gradient', 'alignment-rl/rlhf-rlaif'];
+  const others = ['rl-basics/policy-gradient', 'rl-basics/actor-critic', 'alignment-rl/rlhf-rlaif'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
   for (const other of others) {

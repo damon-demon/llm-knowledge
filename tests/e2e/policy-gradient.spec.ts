@@ -191,11 +191,11 @@ test('the figure fits, and every label fits its column or the board at every ste
   await expectFiguresFit(page);
 });
 
-test('the glossary sends REINFORCE here; ppo-dpo-grpo, loss-aggregation and latent-reasoning point here, and mdp-bellman and loss-aggregation are related both ways', async ({ page }) => {
+test('the glossary sends REINFORCE here; ppo-dpo-grpo, loss-aggregation and latent-reasoning point here, and mdp-bellman, baseline-advantage, actor-critic and loss-aggregation are related both ways', async ({ page }) => {
   await page.goto(URL);
   await expect(page.locator('#gl-reinforce')).toHaveCount(1);
   await expect(page.locator('#gl-reinforce .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['rl-basics/mdp-bellman', 'rl-basics/baseline-advantage', 'alignment-rl/loss-aggregation'];
+  const others = ['rl-basics/mdp-bellman', 'rl-basics/baseline-advantage', 'rl-basics/actor-critic', 'alignment-rl/loss-aggregation'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
   for (const other of others) {

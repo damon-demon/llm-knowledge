@@ -89,7 +89,7 @@ questions:
       - **$G$ 条的枚举**：估计对组里回答的顺序是对称的，所以不枚举 $4^G$ 个有序的组，只枚举每个回答被采到的次数（$G = 8$ 时 165 种），概率是多项分布 $G! \prod_a \pi_a^{n_a} / n_a!$。
 
       **测试要查的。** 任何常数 $b$ 下期望都是 $\nabla J$；方差减去 $b^*$ 处的方差等于 $0.7(b - b^*)^2$，网格上没有比 $b^*$ 更小的；两个动作时 $b^* = \pi_2 R_1 + \pi_1 R_2$，$\pi = (0.8, 0.2)$ 时那里的方差是 0；依赖回答的 baseline 改变期望；减组均值正好是留一的 $(G - 1)/G$ 倍；不减 baseline 时 $G$ 条的方差是单条的 $1/G$；留一对每个 $G$ 都无偏，方差乘上 $G$ 等于闭式；用 `mulberry32` 固定种子采 20000 组、每组 4 条，样本平均离精确的期望不到 0.01；图里的读数；除以 std 的两个例子。
-related: [policy-gradient, rlhf-rlaif]
+related: [policy-gradient, actor-critic, rlhf-rlaif]
 papers:
   - { title: "Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning", url: "https://doi.org/10.1007/BF00992696", year: 1992 }
   - { title: "Variance Reduction Techniques for Gradient Estimates in Reinforcement Learning", url: "https://www.jmlr.org/papers/v5/greensmith04a.html", year: 2004 }
@@ -150,7 +150,7 @@ $$
 A^\pi(s, a) = Q^\pi(s, a) - V^\pi(s)
 $$
 
-$\mathbb E_{a \sim \pi}[A^\pi(s, a)] = 0$，好于平均的动作得正的权重。实际采样时没有 $Q^\pi$，用采到的回报减去 $V^\pi(s)$，它在给定 $s$、$a$ 时的期望就是 $A^\pi(s, a)$，是优势的无偏估计。$V^\pi$ 也不是方差最小的状态 baseline，Greensmith 等给出的最优状态 baseline 同样要按 $\|\nabla \log \pi\|^2$ 加权；用 $V^\pi$ 是因为它可以学出来。学 $V$ 的那个模型叫 critic，见「PPO 细节：clip、GAE 与 value model」那一页。Mei 等（2301.06276）对 on-policy 的随机自然策略梯度证明，用状态价值当 baseline 时以 $O(1/t)$ 的速度收敛到全局最优，而有没有 baseline，自然策略梯度的估计的方差都无界，所以他们认为 baseline 的主要作用是让更新没那么激进，不是降方差。
+$\mathbb E_{a \sim \pi}[A^\pi(s, a)] = 0$，好于平均的动作得正的权重。实际采样时没有 $Q^\pi$，用采到的回报减去 $V^\pi(s)$，它在给定 $s$、$a$ 时的期望就是 $A^\pi(s, a)$，是优势的无偏估计。$V^\pi$ 也不是方差最小的状态 baseline，Greensmith 等给出的最优状态 baseline 同样要按 $\|\nabla \log \pi\|^2$ 加权；用 $V^\pi$ 是因为它可以学出来。学 $V$ 的那个模型叫 critic，再拿它自举就是 actor-critic，见「Actor-critic：critic、TD 误差与 n 步回报」那一页。PPO 的 value model 见「PPO 细节：clip、GAE 与 value model」那一页。Mei 等（2301.06276）对 on-policy 的随机自然策略梯度证明，用状态价值当 baseline 时以 $O(1/t)$ 的速度收敛到全局最优，而有没有 baseline，自然策略梯度的估计的方差都无界，所以他们认为 baseline 的主要作用是让更新没那么激进，不是降方差。
 
 **一组回答里的 baseline。** 同一道题采 $G$ 条回答、reward 是 $r_1, \dots, r_G$。留一（Kool 等 2019；2402.14740 把它用到 LLM 的 RLHF 上，叫 RLOO）给第 $i$ 条减去其余 $G - 1$ 条的平均 $\bar r_{-i}$，它和第 $i$ 条独立，所以无偏。减组均值 $\bar r$ 时均值里有 $r_i$ 自己，而
 

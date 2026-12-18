@@ -1,0 +1,184 @@
+---
+title: Actor-critic：critic、TD 误差与 n 步回报
+module: rl-basics
+order: 6
+summary: 'actor 是策略，critic 是学出来的状态价值。critic 只当 baseline、权重仍用整条回报时是带 baseline 的 REINFORCE；把一步的 reward 加上下一个状态的价值、减去当前状态的价值（TD 误差）当优势，就是 actor-critic。critic 是真值时 TD 误差对这一步的条件期望正好是优势，critic 有误差时只有下一个状态的那部分误差让梯度有偏。n 步回报在 TD 目标和蒙特卡洛回报之间折中，n 越大，critic 的误差一般进来得越少，reward 的噪声累加得越多，GAE 是各个 n 的加权平均。异步的 actor-critic 让多个并行的 actor 各自采样、异步地更新共享的参数，也有同步的版本。LLM 里 critic 难训，GRPO、RLOO 用组内 baseline，VinePPO 从中间前缀再采样估值'
+keyPoints:
+  - 'actor 是策略 $\pi_\theta$，critic 是学出来的状态价值 $\hat V$。$\hat V(s_t)$ 只当 baseline、权重仍用整条回报 $R_t$ 时是带 baseline 的 REINFORCE，对策略梯度无偏；拿 $\hat V(s_{t+1})$ 自举、用它评估这一步的动作，才是 actor-critic（Sutton & Barto 第 2 版 §13.5）'
+  - 'TD 误差 $\delta_t = r_t + \gamma \hat V(s_{t+1}) - \hat V(s_t)$。$\hat V = V^\pi$ 时 $\mathbb E[\delta_t \mid s_t, a_t] = A^\pi(s_t, a_t)$，是优势的无偏估计。critic 有误差 $e(s) = \hat V(s) - V^\pi(s)$ 时偏差是 $\gamma\,\mathbb E[e(s_{t+1}) \mid s_t, a_t] - e(s_t)$；后一项不随动作变，在梯度里期望是 0，让梯度有偏的只有前一项'
+  - 'n 步回报 $\sum_{k<n}\gamma^k r_{t+k} + \gamma^n \hat V(s_{t+n})$：critic 的误差只从 $s_{t+n}$ 进来、乘上 $\gamma^n$，reward 的噪声却累加 $n$ 步。所以 $n$ 越大，critic 带来的偏差和噪声一般越少，reward 带来的方差越多；$n = 1$ 是 TD 目标，走到回合结束是蒙特卡洛回报。GAE 是 $n$ 步优势按 $(1-\lambda)\lambda^{n-1}$ 加权的平均，$\lambda = 0$ 是 TD 误差，$\lambda = 1$ 是 $R_t - \hat V(s_t)$'
+  - '`A3C`（1602.01783）让多个线程各自和自己的环境交互，每走满固定的步数或回合结束时用 $n$ 步回报算梯度，异步地更新共享的参数（补充材料第 8 节写的部分 Atari 和赛车模拟器的实验在一台机器上开 16 个线程、不用 GPU，每 5 步更新一次）；不同的线程同一时刻在不同的状态里，承担了经验回放在 DQN 里稳定训练的作用。`A2C` 是 OpenAI 2017 年博客介绍的同步版本，等所有 actor 跑完一段再平均更新一次，更能用好 GPU'
+  - 'LLM 里 critic 难：reward 多在回答末尾才给，早期的前缀要预测最后能不能做对；value model 通常和策略一样大，显存和计算翻倍。VinePPO（2410.01679）在 `DeepSeekMath 7B` 和 MATH 上发现，PPO 的 value network 给同一个状态的几个候选的下一步排序时，大部分训练时间里几乎和随机一样，改成从中间前缀再采样的蒙特卡洛估值；GRPO、RLOO 干脆不要 critic，用组内的回答当 baseline'
+stats:
+  - { value: "n = 4", label: "本页的图里 critic 的系统偏差和噪声都是 1 时，均方误差最小的 n 步回报（1.5）；一步的 TD 目标是 1.781，蒙特卡洛回报是 2（示意）" }
+  - { value: "16 和 5", label: "异步的 actor-critic（1602.01783）在部分 Atari 和赛车模拟器的实验里，一台机器上用 16 个 actor-learner 线程、不用 GPU，每 5 个动作更新一次（补充材料第 8 节）" }
+  - { value: "接近随机", label: "VinePPO（2410.01679）在 DeepSeekMath 7B 和 MATH 上，从同一个中间状态采 5 个候选的下一步，PPO 的 value network 挑出真值最高的那一步，大部分训练时间里准确率接近随机水平" }
+questions:
+  - id: ac-td-advantage
+    type: 概念
+    q: 为什么 TD 误差可以当优势用？它对什么无偏？critic 不准时偏差是多少，哪一部分会让策略梯度有偏？
+    a: |
+      **critic 是真值时。** 对环境的 reward 和转移取期望，Bellman 方程给出 $\mathbb E[r_t + \gamma V^\pi(s_{t+1}) \mid s_t, a_t] = Q^\pi(s_t, a_t)$，减去 $V^\pi(s_t)$：
+
+      $$
+      \mathbb E[\delta_t \mid s_t, a_t] = A^\pi(s_t, a_t)
+      $$
+
+      所以 TD 误差是这一步的优势 $A^\pi(s_t, a_t)$ 的无偏估计，这是 GAE 论文（1506.02438）的式 10。论文说这时拿它当权重，得到的是折扣的策略梯度 $g^\gamma$ 的无偏估计；$\gamma = 1$ 时 $g^\gamma$ 就是当前策略下期望回报的梯度 $\nabla J$，$\gamma < 1$ 时两者不同（论文脚注 1；按折扣的目标严格求梯度，第 $t$ 步还要乘 $\gamma^t$，见本页「推导」一节）。本页说「对 $\nabla J$ 无偏」都按 $\gamma = 1$。论文紧接着说，$V$ 不是真值时会得到有偏的策略梯度估计；严格说是一般有偏，多出来的项不随动作变时梯度仍然无偏（见下面 **critic 有误差时。** 的几条）。
+
+      **critic 有误差时。** 记 $e(s) = \hat V(s) - V^\pi(s)$，用 $\hat V$ 算的 TD 误差的条件期望比优势多出
+
+      $$
+      \gamma\,\mathbb E[e(s_{t+1}) \mid s_t, a_t] - e(s_t)
+      $$
+
+      - $-e(s_t)$ 只和状态有关，不随这一步的动作变。乘上 score 以后期望是 0，等于换了一个 baseline：不带来偏差，只影响方差。
+      - $\gamma\,\mathbb E[e(s_{t+1}) \mid s_t, a_t]$ 一般随动作变：critic 高估了某个动作通向的状态，这个动作就被多推一把。偏差来自这一项。
+      - 误差在每个状态（包括终点）都是同一个常数 $c$ 时，多出来的是 $(\gamma - 1)c$，和动作无关，梯度不受影响。但终点的 $\hat V$ 一般取 0，这时多出来的是 $\gamma c \Pr(s_{t+1}\ \text{没结束} \mid s_t, a_t) - c$：结束回合的动作（LLM 里是结束的 token）的优势相对多出 $-\gamma c$，critic 一直高估时，策略被推着不结束（这一步是按式子推的）。
+
+      **n 步。** $n$ 步优势里 critic 的误差只剩 $\gamma^n\,\mathbb E[e(s_{t+n}) \mid s_t, a_t] - e(s_t)$，后一项同样不带偏差；走到回合结束时没有前一项，就回到带 baseline 的 REINFORCE，对 $\nabla J$ 无偏。本页的图在一条链上把这件事画了出来。
+
+      **追问：critic 用蒙特卡洛回报训出来，用它的 actor 还有偏吗？** 有。Sutton & Barto 第 2 版 §13.5（作者网站 2020 年修订的版本）说，梯度估计的偏差不是自举本身带来的：只要拿 $\hat V(s_{t+1})$ 构造一步的回报来评估动作，即使 critic 是用蒙特卡洛方法学的，actor 也有偏。2018 年的印刷版这一段写的是「只有通过自举才引入偏差」，并把只当 baseline 用的不算 actor-critic。答题时分开说：critic 只当 baseline 时无偏；拿学出来的 critic 评估动作时一般有偏，偏差多大看 critic 在下一个状态上准不准。2020 年的版本也说，只当 baseline 时价值函数是在动作之前估的，评估不了这个动作，拿来评估动作时才叫 critic。反过来，VinePPO 在每个中间状态上现采续写、拿回报的平均当价值，用它算的 TD 误差论文说是无偏的（见本页「面试追问」一节里讲 LLM 为什么常常不用 critic 的那道题）。
+  - id: ac-compare
+    type: 对比
+    q: 对照本页「图示」一节，比较蒙特卡洛回报减 $\hat V$、TD 误差、$n$ 步优势和 GAE 四种优势估计的偏差和方差。再算一条 3 步的轨迹：reward 是 $(0, 0, 1)$，$\gamma = 1$，critic 给的 $\hat V(s_0), \hat V(s_1), \hat V(s_2)$ 是 0.6、0.3、0.9，第 3 步以后回合结束。求 $t = 0$ 时的 TD 误差、2 步优势、蒙特卡洛回报减 $\hat V$，以及 $\lambda = 0.5$ 的 GAE。
+    a: |
+      **四种估计。** 图里的链上 critic 的误差随离终点的步数变大，纵轴是从 $s_0$ 出发的回报估 $V(s_0)$ 的均方误差。
+
+      - **蒙特卡洛回报减 $\hat V$**（图里 $n = 8$）：整条回报不用 critic 自举，图里它对 $V(s_0)$ 无偏；拿它当权重的策略梯度对 $\nabla J$ 无偏，因为 $\hat V(s_t)$ 只当 baseline，它不准只让优势差一个不随动作变的 $-e(s_t)$（所以严格说它对 $A^\pi$ 本身并不无偏）；reward 的噪声全部进来，critic 自己的噪声不大时方差最大。
+      - **TD 误差**（$n = 1$）：只用一步的 reward，reward 带来的方差最小，critic 的误差和噪声却全部进来，偏差全看 $\hat V(s_{t+1})$ 准不准。图里 critic 准（$\Delta = \sigma = 0$）时它最好；$\Delta = \sigma = 1$ 时它的均方误差 1.781 还比蒙特卡洛回报的 2 小，$\Delta = \sigma = 2$ 时是 6.375，比蒙特卡洛回报还大。
+      - **$n$ 步优势**：在两者之间，critic 的误差乘上 $\gamma^n$，reward 带来的方差累加 $n$ 步（critic 的噪声也算在方差里，图里 $\sigma$ 大时总的方差先降后升）。图里 $\Delta = \sigma = 1$ 时 $n = 4$ 最好（1.5），critic 越差，最好的 $n$ 越大。
+      - **GAE**：各个 $n$ 步优势按 $(1-\lambda)\lambda^{n-1}$ 加权的平均，用一个连续的 $\lambda$ 代替整数的 $n$，图里没有画。$\lambda = 0$ 是 TD 误差，$\lambda = 1$ 是蒙特卡洛回报减 $\hat V$。
+
+      **3 步的轨迹。** 先算每一步的 TD 误差，$\hat V(s_3) = 0$：
+
+      $$
+      \delta_0 = -0.3,\quad \delta_1 = 0.6,\quad \delta_2 = 0.1
+      $$
+
+      - TD 误差：$\hat A_0 = \delta_0 = 0 + 0.3 - 0.6 = -0.3$。
+      - 2 步优势：$0 + 0 + 0.9 - 0.6 = 0.3$，正好是 $\delta_0 + \delta_1$。
+      - 蒙特卡洛回报减 $\hat V$：$1 - 0.6 = 0.4$，是三个 TD 误差之和。
+      - GAE（$\lambda = 0.5$）：$\delta_0 + 0.5\,\delta_1 + 0.25\,\delta_2 = 0.025$，也等于 $0.5 \times (-0.3) + 0.25 \times 0.3 + 0.25 \times 0.4$，即三个估计按 $(1-\lambda)$、$(1-\lambda)\lambda$ 和剩下的 $\lambda^2$ 加权。
+
+      这一条回答最后做对了，蒙特卡洛的估计说第一步好；critic 却觉得 $s_1$ 比 $s_0$ 差，TD 误差说第一步不好。哪个更可信取决于 critic：如果 $\hat V(s_1) = 0.3$ 低估了，TD 误差就把一个好的动作当成了坏的。这几个数是本页「手撕」一节的代码算的，测试里也和 `ppo_clip_gae.gae` 对过。
+  - id: ac-a3c
+    type: 概念
+    q: '`A3C` 和 `A2C` 是怎样的结构？并行的 actor 解决了什么问题，为什么 `A3C` 不用经验回放？'
+    a: |
+      **`A3C`（1602.01783）。** 全称是 asynchronous advantage actor-critic。一个策略 $\pi(a_t \mid s_t; \theta)$ 和一个价值 $V(s_t; \theta_v)$，实际中总会共享一部分参数，论文通常用的网络除输出层以外都共享（策略是一个 softmax 输出，价值是一个线性输出）。每个线程拷一份参数、和自己的环境交互，走满 $t_{\max}$ 步或回合结束就算一次梯度（补充材料第 8 节写的部分 Atari 和赛车模拟器的实验在一台机器上开 16 个线程、不用 GPU，$t_{\max} = 5$）：从最后一个状态的 $V$ 自举，倒数第一个状态用一步回报、倒数第二个用两步，依此类推，优势是 $n$ 步回报减 $V(s_t)$。梯度异步地加到共享的参数上，不加锁（论文说是 Hogwild! 式的更新）。目标里还加了策略的熵（Atari 和赛车模拟器的实验里系数是 0.01），防止过早收敛到次优的确定性策略。
+
+      **并行解决了什么。** on-policy 采的数据一条接一条，前后高度相关，直接拿来训神经网络不稳定。DQN 用经验回放打乱，但回放的数据是旧参数采的，只能 off-policy 地学（见「TD 学习、Q-learning 与 DQN」那一页）。`A3C` 让多个 actor 同时在不同的状态里探索（不同线程还用不同的探索策略），共享的参数收到的一串更新来自不同的线程和环境，论文说这比单个 agent 的在线更新在时间上相关性小，就能稳定地训 on-policy 的方法（SARSA、$n$ 步方法、actor-critic）。每一次更新仍只用一个线程自己那几步的数据，把所有 actor 的数据并成一次更新的是下面的 `A2C`。论文说训练时间随线程数大致线性地下降；在 57 个 Atari 游戏上，`A3C` 用 16 个 CPU 核训 4 天（别的方法在 GPU 上训 8 到 10 天），人类归一化分数的平均超过了当时最好的方法，中位数没有超过。
+
+      **`A2C`。** OpenAI 2017 年的博客介绍的同步、确定性的版本（博客说这个名字此前已有几篇论文用过）：等每个 actor 跑完自己那一段，再按所有 actor 平均更新一次。博客开头说它和 `A3C` 表现相当，后文说大 batch 更能用好 GPU，他们的同步实现比自己的异步实现表现更好，没看到异步带来的噪声有什么好处。这是博客，不是同行评审的论文。
+
+      **到 LLM。** 采样和训练分开、采样并行的结构还在：rollout 在推理引擎上并行地采，训练在另一组卡上做，或者和推理分时共用同一组卡。异步时训练用的数据来自落后几步的策略，又回到了 off-policy 的问题，常用重要性采样修正。
+  - id: ac-llm-critic
+    type: 开放
+    q: LLM 的 RL 里为什么常常不用 critic？GRPO、VinePPO 各用什么代替它？要让 value model 回来，可以怎么做？
+    a: |
+      **critic 难在哪。** reward 多半只在回答结束时给一次，早期前缀的价值要预测「这道题最后能不能做对」，是一个难的回归问题；value model 通常和策略一样大，从 reward model 或策略初始化，显存和计算都翻倍，初始化本身也带来偏差（`VC-PPO`、`VAPO` 的处理见「PPO 细节：clip、GAE 与 value model」那一页）。本页的图说明 critic 差时一步的 TD 目标的误差比蒙特卡洛回报还大，这时一步就自举反而有害；不过在图的整个滑块范围里，均方误差最小的 $n$ 都不到 8，多走几步再自举仍比完全不用 critic 好。
+
+      **critic 有多差。** VinePPO（2410.01679 v2，ICML 2025）在数学推理上量过 PPO 的 value network：v2 的摘要说它对期望回报的估计常常很差（v1 的摘要没有这一句）。论文第 7 节在 `DeepSeekMath 7B` 和 MATH 上，把 256 次蒙特卡洛采样的平均当真值，PPO 的 value network 估得准（误差不到 0.05）的比例从很低慢慢升到 65%，VinePPO 一直在 70% 到 90%；从同一个中间状态采 5 个候选的下一步，PPO 的 value network 挑出真值最高的那一步的准确率在大部分训练时间里接近随机（图 8b）。
+
+      **代替一：组内 baseline。** GRPO、RLOO 每道题采一组回答，拿组里的 reward 当 baseline：RLOO 减去其余回答的平均（留一），GRPO 减去整组的均值（包括这条自己）、再除以组内的标准差。回答里每个 token 的优势都一样，不需要 critic（见「baseline、优势与方差缩减」那一页）。代价是只有序列级的信用，每道题要采多条。
+
+      **代替二：从中间前缀再采样。** 语言环境可以从任意前缀重新开始：VinePPO 把中间状态对应的前缀重新喂给当前的策略，采 $K$ 条续写，回报的平均当这个前缀的价值，是无偏的蒙特卡洛估值，再用这些估值代替 value network 算每一步的优势。式 6 就是用这些估值算的一步 TD 误差，论文说对任意 $K \ge 1$ 策略梯度都无偏；按本页「推导」一节的偏差式子，这是因为 $s_{t+1}$ 的估值是在这个状态上现采的，误差的条件期望是 0，学出来的 critic 一般做不到（这一句是按式子推的）。v2 的摘要说在 MATH 和 GSM8K 上一直好于 PPO 和其他基线，墙钟时间也更短（最多 3.0 倍）。代价是每个中间状态都要多采 $K$ 条。
+
+      **让 value model 回来。** GenAC（2604.10701，4 位作者，v2）认为判别式的 critic 难训，部分是因为一次性输出一个标量、表达能力有限，它的 scaling 实验也显示这种 critic 规模变大不稳定地变好；它换成先做链式思考、再给出价值的生成式 critic，并用 In-Context Conditioning 让 critic 跟上当前的 actor。摘要说价值的近似、排序的可靠性和分布外的泛化都更好，下游的 RL 表现好于用价值和不用价值的两类基线（摘要没写模型和数字）。
+
+      **追问：2026 年让 critic 回来的思路还有哪些？** 下面三篇都只看了摘要。2026 年的 2608.16739（3 位作者）提出特权 value function，在不让策略目标有偏的前提下注入额外的、和任务相关的 token 级信号（摘要没说是什么信息），又提出 `TETHER`，按 value function 的准确度在组相对 baseline 和价值 baseline 之间自适应地插值；摘要说在几个推理任务上，两者都稳定地好于标准的价值 baseline，和只减均值的 GRPO 相当或更好。「特权」通常指 actor 看不到的信息，如果是这样，它用的正是「baseline 可以依赖 actor 看不到的信息」这一条（这是本页的推测，摘要没有这样说）。2026 年的 2610.16794（`TPPO`，9 位作者）说相邻前缀的价值可以写成贝叶斯分解、在 log-odds 上是加性的更新，据此把价值的 logit 写成各位置标量输出的累加、只用最终结果监督，数学推理的综合分比 PPO 高 7.0 分（`Qwen3-4B-Base`）和 8.4 分（`Qwen3-8B-Base`）。2026 年的 2609.37825（`πPPO`，8 位作者）把同一道题已验证的成功和失败回答当作对比证据交给 critic 判断中间步骤，策略优化和部署接口不变；摘要说价值估计明显变准，在难的数学推理 benchmark 上好于代表性的 actor-critic 和不用 critic 的基线，换成小得多的 critic 也有效。
+
+      **追问：VinePPO 的蒙特卡洛估值太贵，怎么省？** 2026 年的 ProbePO（2610.24515，5 位作者，NeurIPS 2026 的 workshop 论文，只看了摘要）只在少数中间状态上估值：用不依赖 reward 的不确定性分数挑出部分解，在有上限的续写预算下估期望的 verifier reward。它重新分配、不替换 GRPO 的轨迹级优势，保持每条轨迹的平均 token 级优势不变，续写只用来测量、不进训练数据。在 1.5B 到 7B 的三个 `DeepSeekMath` 和 `Qwen` 系列模型上，18 组「模型 × benchmark」里有 16 组在评测的四种方法里准确率最高，也一直好于 GRPO；在 `DeepSeekMath-7B` 上和密集探针的 VinePPO 比，六个 benchmark 都更高，端到端的训练时间省了 76%。
+  - id: ac-code
+    type: 手撕
+    q: 用 NumPy 写 TD 误差、$n$ 步优势、本页那条链上 $n$ 步回报的精确偏差和方差、TD(0) 的 critic 更新和表格型的 one-step actor-critic。怎么测它们写对了？
+    a: |
+      实现见本页「手撕」一节的 `actor_critic.py`，要点：
+
+      - **TD 误差**：values 比 rewards 多一个，最后一个是回合结束以后的 $V = 0$，一行向量运算。
+      - **$n$ 步优势**：每个 $t$ 走 $\min(n, L - t)$ 步（$L$ 是轨迹长度），把这几步折扣的 reward 加上折扣后的最后一个状态的 $V$，再减 $V(s_t)$；离结尾不到 $n$ 步时自动变成蒙特卡洛回报减 $V$。
+      - **链上的偏差和方差**：前 $n$ 步 reward 之和是二项分布，critic 的噪声取 $\pm 1$，一共 $2(n + 1)$ 种情况，按概率加权求期望和方差。
+      - **critic 和 actor**：critic 朝 TD 目标走一步，回合结束时不自举；actor 在这一格的 logits 上加 $\eta\,\delta$ 乘上 one-hot 减 $\pi$，$\delta$ 用 critic 更新前的 $V$ 算。
+
+      **测试要查的。** $\lambda = 0$ 的 `ppo_clip_gae.gae` 等于 TD 误差，也等于 1 步优势；$n$ 走到结尾（以及更大）等于蒙特卡洛回报减 $V$，也等于 $\lambda = 1$ 的 GAE；GAE 等于 $n$ 步优势按 $(1-\lambda)\lambda^{n-1}$ 加权、剩下的权重给到结尾为止的那一项；在「MDP、回报与 Bellman 方程」那一页的 token 树上，$V$ 是真值时 1、2、3 步优势的期望都等于优势（穷举），critic 在第 2 层高估 0.1 时只有 2 步的跟着偏 0.1；链上偏差和方差的闭式、图里的数和均方误差最小的 $n$（打平时取小的）；本页对比题的 3 步轨迹；critic 的一步更新；均匀策略下 TD(0) 收敛到 `mdp_bellman.policy_evaluation` 的解（固定种子、5000 个回合，误差小于 0.1）；actor-critic 用同一个种子跑 2000 个回合后，学到的策略在起点的价值超过 0.28（最优是 0.2975，均匀策略是 −0.4136）。
+related: [policy-gradient, baseline-advantage, td-q-learning, ppo-clip-gae]
+papers:
+  - { title: "Actor-Critic Algorithms", url: "https://proceedings.neurips.cc/paper_files/paper/1999/hash/6449f44a102fde848669bdd9eb6b76fa-Abstract.html", year: 1999 }
+  - { title: "Policy Gradient Methods for Reinforcement Learning with Function Approximation", url: "https://proceedings.neurips.cc/paper_files/paper/1999/hash/464d828b85b0bed98e80ade0a5c43b0f-Abstract.html", year: 1999 }
+  - { title: "High-Dimensional Continuous Control Using Generalized Advantage Estimation", arxiv: "1506.02438", year: 2015 }
+  - { title: "Continuous control with deep reinforcement learning", arxiv: "1509.02971", year: 2015 }
+  - { title: "Asynchronous Methods for Deep Reinforcement Learning", arxiv: "1602.01783", year: 2016 }
+  - { title: "OpenAI Baselines: ACKTR & A2C", url: "https://openai.com/index/openai-baselines-acktr-a2c/", year: 2017 }
+  - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }
+  - { title: "VinePPO: Refining Credit Assignment in RL Training of LLMs", arxiv: "2410.01679", year: 2024 }
+  - { title: "Bringing Value Models Back: Generative Critics for Value Modeling in LLM Reinforcement Learning", arxiv: "2604.10701", year: 2026 }
+  - { title: "Le Critique: Privileged Value Functions for LLM Reinforcement Learning", arxiv: "2608.16739", year: 2026 }
+  - { title: "Privy to the Foil: Recasting Value Estimation with a Self-Privileged Critic for RLVR", arxiv: "2609.37825", year: 2026 }
+  - { title: "TPPO: Tracking-Value PPO For Language Model Reasoning", arxiv: "2610.16794", year: 2026 }
+  - { title: "ProbePO: Sparse Probes, Redistributed Credit for Critic-Free LLM Reinforcement Learning", arxiv: "2610.24515", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import ActorCriticExplorer from '@/components/viz/ActorCriticExplorer';
+
+## 直觉
+
+「baseline、优势与方差缩减」那一页拿状态价值当 baseline，权重是 $R_t - V(s_t)$。$R_t$ 仍是从这一步到回合结束的整条回报，要等回合结束才知道，而且后面每一步的随机性都在里面，噪声大。
+
+actor-critic 更进一步：critic 不只当 baseline，还替 actor 评估这一步的动作。走了一步、拿到 reward $r_t$、到了 $s_{t+1}$，就用 $r_t + \gamma \hat V(s_{t+1})$ 代替 $R_t$（$\gamma$ 是折扣，$\hat V$ 是 critic 估的状态价值），权重变成 TD 误差。后面的随机性交给 critic 的估计，reward 带来的方差小了（Sutton & Barto 第 2 版 §13.5 说一步回报在方差上往往好于整条回报）；代价是 critic 不准时估计有偏，critic 自己的噪声也会进来。在一步和整条之间，还可以走 $n$ 步再自举。
+
+LLM 里 PPO 的 value model 就是 critic，GAE 是把各个 $n$ 混在一起的优势估计；GRPO、RLOO 不要 critic，回到了带 baseline 的 REINFORCE。
+
+<mark>actor-critic 用 critic 的 TD 误差当优势：critic 准时它是优势的无偏估计、方差小，critic 不准时有偏。n 步回报在偏差和方差之间折中，critic 越差，越该多走几步再自举。</mark>
+
+## 图示
+
+<ActorCriticExplorer client:visible />
+
+一条 8 步的链，每一步的 reward 以 1/2 的概率是 1，所以 $V(s_t) = (8 - t)/2$。critic 的误差离终点越远越大，是 $\frac{8-t}{8}(\Delta + \sigma\varepsilon)$：$\Delta$ 是系统偏差，$\varepsilon$ 以 1/2 的概率取 $\pm 1$。从 $s_0$ 出发，走 $n$ 步再用 $\hat V(s_n)$ 自举，看这个回报估 $V(s_0)$ 的偏差平方、方差和均方误差随 $n$ 怎么变。拖 $\Delta$ 和 $\sigma$：critic 准时 $n = 1$ 最好，critic 越差，均方误差最小的 $n$ 越往右。链和 critic 是编的，读数按公式精确算出，示意。电脑上把鼠标移到曲线、链或读数上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+## 推导
+
+**TD 误差和优势。** $\gamma$ 是折扣，$r_t$ 是第 $t$ 步的 reward。用 critic 的估计 $\hat V$ 算的 TD 误差是
+
+$$
+\delta_t = r_t + \gamma \hat V(s_{t+1}) - \hat V(s_t)
+$$
+
+$V^\pi$、$Q^\pi$ 是按当前策略 $\pi$ 往后走的状态价值和动作价值，优势 $A^\pi = Q^\pi - V^\pi$，$J$ 是从起点出发的期望回报。$\hat V = V^\pi$ 时，按 Bellman 方程 $\mathbb E[r_t + \gamma V^\pi(s_{t+1}) \mid s_t, a_t] = Q^\pi(s_t, a_t)$，所以 $\mathbb E[\delta_t \mid s_t, a_t] = A^\pi(s_t, a_t)$：TD 误差是这一步优势的无偏估计，拿它代替 $R_t - V(s_t)$，$\gamma = 1$ 时策略梯度对 $\nabla J$ 仍然无偏（$\gamma < 1$ 时还要在第 $t$ 步乘 $\gamma^t$，见下面 actor 的更新）。$\hat V$ 有误差 $e(s) = \hat V(s) - V^\pi(s)$ 时，条件期望多出 $\gamma\,\mathbb E[e(s_{t+1}) \mid s_t, a_t] - e(s_t)$。后一项不随动作变，在梯度里期望是 0；前一项随动作变，是偏差的来源。
+
+**n 步回报。** 记从第 $t$ 步起的 $n$ 步回报为
+
+$$
+R_t^{(n)} = \textstyle\sum_{k<n} \gamma^k r_{t+k} + \gamma^n \hat V(s_{t+n})
+$$
+
+离结尾不到 $n$ 步时只加到结尾（$\hat V$ 在回合结束以后是 0），$R_t^{(n)}$ 就是蒙特卡洛回报 $R_t$。它的期望里 critic 的误差只剩 $\gamma^n\,\mathbb E[e(s_{t+n})]$，Sutton & Barto 第 2 版式 7.3 把这叫作误差缩减性质：$n$ 步回报的期望离 $V^\pi$ 的最大误差不超过 $\hat V$ 的最大误差乘 $\gamma^n$。$\gamma = 1$ 时这个界不会变小，误差变小要靠越往后的状态 critic 越准，或者回合在 $t + n$ 之前就结束了（本页的图就是这样设的）。reward 带来的方差则相反，随机性累加了 $n$ 步；critic 自己的噪声也算在方差里，图里它和偏差一起随 $n$ 变小，所以总的方差不一定随 $n$ 变大，$\sigma$ 从 1.2 起方差先降后升，$\sigma = 2$ 时在 $n = 6$ 最小。
+
+图里的链上 $\gamma = 1$，每步 reward 的方差是 1/4，误差 $\frac{8-n}{8}(\Delta + \sigma\varepsilon)$ 和 reward 独立，所以从 $s_0$ 出发的偏差是 $\frac{8-n}{8}\Delta$，均方误差是
+
+$$
+\frac{n}{4} + \left(\frac{8-n}{8}\right)^2 (\Delta^2 + \sigma^2)
+$$
+
+把 $n$ 当成连续的，它最小在 $n = 8\left(1 - \frac{1}{\Delta^2 + \sigma^2}\right)$：$\Delta^2 + \sigma^2 \le 1$ 时 $n = 1$ 最好，$\Delta = \sigma = 1$ 时是 4，$\Delta = \sigma = 2$ 时是 7。critic 越差，越该多走几步。
+
+**GAE。** 与其挑一个 $n$，不如把各个 $n$ 步优势 $\hat A_t^{(n)} = R_t^{(n)} - \hat V(s_t)$ 按 $(1-\lambda)\lambda^{n-1}$ 加权平均，这就是 GAE（1506.02438），它正好等于 TD 误差按 $(\gamma\lambda)^l$ 加权求和：
+
+$$
+\hat A_t^{\text{GAE}} = \textstyle\sum_{l \ge 0} (\gamma\lambda)^l \delta_{t+l}
+$$
+
+$\lambda = 0$ 是 TD 误差，$\lambda = 1$ 是蒙特卡洛回报减 $\hat V$。递推的写法和 LLM 里的取值见「PPO 细节：clip、GAE 与 value model」那一页，TD(λ) 的来历见「TD 学习、Q-learning 与 DQN」那一页。
+
+**critic 怎么训。** 最常见的是朝 TD 目标回归：$\hat V(s_t) \leftarrow \hat V(s_t) + \eta\,\delta_t$（表格型，$\eta$ 是步长），或者对 $(\hat V(s_t) - \text{目标})^2$ 求梯度、目标当常数，目标也可以换成 $n$ 步回报或 λ-回报（`A3C` 用 $n$ 步回报，PPO 用 λ-回报）。Konda & Tsitsiklis（1999）分析的 actor-critic 用两个时间尺度：critic 是线性的 TD 学习、步长更大，actor 更新得更慢，他们指出 critic 的特征应当张成由 actor 的参数化决定的那个子空间。Sutton 等（1999）同时证明了，用满足一定条件的近似价值函数，仍然能从经验得到梯度的无偏估计（第 1058 页；定理 2 的条件是近似的 $Q$ 和策略的参数化相容，并且已经按均方误差拟合到局部最优，这时把它代进策略梯度定理，梯度不变）。
+
+**actor 怎么更新。** 每走一步，$\theta \leftarrow \theta + \eta\,\delta_t \nabla_\theta \log \pi_\theta(a_t \mid s_t)$，$\delta_t$ 当常数，不对 critic 求导。严格按折扣的目标求梯度，第 $t$ 步还要乘 $\gamma^t$（Sutton & Barto 第 2 版 §13.5 伪代码里的 $I$），常见的实现大多不乘。确定性的 actor-critic（`DDPG`，1509.02971）用于连续动作：actor 直接输出动作，critic 学 $Q$，靠经验回放和目标网络 off-policy 地训练，和 LLM 关系不大。
+
+## 手撕
+
+NumPy：`td_errors` 和 `n_step_advantages` 是两种优势估计，`chain_error` 按 reward 之和与 critic 的噪声枚举，精确算本页那条链上 $n$ 步回报的偏差和方差，`critic_step` 是 TD(0) 的一步更新，`actor_critic` 在「MDP、回报与 Bellman 方程」那一页的 4 × 4 网格上跑表格型的 one-step actor-critic，随机数用 `mulberry32`。只跑 critic 的 `td0_critic`、图里的三条曲线 `chain_curves` 和均方误差最小的 `best_n` 也在 `actor_critic.py` 里，本页「手撕」一节没有列出。测试拿 `ppo_clip_gae.gae` 对照 $\lambda = 0$、$\lambda = 1$ 和一般的 $\lambda$，在 token 树上穷举 $n$ 步优势的期望，检查链上的闭式和图里的数，TD(0) 收敛到 `mdp_bellman.policy_evaluation` 的解，actor-critic 学到接近最优的策略（这两条用 `mulberry32` 固定种子，只查区间）。
+
+<AnnotatedCode src="rl-basics/actor_critic.py" region="main" />
