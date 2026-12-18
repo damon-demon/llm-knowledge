@@ -1618,3 +1618,21 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .mex__read b { color: var(--accent); }
 .mex__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .mex__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* rl-env-interface：3 轮 rollout 的 token 块（主色框是策略写的、mask 1，灰色虚线框是题目和观测、mask 0），块下面是 mask 或 log π */
+.rex__tok rect { fill: var(--surface); stroke-width: 1; }
+.rex__tok--act rect { stroke: var(--accent); }
+.rex__tok--obs rect { stroke: var(--viz-muted); stroke-dasharray: 2 1.5; }
+.rex__tok--warn rect { fill: var(--warn-bg); stroke: var(--warn-text); }
+.viz-svg .rex__t { font-size: 8px; font-family: var(--font-mono); fill: var(--text); pointer-events: none; }
+.viz-svg .rex__tok--obs .rex__t { fill: var(--text-2); }
+.viz-svg .rex__m { font-size: 7px; font-family: var(--font-mono); fill: var(--text-2); pointer-events: none; }
+.viz-svg .rex__lab { font-size: 8px; fill: var(--text-2); }
+.viz-svg .rex__hit, .viz-svg [data-hl-on] .rex__hit { fill: transparent; stroke: none; }
+.viz-svg .rex__end { font-size: 8.5px; fill: var(--accent); font-weight: 700; }
+.viz-svg .rex__end--trunc { fill: var(--warn-text); }
+.viz-svg .rex__note { font-size: 8px; fill: var(--text-2); }
+.rex__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.rex__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.rex__read b { color: var(--accent); }
+.rex__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
