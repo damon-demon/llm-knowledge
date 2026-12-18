@@ -175,6 +175,14 @@ describe('the figure', () => {
     expect(ringAt(small, 15) && ringAt(small, 21)).toBe(true);
     expect(ringAt(small, SH_START) || ringAt(small, SH_BONUS)).toBe(false);
     expect(count(small, /class="shx__ring/g)).toBe(2);
+    // 横着的箭头也朝对的方向：左下角 (4, 0) 朝右，右下角 (4, 4) 朝左；目标和起点的字写在各自的格子上
+    const [lx, rx] = [shCX(20), shCX(24)];
+    const ay = (s: number) => shCY(s) + SHX.AY;
+    expect(html).toContain(`<line x1="${lx + SHX.ARROW[0]}" y1="${ay(20)}" x2="${lx + SHX.ARROW[1]}" y2="${ay(20)}"`);
+    expect(html).toContain(`<line x1="${rx - SHX.ARROW[0]}" y1="${ay(24)}" x2="${rx - SHX.ARROW[1]}" y2="${ay(24)}"`);
+    expect(html).not.toContain(`<line x1="${lx - SHX.ARROW[0]}" y1="${ay(20)}"`);
+    expect(html).toContain(`<text class="shx__lab shx__lab--goal" x="${shCX(SH_GOAL)}" y="${shCY(SH_GOAL) + 4}" text-anchor="middle">目标</text>`);
+    expect(html).toContain(`<text class="shx__lab" x="${shCX(SH_START) - half + 5}" y="${shCY(SH_START) - half + 11}">起点</text>`);
     for (const h of [html, pot, bonus]) expect(h).not.toContain('<!--');
   });
 
