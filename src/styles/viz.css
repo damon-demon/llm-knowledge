@@ -1439,3 +1439,35 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .pgs__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .pgs__read b { color: var(--accent); }
 .pgs__line[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- BaselineExplorer（baseline-advantage 的「图示」：单条回答减去常数 b 时的方差、方差最小的 b*，G 条回答时的留一和减组均值） ---------- */
+.blx .viz-svg { max-width: 560px; margin-inline: auto; }
+.blx__grid { stroke: var(--border); stroke-width: 1; }
+.blx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .blx__tick { font-size: 8px; fill: var(--text-2); }
+.viz-svg .blx__title { font-size: 8.5px; fill: var(--text); }
+.viz-svg .blx__lab { font-size: 8.5px; fill: var(--accent); font-weight: 700; }
+.blx__curve { fill: none; stroke-width: 2; }
+.blx__var .blx__curve, .blx__grp--loo .blx__curve { stroke: var(--accent); }
+.blx__grp--mean .blx__curve { stroke: var(--accent); stroke-dasharray: 5 3; }
+/* 细线外面套一条透明的粗线，接得到指针 */
+.viz-svg .blx__hit, .viz-svg [data-hl-on] .blx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.blx__pt--er { fill: var(--text-2); }
+.blx__pt--star { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.blx__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.2; }
+.blx__gdot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.2; }
+.blx__grp--mean .blx__gdot { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.blx__ref { stroke: var(--text-2); stroke-width: 1.2; }
+.blx__ref--none { stroke-dasharray: 4 3; }
+.blx__now { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 2 2; }
+.viz-svg .blx__legend text { font-size: 8.5px; fill: var(--text-2); }
+.blx__key { stroke-width: 2; }
+.blx__key--loo, .blx__key--mean { stroke: var(--accent); }
+.blx__key--mean { stroke-dasharray: 5 3; }
+.blx__key--none, .blx__key--er { stroke: var(--text-2); stroke-width: 1.2; }
+.blx__key--none { stroke-dasharray: 4 3; }
+.blx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.blx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.blx__read b { color: var(--accent); }
+.blx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.blx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
