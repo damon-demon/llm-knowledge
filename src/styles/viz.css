@@ -1705,3 +1705,22 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .chs__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 
 .chs__read b { white-space: nowrap; }
+
+/* ---------- ToolRlPanel（tool-use-rl 的 Compare 面板：三条示意的 rollout，每段是谁写的、几个 token、进不进 loss） ---------- */
+.cmp:has(.trp) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.trp) .cmp__arrow { display: none; }
+.trp__task { margin: 6px 0 0; font-size: 0.7rem; line-height: 1.45; color: var(--text-2); }
+.trp__rows { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+/* 策略写的行是主色的实线框，工具返回的行是虚线框；左边是谁写的，右边是文本，掩码在第二行靠右 */
+.trp__row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 6px; padding: 3px 5px; border-radius: 4px; font-size: 0.7rem; line-height: 1.45; }
+.trp__row--policy { border: 1px solid var(--accent); }
+.trp__row--tool { border: 1px dashed var(--viz-muted); }
+.trp__who { font-weight: 700; color: var(--text-2); white-space: nowrap; border-radius: 3px; }
+.trp__row--policy .trp__who { color: var(--accent); }
+.trp__text { font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); border-radius: 3px; }
+.trp__mask { grid-column: 2; justify-self: end; padding: 0 4px; border-radius: 3px; color: var(--text-2); white-space: nowrap; }
+.trp__mask--on { color: var(--accent); background: var(--accent-soft); }
+.trp__reward { margin: 6px 0 0; padding: 2px 4px; border-radius: 4px; font-size: 0.7rem; line-height: 1.45; color: var(--text); }
+.trp__who[data-hl-on], .trp__text[data-hl-on], .trp__mask[data-hl-on], .trp__reward[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.trp__count { margin: 4px 0 0; font-size: 0.7rem; text-align: center; color: var(--text-2); }
+.trp__count b { color: var(--accent); white-space: nowrap; }
