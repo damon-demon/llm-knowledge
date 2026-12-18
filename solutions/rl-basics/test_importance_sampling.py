@@ -187,3 +187,7 @@ def test_per_decision_and_full_trajectory_weights():
         rh = rho[list(seq)][None, :]
         rw = np.array([[0.0, 0.0, R[seq[-1]]]])
         assert per_decision_is(rh, rw) == pytest.approx(full_trajectory_is(rh, rw), abs=1e-12)
+    # 多条轨迹时按条平均：(0, 2) 整条和逐步都是 0.5；(2, 2) 整条 2.25 × 2 = 4.5，逐步 1.5 + 2.25 = 3.75
+    seqs = np.array([[0, 2], [2, 2]])
+    assert full_trajectory_is(rho[seqs], R[seqs]) == pytest.approx(2.5, abs=1e-12)
+    assert per_decision_is(rho[seqs], R[seqs]) == pytest.approx(2.125, abs=1e-12)

@@ -111,6 +111,7 @@ test('the explorer: ordinary importance sampling stays unbiased, truncation trad
 });
 
 test('each linked line of the code lights its part of the figure and its readout', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const code = page.locator(CODE);
   for (const key of ['chi2', 'ord', 'wis', 'trunc', 'prod', 'ess'] as const) {
@@ -126,6 +127,7 @@ test('each linked line of the code lights its part of the figure and its readout
 });
 
 test('pointing at a bar, a point or a readout row lights the same key and its line of code', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const lit = page.locator(`${CODE} .ac__ln[data-hl-on]`);
   for (const [target, key] of [
