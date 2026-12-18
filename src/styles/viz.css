@@ -1750,3 +1750,20 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .viz-explorable:has(.mtc) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- EnvScalePanel（env-scaling 的 Compare 面板：任务从哪来、怎样判分、哪些题留下） ---------- */
+.cmp:has(.esp) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.esp) .cmp__arrow { display: none; }
+.esp__line { margin: 6px 0 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 6px; padding: 2px 4px; border-radius: 4px; font-size: 0.7rem; line-height: 1.45; }
+.esp__k { font-weight: 700; color: var(--text-2); white-space: nowrap; }
+.esp__v { color: var(--text); }
+.esp__rule { margin: 6px 0 0; font-size: 0.7rem; line-height: 1.45; color: var(--text-2); }
+.esp__items { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+/* 留下的（自我出题里奖励大于 0 的）是主色的实线框，扔掉的是虚线框；上面是题面或说明，标签在下一行靠右 */
+.esp__item { display: grid; gap: 2px; padding: 3px 5px; border-radius: 4px; font-size: 0.7rem; line-height: 1.45; }
+.esp__item--keep { border: 1px solid var(--accent); }
+.esp__item--drop { border: 1px dashed var(--viz-muted); }
+.esp__what { color: var(--text); overflow-wrap: anywhere; }
+.esp__tag { justify-self: end; padding: 0 4px; border-radius: 3px; color: var(--text-2); white-space: nowrap; }
+.esp__item--keep .esp__tag { color: var(--accent); background: var(--accent-soft); }
+.esp__line[data-hl-on], .esp__item[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
