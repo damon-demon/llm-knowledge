@@ -38,6 +38,9 @@ test('the potential changes no arrow and adds 4k at the start, the bonus cell ma
   await expect(box).toHaveAttribute('data-kind', 'none');
   await expect(box).toHaveAttribute('data-k', '0.2');
   await expect(box).toHaveAttribute('data-gamma', '0.9');
+  await expect(fig.getByRole('slider', { name: KIND, exact: true })).toHaveAttribute('aria-valuetext', '不加');
+  await expect(fig.getByRole('slider', { name: K, exact: true })).toHaveAttribute('aria-valuetext', '0.2');
+  await expect(fig.getByRole('slider', { name: GAMMA, exact: true })).toHaveAttribute('aria-valuetext', '0.9');
   await expect(fig.locator('.shx__arrow')).toHaveCount(40);
   await expect(v('changed')).toHaveText('0');
   await expect(v('steps')).toHaveText('4');
@@ -46,6 +49,7 @@ test('the potential changes no arrow and adds 4k at the start, the bonus cell ma
 
   await kind(fig, 1);
   await expect(box).toHaveAttribute('data-kind', 'potential');
+  await expect(fig.getByRole('slider', { name: KIND, exact: true })).toHaveAttribute('aria-valuetext', '势函数');
   await expect(fig.locator('.shx__arrow')).toHaveCount(40);
   await expect(fig.locator('.shx__ring')).toHaveCount(0);
   await expect(v('steps')).toHaveText('4');
@@ -54,6 +58,7 @@ test('the potential changes no arrow and adds 4k at the start, the bonus cell ma
 
   await kind(fig, 2);
   await expect(box).toHaveAttribute('data-kind', 'bonus');
+  await expect(fig.getByRole('slider', { name: KIND, exact: true })).toHaveAttribute('aria-valuetext', '奖励格');
   await expect(v('changed')).toHaveText('14');
   await expect(fig.locator('.shx__ring')).toHaveCount(14);
   await expect(v('steps')).toHaveText('2');
@@ -120,7 +125,7 @@ test('pointing at a changed cell, the path or the bonus cell lights the same key
   test.slow();
   const mobile = info.project.name === 'mobile';
   const lit = page.locator(`${CODE} .ac__ln[data-hl-on]`);
-  // 轨迹经过奖励格的中心，所以奖励格指它的左下角（箭头、V′ 和变了的格子的框都不接指针）
+  // 轨迹经过奖励格的中心，所以奖励格指它的左下角（箭头和 V′ 不接指针，奖励格自己的虚线框不填充，指针落到下面的奖励格上）
   for (const [target, key, position] of [
     ['.shx__ring', 'same', undefined],
     ['.shx__path .shx__hit', 'path', undefined],
@@ -172,6 +177,8 @@ test('the figure fits, and every number and label stays inside its cell, at both
   const fig = await open(page);
   for (const key of ['Home', 'End'] as const) {
     for (const name of [KIND, K, GAMMA]) await fig.getByRole('slider', { name, exact: true }).press(key);
+    const ends = key === 'Home' ? ['不加', '0', '0.5'] : ['奖励格', '0.5', '0.95'];
+    for (const [i, name] of [KIND, K, GAMMA].entries()) await expect(fig.getByRole('slider', { name, exact: true })).toHaveAttribute('aria-valuetext', ends[i]);
     await expectFiguresFit(page);
     const out = await fig.evaluate((root) => {
       const half = 28;
@@ -182,7 +189,7 @@ test('the figure fits, and every number and label stays inside its cell, at both
         const cy = b.y + b.height / 2;
         const cell = cells.find((c) => cx >= c.x && cx <= c.x + c.width && cy >= c.y && cy <= c.y + c.height);
         if (!cell) return [t.textContent];
-        const inside = b.x >= cell.x + 1 && b.x + b.width <= cell.x + 2 * half - 1 && b.y >= cell.y + 1 && b.y + b.height <= cell.y + 2 * half - 1;
+        const inside = b.x >= cell.x + 1.5 && b.x + b.width <= cell.x + 2 * half - 1.5 && b.y >= cell.y + 1.5 && b.y + b.height <= cell.y + 2 * half - 1.5;
         return inside ? [] : [t.textContent];
       });
     });

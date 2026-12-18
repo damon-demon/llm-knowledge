@@ -125,3 +125,10 @@ def test_ties_count_as_one_set_of_optimal_actions():
     # (4, 1)：不加时往上、往右一样好；有奖励格以后只剩往上，第一个最优动作没变，集合变了
     assert best0[21].tolist() == [True, False, False, True]
     assert best[21].tolist() == [True, False, False, False]
+    # 终止状态的最优动作集合变了也不算
+    b0 = np.zeros((25, 4), dtype=bool)
+    b0[:, 0] = True
+    b1 = b0.copy()
+    b1[GOAL] = [False, True, False, False]
+    b1[START, 3] = True
+    assert changed_states(b1, b0, TERM) == [START]
