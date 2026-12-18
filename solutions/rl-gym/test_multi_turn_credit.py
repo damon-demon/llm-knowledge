@@ -71,6 +71,7 @@ def test_a_state_seen_twice_in_one_trajectory_is_one_group_and_discounting_is_pe
     a = gigpo_step_adv(trajs, gamma=0.5)
     m = (0.25 + 1.0 + 0.0) / 3
     assert a == [[0.25 - m, 0.0, 1.0 - m], [0.0 - m, 0.0, 0.0]]
+    assert gigpo_adv(trajs, gamma=0.5) == [[0.5 + x for x in a[0]], [-0.5 + x for x in a[1]]]
 
 
 def test_the_figure_group_under_each_estimator():

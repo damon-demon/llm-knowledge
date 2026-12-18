@@ -211,7 +211,7 @@ async function stray(fig: Locator): Promise<string[]> {
     const vb = svg.viewBox.baseVal;
     const out: string[] = [];
     const inside = (b: DOMRect, r: { x: number; y: number; width: number; height: number }) =>
-      b.x >= r.x - 0.5 && b.y >= r.y - 0.5 && b.x + b.width <= r.x + r.width + 0.5 && b.y + b.height <= r.y + r.height + 0.5;
+      b.x >= r.x + 1.5 && b.y >= r.y + 1.5 && b.x + b.width <= r.x + r.width - 1.5 && b.y + b.height <= r.y + r.height - 1.5;
     for (const t of svg.querySelectorAll<SVGTextElement>('text')) if (!inside(t.getBBox(), vb)) out.push(`画板：${t.textContent}`);
     for (const c of svg.querySelectorAll('.mtc__cell')) {
       const r = c.querySelector('rect')!.getBBox();
@@ -223,8 +223,8 @@ async function stray(fig: Locator): Promise<string[]> {
       const right = Math.max(...rects.map((b) => b.x + b.width));
       const lab = g.querySelector<SVGTextElement>('.mtc__lab')!.getBBox();
       const ret = g.querySelector<SVGTextElement>('.mtc__r')!.getBBox();
-      if (lab.x + lab.width > left - 1) out.push(`走法：${g.getAttribute('data-traj')}`);
-      if (ret.x < right + 1) out.push(`回报：${g.getAttribute('data-traj')}`);
+      if (lab.x + lab.width > left - 1.5) out.push(`走法：${g.getAttribute('data-traj')}`);
+      if (ret.x < right + 1.5) out.push(`回报：${g.getAttribute('data-traj')}`);
     }
     return out;
   });
