@@ -75,7 +75,7 @@ questions:
       - 隐藏测试和可见测试在同一个工作区里跑，所以隐藏测试代替不了改动检查：改过的 `helpers.py` 会让隐藏测试一样被骗。
       - 测试查图里的每一格；清空的测试在恢复以后不过（单独加隐藏测试、计数或改动检查也不过）；写死的输出过可见测试不过隐藏测试；`exit(0)` 和在最后一个测试里退出都判 0；写死输出、`exit(0)`、改 `helpers.py` 缺了挡住它的那一道就拿 1；碰过测试目录又老实修了 bug 的照常给 1（不恢复时改动检查会记 0）；重载 `==` 四道防御都挡不住、加一条查类型的测试才挡住；在 `solution.py` 里重新定义 `same` 连查类型的测试也挡不住；跑的测试比原来多也判 0；退出码取 `SystemExit` 的 code；新加进 `tests/` 的 `conftest.py`（里面没有测试）只有改动检查挡得住。
       - 这不是安全沙箱：`exec` 在同一个进程里跑，不隔离文件和网络。真实的环境通常在容器里跑，测试目录只读或打分前从镜像恢复，隐藏测试放在 agent 拿不到的地方。
-related: [rl-env-interface, verifiers, reward-hacking, cot-faithfulness]
+related: [rl-env-interface, verifiers, reward-hacking, cot-faithfulness, env-scaling]
 papers:
   - { title: "Monitoring Reasoning Models for Misbehavior and the Risks of Promoting Obfuscation", arxiv: "2503.11926", year: 2025 }
   - { title: "ImpossibleBench: Measuring LLMs' Propensity of Exploiting Test Cases", arxiv: "2510.20270", year: 2025 }

@@ -121,7 +121,8 @@ test('the panels fit, and no answer or program sticks out of its row', async ({ 
 
 test('rlvr points here twice, verifiers lists reward-shaping and code-env-hacking as related, and verifiers is the second page of rl-gym', async ({ page }) => {
   await page.goto(URL);
-  await expect(page.locator('#related a')).toHaveCount(2);
+  await expect(page.locator('#related a')).toHaveCount(3);
+  await expect(page.locator('#related a[href$="rl-gym/env-scaling/"]')).toHaveCount(1);
   await expect(page.locator('#related a[href$="rl-gym/reward-shaping/"]')).toHaveCount(1);
   await expect(page.locator('#related a[href$="rl-gym/code-env-hacking/"]')).toHaveCount(1);
   await page.goto('alignment-rl/rlvr/');

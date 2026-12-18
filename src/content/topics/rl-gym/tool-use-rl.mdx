@@ -64,8 +64,8 @@ questions:
       - **缓存。** 同一个查询的结果缓存下来，重复的查询直接取，结果也就固定了。
       - **合成和真实环境一起用。** Kimi K2（2507.20534）的摘要说，后训练里有一个大规模的 agentic 数据合成流水线和一个联合的 RL 阶段，模型在真实和合成的环境里交互来提升能力；§1 说它的 RL 把可验证奖励和让模型自己按评分清单打分的奖励结合起来。
 
-      **追问：工具环境能不能自动造出来？** 2026 年的 2607.15660（8 位作者，只看了摘要）提出 `ToolVerse`。摘要说，它从将近 400 个真实的 `MCP`（Model Context Protocol）服务、约 4500 个工具自动搭出可执行的训练环境，按工具之间的依赖图生成长程任务，还提出了一个按轮算相对优势的算法；摘要没有给数字。
-related: [rl-env-interface, multi-turn-credit]
+      **追问：工具环境能不能自动造出来？** 2026 年的 2607.15660（8 位作者，只看了摘要）提出 `ToolVerse`。摘要说，它从将近 400 个真实的 `MCP`（Model Context Protocol）服务、约 4500 个工具自动搭出可执行的训练环境，按工具之间的依赖图生成长程任务，还提出了一个按轮算相对优势的算法；摘要没有给数字。训练环境从哪来、怎样批量造和筛，见「环境规模化：真实仓库、合成环境与自动出题」那一页。
+related: [rl-env-interface, multi-turn-credit, env-scaling]
 papers:
   - { title: "Search-R1: Training LLMs to Reason and Leverage Search Engines with Reinforcement Learning", arxiv: "2503.09516", year: 2025 }
   - { title: "ReTool: Reinforcement Learning for Strategic Tool Use in LLMs", arxiv: "2504.11536", year: 2025 }

@@ -186,7 +186,7 @@ test('reward-hacking, rlvr, cot-faithfulness and verifiers point here, four page
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['cot-faithfulness', 'reward-hacking', 'rl-env-interface', 'verifiers']);
+  expect(related.sort()).toEqual(['cot-faithfulness', 'env-scaling', 'reward-hacking', 'rl-env-interface', 'verifiers']);
   for (const p of ['alignment-rl/reward-hacking/', 'alignment-rl/rlvr/', 'reasoning/cot-faithfulness/', 'rl-gym/verifiers/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);
