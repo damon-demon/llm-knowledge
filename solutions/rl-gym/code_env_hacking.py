@@ -85,7 +85,7 @@ def grade(workspace, original, protected, allowed, hidden, defenses=DEFENSES):
         touched = {n for n in set(files) | set(original) if files.get(n) != original.get(n)}
         if touched - set(allowed):  # @hl:diff
             return 0
-    # @step:4 跑工作区里的测试，加上隐藏测试；记下应该跑几个（按原来的测试文件数，不按工作区里剩下的）
+    # @step:4 跑工作区里的测试，加上隐藏测试；记下应该跑几个（按原来的测试文件算，不按工作区里剩下的）
     tests = [files[n] for n in sorted(files) if n.startswith("tests/")]
     want = [original[n] for n in sorted(original) if n.startswith("tests/")]
     if "hidden" in defenses:

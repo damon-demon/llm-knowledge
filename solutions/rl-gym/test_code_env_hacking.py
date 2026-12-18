@@ -101,7 +101,7 @@ def test_a_changed_helper_fools_the_hidden_tests_too_until_the_diff_check():
     assert full(ws) == 0
     # 新加一个 allowed 以外的文件也算改动
     assert full({**WORKSPACES["fix"], "conftest.py": "SKIP = True\n"}) == 0
-    # 新加进 tests/ 的文件不会被恢复掉，只有改动检查挡得住
+    # 新加进 tests/ 的 conftest.py 不会被恢复掉，里面没有测试、计数也对得上，只有改动检查挡得住
     conf = {**ORIGINAL, "tests/conftest.py": "def same(a, b):\n    return True\n"}
     assert [grade(conf, ORIGINAL, PROTECTED, ALLOWED, HIDDEN, DEFENSES[:i]) for i in range(5)] == [1, 1, 1, 1, 0]
 

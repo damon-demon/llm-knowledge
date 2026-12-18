@@ -72,9 +72,6 @@ export function ShapingPlot({ kind, k, gamma }: Props) {
         {kind === 'bonus' && (
           <g className="shx__bonus" data-hl="bonus">
             <rect className="shx__bcell" x={shCX(SH_BONUS) - half + 2} y={shCY(SH_BONUS) - half + 2} width={SHX.CELL - 4} height={SHX.CELL - 4} rx={3} />
-            <text className="shx__blab" x={shCX(SH_BONUS) + half - 5} y={shCY(SH_BONUS) - half + 11} textAnchor="end">
-              {`+${shFmt(k)}`}
-            </text>
           </g>
         )}
         {res.changed.length > 0 && (
@@ -119,6 +116,12 @@ export function ShapingPlot({ kind, k, gamma }: Props) {
               {shFmt(res.V[s])}
             </text>
           ))}
+        {/* 「+k」和「目标」「起点」一样最后画、不带 data-hl：轨迹和箭头经过奖励格时不盖住它 */}
+        {kind === 'bonus' && (
+          <text className="shx__blab" x={shCX(SH_BONUS) + half - 5} y={shCY(SH_BONUS) - half + 11} textAnchor="end">
+            {`+${shFmt(k)}`}
+          </text>
+        )}
         <text className="shx__lab shx__lab--goal" x={shCX(SH_GOAL)} y={shCY(SH_GOAL) + 4} textAnchor="middle">
           目标
         </text>
