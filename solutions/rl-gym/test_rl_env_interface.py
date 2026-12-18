@@ -43,6 +43,7 @@ def test_calculator_precedence_and_errors():
     assert calc("17+25") == 42 and calc("42×3") == 126 and calc("(17+25)×3") == 126
     assert calc("2+3×4") == 14
     assert calc("17+") is None and calc("(17") is None and calc("") is None
+    assert calc("17+25)") is None and calc("42×") is None
 
 
 def test_step_returns_the_five_values():
@@ -62,7 +63,7 @@ def test_turn_limit_truncates_and_an_answer_on_the_last_turn_terminates():
     env.step("<calc>17+25</calc>")
     assert env.step("<calc>42×3</calc>")[:4] == ("<result>126</result>", 0.0, False, True)
     env.reset()  # reset 把轮数清零
-    env.step("<calc>17+25</calc>")
+    assert env.step("<calc>17+25</calc>")[:4] == ("<result>42</result>", 0.0, False, False)
     assert env.step("<answer>126</answer>")[:4] == ("", 1.0, True, False)
 
 

@@ -146,6 +146,6 @@ def replay_logprobs(policy, ids, mask):
 
 
 def value_target(reward, v_next, gamma, terminated):
-    # @step:5 价值目标：终止时只有 r；截断或没结束时接上 γV(s′)
+    # @step:5 价值目标：终止时只有 rₜ；截断或没结束时接上 γV(sₜ₊₁)
     return reward if terminated else reward + gamma * v_next
 # @endregion

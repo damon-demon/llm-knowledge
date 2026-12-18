@@ -58,6 +58,8 @@ describe('the toy tokenizer and calculator', () => {
     expect(reEval('17+')).toBeNull();
     expect(reEval('(17')).toBeNull();
     expect(reEval('')).toBeNull();
+    expect(reEval('17+25)')).toBeNull();
+    expect(reEval('42×')).toBeNull();
   });
 });
 
