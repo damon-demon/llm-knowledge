@@ -42,7 +42,7 @@ questions:
       - **$\lambda = 0.95$**：权重按 $0.95^l$ 衰减，第 10 步还有 0.60，权重之和 $1/(1-\lambda) = 20$。偏差和方差的折中，PPO 的常用取值。
       - **$\lambda = 1$**：所有柱子都是 1，中间的 $V$ 全部抵消，$\hat A_t = \sum_l r_{t+l} - V(s_t)$，就是蒙特卡洛回报减去 baseline。代进策略梯度无偏，不管 $V$ 准不准，但把后面所有 reward 的噪声都加了进来，方差最大。
 
-      LLM 的 RLHF 里 reward model 的分数只在最后一个 token 上。它对前面第 $l$ 个 token 的优势的直接贡献是 $\lambda^l$：$\lambda = 0.95$ 时，离结尾 100 个 token 只剩 $0.95^{100} \approx 0.006$，其余要靠 $V$ 传回来。这就是长回答上 $\lambda < 1$ 的问题（见本页「面试追问」里长思维链那一题）：`VC-PPO`（2503.01491）让 value model 的回归目标用 $\lambda = 1$，policy 的优势仍用 0.95；`VAPO`（2504.05118）让 policy 的 $\lambda$ 随回答长度 $l$ 变化，$\lambda = 1 - 1/(\alpha l)$，$\alpha = 0.05$，这样权重之和 $1/(1-\lambda) = \alpha l$，和回答长度成正比。
+      LLM 的 RLHF 里 reward model 的分数只在最后一个 token 上。它对前面第 $l$ 个 token 的优势的直接贡献是 $\lambda^l$：$\lambda = 0.95$ 时，离结尾 100 个 token 只剩 $0.95^{100} \approx 0.006$，其余要靠 $V$ 传回来。这就是长回答上 $\lambda < 1$ 的问题（见本页「面试追问」里长思维链那一题）：`VC-PPO`（2503.01491）让 value model 的回归目标用 $\lambda = 1$，policy 的优势仍用 0.95；`VAPO`（2504.05118）让 policy 的 $\lambda$ 随回答长度 $l$ 变化，$\lambda = 1 - 1/(\alpha l)$，$\alpha = 0.05$，这样权重之和 $1/(1-\lambda) = \alpha l$，和回答长度成正比。多轮 agent 里把一轮当一步做 GAE，见「多轮 credit assignment：轮级优势、锚状态与树形 rollout」那一页。
   - id: ppo-gae-calc
     type: 计算
     q: 一条 3 个 token 的回答，$\gamma = 1$，只有最后一个 token 拿到 reward 1（不计 KL），value model 给出 $V = 0.5, 0.6, 0.8$。分别用 $\lambda = 0$、0.5、1 算每个 token 的优势和 value model 的回归目标。
@@ -127,7 +127,7 @@ questions:
       7. **value clip 取 max**：取 min 时，$V$ 背离回报超过 $\varepsilon$ 反而取到截断的一支、梯度为 0，偏掉的 $V$ 拉不回来。
 
       测试：$\lambda = 1$ 时等于蒙特卡洛回报减 $V$，$\lambda = 0$ 时等于 TD 误差；padding 里填上乱七八糟的值，结果不变；四种 $(\rho, A)$ 组合里只有两种有梯度；等长、不带 KL 时和「PPO、DPO 与 GRPO」那一页的 `grpo_loss` 相等。
-related: [ppo-dpo-grpo, rlvr, kl-estimators, entropy-collapse, actor-critic]
+related: [ppo-dpo-grpo, rlvr, kl-estimators, entropy-collapse, actor-critic, multi-turn-credit]
 papers:
   - { title: "High-Dimensional Continuous Control Using Generalized Advantage Estimation", arxiv: "1506.02438", year: 2015 }
   - { title: "Proximal Policy Optimization Algorithms", arxiv: "1707.06347", year: 2017 }

@@ -62,10 +62,11 @@ questions:
 
       - **在线更新，不让 policy 钻固定 PRM 的空子**：PRIME 用最终答案的对错在线更新隐式 PRM，PRM 跟着 policy 一起变。
       - **用在测试时**：Best-of-N 选答案、在推理过程中剪枝，见「Best-of-N、PRM 引导的 beam search 与 MCTS」那一页。
+      - **推广到多轮 agent**：把「一步」换成「一轮」，给每一轮一个过程信号，可以来自轮级的 critic、相同状态之间的比较或者从中间状态分叉。做法见「多轮 credit assignment：轮级优势、锚状态与树形 rollout」那一页。
       - **评测本身有偏差**：2501.07301 指出，用 Best-of-N 评测 PRM 会高估它：policy 会生成答案对、过程错的解答，PRM 对这类解答又比较宽容；现有 PRM 的最低分有相当一部分落在最后的答案步骤上，说明按 Best-of-N 优化出来的 PRM 在从评过程转向评结果。
 
       回答时可以总结：答案可以验证时，结果奖励便宜，也比学出来的 PRM 难钻空子，但验证器本身的漏洞仍会被利用；PRM 提供更细的信号，但标签和抗钻空子的成本都高，适合推理时挑选解答、定位错误。
-related: [reward-models, rlvr, bon-beam-mcts, reward-shaping]
+related: [reward-models, rlvr, bon-beam-mcts, reward-shaping, multi-turn-credit]
 papers:
   - { title: "Solving math word problems with process- and outcome-based feedback", arxiv: "2211.14275", year: 2022 }
   - { title: "Let's Verify Step by Step", arxiv: "2305.20050", year: 2023 }

@@ -101,7 +101,7 @@ questions:
       - 改大一个被剪掉的分支最后一步的分，取 min 的 beam search 仍然不选它。
       - UCT 先选没访问过的子节点；同样的访问统计，$c = 0$ 选平均价值高的，$c = 1$ 选访问少的；迭代 200 次时，$c$ 越大，较差的分支分到的访问越多。
       - 第 6 次迭代展开新节点、回传后的访问次数和平均价值和图里一致；迭代 1000 次后，访问最多的叶子就是最优解。
-related: [test-time-scaling, self-consistency, prm-orm, exploration-bandits]
+related: [test-time-scaling, self-consistency, prm-orm, exploration-bandits, multi-turn-credit]
 papers:
   - { title: "Tree of Thoughts: Deliberate Problem Solving with Large Language Models", arxiv: "2305.10601", year: 2023 }
   - { title: "Let's Verify Step by Step", arxiv: "2305.20050", year: 2023 }
@@ -218,7 +218,7 @@ $$
    没访问过的子节点得分是有限的 $c\,P(v)\sqrt{N(u)}$（$Q$ 通常记为 0），不是无穷大：先验低的候选可能一直不被展开。每一步的候选很多时（比如 LLM 下一步可以写的内容），这正是需要的。
 
 2. **扩展**：选到第一个没访问过的节点，把它加进树。
-3. **估值**：给新节点一个值，可以用 value 模型、PRM 的前缀分，或者从它往下续写到底看答案对不对（rollout）。
+3. **估值**：给新节点一个值，可以用 value 模型、PRM 的前缀分，或者从它往下续写到底看答案对不对（rollout）。训练时也可以用树搜索采训练用的回答、用兄弟分支的回报给中间步打分（TreeRL 一类），见「多轮 credit assignment：轮级优势、锚状态与树形 rollout」那一页。
 4. **回传**：沿着选择的路径，每个节点 $N$ 加 1、$W$ 加上这个值。
 
 探索系数 $c$ 越大，访问少的分支越容易被选；$c = 0$ 时只看平均价值，可能一直困在一开始看起来好的分支上。

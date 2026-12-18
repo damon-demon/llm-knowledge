@@ -1,0 +1,172 @@
+---
+title: 多轮 credit assignment：轮级优势、锚状态与树形 rollout
+module: rl-gym
+order: 6
+summary: agent 的一条轨迹有很多轮、只在最后给一个 0 或 1 时，轨迹级的组优势给每一轮同一个数，失败轨迹里有用的动作也被罚。补救有三类：轮级的 critic 加 GAE（如 ArCHer），不用 critic、把环境状态相同的步放进一组（GiGPO 的锚状态），从中间状态分叉、和兄弟分支比较（TreeRL、Tree-GRPO）。它们分别假设有一个按轮训练的 critic、相同的状态会重复出现、环境能保存和恢复状态
+keyPoints:
+  - 'agent 的一条轨迹有很多轮、只在最后给一个 0 或 1 时，轨迹级的组优势（GRPO 的做法）给每一轮同一个数：失败轨迹里有用的动作也被罚，成功轨迹里没用的动作也被奖。组内平均里另外的轨迹和这一条的动作无关，这一条自己的那一份只让期望乘上 $(G-1)/G$（组里有 $G$ 条），期望上方向还是对的，但每一轮都背着前面各轮的选择和后面各轮的随机性，轮数越多越难学'
+  - 'GiGPO（2505.10978）在轨迹级的组优势之外，把不同轨迹里（也包括同一条轨迹的不同时刻）环境状态相同的步放进一组，步级回报减去组内平均，两者相加。它假设相同的状态会重复出现，只出现一次的状态组里只有自己，步级优势是 0。摘要说不要 critic、rollout 和显存都和 GRPO 一样；表 1 里成功率在 `ALFWorld` 上比 GRPO 高 12 个百分点以上、`WebShop` 上高 9 个百分点以上（`Qwen2.5-1.5B-Instruct` 和 `Qwen2.5-7B-Instruct`，归一化的分母取 1）'
+  - '轮级 GAE 把一轮当一步：$\delta_t = r_t + \gamma \hat V(s_{t+1}) - \hat V(s_t)$，按 $(\gamma\lambda)^l$ 加权求和，轮里的 token 共用这一轮的优势。$\lambda = 1$ 时是回报减去 $\hat V$，critic 不准时代进策略梯度仍然无偏，只是方差大；$\lambda < 1$ 时 critic 的误差变成偏差。ArCHer（2402.19446）用 off-policy 的 TD 训练轮级的价值，再用它训练 token 级的策略；`SWEET-RL`（2503.15478）让 critic 看到只有训练时才有的参考答案'
+  - '分叉比较从第 $t$ 轮开始时的状态再按策略跑几条兄弟分支，用自己的回报减去它们的平均：期望正好是这一轮的真实优势，没有偏差，代价是环境要能保存和恢复状态、要多跑 rollout。TreeRL（2506.11902）从不确定性高的 token 分叉，Tree-GRPO（2509.21240）把一整轮交互当成树的节点，共享前缀让同样的预算得到更多 rollout'
+  - '本页的玩具（3 轮，组里 8 条）上精确算出和真实优势的均方误差：轨迹级 $5/32 \approx 0.156$，锚状态（只算步级那一项）约 0.104，分叉 $5/48 + 3/(16m)$（$m$ 条兄弟分支），critic 准确、$\lambda = 0$ 的 GAE 是 0。critic 对每个状态都给同一个数时，$\lambda = 0$ 的均方误差只有 $1/12$，前两轮却全是 0，20 格里只有 4 格符号对'
+stats:
+  - { value: "> 12 / > 9 个百分点", label: "GiGPO 的表 1：相对 GRPO 的成功率，ALFWorld 和 WebShop，Qwen2.5-1.5B 和 7B-Instruct，归一化的分母取 1" }
+  - { value: "约 100 倍", label: "ArCHer 的 arXiv 摘要页：样本效率相对已有方法的倍数（论文第一页的摘要写的是已有的 on-policy 方法），测到 7B 的模型" }
+  - { value: "5/32 → 0.104", label: "本页的玩具：组里 8 条时，轨迹级和锚状态（只算步级那一项）的优势与真实优势的均方误差（精确平均，示意）" }
+questions:
+  - id: turncredit-why
+    type: 概念
+    q: agent 的一条轨迹有很多轮、只在最后给一个 0 或 1 时，为什么 GRPO 那样的轨迹级优势不够用？
+    a: |
+      - **每一轮同一个数。** 组里第 $i$ 条轨迹的优势是 $R_i - \bar R$（回报减去组内平均），轨迹里每一轮、每个 token 都用它。失败轨迹里有用的那几步也被罚，成功轨迹里多余的、甚至错的那几步也被奖。本页「图示」一节的轨迹级（初始的那一种）里，「好差好」在 $t = 1$ 选了差查询（真实优势 $-1/4$），拿到 $+0.5$；「差好差」在 $t = 1$ 选了好查询（真实优势 $+1/4$），拿到 $-0.5$。最后一轮怎么选都一样的 4 格也都拿到 $\pm 0.5$。
+      - **期望上方向对，方差大。** 组里共 $G$ 条，平均里另外 $G - 1$ 条和这一条的动作无关，减掉它们不改变策略梯度的期望；平均里还有这一条自己的 $R_i/G$，它只让期望乘上 $(G-1)/G$，方向不变（见「baseline、优势与方差缩减」那一页）。问题在方差：第 $t$ 轮的动作只影响回报的一部分，其余来自前面各轮的选择和后面各轮的随机性（最后一轮怎么选都一样的那 4 格拿到的 $\pm 0.5$ 全来自前面两轮），轮数越多，这一轮分到的信号越被淹没，要更多的样本。图里轨迹级和真实优势的均方误差是 $5/32 \approx 0.156$，锚状态（只算步级那一项）是 0.104。
+      - **训练也不稳。** `RAGEN`（2504.20073）v2 的摘要说，它在四个风格化的环境上做多轮 agent 的 RL，训练里反复出现 Echo Trap：reward 的方差突然掉下去，梯度出现尖峰，它用 StarPO-S（过滤轨迹、加入 critic、稳定梯度）来处理。
+      - **补救的三类。** 给每一轮一个估值（轮级的 critic 加 GAE），不用 critic、把环境状态相同的步放进一组比较（GiGPO），从中间状态分叉、和兄弟分支比较（TreeRL、Tree-GRPO）。三类的对比见本页「面试追问」一节里对比三类做法的那道题。
+  - id: turncredit-gae
+    type: 计算
+    q: 本页「图示」一节的玩具里，$\gamma = 1$，critic 的误差 $w = 1/2$，$\lambda = 1/2$。算「好差好」这条轨迹三轮的轮级 GAE 优势，和真实优势比一比。一轮里的 token 怎样分这一轮的优势？
+    a: |
+      这条轨迹的三个状态是 $e_0 = (0, 0)$、$e_1 = (1, 1)$、$e_2 = (2, 1)$，奖励 $r = (0, 0, 1)$。真的价值是 $1/2$、$3/4$、$1/2$；critic 给 $\hat V = (1 - w)V + w \cdot \tfrac12$，也就是 $1/2$、$5/8$、$1/2$。
+
+      从最后一轮往前算，最后一轮之后的 $\hat V$ 取 0：
+
+      - $\delta_2 = 1 - 1/2 = 1/2$，$\hat A_2 = 1/2$。
+      - $\delta_1 = 0 + 1/2 - 5/8 = -1/8$，$\hat A_1 = -1/8 + \tfrac12 \cdot \tfrac12 = 1/8$。
+      - $\delta_0 = 0 + 5/8 - 1/2 = 1/8$，$\hat A_0 = 1/8 + \tfrac12 \cdot \tfrac18 = 3/16$。
+
+      图里这一行是 $+0.19$、$+0.13$、$+0.50$。真实优势是 $+1/4$、$-1/4$、$+1/2$：$t = 1$ 选了差查询，符号却是正的。$\delta_1$ 本身是负的，$\lambda = 1/2$ 把最后一轮的 $+1/2$ 打对折传回来，盖过了它。$\lambda = 0$ 时 $\hat A_1 = -1/8$，符号对，大小只有真实优势的一半，差的部分是 critic 低估了 $V(1, 1)$；$\lambda = 1$ 时三轮都是回报减去 $\hat V$，$1/2$、$3/8$、$1/2$，全是正的。
+
+      **token 怎样分。** 最简单的是轮里的每个 token 都用这一轮的 $\hat A_t$，即 $\hat A_{t,j} = \hat A_t$（本页「手撕」一节的 `expand_to_tokens`）。ArCHer 是分层的：上层用 off-policy 的 TD 训练轮级的价值，下层用它代替单轮 RL 里的 reward model，训练轮里 token 级的策略（分层的做法出自论文 v1 第一页的摘要，TD 出自 §1）。GAE 的推导和 value model 的训练见「PPO 细节：clip、GAE 与 value model」那一页。
+
+      **追问：轮级和 token 级的 critic 能不能一起用？** 2026 年的 2610.08402（7 位作者，只看了摘要）说，`VETTA` 在一个共享的轻量 critic 上用两个头分别学轮级和 token 级的价值，critic 只保留初始化 actor 的那个预训练模型的前几层 Transformer block；每一轮的优势再加上一个在这一轮回答里去掉均值的 token 级残差，用 PPO 更新。v2 的摘要说，用 `Qwen2.5-7B-Instruct` 时在 `ALFWorld`、`WebShop`、`ScienceWorld` 上的成功率是 95.5%、76.0%、52.2%（v1 的摘要只有前两个）。
+  - id: turncredit-gigpo
+    type: 概念
+    q: GiGPO 的锚状态怎样分组？相同的状态很少重复出现时会怎样？
+    a: |
+      - **两层优势。** 轨迹级的 $\hat A^E_i = R_i - \bar R$（式 3，归一化的分母取 1；取标准差时就是 GRPO，表 1 两种都报了）。步级的是锚状态分组：所有轨迹的所有步里，环境状态等于 $\tilde e$ 的那些步放进一组（式 4，不同轨迹、同一条轨迹的不同时刻都算），每一步的步级回报 $R_{i,t} = \sum_{t' \ge t} \gamma^{t'-t} r_{i,t'}$ 减去组内平均（式 5、式 7）。两者相加，$\hat A_{i,t} = \hat A^E_i + \omega \hat A^S_{i,t}$，$\omega = 1$（§5.1），实验里 $\gamma = 0.95$（附录 E.1）。
+      - **按环境状态，不是按上下文。** 两条轨迹走的路不同、上下文 $s_t$ 不同，只要环境状态一样（`ALFWorld` 里同一个房间、`WebShop` 里同一个页面），就在一组里比较。本页图里「好差好」和「差好差」在 $t = 2$ 都处在 $(2, 1)$，一个选好查询拿到 1、一个选差查询拿到 0，比的正是这一轮的选择。分组用哈希表，不加 rollout，也不训 critic；摘要说显存和 rollout 都和 GRPO 一样。
+      - **假设相同的状态会重复。** 只出现一次的状态，组里只有自己，按式 7 分子是 0，步级优势就退回 0，只剩轨迹级的；§6 也说，所有状态都不跨轨迹重复的极端情况下 $\hat A^S_{i,t} = 0$，GiGPO 退回 GRPO（分母取标准差时是 0 除以 0，论文没有说怎样处理）。§5.5 在 `ALFWorld` 上用 `Qwen2.5-1.5B-Instruct` 统计了训练中大小为 1 的步级组，始终少于 35%。本页「推导」一节的例子（一组只有「好差好」和「差好差」）里，两者在 $t = 1$ 的状态各只出现一次，步级优势是 0。图里的一组是 8 种走法各一条，每个状态都出现 2 次或更多；$t = 2$ 时 $(2, 0)$、$(2, 2)$ 那 4 格是 0，是因为同组两步的回报一样（真实优势也是 0）。
+      - **状态精确相等太难时。** §6 说，复杂的环境里噪声和细小的差别会让相同的状态难以认出来，按相似度分组能缓解一部分；搜索问答上 GiGPO 就按相似度分组，最长匹配子序列的相似度超过 0.9 算同一个状态（§5.1）。这样分组更粗，组内平均也就不是同一个状态的价值。
+      - **结果。** 表 1 里归一化的分母取 1 时，成功率相对 GRPO 在 `ALFWorld` 上高 13.3 个百分点（`Qwen2.5-1.5B-Instruct`）和 12.6 个百分点（`Qwen2.5-7B-Instruct`），`WebShop` 上高 10.6 和 9.1 个百分点；分母取标准差时 `WebShop` 上只高 8.2 和 6.7 个百分点。搜索问答的表 2（分母取标准差）里，7 个数据集的平均是 42.1%（`Qwen2.5-3B-Instruct`）和 47.2%（`Qwen2.5-7B-Instruct`）。
+  - id: turncredit-compare
+    type: 对比
+    q: 对照本页「图示」一节，轮级的 critic（GAE）、按环境状态分组（GiGPO）和分叉比较三类做法，各自假设什么、估计的是什么、偏差和方差怎样、代价在哪？
+    a: |
+      先看轨迹级当参照：每一轮同一个数，图里 20 格（真实优势不是 0 的格子）里 16 格符号对，真实优势是 0 的 4 格都拿到 $\pm 0.5$，均方误差 $5/32 \approx 0.156$。
+
+      - **轮级的 critic（GAE）。** 假设有一个按轮训练的 critic $\hat V$。$\lambda = 1$ 时 $\hat A_t$ 是回报减去 $\hat V(s_t)$，$\hat V$ 只当 baseline，critic 不准时代进策略梯度也无偏，只是方差大，但和真实优势差 $V^\pi(s_t) - \hat V(s_t)$（图里 $\lambda = 1$ 时 $w = 1$ 的均方误差 $1/6$ 比 $w = 0$ 的 $5/48$ 大）；$\lambda$ 越小越依赖 critic，偏差来自 critic 的误差。图里 critic 准确（$w = 0$）、$\lambda = 0$ 时 20 格全对、均方误差 0（环境是确定的，一步 TD 误差就是真实优势）；critic 对每个状态都给 $1/2$（$w = 1$）时，$\lambda = 0$ 的均方误差是 $1/12$，比轨迹级还小，前两轮却全是 0，只有 4 格符号对。代价是训练和存一个 critic；ArCHer 用 off-policy 的 TD 训练它（arXiv 摘要页说样本效率约是已有方法的 100 倍，论文第一页的摘要写的是已有的 on-policy 方法），`SWEET-RL` 让它看到参考答案。
+      - **按环境状态分组（GiGPO）。** 假设相同的环境状态会重复出现。估计的是步级回报减去同一状态的组内平均，相当于用这组样本估出的 $V$ 当 baseline；平均里有这一步自己，本页的玩具里这个状态的组有 $n$ 步时，期望是真实优势乘上 $(n-1)/n$，$n = 1$ 时是 0。图里画的只是步级的这一项（GiGPO 训练时再加上轨迹级的那一项）：16 格符号对，真实优势是 0 的 4 格全是 0，均方误差约 0.104。不训 critic、不加 rollout；状态不重复时退回轨迹级。
+      - **分叉比较。** 假设环境能保存和恢复状态。从第 $t$ 轮开始时的状态再按策略跑 $m$ 条兄弟分支，自己的回报减去它们的平均，期望正好是这一轮的真实优势，没有偏差。方差随 $m$ 下降，图里的均方误差是 $5/48 + 3/(16m)$：$m = 1$ 时 $7/24 \approx 0.292$，比轨迹级还大，$m = 4$ 时 $29/192 \approx 0.151$；$5/48$ 是自己后面各轮的随机性，加兄弟分支消不掉。$m = 1$ 时图里只有 6 格符号对，很多格是 0：兄弟分支碰巧拿到一样的回报。代价是每条轨迹在这 3 轮上多跑 $6m$ 轮。TreeRL 只从不确定性高的 token 分叉，Tree-GRPO 让兄弟分支共享前缀，§1 说同样的预算下样本数约是链式的 1.5 倍（看树的结构）；表 3 里 `Qwen2.5-3B` 上，多跳问答的平均分用四分之一的 rollout 预算就超过链式的做法（每个 prompt 约 4 条完整轨迹的预算时 36.8，链式用约 16 条时 33.9），单跳问答上没有超过。
+
+      图里的一组是 8 种走法各一条，锚状态的组内平均正好是真的 $V$，所以锚状态的 24 格和 critic 准确、$\lambda = 1$ 的 GAE 一样；均方误差是在所有可能的组上平均的，两者不一样。
+
+      **追问：兄弟分支为什么能降方差？** 兄弟分支和自己共享第 $t$ 轮之前的前缀，前缀造成的那部分回报波动在相减时消掉了。2026 年的 2607.14171（4 位作者，只看了摘要）说，`BPO` 在沙箱里熵高的决策点存快照，每个分叉点分出 $K$ 个动作各自跑到结束，用兄弟分支的回报算每一步的优势；摘要说证明了这个估计无偏（摘要没说是对哪个量无偏）、方差严格低于轨迹级的 baseline，减少的量等于回报方差里能被前缀解释的那部分。摘要说，在 `WebShop`、`ALFWorld`、`SWE-bench Verified` 上，用 `Qwen2.5-7B` 和 `Llama-3.1-8B`，同样的算力下成功率比 GRPO 和 RLOO 高 3.6 到 6.1 个百分点。
+  - id: turncredit-long
+    type: 开放
+    q: 一条 episode 几十轮、一组采 $G$ 条很贵时，还要不要用组内的 baseline？
+    a: |
+      - **贵在哪。** 组内 baseline 要对每个 prompt 跑 $G$ 条完整的多轮 rollout，每条都要和环境交互几十次（沙箱、浏览器、模拟的用户），慢的那条拖住整批。GiGPO 在 `ALFWorld`、`WebShop` 上用 $G = 8$（附录 E.1），搜索问答上 $G = 5$、最多 4 轮。
+      - **换成 value model。** 每个 prompt 一条 rollout，轮级的 critic 给每一轮估值，用 GAE。代价是 critic 本身：要训练、要显存，不准时 $\lambda < 1$ 的优势有偏差。ArCHer 用 off-policy 的 TD 训练轮级的价值，旧数据也能用。
+      - **让 critic 多知道一点。** `HCAPO`（2603.08754）的摘要说，它让 LLM 自己事后当 critic，用 hindsight 推理修正步级的 $Q$ 值，用 `Qwen2.5-7B-Instruct` 时成功率比 GRPO 在 `WebShop` 上高 7.7%、`ALFWorld` 上高 13.8%（摘要没说是百分点还是相对的提升）。`SWEET-RL` 的 critic 训练时能看到参考答案这类只有训练时才有的信息，按轮给优势：它把轮级优势写成 critic 模型给这一轮动作的 log 概率减去一个冻结的初始模型给的、再按 token 平均（式 3），在轨迹级上用 Bradley–Terry 目标训练，策略用 DPO 更新（§4.2、§4.3）。摘要说在 ColBench（和模拟的人类协作者多轮合作，写后端代码和前端设计）上成功率和胜率比其他多轮 RL 方法高 6 个点，`Llama-3.1-8B` 追上或超过 `GPT-4o`；表 2 里两者在后端编程上的成功率都是 40.4%，前端设计的胜率是 48.2% 对 50.0%。
+      - **还用组，但少花 rollout。** 组小一点、用留一法的 baseline（见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页）；用锚状态在同一批 rollout 里多比较一层（GiGPO）；从中间状态分叉，兄弟分支共享前缀（Tree-GRPO）。
+      - **怎样选。** 状态会重复（网页、房间）时先试锚状态；环境能便宜地存档、恢复时用分叉；两者都不行、轨迹又长时用 critic。轮级的过程奖励怎样当附加项而不改变最优策略，见「Reward shaping：势函数、附加奖励项与部分分」那一页。
+
+      **追问：每个 prompt 只采一条 rollout 能训好吗？** 2026 年的 2607.07508（4 位作者，只看了摘要）说，`SAO` 是为异步 RL 设计的：GRPO 的按组采样不能自然地放进异步的 agentic 训练，它把按组采样换成每个 prompt 一条 rollout，以减少 off-policy 的影响、提高泛化，再配上 value model 的训练设计和严格的双侧 token 级 clip。摘要说它训练一千步都稳定，在 agentic 编程和推理的基准上（例如 `SWE-Bench Verified`、`BeyondAIME`、`IMOAnswerBench`）一直比 GRPO 和它的变体好，用在了 `GLM-5.2`（`750B-A40B`）的 agentic RL 流水线里。
+  - id: turncredit-code
+    type: 手撕
+    q: 手撕：在三轮的玩具任务上实现四种优势估计（轨迹级、GiGPO 的锚状态、轮级 GAE、分叉比较），验证分叉的估计无偏，$\lambda = 1$ 的 GAE 等于回报减去 $V$。
+    a: |
+      见本页「手撕」一节。要点：
+
+      - **轨迹级。** `trajectory_adv` 返回回报减去组内平均，不除标准差；每一轮都用这个数。
+      - **锚状态。** `gigpo_step_adv` 用 dict 按状态分组，状态要能当 key（元组，或观测的哈希）。同一条轨迹在两个时刻回到同一个状态，两步也在一组；只出现一次的状态步级优势是 0。测试里把状态换成只有轮次 $t$，「好差好」和「差好差」在 $t = 1$ 的两步就被放进一组，各拿到 $\pm 0.5$，而它们处在不同的状态。
+      - **轮级 GAE。** `turn_gae` 从后往前递推，最后一轮之后的 $\hat V$ 取 0。测试里和「PPO 细节：clip、GAE 与 value model」那一页的 `gae` 对照，把一轮当一个 token，两者逐项相等。$\lambda = 1$ 时等于回报减去 $\hat V$，critic 准确、$\lambda = 0$ 时等于真实优势。
+      - **分叉。** `branch_adv` 是自己的回报减去兄弟分支的平均；兄弟分支从第 $t$ 轮开始时的状态出发，前 $t$ 轮照抄自己的动作。测试对每个状态和动作，把自己的续写和 $m$ 条兄弟分支的所有可能都枚举一遍，平均正好是真实优势。
+      - **精确的均方误差。** `exact_mse` 用分数枚举组里另外 $G - 1$ 条的所有组合（按多项式系数加权），测试再用 $G = 3$ 逐个枚举 $8 \times 8$ 种有序的可能核对一遍。
+related: [rl-env-interface, tool-use-rl, reward-shaping, prm-orm, bon-beam-mcts, ppo-clip-gae]
+papers:
+  - { title: "ArCHer: Training Language Model Agents via Hierarchical Multi-Turn RL", arxiv: "2402.19446", year: 2024 }
+  - { title: "SWEET-RL: Training Multi-Turn LLM Agents on Collaborative Reasoning Tasks", arxiv: "2503.15478", year: 2025 }
+  - { title: "RAGEN: Understanding Self-Evolution in LLM Agents via Multi-Turn Reinforcement Learning", arxiv: "2504.20073", year: 2025 }
+  - { title: "Group-in-Group Policy Optimization for LLM Agent Training", arxiv: "2505.10978", year: 2025 }
+  - { title: "TreeRL: LLM Reinforcement Learning with On-Policy Tree Search", arxiv: "2506.11902", year: 2025 }
+  - { title: "Tree Search for LLM Agent Reinforcement Learning", arxiv: "2509.21240", year: 2025 }
+  - { title: "Hindsight Credit Assignment for Long-Horizon LLM Agents", arxiv: "2603.08754", year: 2026 }
+  - { title: "Single-Rollout Asynchronous Optimization for Agentic Reinforcement Learning", arxiv: "2607.07508", year: 2026 }
+  - { title: "Branching Policy Optimization: Sandbox-Native Language Agent Reinforcement Learning", arxiv: "2607.14171", year: 2026 }
+  - { title: "VETTA: Coordinating Turn- and Token-Level Credit Assignment for Multi-Turn LLM Agents", arxiv: "2610.08402", year: 2026 }
+reviewed: false
+updated: 2026-12-18
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import CreditExplorer from '@/components/viz/CreditExplorer';
+
+## 直觉
+
+单轮的 RLVR 里，一条回答只拿一个 reward，回答里的 token 共用一个优势。agent 的一条轨迹有很多轮，搜索问答要发几次查询，`ALFWorld` 要在房间之间走几十步，改代码要来回跑测试，reward 却常常只在最后给一个 0 或 1。多轮交互的接口见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页。这时要回答的是：最后的成败该记在哪一轮上。
+
+GRPO 那样的轨迹级优势给每一轮同一个数。成功的轨迹里走错的那一步也被奖，失败的轨迹里走对的那几步也被罚；期望上方向是对的，但每一轮分到的信号被前面各轮的选择和后面各轮的随机性淹没，轮数越多越难学。
+
+<mark>补救有三类：给每一轮一个估值（轮级的 critic 加 GAE），不用 critic、把不同轨迹里环境状态相同的步放进一组比较（GiGPO 的锚状态），从中间状态分叉、和兄弟分支比较（树形 rollout）。它们分别假设有一个按轮训练的 critic、相同的状态会重复出现、环境能保存和恢复状态。</mark>
+
+## 图示
+
+<CreditExplorer client:visible />
+
+一个三轮的搜索任务：每轮发一个查询，好查询找到一篇有用的文档，差查询什么也找不到，三轮以后找到两篇或更多才答得对，回报是 1，否则是 0。策略每轮各以 $1/2$ 选好、差，第 $t$ 轮开始时环境的状态是 $e_t = (t, h)$，$h$ 是已经找到的篇数。图里的一组是 8 种走法各一条，每格是这条轨迹在这一轮拿到的优势，右边一列是回报 $R_i$：正的填主色、负的填警示色，绝对值越大填得越实；虚线框的 4 格真实优势是 0（$t = 2$ 时已经找到 0 篇或 2 篇，怎么选结果都一样）。读数里「符号对」数的是另外 20 格；均方误差是在所有可能的组（或兄弟分支）上精确平均的 $(\hat A_t - A^\pi)^2$，不只看图里这一组。GAE 用的 critic 是 $\hat V = (1 - w)V^\pi + w \cdot \tfrac12$（$w$ 是滑块上 critic 的误差，$w = 1$ 时对每个状态都给起点的价值 $1/2$），示意。电脑上把鼠标移到格子或读数上（手机上点一下），「手撕」里这种做法算优势的一行一起高亮。
+
+## 推导
+
+**记号。** 沿用「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页的记号。第 $t$ 轮（$t = 0, \dots, T-1$）策略写出一整轮回答 $a_t$，reward $r_t$，上下文 $s_t$，环境的真实状态 $e_t$。组里有 $G$ 条轨迹，第 $i$ 条的回报是 $R_i$，从第 $t$ 轮起的步级回报 $R_{i,t} = \sum_{t' \ge t} \gamma^{t'-t} r_{i,t'}$。真实的价值、动作价值和优势写 $V^\pi$、$Q^\pi$、$A^\pi = Q^\pi - V^\pi$，critic 的估计写 $\hat V$，$\gamma$ 是折扣。本页的玩具里 $\gamma = 1$，策略不看历史，价值只依赖 $e_t$。
+
+**轨迹级。** 第 $i$ 条轨迹的每一轮都用
+
+$$
+\hat A_{i,t} = R_i - \bar R
+$$
+
+$\bar R$ 是组内的平均回报（GRPO 还会除以组内的标准差）。
+
+**锚状态（GiGPO）。** 记 $\bar R(e)$ 为所有轨迹里环境状态是 $e$ 的那些步的步级回报的平均（这一步自己也在里面），$\omega$ 是步级那一项的权重，步级优势和 GiGPO 用的优势是
+
+$$
+\hat A^S_{i,t} = R_{i,t} - \bar R(e_{i,t})
+$$
+
+$$
+\hat A_{i,t} = (R_i - \bar R) + \omega\,\hat A^S_{i,t}
+$$
+
+例子：只有「好差好」和「差好差」两条轨迹的一组里，两者在 $t = 2$ 都处在 $(2, 1)$，前者选好查询拿到 1，后者选差查询拿到 0，这一组的步级优势是 $\pm 1/2$，符号和真实优势 $\pm 1/2$ 一致。两者在 $t = 1$ 的状态不同（$(1, 1)$ 和 $(1, 0)$），各自一组、只有自己，步级优势是 0；轨迹级却给「好差好」在 $t = 1$ 的差查询 $+1/2$，给「差好差」的好查询 $-1/2$，符号都反了。
+
+**轮级 GAE。** 一轮是一步，$\lambda$ 是 GAE 在 0 到 1 之间的加权系数，最后一轮之后的 $\hat V$ 取 0（$t + l > T - 1$ 的 $\delta$ 也取 0）：
+
+$$
+\delta_{i,t} = r_{i,t} + \gamma \hat V(s_{i,t+1}) - \hat V(s_{i,t})
+$$
+
+$$
+\hat A_{i,t} = \sum_{l \ge 0} (\gamma\lambda)^l \delta_{i,t+l}
+$$
+
+$\lambda = 1$ 时中间的 $\hat V$ 全部抵消，$\hat A_{i,t} = R_{i,t} - \hat V(s_{i,t})$，$\hat V$ 只是 baseline；$\lambda = 0$ 时只剩一个 TD 误差，准不准全看 critic（TD 误差和 $n$ 步回报见「Actor-critic：critic、TD 误差与 n 步回报」那一页）。轮里的每个 token（下标 $j$）都用 $\hat A_{i,t}$。
+
+**分叉比较。** 从第 $t$ 轮开始时的状态（上下文 $s_{i,t}$ 和环境状态 $e_{i,t}$ 一起）再按策略跑 $m$ 条兄弟分支，$\tilde R_{i,t}$ 是它们从第 $t$ 轮起的平均回报：
+
+$$
+\hat A_{i,t} = R_{i,t} - \tilde R_{i,t}
+$$
+
+$\tilde R_{i,t}$ 的期望是 $V^\pi(s_{i,t})$，$R_{i,t}$ 在给定 $s_{i,t}$、$a_{i,t}$ 时的期望是 $Q^\pi(s_{i,t}, a_{i,t})$，所以 $\hat A_{i,t}$ 的期望正好是 $A^\pi(s_{i,t}, a_{i,t})$。兄弟分支越多，$\tilde R_{i,t}$ 的方差越小，自己后面各轮的随机性却不会变小：本页的玩具里均方误差是 $5/48 + 3/(16m)$。
+
+<Callout type="warn">
+锚状态比较的是环境状态，不是整段上下文：上下文不同、环境状态相同的两步也在一组。状态的表示决定了分组，表示里漏掉了影响后面结果的东西（例如沙箱里已经改过的文件），组内平均就不再是同一个状态的价值。分叉也要能把这些东西一起存下来、恢复出来。另外，LLM 的策略看的是整段上下文，环境状态相同、上下文不同的两步，后面的走法也可能不同，锚状态的组内平均是这几段上下文的价值的平均（本页的玩具里策略不看历史，没有这个问题）。
+</Callout>
+
+## 手撕
+
+NumPy：`trajectory_adv` 是回报减去组内平均；`gigpo_step_adv` 按状态分组、步级回报减去组内平均，`gigpo_adv` 再加上轨迹级的那一项；`turn_gae` 把一轮当一步做 GAE，`expand_to_tokens` 把每一轮的优势分给轮里的 token；`branch_adv` 是自己的回报减去兄弟分支的平均回报。玩具任务（`play`）、真实的价值和优势（`true_value`、`true_advantage`，用分数算）、示意的 critic、兄弟分支用的伪随机数、图里那一组的格子（`group_cells`）和精确的均方误差（`exact_mse`）也在 `multi_turn_credit.py` 里，本页「手撕」一节没有列出。测试检查所有轨迹相同时两种组优势都是 0，两条轨迹在一个状态会合时的符号，按轮次分组会把不同的状态混在一起，$\lambda = 1$ 的 GAE 等于回报减去 $\hat V$、和「PPO 细节：clip、GAE 与 value model」那一页的 `gae` 逐项相等，分叉的估计无偏，以及图里的格子、符号对的格数和均方误差。
+
+<AnnotatedCode src="rl-gym/multi_turn_credit.py" region="main" />

@@ -201,7 +201,7 @@ test('prm-orm, overthinking, r1-style-rl and verifiers point here and list this 
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['overthinking', 'prm-orm', 'r1-style-rl', 'verifiers']);
+  expect(related.sort()).toEqual(['multi-turn-credit', 'overthinking', 'prm-orm', 'r1-style-rl', 'verifiers']);
   for (const p of ['alignment-rl/prm-orm/', 'reasoning/overthinking/', 'reasoning/r1-style-rl/', 'rl-gym/verifiers/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);

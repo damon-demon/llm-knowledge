@@ -75,6 +75,7 @@ related:
   - prm-orm
   - overthinking
   - r1-style-rl
+  - multi-turn-credit
 papers:
   - { title: "Policy Invariance Under Reward Transformations: Theory and Application to Reward Shaping", url: "https://ai.stanford.edu/~ang/papers/shaping-icml99.pdf", year: 1999 }
   - { title: "SWE-RL: Advancing LLM Reasoning via Reinforcement Learning on Open Software Evolution", arxiv: "2502.18449", year: 2025 }
@@ -149,7 +150,7 @@ $$
 - 长度奖励和超长惩罚，见「过度思考、提前退出与长度压缩」那一页。
 - 过程奖励：每步加 PRM 分，步骤越多分越多；取前后两步之差，和只剩首尾。PRM 本身见「PRM vs ORM」那一页。
 - rubric 和 checklist：`CM2`（2602.12268）把每一轮的预期行为拆成细的二值标准，「稀疏地给分、稠密地列标准」；摘要说从 8B 的底座、8k 条 RL 数据出发，在三个工具使用的 benchmark 上比 SFT 分别高 8、10、12 个点（后两个是 `BFCL-V4` 和 `ToolSandbox`）。
-- 工具调用的奖励和每一轮的稠密奖励，在本模块后面讲多轮 credit assignment 的那一页。`GEM`（2510.01051）的摘要说 GRPO 不兼容每一轮都有稠密奖励的设定，它用对回报做 batch 归一化的 REINFORCE（`ReBN`）。
+- 工具调用的奖励见「工具调用 RL：Search-R1、ReTool 与检索结果的掩码」那一页。每一轮的稠密奖励怎样变成每一轮的优势，见「多轮 credit assignment：轮级优势、锚状态与树形 rollout」那一页。`GEM`（2510.01051）的摘要说 GRPO 不兼容每一轮都有稠密奖励的设定，它用对回报做 batch 归一化的 REINFORCE（`ReBN`）。
 
 **组内归一化下的附加项。** GRPO 的优势是 $(r_i - \bar r)/\sigma$。所有回答都拿到的附加项被 $\bar r$ 消掉，$\sigma$ 不变，等于没加；只有组内有差别的附加项起作用，它既改分子，也改 $\sigma$。除以标准差以后，优势和 reward 的尺度无关：组内全错、只有附加项不同时，很小的差别也会变成和对错差别一样大的优势（同样两个高、两个低时都是 $\pm 1$，见本页「面试追问」一节的计算题）。
 
