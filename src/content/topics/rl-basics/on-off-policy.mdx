@@ -29,7 +29,7 @@ questions:
     type: 概念
     q: PPO 在同一批数据上更新几个 epoch，算 on-policy 还是 off-policy？比值的行为策略是谁？异步训练和训推不一致又怎样？LLM 的 RL 为什么多是 on-policy 的？
     a: |
-      **PPO。** 采样的那一刻 $\pi_\theta = \pi_{\theta_\text{old}}$，第一次更新是 on-policy 的。从同一批数据的第二次更新起，参数已经变了，数据就是旧策略 $\pi_{\theta_\text{old}}$ 采的，是轻微的 off-policy。概率比 $\rho_t = \pi_\theta(a_t|s_t)/\pi_{\theta_\text{old}}(a_t|s_t)$ 就是重要性权重，行为策略是 $\pi_{\theta_\text{old}}$；clip 让比值超出 $[1-\varepsilon, 1+\varepsilon]$（$\varepsilon$ 是 clip 的范围）以后不再往同一个方向推，以此间接限制策略离开采样的策略多远；比值越界以后只是没有梯度，并没有力量把它拉回来，所以这不是严格的约束（见「PPO 细节：clip、GAE 与 value model」那一页）。本页的图里一批数据用 4 次，第 4 次更新时数据已经落后 3 步。
+      **PPO。** 采样的那一刻 $\pi_\theta = \pi_{\theta_\text{old}}$，第一次更新是 on-policy 的。从同一批数据的第二次更新起，参数已经变了，数据就是旧策略 $\pi_{\theta_\text{old}}$ 采的，是轻微的 off-policy。概率比 $\rho_t = \pi_\theta(a_t|s_t)/\pi_{\theta_\text{old}}(a_t|s_t)$ 就是重要性权重，行为策略是 $\pi_{\theta_\text{old}}$；clip 让比值超出 $[1-\varepsilon, 1+\varepsilon]$（$\varepsilon$ 是 clip 的范围）以后不再往同一个方向推，以此间接限制策略离开采样的策略多远；比值朝有利的方向越界以后只是没有梯度，并没有力量把它拉回来，所以这不是严格的约束（见「PPO 细节：clip、GAE 与 value model」那一页）。本页的图里一批数据用 4 次，第 4 次更新时数据已经落后 3 步。
 
       **只修正了一部分。** $\rho_t$ 只修正当前这一步的动作，前面的状态分布仍然是旧策略的，所以 PPO 的目标是一个代理目标，策略离采样的策略近时才准。GRPO 每批只更新一次时，比值恒为 1，就是 on-policy 的。
 
