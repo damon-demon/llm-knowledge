@@ -1569,3 +1569,5 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .cmp:has(.oop) .cmp__panels { grid-template-columns: minmax(0, 1fr); }
 }
+/* 主色点的透明命中圈（7 宽）会盖掉全局的高亮描边：高亮时描成 link-hl，命中圈不变，指针不会因为描边变窄而离开（D123） */
+.viz-svg .oop__off[data-hl-on] circle { stroke: var(--link-hl); stroke-opacity: 0.55; }

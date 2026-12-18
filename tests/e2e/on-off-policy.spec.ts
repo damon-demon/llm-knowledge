@@ -86,6 +86,8 @@ test('pointing at an old batch or the lag readout lights every panel, the lag re
     await expect(page.locator('figure.cmp .cmp__table [data-hl-on]')).toHaveCount(5);
     await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`)).toHaveCount(0);
     await expect(page.locator('[data-hl-on]')).toHaveCount(13);
+    // 高亮的主色点真的描了边：oop 的透明命中圈不能盖掉高亮的描边（D123）
+    expect(await page.locator('.oop__off[data-hl-on] circle').first().evaluate((el) => getComputedStyle(el).stroke)).not.toBe('rgba(0, 0, 0, 0)');
   }
 });
 
