@@ -1636,3 +1636,21 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .rex__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .rex__read b { color: var(--accent); }
 .rex__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* verifiers：Compare 面板里四种 verifier 的例子（漏判、误判的行是警示色的框和标签，超出步数预算的行是主色），四种不是演变关系，不画箭头、四个面板等宽 */
+.cmp:has(.vfp) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.vfp) .cmp__arrow { display: none; }
+.vfp__task { margin: 6px 0 0; font-size: 0.7rem; line-height: 1.45; color: var(--text-2); }
+.vfp__rows { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.vfp__row { display: grid; gap: 2px; padding: 3px 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 0.7rem; line-height: 1.45; }
+.vfp__row--miss, .vfp__row--fp { border-color: var(--warn); }
+.vfp__row--budget { border-color: var(--accent); }
+.vfp__resp { font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.vfp__resp--text { font-family: inherit; }
+.vfp__out { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; color: var(--text-2); }
+.vfp__tag { padding: 0 4px; border-radius: 3px; font-weight: 700; }
+.vfp__tag--miss, .vfp__tag--fp { color: var(--warn-text); background: var(--warn-bg); }
+.vfp__tag--budget { color: var(--accent); background: var(--accent-soft); }
+.vfp__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.vfp__count { margin: 6px 0 0; font-size: 0.7rem; text-align: center; color: var(--text-2); }
+.vfp__count b { color: var(--warn-text); }
