@@ -689,6 +689,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '多臂老虎机里拉样本均值加探索项最大的手臂，探索项随拉的次数变小，对拉得少的手臂乐观。探索项是 √(2 ln t / N) 时就是 Auer 等的版本；MCTS 里的 UCT 在每个节点上把子节点当手臂用它。',
       topic: 'exploration-bandits',
     },
+    {
+      term: 'REINFORCE',
+      full: 'REward Increment = Nonnegative Factor × Offset Reinforcement × Characteristic Eligibility',
+      zh: '用采样回报的策略梯度',
+      desc: '用采到的回报乘上动作的对数概率的梯度来估计期望回报的梯度，这个估计是无偏的；再减去一个不依赖于这个动作的 baseline，期望不变。Williams 1992 的论文系统地写出（部分结果更早见于他 1986 到 1988 年的报告），名字是他起的缩写。',
+      topic: 'policy-gradient',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

@@ -1,0 +1,186 @@
+---
+title: 策略梯度定理与 REINFORCE
+module: rl-basics
+order: 4
+summary: '策略梯度直接对策略的参数求期望回报的梯度。对数导数技巧把梯度写成回报乘对数概率的梯度、再对采样取期望，环境的转移概率不含参数，从梯度里消失，所以只能采样、不知道环境的模型也能估计。策略梯度定理把它写成状态的访问权重、Q 值和策略的梯度，状态分布对参数的导数不出现。REINFORCE 用采到的回报代替 Q 值，每一步只乘它之后的 reward 也不改变期望。实现时写一个把回报当常数的代理 loss，它的值不说明策略的好坏。只在对的回答上做 SFT，同一道题上期望的方向和策略梯度一样，样本多时长短按通过率的倒数放大'
+keyPoints:
+  - '目标是 $J(\theta) = \mathbb E_{\tau \sim \pi_\theta}[R(\tau)]$。对数导数技巧 $\nabla_\theta p_\theta = p_\theta \nabla_\theta \log p_\theta$ 给出 $\nabla J = \mathbb E[R(\tau)\, \nabla \log p_\theta(\tau)]$；$\log p_\theta(\tau)$ 里转移概率那几项不含 $\theta$，求导以后只剩 $\sum_t \nabla \log \pi_\theta(a_t \mid s_t)$，所以只要能采样就能估计'
+  - '策略梯度定理（Sutton 等 1999 的定理 1）：$\nabla J = \sum_s d^\pi(s) \sum_a Q^\pi(s, a)\, \nabla \pi(a \mid s)$，没有 $\partial d^\pi / \partial \theta$ 这一项。从固定的起点出发时，$d^\pi(s) = \sum_t \gamma^t \Pr(s_t = s)$ 是折扣的访问权重，不归一化；Sutton & Barto 第 2 版式 13.5 在回合制、不打折扣（$\gamma = 1$）时用归一化的分布，写成「正比于」'
+  - 'REINFORCE（Williams 1992）用采到的回报代替 $Q^\pi$，对 $\nabla J$ 无偏。第 $t$ 步的动作影响不了之前的 reward，所以 score 只乘它之后的回报 $R_t$（reward-to-go），期望不变；只有结果奖励、$\gamma = 1$ 时它就是整条回答的 reward。它通常降低方差，但不一定（本页「推导」一节有反例）'
+  - 'softmax 的 score 是 one-hot 减概率，$\partial \log \pi_a / \partial z_b = \mathbb 1[a = b] - \pi_b$。实现时写代理 loss $-\frac1N \sum_i \mathrm{sg}(R_i) \log \pi_\theta(y_i)$（$\mathrm{sg}$ 表示不求导），自动求导给出的就是 REINFORCE 的估计取负号；它的值不衡量策略的好坏，给 reward 加一个常数它就变，期望的梯度却不变'
+  - '只在对的回答上做 SFT，同一道题上期望的方向和策略梯度一样，样本多时是 $\nabla \log J = \nabla J / J$，长短是它的 $1/J$ 倍，按题看就是给通过率低的题更大的权重。MaxRL（2602.02710）从这里出发，v3 的定理 2 说 $N$ 条样本时这个估计对截断到 $N$ 阶的目标的梯度无偏。两者还差在数据是谁采的、错的回答用不用'
+stats:
+  - { value: "1992", label: "Williams 在 Machine Learning 第 8 卷系统地写出 REINFORCE（部分结果先见于他 1986 到 1988 年的报告和会议论文），名字是 REward Increment = Nonnegative Factor × Offset Reinforcement × Characteristic Eligibility 的缩写" }
+  - { value: "0.755 → 0.732", label: "本页的玩具策略上每个 token 加 KL 惩罚（系数 0.5、参考策略是均匀分布）以后，reward-to-go 让单条样本的估计在 12 个参数上的方差之和从 0.755 降到 0.732（示意）" }
+  - { value: "最多 20 倍", label: "MaxRL（2602.02710，v3）的摘要说它测试时扩展的效率最多是 GRPO 的 20 倍，在所有测过的模型和任务上 Pareto 占优" }
+questions:
+  - id: pg-log-derivative
+    type: 概念
+    q: 从 $J(\theta) = \mathbb E_{\tau \sim \pi_\theta}[R(\tau)]$ 推出 $\nabla J = \mathbb E[R(\tau) \sum_t \nabla \log \pi_\theta(a_t \mid s_t)]$。为什么环境的转移概率不出现？对 LLM，按 token 写和把整条回答当成一个动作写，有什么区别？
+    a: |
+      **对数导数技巧。** 轨迹 $\tau = (s_0, a_0, s_1, a_1, \dots)$ 的概率是
+
+      $$
+      p_\theta(\tau) = p(s_0) \textstyle\prod_t \pi_\theta(a_t \mid s_t) P(s_{t+1} \mid s_t, a_t)
+      $$
+
+      $J = \sum_\tau p_\theta(\tau) R(\tau)$，$R(\tau)$ 是这条轨迹的回报，不含 $\theta$。求导时把 $\nabla p_\theta$ 换成 $p_\theta \nabla \log p_\theta$，对 $\tau$ 的求和就又是一个期望：
+
+      $$
+      \nabla J = \mathbb E_\tau\big[R(\tau)\, \nabla \log p_\theta(\tau)\big]
+      $$
+
+      **转移概率为什么消失。** 取对数以后连乘变成相加，$\log p(s_0)$ 和每一项 $\log P(s_{t+1} \mid s_t, a_t)$ 都不含 $\theta$，导数是 0，只剩 $\nabla \log p_\theta(\tau) = \sum_t \nabla \log \pi_\theta(a_t \mid s_t)$。所以估计梯度只要能按策略采样、能算采到的动作的对数概率，不需要知道 $P$，也不需要 $R$ 对动作可导（reward 可以是 0/1 的判对）。代价是方差大：只用回报的大小给整条轨迹打分。对照重参数化（路径导数）的估计，它要求样本能写成参数的可微函数、reward 对样本可导，方差常常更小（不总是）；token 是离散的、verifier 的判对不可导，所以 LLM 的 RL 用 score function（这是标准结论）。
+
+      **期望要对当前的策略取。** 式子里的期望是 $\tau \sim \pi_\theta$，用别的策略采的数据就要乘重要性权重；PPO、GRPO 在同一批数据上多更新几步时用概率比 $\rho_t$ 修正，见「PPO 细节：clip、GAE 与 value model」那一页。
+
+      **LLM 的两种写法。** 状态是 $(x, y_{<t})$，动作是 $y_t$，转移把 $y_t$ 接在后面，所以 $\log \pi_\theta(y \mid x) = \sum_t \log \pi_\theta(y_t \mid x, y_{<t})$。只有结果奖励、没有逐 token 的 reward 和 baseline 时，「每个 token 乘 $R$ 再加起来」和「整条回答的 $\nabla \log \pi_\theta(y \mid x)$ 乘 $R$」是同一个式子。Back to Basics（2402.14740）§2.2 说 reward 只在整条回答写完时给，把整条回答当成一个动作（bandit 的写法）可能更合适。两种写法分开的地方：每个 token 都有 KL 惩罚（reward-to-go 才起作用）、baseline 随前缀变（value model）、token 级的概率比和 clip，以及 loss 怎么在 token 之间汇总（见「token 级与序列级 loss 聚合」那一页）。
+
+      **追问：GRPO 能从策略梯度定理推出来吗？** 2026 年的 2606.29238（3 位作者，只看了摘要）说给出了从策略梯度定理出发对 GRPO 的严格推导，并指出只有结果奖励时同一条回答的每个 token 拿到一样的优势，token 级的信用分配塌成一个数；它证明这会带来随训练加剧的梯度稀疏，在 `Nemotron-4B` 和 GSM8K 上用奇异值分解看到梯度矩阵的有效秩约为 2（组大小 2、4、8 都一样；摘要只写了这一个模型和数据集），把它形式化为组内优势加起来是 0 带来的秩 2 结构，还推出了 GRPO 的 baseline 最优的条件（摘要没写是哪些条件）。
+  - id: pg-theorem
+    type: 概念
+    q: 策略梯度定理 $\nabla J = \sum_s d^\pi(s) \sum_a Q^\pi(s, a)\, \nabla \pi(a \mid s)$ 里的 $d^\pi$ 和 $Q^\pi$ 各是什么？为什么没有 $\partial d^\pi / \partial \theta$？reward-to-go 为什么不改变期望，它一定降低方差吗？
+    a: |
+      **$Q^\pi$ 和 $d^\pi$。** $Q^\pi(s, a)$ 是在 $s$ 先做 $a$、之后按 $\pi$ 走的期望回报。Sutton 等 1999 给了两种写法：平均 reward 的写法里 $d^\pi$ 是平稳分布；从固定的起点 $s_0$ 出发时，$d^\pi(s) = \sum_{t \ge 0} \gamma^t \Pr(s_t = s \mid s_0, \pi)$，论文叫它折扣的访问权重，不归一化（不会终止、$\gamma < 1$ 时加起来是 $1/(1 - \gamma)$）。定理 1 对两种写法都成立。Sutton & Barto 第 2 版式 13.5 换成归一化的 on-policy 分布 $\mu$，写成 $\nabla J \propto \sum_s \mu(s) \sum_a q_\pi(s, a)\, \nabla \pi(a \mid s)$，回合制时比例常数是平均回合长度（书里这一节的回合制假设不打折扣，$\gamma = 1$；连续任务时比例常数是 1，两边相等）。
+
+      **为什么没有 $\partial d^\pi / \partial \theta$。** 对 $V^\pi(s) = \sum_a \pi(a \mid s) Q^\pi(s, a)$ 求导，一项是 $\sum_a \nabla \pi(a \mid s)\, Q^\pi(s, a)$，另一项是 $\sum_a \pi(a \mid s)\, \nabla Q^\pi(s, a)$，而 $\nabla Q^\pi(s, a) = \gamma \sum_{s'} P(s' \mid s, a)\, \nabla V^\pi(s')$。把后一项一直展开，每一步都乘上转移到下一个状态的概率，加起来就是「从 $s_0$ 出发第 $t$ 步在 $s$ 的概率乘 $\gamma^t$」，也就是 $d^\pi(s)$。状态分布的变化已经被这样展开吸收掉了。论文说这正方便采样：按 $\pi$ 走到的状态上，$\sum_a \nabla \pi(a \mid s)\, Q^\pi(s, a)$ 就是无偏的估计。这句话在平均 reward 的写法下直接成立；从起点出发、$\gamma < 1$ 时，第 $t$ 步走到的状态还要乘上 $\gamma^t$ 才相当于按 $d^\pi$ 采样，实现里常把这个 $\gamma^t$ 丢掉，丢了就不再是 $\nabla J$ 的无偏估计（这是标准结论，论文这一句没有展开）。
+
+      **reward-to-go。** 写成期望，$\nabla J = \mathbb E\big[\sum_t \gamma^t Q^\pi(s_t, a_t)\, \nabla \log \pi(a_t \mid s_t)\big]$；用采到的回报代替 $Q^\pi$ 就是 REINFORCE。直接用对数导数技巧时，每个 $\nabla \log \pi(a_t \mid s_t)$ 乘的是整条的回报，里面也有 $t$ 之前的 reward。对 $k < t$，$r_k$ 在选 $a_t$ 之前已经定了，给定到 $s_t$ 为止的历史，$\mathbb E[\nabla \log \pi(a_t \mid s_t)] = \sum_a \nabla \pi(a \mid s_t) = \nabla 1 = 0$，所以 $\mathbb E[r_k\, \nabla \log \pi(a_t \mid s_t)] = 0$。去掉这些项期望不变，只剩 $t$ 之后的回报 $R_t$。
+
+      **不一定降低方差。** 去掉的是期望为 0 的项，但它们和留下的项可能相关。本页「推导」一节的反例里，每个 token 固定扣 0.2，reward-to-go 反而让方差从 0.278 升到 0.330；去掉的那一份代价恰好起了 baseline 的作用。加 KL 惩罚时（「图示」第 ④ 步）它从 0.755 降到 0.732。一般说它常常降方差，并不总是。
+
+      **收敛。** Agarwal 等（1908.00261）证明表格型的 softmax 参数化下，用精确梯度、步长不超过 $(1 - \gamma)^3 / 8$、起始分布处处为正时，策略梯度得到的价值收敛到 $V^*$，但只证了渐近的收敛，没有给速度（他们猜测在状态数这类量上可能指数地慢）；同一篇论文里，加 log barrier 正则以后证出了多项式的迭代次数，自然策略梯度的迭代次数和状态数、动作数都无关（都是表格型、精确梯度）。他们还指出，最优策略是确定的，softmax 要把参数推到无穷远才达到它，而接近确定的策略梯度接近 0。
+  - id: pg-softmax-calc
+    type: 计算
+    q: 一个位置上的 softmax 有 3 个 token，logits 取 $z = \log(0.5, 0.3, 0.2)$。采到第 2 个 token，reward 是 $R = 1$。算 $\nabla_z \log \pi$ 和这一个样本的 REINFORCE 估计；步长 $\eta = 1$ 更新一次以后三个概率各是多少？$R$ 总是正数时，每次都把采到的 token 推高，为什么期望上还是对的？
+    a: |
+      **score。** $\log \pi_a = z_a - \log \sum_b e^{z_b}$，对 $z_b$ 求导是 $\mathbb 1[a = b] - \pi_b$。采到第 2 个 token，one-hot $(0, 1, 0)$ 减去 $(0.5, 0.3, 0.2)$：
+
+      $$
+      \nabla_z \log \pi_2 = (-0.5,\ 0.7,\ -0.2)
+      $$
+
+      乘 $R = 1$，这一个样本的估计就是 $(-0.5, 0.7, -0.2)$。三个分量加起来是 0：logits 整体加一个常数，softmax 不变。
+
+      **更新一次。** $z \leftarrow z + \eta \cdot (-0.5, 0.7, -0.2)$，新的概率正比于 $0.5 e^{-0.5}$、$0.3 e^{0.7}$、$0.2 e^{-0.2}$，也就是 $0.303$、$0.604$、$0.164$，加起来是 $1.071$，归一化以后是 $(0.283, 0.564, 0.153)$。采到的 token 从 0.3 升到 0.564，另外两个按原来的概率往下压，相对的比例 $\pi_1 : \pi_3$ 从 $2.5$ 变成 $1.85$：第 1 个 token 的 logit 降得多，因为它原来的概率大。
+
+      **为什么期望上是对的。** $R$ 恒为 1 时，按 $\pi$ 平均，$\mathbb E[\nabla_z \log \pi_a] = \sum_a \pi_a (e_a - \pi) = \pi - \pi = 0$：概率大的 token 采到得多，但每次推高的幅度 $1 - \pi_a$ 小，采到别的 token 时它又被压下去 $\pi_a$，正好抵消。所以 $R$ 是常数时期望的梯度是 0，一次一次的更新只是在随机游走。$R$ 依赖于采到哪个 token 时，期望才不是 0；减去一个不依赖于这个动作的 baseline，只有「比平均好」的才被推高，期望不变、方差可以小得多，见「baseline、优势与方差缩减」那一页。
+  - id: pg-surrogate
+    type: 概念
+    q: 实现 REINFORCE 时为什么要写 `loss = -(logp * R.detach()).mean()`？$R$ 不 detach 会怎样？这个 loss 的数值能不能说明训练在变好？
+    a: |
+      **代理 loss。** 自动求导只会对一个标量求梯度，所以写一个求导以后正好是 REINFORCE 估计的函数：
+
+      $$
+      L(\theta) = -\frac1N \sum_{i=1}^N \mathrm{sg}(R_i)\, \log \pi_\theta(y_i \mid x)
+      $$
+
+      $\mathrm{sg}$ 表示不求导（`detach`）。$\nabla L = -\frac1N \sum_i R_i \nabla \log \pi_\theta(y_i \mid x)$，正好是估计取负号，最小化 $L$ 就是沿估计的方向上升。本页「手撕」一节的测试用 PyTorch 对这个 loss 求导，和手写的结果差不到 $10^{-12}$。
+
+      **为什么 $R$ 要当常数。** $R_i$ 是采样的结果：采到哪条回答、verifier 判对没有，不是 $\theta$ 的可微函数。推导里 $\nabla J = \mathbb E[R\, \nabla \log p_\theta]$ 的 $R$ 就是一个数。$R$ 要是带着连到 $\theta$ 的计算图（例如 reward 里每个 token 的 KL 惩罚 $-\beta \log(\pi_\theta / \pi_{\text{ref}})$ 直接用当前策略的对数概率算，$\beta$ 是系数、$\pi_{\text{ref}}$ 是参考策略），不 detach 的话自动求导也会对它求导，多出一项，结果就不是这个目标的梯度了。同理，baseline 和优势也要 detach。
+
+      **loss 的值不说明好坏。** 它的值依赖于这一批采到了什么，换一批样本、或者给每个 $R$ 加一个常数，值就变了，期望的梯度却不变（$\mathbb E[\nabla \log \pi] = 0$）。本页「图示」第 ⑤ 步里，$R$ 都加 1，$L$ 从 1.004 变成 2.885。策略变好时，对的回答的 $\log \pi$ 变大，$L$ 可能变小，也可能因为对的回答变多、更多的项进了求和而变大。看训练要看 reward 的曲线和验证集上的准确率，不看这个 loss。
+
+      **汇总的方式也会改梯度。** $N$ 条回答、每条很多 token 时，$\log \pi_\theta(y_i \mid x)$ 是 token 的对数概率之和；按回答平均、按 token 平均还是除以常数，会改变每个 token 的分量，见「token 级与序列级 loss 聚合」那一页。
+
+      **追问：每个 token 都要反传吗？** 2026 年的 `PS-PPO`（2606.29758，2 位作者，ICML 2026，只看了摘要）说中间的前缀常常已经大体决定了最后的结果。它按题目给出一个截断位置的分布，每条轨迹抽一个截断的时间步，更新时只对抽到的前缀反传，再用重要性权重修正，使截断以后的梯度估计对整条轨迹的目标仍然无偏；摘要说在数学推理和 RLHF 的 benchmark 上训练的计算量和 GPU 显存的峰值大幅下降，准确率和强的无 critic 基线相当，没给数字。
+  - id: pg-vs-sft
+    type: 对比
+    q: 对照本页「图示」一节，REINFORCE（第 ③ 步）和只在对的回答上做 SFT（第 ⑥ 步）用的是同样 4 条样本，两者的方向、长短和用到的数据有什么不同？拒绝采样微调和策略梯度是什么关系？
+    a: |
+      - **方向。** 一道题、reward 只有 0 和 1 时，$J$ 就是通过率。$\nabla J = \sum_y \pi(y) R(y)\, \nabla \log \pi(y) = J \cdot \mathbb E[\nabla \log \pi(y) \mid R = 1]$，所以对的回答上 score 按 $\pi$ 的条件期望是 $\nabla J / J = \nabla \log J$，和 $\nabla J$ 同向。图里第 ⑥ 步主色的柱子 $(-0.5, 0.2, 0.3)$ 是第 ③ 步的 $(-0.25, 0.1, 0.15)$ 除以对的比例 $\hat J = 0.5$；灰色换成 $\nabla \log J = \nabla J / 0.49$。
+      - **长短和按题的权重。** 样本多时 SFT 估的是 $\nabla \log J$，长短是策略梯度的 $1/J$ 倍（$N$ 条样本时期望的倍数是 $(1 - (1 - J)^N)/J$，见本页「推导」一节）。一道题上这只是步长，多道题一起训时就是权重：记题目 $x$ 的通过率为 $J(x)$，最大似然把每道题的梯度乘 $1/J(x)$，通过率 0.1 的题的系数是通过率 0.9 的 9 倍；期望 reward 的策略梯度对每道题一样。MaxRL（2602.02710，v3 正文 §3.1）把 $\log J$ 按 $1 - J$ 展开，说期望 reward 只保留了一阶项；§3.2 把展开截断到有限的阶数，得到一族随采样的预算在两者之间插值的目标，§4 的估计就是第 ⑥ 步的做法（对的回答上 score 的平均，除以对的条数、不除以样本数）。
+      - **错的回答。** 第 ③ 步里 `AA`、`AC` 的 $R = 0$，对估计没有贡献；第 ⑥ 步直接丢掉。两者在这里都不用错的回答。加了 baseline 以后（「baseline、优势与方差缩减」那一页），错的回答的优势是负的，策略梯度会把它们往下压，SFT 做不到。
+      - **全错和全对的题。** 4 条全错时 $\hat J = 0$，SFT 没有可训的数据，REINFORCE 的估计是 0；4 条全对时 SFT 照样把它们的概率往上推，加了组内 baseline 的策略梯度这时是 0。
+      - **数据是谁采的。** 拒绝采样微调（从当前模型采、留下判对的、做 SFT）在同一道题上就是第 ⑥ 步；数据要是来自别的模型（蒸馏）或人写的答案，就不是策略梯度了，期望不是对当前的 $\pi_\theta$ 取的。
+      - **追问：只用正优势的回答更新会怎样？** 2026 年的 2606.16154（9 位作者，只看了摘要）从 token 级的梯度出发，给出一套预测每次更新怎样改变下一个 token 的概率和熵的分类，说训练稳不稳同时取决于优势的符号和当前策略下 token 的分布；据此提出 `WAPO`，一个只在正优势的回答上更新的在线 clip 策略梯度目标，摘要说在数学推理和多跳问答的 benchmark 上提升了训练的稳定性，在多个模型族上和基线持平或更好，没给数字。熵怎么随这样的更新变，见「熵塌缩与 clip-higher」那一页。
+  - id: pg-code
+    type: 手撕
+    q: 用 NumPy 写词表 3、长度 2 的玩具策略上的 score function、穷举的精确梯度、REINFORCE 的估计、reward-to-go 和代理 loss。怎么测它们写对了？
+    a: |
+      实现见本页「手撕」一节的 `policy_gradient.py`，要点：
+
+      - **score**：两层 softmax 分开算，第 1 个 token 的 score 是 one-hot 减 $\pi_1$，第 2 个 token 只动第 $y_1$ 行的 logits；用 log-softmax 算，不先算概率再取对数。
+      - **精确梯度**：枚举 9 条回答，按 $\pi(y) R(y)$ 加权 score。
+      - **REINFORCE**：样本上 $(R + \text{shift}) \nabla \log \pi$ 的平均，`shift` 是给每条 reward 加的常数。
+      - **reward-to-go**：每个 token 的 reward 当成数，第 2 个 token 的 score 只乘 $r_2$，第 1 个乘 $r_1 + r_2$。
+      - **代理 loss 和 SFT**：$-\mathrm{mean}((R + \text{shift}) \log \pi)$；SFT 只平均 reward 为 1 的样本的 score。
+
+      **测试要查的。** 精确梯度等于对 $J$ 做中心差分（12 个参数都查）；score 按 $\pi$ 的期望是 0；单条样本的估计按 $\pi$ 平均等于精确梯度，加不加常数都一样；用 `mulberry32` 固定种子采 20000 条，估计离精确梯度不到 0.01；reward-to-go 和整条回报的期望都等于带 KL 惩罚的目标的差分，方差 0.755 和 0.732，每个 token 扣 0.2 时反过来是 0.278 和 0.330；代理 loss 的差分（$R$ 不变）等于估计取负号，PyTorch 的自动求导也一样；SFT 等于估计除以对的比例 $\hat J = 0.5$；图里的读数。
+related: [mdp-bellman, loss-aggregation]
+papers:
+  - { title: "Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning", url: "https://doi.org/10.1007/BF00992696", year: 1992 }
+  - { title: "Policy Gradient Methods for Reinforcement Learning with Function Approximation", url: "https://proceedings.neurips.cc/paper_files/paper/1999/hash/464d828b85b0bed98e80ade0a5c43b0f-Abstract.html", year: 1999 }
+  - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }
+  - { title: "On the Theory of Policy Gradient Methods: Optimality, Approximation, and Distribution Shift", arxiv: "1908.00261", year: 2019 }
+  - { title: "Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs", arxiv: "2402.14740", year: 2024 }
+  - { title: "Maximum Likelihood Reinforcement Learning", arxiv: "2602.02710", year: 2026 }
+  - { title: "A Gradient Perspective on RLVR Stability and Winner Advantage Policy Optimization", arxiv: "2606.16154", year: 2026 }
+  - { title: "On the Policy Gradient Foundations of Group Relative Policy Optimization: Credit Assignment, Gradient Sparsity, and Rank Collapse", arxiv: "2606.29238", year: 2026 }
+  - { title: "PS-PPO: Prefix-Sampling PPO for Critic-Free RLHF", arxiv: "2606.29758", year: 2026 }
+reviewed: false
+updated: 2026-12-17
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import PolicyGradientStepper from '@/components/viz/PolicyGradientStepper';
+
+## 直觉
+
+「MDP、回报与 Bellman 方程」那一页先求价值、再对价值贪心。策略梯度换一条路：把策略写成带参数 $\theta$ 的分布 $\pi_\theta(a \mid s)$，直接对期望回报 $J(\theta)$ 求梯度、做梯度上升。LLM 本来就是这样一个分布，每一步输出下一个 token 的 softmax，所以 LLM 的 RL 大多从策略梯度出发。
+
+难处在于 $J$ 是对策略自己采的轨迹取的期望，采样这一步没法直接求导。对数导数技巧把梯度也写成一个期望：采一批轨迹，每条的回报乘上它的对数概率的梯度，平均起来就是 $\nabla J$ 的无偏估计。这就是 REINFORCE（Williams 1992，名字是 REward Increment = Nonnegative Factor × Offset Reinforcement × Characteristic Eligibility 的缩写）。它只要求能采样、能算采到的动作的对数概率，reward 可以是 0/1 的判对，环境的模型也不用知道；代价是方差大。
+
+<mark>策略梯度把「回报的梯度」变成「回报乘对数概率的梯度」的期望，采样就能估计。环境的转移概率从梯度里消失，每一步只需要乘它之后的回报。实现时写一个把回报当常数的代理 loss，它的值本身不说明好坏。</mark>
+
+## 图示
+
+<PolicyGradientStepper client:visible />
+
+词表只有 A、B、C，回答长 2 个 token，9 条回答里 verifier 判对 5 条，所以每一步的梯度都能枚举出精确值，和样本上的估计放在一起比。右边只画对第 1 个 token 的 logits $z_1$ 的 3 个分量：灰色是精确值，主色是固定的 4 条样本上的估计。第 ① 到 ③ 步从精确梯度走到 score function 和 REINFORCE；第 ④ 步给每个 token 加 KL 惩罚，看 reward-to-go 改了什么；第 ⑤ 步是代理 loss，第 ⑥ 步是只在对的回答上做 SFT。策略、reward 和样本都是编的，图里的数按公式精确算出，示意。电脑上把鼠标移到表的行、柱子或读数上（手机上点一下），「手撕」里对应的一行一起高亮。
+
+## 推导
+
+**目标和对数导数技巧。** 从起始状态出发、按 $\pi_\theta$ 走，回报 $R(\tau) = \sum_t \gamma^t r_t$（$r_t$ 是第 $t$ 步的 reward，$\gamma \in [0, 1]$ 是折扣因子），目标 $J(\theta) = \mathbb E_{\tau \sim \pi_\theta}[R(\tau)]$。$\nabla_\theta p_\theta(\tau) = p_\theta(\tau) \nabla_\theta \log p_\theta(\tau)$，而 $\log p_\theta(\tau)$ 里只有策略那几项含 $\theta$：
+
+$$
+\nabla J = \mathbb E_\tau\Big[R(\tau) \sum_t \nabla \log \pi_\theta(a_t \mid s_t)\Big]
+$$
+
+$\nabla \log \pi_\theta(a \mid s)$ 叫 score function。按 $\pi$ 平均它是 0，$\sum_a \pi(a \mid s)\, \nabla \log \pi(a \mid s) = \nabla \sum_a \pi(a \mid s) = 0$，这一条后面要反复用。图里第 ② 步的第一行读数就是它。
+
+**策略梯度定理。** Sutton 等 1999 的定理 1 把梯度写成 $\nabla J = \sum_s d^\pi(s) \sum_a Q^\pi(s, a)\, \nabla \pi(a \mid s)$，里面没有状态分布对 $\theta$ 的导数；从固定的起点出发时 $d^\pi(s) = \sum_t \gamma^t \Pr(s_t = s)$ 是不归一化的折扣权重。写成对轨迹的期望：
+
+$$
+\nabla J = \mathbb E\big[\textstyle\sum_t \gamma^t Q^\pi(s_t, a_t) \nabla \log \pi_\theta(a_t \mid s_t)\big]
+$$
+
+**REINFORCE 和 reward-to-go。** 用采到的回报代替 $Q^\pi(s_t, a_t)$，就得到 REINFORCE 的估计。第 $t$ 步的动作影响不了它之前的 reward：给定到 $s_t$ 为止的历史，score 的条件期望是 0，所以 $t$ 之前的 reward 乘上 $\nabla \log \pi(a_t \mid s_t)$ 期望为 0，可以去掉，只留 $t$ 之后的回报 $R_t = \sum_{k \ge t} \gamma^{k - t} r_k$。$N$ 条轨迹上：
+
+$$
+\hat g = \frac1N \sum_{i=1}^N \sum_t \gamma^t R_{i,t}\, \nabla \log \pi_\theta(a_{i,t} \mid s_{i,t})
+$$
+
+它对 $\nabla J$ 无偏。Williams 1992 的定理 1（定理 2 是回合制的版本）说，学习率对所有参数相同时，更新的期望正好是学习率乘期望 reward 的梯度；学习率因参数而异时，只保证两者的内积不为负。LLM 上 $\gamma = 1$，只有结果奖励时每个 token 的 $R_t$ 都是整条回答的 reward，reward-to-go 什么也不改；每个 token 都扣 KL 惩罚（PPO 的 RLHF 做法，见「PPO、DPO 与 GRPO」那一页）时，它让后面的 token 不再承担前面的惩罚，图里第 ④ 步就是这样。
+
+<Callout type="warn">
+reward-to-go 去掉的是期望为 0 的项，不保证方差变小。本页的玩具策略上，每个 token 固定扣 0.2、不加 KL 时，单条样本的估计在 12 个参数上的方差之和，整条回报是 0.278，reward-to-go 反而是 0.330：第 2 个 token 的系数从 $R - 0.4$ 变成 $R - 0.2$，被去掉的那一份代价在这里起了 baseline 的作用（这两个数是本页「手撕」一节的代码按 $\pi$ 精确算的）。
+</Callout>
+
+**softmax 的 score。** $\pi = \mathrm{softmax}(z)$ 时，$\log \pi_a = z_a - \log \sum_b e^{z_b}$，对 $z_b$ 求导：
+
+$$
+\frac{\partial \log \pi_a}{\partial z_b} = \mathbb 1[a = b] - \pi_b
+$$
+
+采到的 token 的 logit 往上推 $1 - \pi_a$，其余的按自己的概率往下压。图里第 1 个 token 是 A 的回答，$z_1$ 那一部分是 $(0.5, -0.3, -0.2)$。乘上 $R$ 以后，reward 为 0 的回答对梯度没有贡献；reward 都是正数时，每个采到的 token 都被推高，靠「采到得多的推得少」在期望上抵消。
+
+**代理 loss。** 实现时写 $L(\theta) = -\frac1N \sum_i \mathrm{sg}(R_i) \log \pi_\theta(y_i \mid x)$，自动求导给出 $-\hat g$。$R$ 要当常数，它是采样的结果，不是 $\theta$ 的可微函数。$L$ 的值和回报的高低没有固定的关系：图里第 ⑤ 步给 $R$ 都加 1，$L$ 从 1.004 变成 2.885，期望的梯度不变。
+
+**和 SFT 的关系。** 一道题的 reward 只有 0 和 1 时，$J$ 就是这道题的通过率，它的梯度是 $\nabla J = J\, \mathbb E[\nabla \log \pi(y) \mid R = 1]$，所以只在对的回答上做 SFT，样本多时估计的是 $\nabla \log J = \nabla J / J$：同一道题上和策略梯度同向，长短是它的 $1/J$ 倍。样本数 $N$ 有限、一条都不对就不更新时，SFT 方向的期望是 $\nabla J$ 乘 $(1 - (1 - J)^N)/J$，方向一样，长短要 $N$ 大时才接近 $1/J$ 倍；MaxRL（2602.02710）v3 的定理 2 说这个估计对截断到 $N$ 阶的目标 $-\sum_{k \le N} (1 - J)^k / k$ 的梯度无偏（单题时的这个倍数是按式子推的）。图里用的是 4 条样本，按 $\pi$ 随机采 4 条时这个倍数是 $(1 - 0.51^4)/0.49 \approx 1.90$，不是 $1/0.49 \approx 2.04$。图里第 ⑥ 步的 SFT 方向是第 ③ 步的估计除以对的比例 0.5。多道题一起训时，记题目 $x$ 的通过率为 $J(x)$，$1/J(x)$ 就成了每道题的权重，难题的分量更大；这就是拒绝采样微调和期望 reward 的 RL 的差别。
+
+## 手撕
+
+NumPy：`score` 算两层 softmax 的 score function，`exact_gradient` 枚举 9 条回答得到精确梯度，`reinforce` 是样本上的估计（可以给 reward 加常数），`per_token` 是逐 token 的 reward 下整条回报和 reward-to-go 两种做法，`surrogate_loss` 是代理 loss，`sft_on_correct` 只在对的回答上平均 score。策略和样本都和本页的图一样。测试检查精确梯度等于数值差分、score 的期望是 0、估计无偏、固定种子采 20000 条时接近精确梯度、reward-to-go 不改变期望（以及方差反而变大的例子）、PyTorch 对代理 loss 的自动求导和手写的一样，以及图里的读数。
+
+<AnnotatedCode src="rl-basics/policy_gradient.py" region="main" />

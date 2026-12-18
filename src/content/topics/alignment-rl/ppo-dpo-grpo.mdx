@@ -224,7 +224,7 @@ $$
 \mathcal{J}_\text{PPO} = \mathbb{E}_t\Big[\min\big(\rho_t\hat A_t,\ \text{clip}(\rho_t, 1-\varepsilon, 1+\varepsilon)\,\hat A_t\big)\Big],\qquad \rho_t = \frac{\pi_\theta(o_t \mid s_t)}{\pi_{\theta_\text{old}}(o_t \mid s_t)}
 $$
 
-value model 同时用回归 loss 拟合回报。clip 的作用：概率比已经越过 $1 \pm \varepsilon$、而且还在朝有利的方向走时，梯度为 0，防止在同一批数据上更新过头。
+value model 同时用回归 loss 拟合回报。clip 的作用：概率比已经越过 $1 \pm \varepsilon$、而且还在朝有利的方向走时，梯度为 0，防止在同一批数据上更新过头。$\rho_t = 1$ 时 clip 目标的梯度就是以 $\hat A_t$ 为权重的策略梯度；对数导数技巧、reward-to-go 和把回报当常数的代理 loss 见「策略梯度定理与 REINFORCE」那一页（那一页把 LLM 的动作写成 $y_t$，本页写 $o_t$）。
 
 **GRPO。** 同一道题 $q$ 采样 $G$ 个回答 $\{o_i\}$，打分得到 $\mathbf r$。优势 $\hat A_{i,t} = \frac{r_i - \text{mean}(\mathbf r)}{\text{std}(\mathbf r)}$，对回答里的每个 token 都一样：
 
