@@ -76,8 +76,8 @@ def make_task(seed, difficulty):
 
 
 def verify(task, response):
-    # @step:2 verifier：取回答里的最后一个整数，和答案比
-    nums = re.findall(r"-?\d+", response)
+    # @step:2 verifier：题面里的减号「−」（\u2212）也当负号，取回答里的最后一个整数，和答案比
+    nums = re.findall(r"-?\d+", response.replace("\u2212", "-"))
     return int(bool(nums) and int(nums[-1]) == task["answer"])  # @hl:verify
 
 

@@ -63,9 +63,9 @@ export function esReference(t: EsTask): number[] {
   return steps;
 }
 
-/** verifier：取回答里的最后一个整数，和答案比 */
+/** verifier：题面里的减号「−」（\u2212）也当负号，取回答里的最后一个整数，和答案比 */
 export function esVerify(t: EsTask, response: string): 0 | 1 {
-  const nums = response.match(/-?\d+/g);
+  const nums = response.replace(/\u2212/g, '-').match(/-?\d+/g);
   return nums !== null && Number(nums[nums.length - 1]) === t.answer ? 1 : 0;
 }
 

@@ -50,6 +50,8 @@ def test_the_verifier_takes_the_last_integer_negative_ones_too():
     assert verify(t, "不知道") == 0
     assert verify({**t, "answer": -22}, "答案是 -22") == 1
     assert verify({**t, "answer": 22}, "答案是 -22") == 0
+    # 题面写的减号是「−」（U+2212），不是「-」
+    assert [verify({**t, "answer": a}, "答案是 \u221222") for a in (-22, 22)] == [1, 0]
 
 
 def test_the_toy_solver_is_right_only_without_a_slip_so_the_count_falls_with_difficulty():
@@ -110,6 +112,9 @@ def test_the_pipeline_generates_filters_and_dedups():
     seeds3 = [t["seed"] for t in kept3]
     assert 4 in seeds3 and 657 not in seeds3
     assert 4 not in [t["seed"] for t in build(range(1, 700), 3, held_out=[make_task(4, 3)])[0]]
+    # n、lo、hi 传到 pass_count 和 keep：每道题答 6 次，只留对 5 次的
+    kept6, counts6 = build(range(1, 201), 4, n=6, lo=5, hi=5)
+    assert max(counts6.values()) == 6 and [counts6[t["seed"]] for t in kept6] == [5] * 29
 
 
 def test_the_two_computed_panels_of_the_figure():
