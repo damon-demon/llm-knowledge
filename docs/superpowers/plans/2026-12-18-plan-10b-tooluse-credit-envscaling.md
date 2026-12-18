@@ -65,7 +65,7 @@ Expected：打印 `ready for plan 10b`。没有打印就停下，找控制方确
 7. **写作口径（前沿文件 A5–A7、E 节，「10a 审核后确认的事实」）。**
    - 训练方式照论文：`SWE-Gym`、`SWE-smith`、`R2E-Gym` 训的是微调（拒绝采样的微调或 SFT），不是 RL，页面写「训练出的 agent」并点明是微调；Endless Terminals 是 PPO、`SWE-rebench` 说自己适合 RL，AWM 是 GRPO。
    - Search-R1 的「平均高 24%」照 PDF v5 的摘要和 §4.4（arXiv 摘要页是 41%），页面写明两个版本的说法；默认算法是 PPO，动作预算 4（附录 B）。ZeroSearch 的默认算法是 REINFORCE，真实搜索引擎是 SerpAPI 调的 Google。
-   - GiGPO：$A = A^E + \omega A^S$，$\omega = 1$（§5.1），状态完全相同才分进一组（任意轮次）；只出现一次的状态的组里只有自己，按式 7 步级优势是 0（论文没有单独写这条规则，页面写成按式子推的）。
+   - GiGPO：$A = A^E + \omega A^S$，$\omega = 1$（§5.1），状态完全相同才分进一组（任意轮次）；只出现一次的状态的组里只有自己，按式 7 步级优势是 0（GiGPO v3 §6 说，状态不跨轨迹重复时 $A^S = 0$、退化成 GRPO；事实核对 B 的 B11 照这个改页面）。
    - 只来自摘要的说法写「摘要说」；arXiv 摘要页和 PDF 的摘要不一样时写明读的是哪一个、带 vN（Search-R1 v5、R2E-Gym v1 的 8.1K 和摘要页的 8.7K、ArCHer 摘要页和 PDF 第一页）。
    - 结论还是推测照论文自己的说法；up to 写「最多」；数要写明模型、基线、基准（`TerminalBench 2.0` 和 `Terminal-Bench 2.1` 照各自摘要的写法，版本不同）。
 8. **论文的数都核对过。** 见「核对过的数字」。前沿文件标 [记忆] 的条目（SWE-Gym 的 19 个点来自微调等）都读了原文。
