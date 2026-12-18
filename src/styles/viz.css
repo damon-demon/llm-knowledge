@@ -1383,3 +1383,38 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .rwx__read b { color: var(--accent); }
 .rwx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .rwx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- BanditExplorer（exploration-bandits 的「图示」：5 只伯努利手臂上 ε-greedy、UCB、Thompson sampling 的累计 regret 和各手臂被拉的比例） ---------- */
+.bdx .viz-svg { max-width: 560px; margin-inline: auto; }
+.bdx__grid { stroke: var(--border); stroke-width: 1; }
+.bdx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .bdx__tick { font-size: 8px; fill: var(--text-2); }
+.viz-svg .bdx__title { font-size: 8.5px; fill: var(--text); }
+/* 左边：当前设置是主色，三条参照是灰色的虚线（ε-greedy）、实线（UCB）和点线（Thompson sampling） */
+.bdx__curve { fill: none; stroke-width: 2; }
+.bdx__sel .bdx__curve { stroke: var(--accent); }
+.bdx__ref .bdx__curve { stroke: var(--text-2); stroke-width: 1.2; }
+.bdx__ref--eps .bdx__curve { stroke-dasharray: 5 3; }
+.bdx__ref--ts .bdx__curve { stroke-dasharray: 1.5 2; }
+.bdx__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1.2; }
+.viz-svg .bdx__hit, .viz-svg [data-hl-on] .bdx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+/* 右边：横条是淡一些的主色，最好的手臂是主色 */
+.bdx__bar { fill: color-mix(in srgb, var(--accent) 35%, transparent); }
+.bdx__bar--best { fill: var(--accent); }
+.viz-svg .bdx__share { font-size: 8px; fill: var(--text); }
+.viz-svg .bdx__legend text { font-size: 8.5px; fill: var(--text-2); }
+.bdx__key { stroke-width: 2; }
+.bdx__key--sel { stroke: var(--accent); }
+.bdx__key--eps, .bdx__key--ucb, .bdx__key--ts { stroke: var(--text-2); stroke-width: 1.2; }
+.bdx__key--eps { stroke-dasharray: 5 3; }
+.bdx__key--ts { stroke-dasharray: 1.5 2; }
+.bdx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.bdx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.bdx__read b { color: var(--accent); }
+.bdx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.bdx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 策略滑块的取值「ε-greedy」比默认的 4.5em 宽，放不下会在连字符处折行 */
+.viz-explorable:has(.bdx) .viz-slider { grid-template-columns: auto minmax(0, 1fr) 6em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.bdx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
