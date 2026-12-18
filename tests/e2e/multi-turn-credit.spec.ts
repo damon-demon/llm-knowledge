@@ -210,8 +210,9 @@ async function stray(fig: Locator): Promise<string[]> {
   return fig.locator('.mtc svg').evaluate((svg: SVGSVGElement) => {
     const vb = svg.viewBox.baseVal;
     const out: string[] = [];
+    // 左右各留 1.5 个单位；上下留 0.5：getBBox 的高度含字体的上下留白，比字形本身高，各平台的字体也不一样
     const inside = (b: DOMRect, r: { x: number; y: number; width: number; height: number }) =>
-      b.x >= r.x + 1.5 && b.y >= r.y + 1.5 && b.x + b.width <= r.x + r.width - 1.5 && b.y + b.height <= r.y + r.height - 1.5;
+      b.x >= r.x + 1.5 && b.y >= r.y + 0.5 && b.x + b.width <= r.x + r.width - 1.5 && b.y + b.height <= r.y + r.height - 0.5;
     for (const t of svg.querySelectorAll<SVGTextElement>('text')) if (!inside(t.getBBox(), vb)) out.push(`画板：${t.textContent}`);
     for (const c of svg.querySelectorAll('.mtc__cell')) {
       const r = c.querySelector('rect')!.getBBox();
