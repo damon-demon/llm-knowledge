@@ -137,17 +137,17 @@ test('the panels fit, no text sticks out of its row, and each panel note stays o
   expect(lines).toEqual([1, 1, 1, 1]);
 });
 
-test('three pages point here, three list it as related, and env-scaling is the seventh page of rl-gym', async ({ page }) => {
+test('four pages point here, four list it as related, and env-scaling is the seventh page of rl-gym', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['code-env-hacking', 'difficulty-curriculum', 'tool-use-rl', 'verifiers']);
+  expect(related.sort()).toEqual(['code-env-hacking', 'difficulty-curriculum', 'synthetic-data', 'tool-use-rl', 'verifiers']);
   const title = '「环境规模化：真实仓库、合成环境与自动出题」那一页';
-  for (const p of ['rl-gym/verifiers/', 'rl-gym/tool-use-rl/', 'rl-gym/rl-env-interface/']) {
+  for (const p of ['rl-gym/verifiers/', 'rl-gym/tool-use-rl/', 'rl-gym/rl-env-interface/', 'pretraining/synthetic-data/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(title);
   }
-  for (const p of ['rl-gym/verifiers/', 'rl-gym/code-env-hacking/', 'rl-gym/tool-use-rl/']) {
+  for (const p of ['rl-gym/verifiers/', 'rl-gym/code-env-hacking/', 'rl-gym/tool-use-rl/', 'pretraining/synthetic-data/']) {
     await page.goto(p);
     await expect(page.locator('#related a[href$="rl-gym/env-scaling/"]'), p).toHaveCount(1);
   }

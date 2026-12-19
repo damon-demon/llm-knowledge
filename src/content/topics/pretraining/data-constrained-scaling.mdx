@@ -76,7 +76,7 @@ questions:
       - **实际怎么用。** 稀缺来源的遍数要和配比一起定，它在混合里的权重定高了，遍数就多。最优的遍数随算力和模型大小变（§4），单一来源的经验不能直接套用。权重本身怎样选，见「数据配比：DoReMi、Data Mixing Laws 与 RegMix」那一页。
 
       **追问：在小模型上调出来的重复次数，能直接用到大模型吗？** 2026 年的 2608.14071（8 位作者，只看了摘要）：摘要说，训练 token 随模型大小按比例增长、每参数 token 数固定时，一个领域的最优重复次数随模型变大而略有增加；不同领域之间，最优次数和该领域最终的验证 loss 强负相关，和独有数据量只是弱相关，他们认为这提示，在每参数 token 数相同的小代理模型上调出的次数可以给大模型一个实用的估计。同年的 2610.05126（2 位作者，只看了摘要）：摘要说，在目标语料按固定比例混进通用数据的设定下，Wikipedia 衍生的数据和 Proof-Pile-2 上几种重复次数的好坏顺序随模型大小变；520M 的 Proof-Pile-2 实验里，重复次数从 16 降到 8，loss 更低、用的 token 也更少；他们用几个小模型的 loss 曲线留下一个候选的短名单，在 PubMed 和 Caselaw 上，训目标模型之前定下的候选集合，在 200M 和 520M 时都保住了原来的评估网格上 loss 最低的次数。同年的 2606.01155（9 位作者，只看了摘要）：摘要说，稀疏训练推迟了重复数据的收益递减，拟合用的模型最大 1.92B、稀疏度最高 93.75%、独有数据最多 2.6B token、16 个 epoch，外推验证到相当于 7.68B 的稠密模型。
-related: [scaling-laws, inference-aware-scaling, data-curation, data-mixing]
+related: [scaling-laws, inference-aware-scaling, data-curation, data-mixing, synthetic-data]
 papers:
   - { title: "Scaling Laws and Interpretability of Learning from Repeated Data", arxiv: "2205.10487", year: 2022 }
   - { title: "Will we run out of data? Limits of LLM scaling based on human-generated data", arxiv: "2211.04325", year: 2022 }

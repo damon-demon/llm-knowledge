@@ -221,16 +221,16 @@ test('the figure fits, and the labels stay on the board at the four corners of t
   await expectFiguresFit(page);
 });
 
-test('scaling-laws, data-curation and data-mixing point here, four pages list it as related both ways, and it is the sixth page of the module', async ({ page }) => {
+test('scaling-laws, data-curation, data-mixing and synthetic-data point here, five pages list it as related both ways, and it is the sixth page of the module', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['scaling-laws', 'inference-aware-scaling', 'data-curation', 'data-mixing']);
-  for (const p of ['pretraining/scaling-laws/', 'pretraining/data-curation/', 'pretraining/data-mixing/']) {
+  expect(related).toEqual(['scaling-laws', 'inference-aware-scaling', 'data-curation', 'data-mixing', 'synthetic-data']);
+  for (const p of ['pretraining/scaling-laws/', 'pretraining/data-curation/', 'pretraining/data-mixing/', 'pretraining/synthetic-data/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);
   }
-  for (const p of ['pretraining/scaling-laws/', 'pretraining/inference-aware-scaling/', 'pretraining/data-curation/', 'pretraining/data-mixing/']) {
+  for (const p of ['pretraining/scaling-laws/', 'pretraining/inference-aware-scaling/', 'pretraining/data-curation/', 'pretraining/data-mixing/', 'pretraining/synthetic-data/']) {
     await page.goto(p);
     await expect(page.locator('#related a[href$="pretraining/data-constrained-scaling/"]'), p).toHaveCount(1);
   }

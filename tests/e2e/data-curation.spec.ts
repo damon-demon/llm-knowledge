@@ -200,9 +200,10 @@ test('the figure fits, and the labels stay on the board at the four corners of b
   await expectFiguresFit(page);
 });
 
-test('it is the fourth page of the module, and lists data-mixing and data-constrained-scaling as related', async ({ page }) => {
+test('it is the fourth page of the module, and lists data-mixing, data-constrained-scaling and synthetic-data as related', async ({ page }) => {
   await page.goto(URL);
-  await expect(page.locator('#related a')).toHaveCount(2);
+  await expect(page.locator('#related a')).toHaveCount(3);
+  await expect(page.locator('#related a[href$="pretraining/synthetic-data/"]')).toHaveCount(1);
   await expect(page.locator('#related a[href$="pretraining/data-mixing/"]')).toHaveCount(1);
   await expect(page.locator('#related a[href$="pretraining/data-constrained-scaling/"]')).toHaveCount(1);
   await page.goto('pretraining/');
