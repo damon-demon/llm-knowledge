@@ -169,6 +169,19 @@ describe('the plot', () => {
     const html = render('uniform', 8);
     expect([...html.matchAll(/<text class="dcx__name"[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual(['P₀：一组 8 个全对或全错的概率', 'p(1 − p)', '组里有对有错', '全对或全错（期望的题数）']);
     expect(render('uniform', 32)).toContain('P₀：一组 32 个全对或全错的概率');
+    // 图例、色块和点击用的路径各是谁的：交换两组的 class、色块或 d 都要失败
+    expect(html).toMatch(/<g class="dcx__key dcx__key--zero" data-hl="zero"><line class="dcx__line"[^>]*><\/line><text class="dcx__name"[^>]*>P₀：/);
+    expect(html).toMatch(/<g class="dcx__key dcx__key--signal" data-hl="signal"><line class="dcx__line"[^>]*><\/line><text class="dcx__name"[^>]*>p\(1 − p\)</);
+    expect(html).toMatch(/<g class="dcx__key"><rect class="dcx__mix"[^>]*><\/rect><text class="dcx__name"[^>]*>组里有对有错</);
+    expect(html).toMatch(/<g class="dcx__key" data-hl="zero"><rect class="dcx__zero"[^>]*><\/rect><text class="dcx__name"[^>]*>全对或全错/);
+    for (const k of ['zero', 'signal']) {
+      const g = new RegExp(`<g class="dcx__curve dcx__curve--${k}" data-hl="${k}"><path class="dcx__line" d="([^"]+)"></path><path class="dcx__hit" d="([^"]+)"></path>`).exec(html)!;
+      expect(g[2]).toBe(g[1]);
+    }
+    // 刻度的字和整张图的 aria-label
+    expect([...html.matchAll(/<text class="dcx__tick"[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual(['0', '0.5', '1', '0', '20', '40', '0', '0.2', '0.4', '0.6', '0.8', '1', '通过率 p']);
+    expect(html).toContain('aria-label="均匀的题库、每题 8 个回答：零优势组的比例 0.305，过采样倍数 1.44"');
+    expect(render('hard', 2)).toContain('aria-label="偏难的题库、每题 2 个回答：零优势组的比例 0.752，过采样倍数 4.04"');
   });
 
   it('the readouts light with their curve or bars: zero, signal, over and filter', () => {
