@@ -1,0 +1,215 @@
+---
+title: RL 训练框架：verl、OpenRLHF、slime 与 AReaL 的架构
+module: rl-gym
+order: 10
+summary: 一步 RL 里有生成、判分、算 log 概率和训练几类工作，框架要决定谁来调度它们、它们放在哪些卡上、新权重怎样从训练端交给推理引擎。共置让训练和生成分时用同一批卡，每步要换出显存、重新切分权重；分离让两边各用各的卡，可以重叠、可以用不同的卡，代价是每步的权重同步和两边卡数的配比。按 2026 年 12 月的文档，verl 默认共置，OpenRLHF、slime、AReaL 默认分离，四个框架默认都是同步的。
+keyPoints:
+  - '一步里的角色：推理引擎用 actor 的一份权重生成回答（rollout），verifier 或奖励模型判分，actor 和 reference 对这批回答各算一次 log 概率，PPO 还有 critic 估值（GRPO 一类没有），然后训练 actor，再把新权重交给推理引擎'
+  - '控制方式：单控制器是一个驱动进程编排所有角色，好改，但调度的开销可能很大；多控制器是每张卡一个进程，高效，但分布式的计算和通信缠在一起，可能难改。HybridFlow（2409.19256，verl 的论文）在模型之间用单控制器（建在 Ray 上）、模型内部用多控制器'
+  - '共置一步是 $T_\text{gen} + T_\text{logp} + T_\text{train} + T_\text{switch}$；分离、生成落后一个版本时是 $\max(T_\text{gen}/\alpha,\ (T_\text{logp} + T_\text{train})/(1 - \alpha)) + T_\text{sync}$，$\alpha$ 是分给生成的卡的比例。最好的 $\alpha$ 让两边相等，卡数正好能按它分时两者只差切换和同步那一项；真正的差别来自这个玩具模型没算的长尾、显存和两边对卡的不同需求'
+  - '权重同步：训练端按 FSDP 或 Megatron 的方式切权重，推理引擎按自己的张量并行切，每次同步都要重新切分再传。70B 的 BF16 权重是 140 GB，一条 400 Gbps（50 GB/s）的链路理想情况下要 2.8 秒。稀疏同步只传变了的元素和它们的下标，BF16 加 4 字节的下标时，变了的比例低于 1/3 才比全量小'
+  - '框架的加速比都是作者自己的设置：HybridFlow 摘要的 1.53 到 20.57 倍是 `Llama` 7B 到 70B、最多 128 张 A100 上相对 DeepSpeed-Chat v0.14.0、OpenRLHF v0.2.5、NeMo-Aligner v0.2.0；OpenRLHF 摘要（v5、v6）的 1.22 到 1.68 倍，按 §4.1 是 8 张 H200 上 OpenRLHF v0.8.5 相对 verl v0.4.0、1.5B 到 14B 的模型用 DAPO 训练每步的时间。现在各家的版本和默认设置都变了'
+stats:
+  - { value: "1.53–20.57 倍", label: "HybridFlow v2 摘要和 §8：Llama 7B 到 70B、最多 128 张 A100，相对三个当时的框架的吞吐" }
+  - { value: "140 GB → 2.8 秒", label: "本页估算：70B 的 BF16 权重走一条 400 Gbps 的链路，不算重新切分和协议开销" }
+  - { value: "22.79 → 14.10 小时", label: "verl 异步 trainer 的文档：35B 的 MoE 模型做数学题、4 个节点、前 150 步，同步对分卡异步的小时数（同卡异步 14.72）" }
+questions:
+  - id: rlfw-roles
+    type: 概念
+    q: 一步 RL（PPO 或 GRPO）里有哪些模型和工作？数据怎样在它们之间流动？哪些能同时做，哪些必须等？
+    a: |
+      - **角色。** actor 是被训练的策略；推理引擎（vLLM、SGLang）拿 actor 的一份权重做 rollout；reward 是 verifier 或奖励模型；reference 是算 KL 用的冻结模型；PPO 还有 critic 估 $\hat V$（见「Actor-critic：critic、TD 误差与 n 步回报」那一页），GRPO 一类用组内的平均代替，没有 critic。
+      - **一步的数据流。** 提示交给推理引擎，自回归地写出回答；reward 给每条回答判分；actor 和 reference 对同一批回答各做一次前向，得到逐 token 的 log 概率；算优势（PPO 用 GAE，见「PPO 细节：clip、GAE 与 value model」那一页；GRPO 一类用组内归一化，见「baseline、优势与方差缩减」那一页）；actor（和 critic）按 mini-batch 更新几次；新权重交给推理引擎，下一步开始。
+      - **为什么训练端要重算 log 概率。** 推理引擎和训练端的 kernel、精度、batch 的拼法不同，同一个回答两边算出的概率不完全一样；PPO 的比值要用训练端的数，两边的差和修正见「训推不一致与修正」那一页。
+      - **哪些能同时做。** 判分、reference 和 actor 的 log 概率互不依赖，可以一起算；判分也不用等整批写完，一条写完就能判。训练要等这一批的数据；生成下一批要等新权重，除非允许它落后一个版本，那就是异步（见「异步 rollout：长尾、过时数据与 decoupled PPO」那一页）。多轮任务里生成还要等环境（工具调用、执行代码，见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页）。
+      - **框架管什么。** 谁来调度这些工作（控制方式），它们放在哪些卡上（共置还是分离），新权重怎样从训练端交给推理引擎（权重同步）。回答长时生成往往是一步里最慢的一段，框架的很多设计都围着它转。
+  - id: rlfw-compare
+    type: 对比
+    q: 对照本页「图示」一节，共置和分离各省在哪、代价是什么？四个框架默认用哪一种，怎样换成另一种？
+    a: |
+      - **共置。** 训练和生成分时用同一批卡，每一段都能用上全部的卡，权重不用过网络。代价是每步切换：推理引擎的权重和 KV cache 要给训练的参数、梯度和优化器状态让出显存，权重还要在训练和生成的并行方式之间重新切分（HybridFlow 的 3D-HybridEngine 就做这件事）。两段只能用同样的卡和同样的卡数，StreamRL（2504.15930）的摘要把这叫资源耦合；同步时一个 batch 的长尾也拖住全部的卡。
+      - **分离。** 训练和生成各用各的卡：允许落后一个版本时两边同时跑，两边也可以配不同的卡数、不同的卡，甚至放在不同的机房（StreamRL §7.3 让生成在 H20 的集群上、训练在 H800 上）。代价是每步把权重从训练端传给推理引擎，卡数配错了一边空等；StreamRL 的摘要说分离还有两类气泡，阶段之间互相等的流水线气泡，和长短不齐造成的长尾气泡。
+      - **玩具里的比较。** 本页「推导」一节：生成 6、log 概率 1、训练 1，切换和同步各 1，8 张卡时共置一步 9；分离、落后一个版本，6 张卡生成时两边都是 8，一步也是 9；分离而不允许落后时最好是 5 张卡生成，约 15.93。HybridFlow v2 §8.3 的实验（PPO、13B 和 34B、A100）比的是 actor、critic、reference、reward 四个模型怎样摆放，actor 的生成和训练始终在同一批卡上（§5）：16 到 64 张卡时四个模型共置最快，96 到 128 张卡的 34B 和 96 张卡的 13B 是 actor 和 reference、critic 和 reward 各用一半的卡最快，128 张卡的 13B 是四个模型各用各的卡最快。
+      - **四个框架的默认。** 维度表的「摆放」一列：verl 默认共置（`hybrid_engine: true`），`separate_async` 让生成用单独的卡；OpenRLHF 不加选项时各模型和 vLLM 分卡，`--train.colocate_all` 加两个 sleep 选项改成共置，它的文档推荐共置；slime 默认分卡，`--colocate` 改成共置；AReaL 默认分卡（`separation`），它用 `NCCL` 同步权重时要求训练和生成不共用卡。
+      - **怎么选（本页的读法）。** 卡少、模型能放下、回答长度差不多、同步训练时，共置省事；回答长、长尾重、想异步，或者生成和训练想用不同的卡时，分离更合适，同时要配好两边的卡数。
+
+      **追问：分离以后两边的卡还会空着吗？** 2026 年的 BiDiRL（2607.09207，7 位作者，只看了摘要）的摘要说会：在不同的硬件、模型规模、过时程度和超参数下，StreamRL、AReaL 这类分离加异步的系统里，生成和训练的卡仍然常有空闲。它让两边的卡能快速切换角色，运行时让瓶颈的一边临时借另一边空着的卡；在两个 32 张 GPU 的测试平台上，吞吐最多是 veRL、AReaL、`ROLL` 这些系统的 1.94 倍，收敛不受影响。
+  - id: rlfw-sync
+    type: 计算
+    q: 训练端把 70B 的 BF16 权重同步给推理引擎，一次要搬多少字节？一条 400 Gbps 的链路要多久？为什么实际更慢？每步都同步全量权重有必要吗？
+    a: |
+      - **字节数。** $70 \times 10^9$ 个参数，每个 2 字节，140 GB。400 Gbps 是 50 GB/s，一条链路理想情况下 $140/50 = 2.8$ 秒（本页「手撕」一节的 `sync_bytes` 和 `transfer_seconds`）。
+      - **为什么实际更慢。** 训练端的权重按 FSDP 或 Megatron 的方式切在很多卡上（见「ZeRO-1/2/3 与 FSDP」那一页），推理引擎按自己的张量并行切；同步前要把切片拼齐、按推理端的切法重新切分，再发出去。verl 文档的 checkpoint engine 基准表里，`nccl` 后端在 4 台 8 卡的 H100、400 Gbps 的 InfiniBand 上同步 `Qwen3-30B-A3B-Base`（训练端是 2 张卡的 FSDP）约 7 秒，合 8.25 GB/s；表的注释说这只算接收权重，没有用 `CUDA IPC` 交给 vLLM 或 SGLang。v0.10.0 的 `sharded_nixl` 文档说，分卡时 `nccl` 和 `nixl` 两个后端在训练端把整个张量拼齐，从 rank 0 发给每个 rollout worker；在 B300、400 Gbps 的 RoCE 上把 `Qwen3-235B-A22B` 同步给 16 张卡的 vLLM，训练端 16 张卡和 32 张卡都要约 20 秒。`sharded_nixl` 让每张训练卡只发自己那一片、每个 rollout worker 只收自己要装的参数，同样的设置下约 6.35 秒；文档说 235B 时网络远没有跑满，大部分时间花在推理端把一批批权重装进 vLLM。
+      - **并行地搬。** 训练端和推理端按同样的方式切成 8 份、各走一条 400 Gbps 的链路时，每条 17.5 GB、0.35 秒。共置时不过网络，在同一批卡上重新切分（verl 共置时的 `naive` 后端用 all_gather）。
+      - **有必要每步全量吗。** SparseRL-Sync（2605.07330 v1）的摘要说，主流大模型的 RL 里参数在元素级常常 99% 以上不变；它只传变了的元素的下标和数值，在推理端无损地重建。变了的比例是 $f$、每个下标 4 字节时，BF16 要搬 $N f (2 + 4)$ 字节，$f < 1/3$ 才比全量的 $2N$ 小；$f = 1\%$ 时 70B 是 4.2 GB，是全量的 3%。它的 §3.3（v1）用的也是这个式子（下标是 4 字节的 int32、值是 2 字节的 BF16），图 1 的四种规模（8B 到 671B）上变了的比例都低于 1.1%，原始负载降到全量的 1/32 到 1/54，再无损压缩后约 1/60 到 1/101。
+
+      **追问：别的系统也看到相邻版本之间变化不大吗？** 框架里已经有只传变化的后端。verl v0.10.0 的 `delta_sharded` 文档说，稠密模型每步约 1% 到 3% 的参数字节会变；训练和生成各用 4 个 H100 节点、分卡异步做 `GSM8K` 的 GRPO 时，`Qwen2.5-72B` 每步同步 12 到 13 秒，全量广播的 `nccl` 要 28.5 到 29.1 秒。slime v0.4.0 也有 `--update-weight-mode delta`，只能经磁盘传，不能和 `--colocate` 一起用。2026 年的两篇（都只看了摘要）在各自的负载里也这样说。CoRoll（2612.16393，4 位作者）说相邻策略的 BF16 权重字节里变了的不到 1%，在 2B 到 8B 的模型、8 到 64 张 GPU 的数学和代码负载上，吞吐最多是 Laminar 的 2.90 倍、`PSRL` 的 2.53 倍。`AReaL-DTE`（2608.00455，10 位作者）说在它评测的负载里变了的 BF16 元素不到 2%；在 `Qwen3-8B`、`Qwen3-30B-A3B` 和四个在线 RL 负载上，跨集群时最多比 ByteCheckpoint 快 19.9 倍、比 `PULSE` 快 3.2 倍。同年的 Unison（2612.18092，8 位作者，只看了摘要）换了个思路，在 `CXL` 内存池里放一份权重，同时当训练端的卸载层和共享层。
+  - id: rlfw-longtail
+    type: 开放
+    q: rollout 的长尾（少数回答特别长）拖慢整步，有哪些处理办法？各自的代价是什么？
+    a: |
+      - **不等它：异步和 partial rollout。** 生成端领先训练端几个版本，写到一半的回答换上新权重接着写，代价是数据过时、要 decoupled PPO 一类的修正，见「异步 rollout：长尾、过时数据与 decoupled PPO」那一页。
+      - **把长尾集中起来。** RollPacker（2509.21009）的摘要说，它把会写出长回答的提示集中到个别几步（长轮），多数步只有长度均衡的短回答；它是同步的 RL，`Qwen2.5` 系列、最多 128 张 H800 上，训练时间相对 veRL 缩短到原来的 1/2.03 到 1/2.56，相对 RLHFuse 最多快 2.24 倍。它不用事先挑提示（v1 §3）：短轮（长轮以外的步）里多发提示、每个提示多写几条回答（实验里都多 25%），只留最先写完的，被停下的提示排进长轮、关掉多发完整地写。代价是被丢掉的回答白写了（本页的读法），短轮同时在跑的请求多、显存压力更大（§4.2），多发的提示太多时长轮变频繁、抵掉短轮省下的时间（§6.3）。论文说它只调换了提示的顺序、不改样本的分布，图 8 里准确率和标准的同步训练几乎一样；但每个提示只留最先写完的回答，组里的回答可能偏短，这一点不只是调换顺序（本页的读法）。
+      - **几个版本同时在跑。** `DORA`（2604.26256 v3）的摘要说，它在 rollout 集群里同时维持几个策略版本，解决长短不齐的生成，不改算法；在开源基准上相对同步训练，端到端吞吐最多 2.12 倍、rollout 阶段最多快 8.2 倍，收敛和同步训练相当。代价是推理端要同时放几份权重（本页的读法）。
+      - **让长尾那段写得快。** 2604.26779（v2）在 NeMo RL（vLLM 生成、Megatron 训练）里用投机解码给 rollout 加速，同步和异步的流水线都支持；8B 规模的推理后训练里 rollout 最多快 1.8 倍、整步最多快 1.4 倍，学习的动态不变；独立的草稿模型和 n-gram 草稿接受长度不小，却比自回归还慢；异步时最好的卡数分配往训练一侧偏，固定卡数时最好的投机配置比最好的非投机配置最多快 2.0 倍。和服务时不同的地方有两点（本页的读法）。长尾那段 batch 里只剩几条回答，decode 受显存带宽限制，正是投机解码划算的情形（见「投机解码：draft–verify 与无损的拒绝采样」那一页）；策略每步都在变，草稿要跟着它。
+      - **截断。** 给回答设长度上限最简单，代价是被截断的回答拿不到完整的奖励，被截断的样本怎样处理见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页的 `truncated`。
+
+      **追问：同步训练里还能怎样减少空等？** 2026 年的 `TAILROLL`（2611.22206，8 位作者，只看了摘要）把浪费分成分配不均和等最长的那条两种：它把正在写的请求迁到更空的引擎，一个 GRPO 组写完的回答够估优势时就停掉组里其余的回答、写了一半的部分不进 loss；在十种配置上，rollout 的气泡占比降低 21% 到 74%。同年的 AdaFloor（2611.06984，4 位作者，只看了摘要）说，MoE 的同步 rollout 里做完的卡还要为别的卡服务专家的请求，在它的测量里这段时间约占 rollout 分配的加速器时间的三分之一；相对 verl，rollout 吞吐高 52.74%。同年的 RolloutPipe（2606.26997，4 位作者，只看了摘要）每当一个完整的组写完就送去训练，保持 on-policy；在 `Qwen3-1.7B`、四个推理和科学的基准、十二种 rollout 设置上，相对 slime 把从 rollout 到训练结束的时间缩短 30.7% 到 42.3%。
+  - id: rlfw-tradeoffs
+    type: 开放
+    q: verl、OpenRLHF、slime、AReaL 各自的设计取舍是什么？框架论文里的加速比该怎样读？
+    a: |
+      - **verl。** 论文是 HybridFlow（2409.19256 v2，EuroSys 2025），用混合的控制方式，加上 3D-HybridEngine，共置时在训练和生成的切分之间重新切分 actor（§5.3、§7：两种切分的权重放在不同的显存缓冲区，训练时把生成用的那份换到 CPU）。论文的实验只有同步的 PPO、ReMax 和 Safe-RLHF。现在的文档（v0.10.0）默认共置、同步，另有 `colocate_async`、`separate_async` 两种异步；训练后端有 FSDP、FSDP2、Megatron，推理引擎有 vLLM、SGLang 和 Hugging Face Transformers。旧的 one-step-off 和完全异步两个 recipe 搬到了 verl-recipe，固定在 v0.9.1。
+      - **OpenRLHF。** 论文（2405.11143）v1 到 v4 的摘要说，它用 Ray、vLLM 和 DeepSpeed 为 70B 以上的模型重新设计调度，不像已有的框架那样把四个模型共置在同一批卡上；正文说四个模型由 Ray 分到不同的卡上，也可以合并或卸载，DeepSpeed ZeRO-3 训练、vLLM 生成，用 `NCCL` 把权重从训练端同步给 vLLM。现在的文档（v0.12.0）推荐共置的 Hybrid Engine，默认同步，`--train.async_enable` 打开异步；`README` 的调优表说共置最稳（严格 on-policy，生成和训练轮流做），异步吞吐最高、可能影响收敛。权重的传法在代码里按摆放自动选，共置时用 `CUDA IPC`，分卡时由训练端的 rank 0 用 `NCCL` 广播。
+      - **slime。** 没有论文。`README` 和文档（v0.4.0）说：Megatron 训练、SGLang 生成，只有一个 `train.py` 入口；默认分卡，`--colocate` 共置；完全异步是换一个 rollout 函数，要分卡才有重叠；过时的程度只记录，文档里没找到上限。共置时用 `CUDA IPC` 同步权重，分卡时用 `NCCL` 或磁盘。
+      - **AReaL。** 论文（2505.24298 v5，NeurIPS 2025）从一开始就是完全异步：生成和训练在不同的卡上，$\eta$ 限制数据最多落后几个版本，decoupled PPO，换权重时打断正在写的回答、重算 KV cache；论文里训练端把参数存进分布式存储（§4.1），调度用 `SLURM`（§6）。现在的文档（v2.1.2）是单控制器，训练脚本通过远程调用编排各个 worker（调度器那一节还标着实验性），`max_head_offpolicyness` 默认 0，也就是同步。
+      - **怎么读加速比。** HybridFlow 的 1.53 到 20.57 倍：`Llama` 7B 到 70B、最多 128 张 A100-80GB，基线是 DeepSpeed-Chat v0.14.0、OpenRLHF v0.2.5、NeMo-Aligner v0.2.0；1.53 是 ReMax、7B、128 张卡上相对最好的基线 OpenRLHF，20.57 是 PPO、34B 上相对 NeMo-Aligner（§8.2）。OpenRLHF v5、v6 摘要的 1.22 到 1.68 倍：OpenRLHF v0.8.5 相对 verl v0.4.0，8 张 H200，1.5B、7B、14B 三个模型，生成长度 1K 到 8K，按几何平均（§4.1）；v1 到 v4 的摘要没有加速比。每家都拿别家较早的版本、在自己选的模型和集群上比，换一个设置结论可能就变了。
+      - **容错。** 训得久了总会遇到故障。RobustRL（2512.22492）的摘要说，它把训练、rollout 和管理拆成几个角色，只恢复出故障的那个角色、接回还活着的，在 256 张 GPU、`Qwen3-8B-Math`、10% 的故障注入频率下，有效训练时间占比在 80% 以上（ByteRobust 是 60%），端到端训练快 8.4% 到 17.4%。
+
+      **追问：基于 slime 的生产系统？** 2026 年的 Miles v0.1（2609.08368，RadixArk 团队和 12 位作者，只看了摘要）说它「建立在 slime 简洁的设计之上」：基于 SGLang 的 rollout 引擎，训练端可选 Megatron 或 PyTorch FSDP，三种权重同步的传输方式对应不同的部署拓扑；在 `GLM-5.2`（`744B-A40B`）上做终端编程任务的完全异步 agentic RL，64 张 `GB300`，前 30 步的中位步长 263 秒。
+
+      **追问：论文里的新方法有多少进了框架？** 2026 年的 2610.28027（单作者，只看了摘要）追溯了七个开源 RL 后训练框架的提交历史，对照 2025 年 1 月到 2026 年 6 月筛过的 6,939 篇 arXiv 论文：1,598 篇提出通用 RL 训练方法的论文里，37 篇进了一个或几个框架；被收录的更常训练 30B 以上的策略（41% 对 10%），更常改现有 loss 里的系数、clip、mask 或权重（29% 对 9%）。
+
+      **追问：环境出了故障呢？** 2026 年的 Belayer（2608.14635，5 位作者，只看了摘要）对 rollout worker 的局部故障重用 GPU 上的权重和 KV 的内存分配，从记下的 token 前缀重建 KV，比引擎冷启动最多快 42 倍；对环境故障完整地快照和恢复容器的文件系统和运行状态，恢复快 1.5 到 3.5 倍（摘要没有说和什么比）。
+related: [async-rollout, zero-fsdp, speculative-decoding, pd-disaggregation]
+papers:
+  - { title: "OpenRLHF: An Easy-to-use, Scalable and High-performance RLHF Framework", arxiv: "2405.11143", year: 2024 }
+  - { title: "HybridFlow: A Flexible and Efficient RLHF Framework", arxiv: "2409.19256", year: 2024 }
+  - { title: "StreamRL: Scalable, Heterogeneous, and Elastic RL for LLMs with Disaggregated Stream Generation", arxiv: "2504.15930", year: 2025 }
+  - { title: "AReaL: A Large-Scale Asynchronous Reinforcement Learning System for Language Reasoning", arxiv: "2505.24298", year: 2025 }
+  - { title: "RollPacker: Mitigating Long-Tail Rollouts for Fast, Synchronous RL Post-Training", arxiv: "2509.21009", year: 2025 }
+  - { title: "Role-Based Fault Tolerance System for LLM RL Post-Training", arxiv: "2512.22492", year: 2025 }
+  - { title: "DORA: A Scalable Asynchronous Reinforcement Learning System for Language Model Training", arxiv: "2604.26256", year: 2026 }
+  - { title: "Accelerating RL Post-Training Rollouts via System-Integrated Speculative Decoding", arxiv: "2604.26779", year: 2026 }
+  - { title: "SparseRL-Sync: Lossless Weight Synchronization with ~100x Less Communication", arxiv: "2605.07330", year: 2026 }
+  - { title: "RolloutPipe: Overlapping Pipelined Rollout and Training in Disaggregated On-Policy LLM Reinforcement Learning", arxiv: "2606.26997", year: 2026 }
+  - { title: "Bidirectional Resource Scheduling for Disaggregated and Asynchronous RL Post-Training", arxiv: "2607.09207", year: 2026 }
+  - { title: "AReaL-DTE: Sparse Policy-Weight Transfer for Online Agentic Reinforcement Learning", arxiv: "2608.00455", year: 2026 }
+  - { title: "Belayer: Efficient Fault Tolerance for LLM Agentic RL Training", arxiv: "2608.14635", year: 2026 }
+  - { title: "Miles v0.1: Production-Level Post-Training", arxiv: "2609.08368", year: 2026 }
+  - { title: "From RL Papers to Framework Code: Inclusion and Review in Seven Open-Source Training Frameworks", arxiv: "2610.28027", year: 2026 }
+  - { title: "AdaFloor: Adaptive Floor Planning and Rank-Time Reuse for Long-Tail MoE RL Rollouts", arxiv: "2611.06984", year: 2026 }
+  - { title: "TAILROLL: Tail-Aware Rollout Acceleration for RL-Based LLM Post-Training", arxiv: "2611.22206", year: 2026 }
+  - { title: "CoRoll: Fast and Memory-Efficient Mixed-Version Rollout for Asynchronous RL Post-Training", arxiv: "2612.16393", year: 2026 }
+  - { title: "Unison: Unifying Weight Synchronization and Weight Offloading for LLM RL Post-Training via CXL Memory Pool", arxiv: "2612.18092", year: 2026 }
+reviewed: false
+updated: 2026-12-18
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import RlFwPanel from '@/components/viz/RlFwPanel';
+
+## 直觉
+
+一步 RL 有几类工作：推理引擎生成回答（rollout），verifier 或奖励模型判分，actor 和 reference 对这批回答各算一次 log 概率，然后训练 actor（PPO 还要训练 critic）。生成是自回归的，交给推理引擎（vLLM、SGLang）；训练交给训练端（FSDP、Megatron、DeepSpeed，见「ZeRO-1/2/3 与 FSDP」那一页）。同一份 actor 的权重在两边切法不同。
+
+RL 框架要回答三个问题：谁来调度这些工作，它们放在哪些卡上，新权重怎样从训练端交给推理引擎。HybridFlow（verl 的论文）的摘要说，单控制器（一个驱动进程编排所有角色）在 RLHF 里可能因为调度的开销大而低效，多控制器（每张卡一个进程）又可能因为分布式的计算和通信缠在一起而不灵活；它在模型之间用单控制器（建在 Ray 上，v2 §7），模型内部用多控制器。
+
+<mark>共置让训练和生成分时用同一批卡，每步要换出显存、重新切分权重；分离让两边各用各的卡、可以重叠，每步要把权重搬过网络，还要配好两边的卡数。在一个时间和卡数成反比的玩具模型里，如果分离时允许生成落后一个版本、卡数又正好能按最好的比例分，两者最好的一步只差切换和同步那一项；真正的差别来自长尾、显存和两边对卡的不同需求。</mark>
+
+异步（生成端领先训练端几个版本，生成端 / 训练端也叫 actor / learner）是另一个维度，它的算法问题见「异步 rollout：长尾、过时数据与 decoupled PPO」那一页；本页讲卡怎样分、权重怎样传。
+
+## 图示
+
+<Compare
+  label="verl、OpenRLHF、slime、AReaL 各一个面板：默认怎样把 8 张卡分给训练和生成，同步还是异步，过时的数据怎样限制，权重怎样同步"
+  legend={[
+    { tone: 'accent', label: '只训练的卡' },
+    { tone: 'muted', label: '只生成的卡' },
+  ]}
+  legendNote="上半主色、下半灰色的卡是训练和生成分时共用"
+  corner="框架"
+  columns={[
+    { label: '控制' },
+    { label: '摆放', hl: 'place' },
+    { label: '训练后端' },
+    { label: '推理引擎' },
+    { label: '同步还是异步', hl: 'async' },
+    { label: '权重同步', hl: 'wsync' },
+  ]}
+  rows={[
+    { name: 'verl', cells: ['混合控制器', '共置', 'FSDP、Megatron', 'vLLM、SGLang', '同步', 'all_gather 或 `NCCL`'] },
+    { name: 'OpenRLHF', cells: ['Ray 调度', '分卡', 'DeepSpeed', 'vLLM', '同步', '`IPC` 或 `NCCL`'] },
+    { name: 'slime', cells: ['Ray 调度', '分卡', 'Megatron', 'SGLang', '同步', '`IPC`、`NCCL`、磁盘'] },
+    { name: 'AReaL', cells: ['单控制器', '分卡', 'Megatron、FSDP2', 'SGLang、vLLM', '同步', '`NCCL` 或磁盘'] },
+  ]}
+  mobile="stack"
+>
+  <ComparePanel name="verl" note="FSDP 或 Megatron 训练，vLLM 或 SGLang 生成">
+    <RlFwPanel kind="verl" />
+  </ComparePanel>
+  <ComparePanel name="OpenRLHF" note="DeepSpeed 训练，vLLM 生成">
+    <RlFwPanel kind="openrlhf" />
+  </ComparePanel>
+  <ComparePanel name="slime" note="Megatron 训练，SGLang 生成，没有论文">
+    <RlFwPanel kind="slime" />
+  </ComparePanel>
+  <ComparePanel name="AReaL" note="Megatron、FSDP2 或 Archon 训练，SGLang 或 vLLM 生成">
+    <RlFwPanel kind="areal" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到一个面板的卡或某一行上（手机上点一下），四个面板里同一类的行、维度表里对应的一列和「手撕」里对应的一行一起高亮。卡和「摆放」一行对应共置一步的时间，「同步」「过时」两行对应分离时生成和训练重叠的那一行，「权重」一行对应同步字节数的那一行；「控制」「训练后端」「推理引擎」三列不接代码，面板里也没有对应的行。
+
+示意：面板和维度表按 2026 年 12 月 18 日读的各家文档和代码写（verl v0.10.0、OpenRLHF v0.12.0、slime v0.4.0、AReaL v2.1.2），维度表的「摆放」「同步还是异步」两列是默认值，以后可能会变。分卡时训练和生成各 4 张是示意，比例由用户配，AReaL 的 `GSM8K` 例子正好是各 4 张；训练那一侧放 actor、reference、critic 和 reward。论文里的设计和现在的文档不完全一样：HybridFlow 的实验只有同步的 PPO、ReMax 和 Safe-RLHF，AReaL 的论文默认就是异步的，训练端经分布式存储交出权重。slime 没有论文，一栏只按它的 `README`、文档和代码写，文档里没找到的写「没找到」。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**记号。** $T_\text{gen}$、$T_\text{logp}$、$T_\text{train}$ 是全部的卡都用上时生成、算 log 概率、训练一个 batch 的时间；$T_\text{switch}$ 是共置时一步里切换的时间，$T_\text{sync}$ 是分离时一步里同步权重的时间；$\alpha$ 是分离时分给生成的卡的比例。这个玩具模型假设时间和卡数成反比，不算长尾。
+
+**共置。** 几段轮流用全部的卡：
+
+$$
+T_\text{co} = T_\text{gen} + T_\text{logp} + T_\text{train} + T_\text{switch}
+$$
+
+**分离，生成落后一个版本。** 生成下一批和训练这一批同时跑，一步由慢的一边决定：
+
+$$
+\begin{aligned}
+T_\text{sep}(\alpha) &= \max\Big(\frac{T_\text{gen}}{\alpha},\ \frac{T_\text{logp} + T_\text{train}}{1 - \alpha}\Big) \\
+&\quad + T_\text{sync}
+\end{aligned}
+$$
+
+左边随 $\alpha$ 变小，右边随 $\alpha$ 变大，最小值在两边相等的地方：
+
+$$
+\alpha^* = \frac{T_\text{gen}}{T_\text{gen} + T_\text{logp} + T_\text{train}}
+$$
+
+这时一步是 $T_\text{gen} + T_\text{logp} + T_\text{train} + T_\text{sync}$，和共置只差 $T_\text{switch}$ 换成了 $T_\text{sync}$。取 $T_\text{gen} = 6$、$T_\text{logp} = T_\text{train} = 1$、$T_\text{switch} = T_\text{sync} = 1$、8 张卡：共置一步 9；$\alpha^* = 3/4$，正好 6 张卡生成，两边都是 8，分离也是 9。$T_\text{train}$ 换成 2 时 $\alpha^* = 2/3$ 取不到整数张卡：5 张卡生成要 9.6，6 张卡时训练一侧要 12，最好是 5 张、一步 10.6，比共置的 10 慢。
+
+**分离而不允许落后。** 两边轮流等：
+
+$$
+T = \frac{T_\text{gen}}{\alpha} + \frac{T_\text{logp} + T_\text{train}}{1 - \alpha} + T_\text{sync}
+$$
+
+它的最小值是 $(\sqrt{T_\text{gen}} + \sqrt{T_\text{logp} + T_\text{train}})^2 + T_\text{sync}$，比几段相加大。上面的玩具里最好是 5 张卡生成，$239/15 \approx 15.93$。
+
+**玩具没算的。** 同步时一个 batch 的生成要等最长的那条回答；decode 受显存带宽限制、训练受算力限制，同样的卡对两边不一样合适（见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页）；共置时推理引擎的权重、KV cache 和训练的状态要轮流占显存；时间也不和卡数成正比。哪种更快要在自己的模型、长度和集群上测。
+
+**权重同步要搬多少。** $N$ 个参数、每个 $b$ 字节，全量是 $Nb$；BF16 时 $b = 2$。稀疏同步只搬变了的比例 $f$，每个元素多带 $i$ 字节的下标：
+
+$$
+N f (b + i) < N b \iff f < \frac{b}{b + i}
+$$
+
+$b = 2$、$i = 4$ 时临界比例是 $1/3$。70B、$f = 1\%$ 时要搬 4.2 GB，是全量 140 GB 的 3%。
+
+<Callout type="warn">
+加速比只在作者测的模型、长度、集群和版本上成立：HybridFlow 的 1.53 到 20.57 倍（`Llama` 7B 到 70B、最多 128 张 A100）相对的是 DeepSpeed-Chat v0.14.0、OpenRLHF v0.2.5 和 NeMo-Aligner v0.2.0，OpenRLHF 摘要（v5、v6）的 1.22 到 1.68 倍（§4.1 里是 OpenRLHF v0.8.5、8 张 H200、1.5B 到 14B 的模型）相对的是 verl v0.4.0。现在各家的版本和默认设置都变了，表里的默认值也只是 2026 年 12 月的文档。
+</Callout>
+
+## 手撕
+
+纯 Python：`colocated_step_time` 和 `disaggregated_step_time` 是一步时间的玩具模型，`best_split` 逐个试分给生成的卡数，`sync_bytes` 算一次权重同步每条链路要搬的字节，`breakeven` 是稀疏同步划算的临界比例，`transfer_seconds` 按链路的标称带宽算时间。测试用分数精确核对本页「推导」一节的数，检查最好的比例让两边相等、一样快时取生成的卡少的，以及临界比例两侧稀疏同步和全量谁大。
+
+<AnnotatedCode src="rl-gym/rl_frameworks.py" region="main" />

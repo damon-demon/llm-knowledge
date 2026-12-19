@@ -92,7 +92,7 @@ questions:
       - 放行规则保证每个 token 的版本差在 0 到 $\eta$ 之间；测试把三种长尾、四个 $\eta$、开关两档的 24 种设置的用时、版本差和混版本的回答数逐个核对。
       - `decoupled_ppo_loss` 的 $w = \exp(\log\pi_\text{prox} - \log\mu)$ 不裁剪，$\rho = \exp(\log\pi_\theta - \log\pi_\text{prox})$ 裁剪到 $[1 - \epsilon, 1 + \epsilon]$。$\pi_\text{prox} = \mu$ 时和普通 PPO 一样；$\pi_\theta/\mu = 2$、$\pi_\theta = \pi_\text{prox}$、$\hat A = 1$ 时不裁剪，目标是 2，按 $\mu$ 裁剪就错成 1.2。
       - 数值梯度：$\rho > 1 + \epsilon$ 且 $\hat A > 0$、$\rho < 1 - \epsilon$ 且 $\hat A < 0$ 的 token 梯度是 0，其余的 token 是 $-w\rho\hat A/N$，$N$ 是 token 数；测试里这样的两个 token 都在 $[1 - \epsilon, 1 + \epsilon]$ 里。
-related: [train-inference-mismatch, rl-scaling, kl-estimators, continuous-batching, on-off-policy]
+related: [train-inference-mismatch, rl-scaling, kl-estimators, continuous-batching, on-off-policy, rl-frameworks]
 papers:
   - { title: "Batch size-invariance for policy optimization", arxiv: "2110.00641", year: 2021 }
   - { title: "Kimi k1.5: Scaling Reinforcement Learning with LLMs", arxiv: "2501.12599", year: 2025 }
@@ -130,7 +130,7 @@ RL 的一步是先用当前权重生成一批回答、判分，再用它们更�
 
 4 个生成槽和 1 个训练端，时间按格算：24 个请求按编号 $j = 0, 1, \dots, 23$ 依次放进空闲的槽，一个槽每格写一个长度单位，每 4 个请求是一次更新的 batch（$B = 4$），三种长尾的平均长度都是 4；一次更新占训练端 3 格，第 $k$ 次更新用版本 $k - 1$ 的权重训练、得到版本 $k$。第 $j$ 个请求要等生成端的权重版本 $v$ 满足 $\lfloor j/4 \rfloor \le v + \eta$ 才开始，$\eta = 0$ 是同步。partial rollout 关时，新版本到了先停止放行，等槽里的回答用旧权重写完再换；开时马上换，写到一半的回答接着用新权重写。每段的颜色是它的版本差：消费它的那次更新用的版本 $\lfloor j/4 \rfloor$ 减去写它时的版本。读数是 6 次更新的用时、生成端和训练端在忙的时间占比、按回答最旧的一段和按 token 的平均版本差、写到一半换了权重的回答数。电脑上把鼠标移到某一段、训练端的块或某一行读数上（手机上点一下），对应的段、读数和「手撕」里算它的那一行一起高亮。
 
-示意：长度是本页编的，一个槽每格写一个长度单位、和同时在写几条无关，权重同步、重算 KV cache 和判分的时间都不算，batch 按请求的编号组成；真实的系统里先写完的短回答可以先进 batch（AReaL 组 batch 时先用旧的轨迹，§5.1）。
+示意：长度是本页编的，一个槽每格写一个长度单位、和同时在写几条无关，权重同步、重算 KV cache 和判分的时间都不算，batch 按请求的编号组成；真实的系统里先写完的短回答可以先进 batch（AReaL 组 batch 时先用旧的轨迹，§5.1）。生成和训练放在哪些卡上、权重怎样传，见「RL 训练框架：verl、OpenRLHF、slime 与 AReaL 的架构」那一页。
 
 ## 推导
 

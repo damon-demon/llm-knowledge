@@ -29,7 +29,7 @@ questions:
 
       **代价。** 多算的是被拒的那些位置。2211.17192 表 1 按公式算（草稿的成本当作 0）：$\alpha = 0.8$、$\gamma = 5$ 时加速 3.69 倍，总的算术运算量是逐个解码的 1.63 倍；论文 §6 也说，没有多余算力的配置用这个方法没有好处。访存反而变少，目标模型的权重和 KV 每轮只读一遍，读它们的次数乘上 $1/\tau$（2211.17192 §3.4）。显存里还要多放一个草稿模型和它的 KV cache。
 
-      **追问：它改善的是哪个指标？** 每个输出 token 的时间（TPOT）。TTFT 基本不变：prefill 还是目标模型把提示算一遍，草稿模型也要 prefill 同一个提示，多花一点时间。
+      **追问：它改善的是哪个指标？** 每个输出 token 的时间（TPOT）。TTFT 基本不变：prefill 还是目标模型把提示算一遍，草稿模型也要 prefill 同一个提示，多花一点时间。RL 训练的 rollout 写到长尾那段时 batch 里只剩几条回答，也有人用投机解码加速，见「RL 训练框架：verl、OpenRLHF、slime 与 AReaL 的架构」那一页。
   - id: spec-dec-lossless
     type: 概念
     q: 验证的规则是什么？为什么写出的 token 和直接从目标模型采样同分布？greedy 时规则变成什么？哪些「放宽」的验证不再无损？
@@ -132,6 +132,7 @@ related:
   - sampling-strategies
   - constrained-decoding
   - medusa-eagle-mtp
+  - rl-frameworks
 papers:
   - { title: "Speculative Decoding: Exploiting Speculative Execution for Accelerating Seq2seq Generation", arxiv: "2203.16487", year: 2022 }
   - { title: "Fast Inference from Transformers via Speculative Decoding", arxiv: "2211.17192", year: 2022 }

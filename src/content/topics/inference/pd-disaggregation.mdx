@@ -42,7 +42,7 @@ questions:
       - **D 更慢**：D 在 10 毫秒到达，prefill 卡正在做 C，D 要等到 20 毫秒，TTFT 24.0 毫秒，比放在一起的 20.4 毫秒慢；放在一起时 C、D 在两张卡上同时做 prefill，分开时只有一张卡做 prefill（A、B 的 TTFT 也从 4.0 毫秒变成 6.0 毫秒，两个 prompt 挤在 prefill 卡的同一步里）。这组请求里 prompt 的计算多、输出少：prefill 卡从头到尾没停（34.0 毫秒）；decode 卡也跑了 31.8 毫秒，但每一步只有一到三个 decode，时间几乎都是每一步固定的 2 毫秒，每多一个请求一步只长 1/16 毫秒，中间还空着等 D 的 KV。一比一的卡数对这个负载不合适，要多配 prefill 卡。
       - **最长的间隔**：分开时每个请求最长的一段都是第一个间隔，因为 KV 传完才能进 decode 卡的下一步。A、B 的 KV 传 1 毫秒，第一个间隔 3.1 毫秒；C、D 传 6 毫秒，第一个间隔 8.3 和 8.1 毫秒（C 的 KV 在 26 毫秒传完时 decode 卡正在跑一步，要等 0.125 毫秒才进下一步，那一步有三个 decode；D 的 KV 到时 decode 卡空着，那一步只有 D 一个）。图里是 prefill 做完才整段传；按层传能把大部分藏到 prefill 后面（见本页「推导」一节）。
 
-      全部做完：放在一起 38.9 毫秒，分开 46.2 毫秒，晚的是 D（在 prefill 卡上排队 10 毫秒、传 KV 6 毫秒）；A、B 分开时 30.5 毫秒就出完最后一个 token，放在一起要到 38.9 毫秒。所以这组数不说明分开更慢，说明的是卡数配错了。图里的请求很少、时间常数是随手取的，只用来看机制：分开换来稳定的间隔，代价是传输和两边卡数的配比。
+      全部做完：放在一起 38.9 毫秒，分开 46.2 毫秒，晚的是 D（在 prefill 卡上排队 10 毫秒、传 KV 6 毫秒）；A、B 分开时 30.5 毫秒就出完最后一个 token，放在一起要到 38.9 毫秒。所以这组数不说明分开更慢，说明的是卡数配错了。图里的请求很少、时间常数是随手取的，只用来看机制：分开换来稳定的间隔，代价是传输和两边卡数的配比。RL 训练把生成和训练分到不同的卡上时，也是这样的取舍，见「RL 训练框架：verl、OpenRLHF、slime 与 AReaL 的架构」那一页。
   - id: pd-disagg-transfer
     type: 计算
     q: 按「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页的 8B GQA 模型和假设的 GPU（600 TFLOPs/s）：（1）prompt 2048 个 token 的请求，KV 多大？prefill 要多久，平均每层多久？（2）prefill 卡和 decode 卡之间是 400 Gbps 和 25 Gbps 的网络时，整段传和按层传各露出多少时间？带宽至少要多大，按层传才只露出最后一层？（3）每秒 20 个这样的请求，传 KV 一共要多大的带宽？换成 MHA（32 个 KV head）呢？
@@ -92,6 +92,7 @@ related:
   - continuous-batching
   - kv-tiered-cache
   - moe-inference
+  - rl-frameworks
 papers:
   - { title: "Splitwise: Efficient generative LLM inference using phase splitting", arxiv: "2311.18677", year: 2023 }
   - { title: "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving", arxiv: "2401.09670", year: 2024 }

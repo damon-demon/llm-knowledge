@@ -181,7 +181,7 @@ test('the figure fits, the labels fit their slots, and the sliders line up', asy
 test('prefill-decode, sampling-strategies, constrained-decoding and medusa-eagle-mtp point here and back', async ({ page }) => {
   await page.goto(URL);
   const others = ['inference/prefill-decode', 'inference/sampling-strategies', 'inference/constrained-decoding', 'inference/medusa-eagle-mtp'];
-  await expect(page.locator('#related a')).toHaveCount(others.length);
+  await expect(page.locator('#related a')).toHaveCount(others.length + 1); // 另一条是 rl-gym/rl-frameworks（plan 10c），它的 spec 检查双向
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
     await page.goto(`${other}/`);

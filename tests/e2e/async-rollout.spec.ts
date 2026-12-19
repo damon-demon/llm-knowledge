@@ -188,12 +188,12 @@ test('the figure fits, and the labels stay on the board for every tail at both e
   await expectFiguresFit(page);
 });
 
-test('seven pages point here, five list it as related, and async-rollout is the ninth page of rl-gym', async ({ page }) => {
-  test.slow(); // 14 次跳转
+test('eight pages point here, six list it as related, and async-rollout is the ninth page of rl-gym', async ({ page }) => {
+  test.slow(); // 16 次跳转
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['continuous-batching', 'kl-estimators', 'on-off-policy', 'rl-scaling', 'train-inference-mismatch']);
-  const back = ['alignment-rl/train-inference-mismatch/', 'alignment-rl/rl-scaling/', 'alignment-rl/kl-estimators/', 'inference/continuous-batching/', 'rl-basics/on-off-policy/'];
+  expect(related.sort()).toEqual(['continuous-batching', 'kl-estimators', 'on-off-policy', 'rl-frameworks', 'rl-scaling', 'train-inference-mismatch']);
+  const back = ['alignment-rl/train-inference-mismatch/', 'alignment-rl/rl-scaling/', 'alignment-rl/kl-estimators/', 'inference/continuous-batching/', 'rl-basics/on-off-policy/', 'rl-gym/rl-frameworks/'];
   for (const p of [...back, 'reasoning/r1-style-rl/', 'rl-gym/tool-use-rl/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);
