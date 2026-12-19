@@ -134,6 +134,10 @@ describe('the readouts', () => {
     expect(readouts(render(2, 2, 0.55))).toEqual(['4', '0.707', '0.577', '0.513', '0.438', '0.0361']);
     expect(readouts(render(14, 8, 0.55))[3]).toBe('0.111');
     expect(readouts(render(14, 8, 0.85))[3]).toBe('0.988');
+    // 正好一半时 toFixed / toPrecision 进位（data_curation.py 照这个）
+    expect(lshReadouts(16, 1, 0.75).thr).toBe('0.063');
+    expect(lshReadouts(1, 5, 0.75).fp).toBe('0.0313');
+    expect(lshReadouts(1, 2, 0.75).cut).toBe('0.563');
   });
 
   it('the false negative is (1 − s^r)^b itself, not 1 minus the candidate probability', () => {

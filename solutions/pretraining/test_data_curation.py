@@ -155,6 +155,9 @@ def test_near_duplicates_verifies_the_candidates():
     # seed 用到了：b = 1、r = 2 时只前一半相同的一对成为候选的概率约 0.1，换种子结果就变（固定种子）
     assert near_duplicates(texts, 1, 2, 0.3) == [(0, 1), (0, 3), (1, 3)]
     assert near_duplicates(texts, 1, 2, 0.3, seed=1) == [(0, 1)]
+    # 比 n 个词还短的文档没有 shingle，签名没法算：报错，不是 NumPy 的空数组错
+    with pytest.raises(ValueError, match="fewer than n words"):
+        near_duplicates(["a b c", "a b c d e f"], 2, 2, 0.5)
 
 
 def test_fmt_p_matches_the_figure():
@@ -179,3 +182,7 @@ def test_figure_readouts_match_the_typescript_twin():
         assert list(figure_readouts(b, r, t).values()) == want
     assert figure_readouts(14, 8, 0.55)["cut"] == "0.111"
     assert figure_readouts(14, 8, 0.85)["cut"] == "0.988"
+    # 正好一半的三处（1/16、0.5⁵、0.75²）：照 JS 进位，不取偶数
+    assert figure_readouts(16, 1, 0.75)["thr"] == "0.063"
+    assert figure_readouts(1, 5, 0.75)["fp"] == "0.0313"
+    assert figure_readouts(1, 2, 0.75)["cut"] == "0.563"

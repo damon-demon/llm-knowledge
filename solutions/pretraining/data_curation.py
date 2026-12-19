@@ -4,10 +4,24 @@ candidate_probability、lsh_threshold、steepest_point、error_rates 和 figure_
 
 import itertools
 import zlib
+from decimal import ROUND_HALF_UP, Context, Decimal
 
 import numpy as np
 
 from mulberry32 import mulberry32
+
+_JS3 = Context(prec=3, rounding=ROUND_HALF_UP)
+
+
+def _js_round3(x):
+    """按 x 的精确值留三位有效数字，正好一半时进位，和 JS 的 toPrecision(3)、toExponential(2) 一样（Python 的 % 格式正好一半时取偶数）。"""
+    return float(_JS3.plus(Decimal(x)))
+
+
+def _js_fixed3(x):
+    """和 JS 的 toFixed(3) 一样：按精确值留三位小数，正好一半时进位。"""
+    return str(Decimal(x).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP))
+
 
 P = 2**31 - 1  # 梅森素数，通用哈希 (a·x + c) mod P 的模；a、x 都小于 2³¹，乘积放得进 int64
 
@@ -33,6 +47,8 @@ def jaccard(a, b):
 def minhash_signature(shingle_set, k, seed=0):
     # @step:3 k 个哈希 h_i(x) = (a_i·x + c_i) mod P，签名的第 i 位是 h_i 在集合上的最小值
     # 💡 哈希若是随机排列，两个集合第 i 位相等的概率正好是 Jaccard 相似度；线性哈希是它的近似
+    if not shingle_set:
+        raise ValueError("empty shingle set: the document has fewer than n words")
     rng = mulberry32(seed)
     a = np.array([1 + int(rng() * (P - 1)) for _ in range(k)], dtype=np.int64)
     c = np.array([int(rng() * P) for _ in range(k)], dtype=np.int64)
@@ -59,7 +75,7 @@ def candidate_probability(s, b, r):
 
 
 def lsh_threshold(b, r):
-    # @step:6 近似阈值和曲线最陡的点；b = 1 或 r = 1 时曲线不是 S 形，没有最陡的点
+    # @step:6 近似阈值和曲线最陡的点（拐点）；b = 1 或 r = 1 时曲线不是 S 形，没有拐点
     return (1 / b) ** (1 / r)  # @hl:thr
 
 
@@ -92,9 +108,10 @@ def fmt_p(x):
         raise ValueError(f"probability {x} out of range")
     if x == 0:
         return "0"
+    y = _js_round3(x)
     if x >= 0.001:
-        return "%#.3g" % x
-    m, e = ("%.2e" % x).split("e")
+        return "%#.3g" % y
+    m, e = ("%.2e" % y).split("e")
     sup = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
     return f"{m}×10{str(int(e)).translate(sup)}"
 
@@ -105,8 +122,8 @@ def figure_readouts(b, r, t):
     fp, fn = error_rates(b, r)
     return {
         "k": str(b * r),
-        "thr": f"{lsh_threshold(b, r):.3f}",
-        "steep": None if steep is None else f"{steep:.3f}",
+        "thr": _js_fixed3(lsh_threshold(b, r)),
+        "steep": None if steep is None else _js_fixed3(steep),
         "cut": fmt_p(candidate_probability(t, b, r)),
         "fp": fmt_p(fp),
         "fn": fmt_p(fn),
