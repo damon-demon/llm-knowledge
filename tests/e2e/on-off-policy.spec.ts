@@ -172,7 +172,8 @@ test('td-q-learning, actor-critic, rl-scaling, dpo-variants and importance-sampl
   test.slow();
   await page.goto(URL);
   const others = ['rl-basics/importance-sampling', 'rl-basics/td-q-learning', 'alignment-rl/rl-scaling', 'alignment-rl/dpo-variants'];
-  await expect(page.locator('#related a')).toHaveCount(others.length);
+  // 另外还有 rl-gym/async-rollout（它的 spec 查这一条）
+  await expect(page.locator('#related a')).toHaveCount(others.length + 1);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
     await page.goto(`${other}/`);

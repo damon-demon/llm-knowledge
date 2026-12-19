@@ -88,7 +88,7 @@ questions:
 
       低精度 rollout 是最极端的情形：2607.26515 发现 4 位浮点 RL 的退化主要来自 rollout 的激活量化，只把训练端恢复成高精度，结果比全用 4 位还差；论文据此认为 rollout 和训练两边的不一致是主要的失败模式。
 
-      回答时讲清：先分清是哪一种不一致；lag 用 clip 和刷新管，数值差用权重修正或从源头减小；每种修正都在偏差、方差和成本之间取舍。异步 RL 的系统设计不在本页展开。
+      回答时讲清：先分清是哪一种不一致；lag 用 clip 和刷新管，数值差用权重修正或从源头减小；每种修正都在偏差、方差和成本之间取舍。异步 RL 的系统设计见「异步 rollout：长尾、过时数据与 decoupled PPO」那一页。
   - id: mismatch-impl
     type: 手撕
     q: 实现训推比值、token 级和序列级的 TIS 与 mask 权重，并把权重乘进 PPO 式的 loss。哪些地方容易写错？
@@ -113,7 +113,7 @@ questions:
       5. **序列级是求和，不是平均**：按长度平均得到的是 GSPO 的几何平均，那是另一种比值。
       6. **训推比值用 trainer 在采样时的权重上的 logprob**：policy lag 交给 PPO 的比值 $r_t$ 和 clip，两者分开乘。
       7. **怎么测**：在一个完整的离散分布上精确求期望，不截断时加权平均等于 $\pi$ 下的期望（无偏）；截到 $C$ 以后，权重的期望正好少了 leak。
-related: [grpo-variants, kl-estimators, moe-basics, continuous-batching, activation-fp8-fp4]
+related: [grpo-variants, kl-estimators, moe-basics, continuous-batching, activation-fp8-fp4, async-rollout]
 papers:
   - { title: "Your Efficient RL Framework Secretly Brings You Off-Policy RL Training", url: "https://fengyao.notion.site/off-policy-rl", year: 2025 }
   - { title: "When Speed Kills Stability: Demystifying RL Collapse from the Training-Inference Mismatch", url: "https://richardli.xyz/rl-collapse", year: 2025 }

@@ -165,7 +165,8 @@ test('the panels sit side by side on desktop and stack on mobile, with no arrows
 test('prefill-decode, train-inference-mismatch and pd-disaggregation point here', async ({ page }) => {
   await page.goto(URL);
   const others = ['inference/prefill-decode', 'alignment-rl/train-inference-mismatch', 'inference/pd-disaggregation'];
-  await expect(page.locator('#related a')).toHaveCount(others.length);
+  // 另外还有 rl-gym/async-rollout（它的 spec 查这一条）
+  await expect(page.locator('#related a')).toHaveCount(others.length + 1);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
     await page.goto(`${other}/`);

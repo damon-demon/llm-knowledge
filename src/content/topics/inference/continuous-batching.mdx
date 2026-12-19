@@ -70,7 +70,7 @@ questions:
 
       **代价。** 博客在一张 GPU（没写型号）上用 `Qwen3-8B` 跑 1000 个请求（输出 90 到 110 个 token）：vLLM 默认 26 秒，未优化的确定性版本 55 秒，改进 attention kernel 以后 42 秒；博客说慢下来的大部分是因为 vLLM 里 FlexAttention 的集成还没怎么优化。LLM-42 在 `Llama-3.1-8B-Instruct`、H100 PCIe 上测到，按这个模型前馈层下投影的形状，batch 不变的矩阵乘 kernel（博客作者的 Triton 实现，不用 split-K）最高 194 TFLOPs/s，cuBLAS 最高 527；博客说自己的 batch 不变矩阵乘只比 cuBLAS 慢约 20%，正文没写这个数的形状和 GPU。LLM-42 在同一台机器上还测到，SGLang 0.5.3rc0 打开确定性模式以后，离线吞吐在 8 种负载（每种 4096 个请求）上降 24%（输入 2048、输出 512）到 36%（ShareGPT）。LLM-42 平时照常走快的非确定路径，再用固定形状的验证把生成的 token 重放一遍，一致的才交给用户，不一致的回滚。摘要说开销只和要求确定性的流量成正比；论文的局限一节又说，原型里的验证会给所有请求加延迟，哪怕只有一部分请求要求确定性。另一个局限是 prefill 和 decode 用不同的归约方式，同一个请求的多轮之间、不同请求之间都不能共用 prefix cache。
 
-      **为什么 RL 要关心。** RL 训练用推理引擎采样、训练端重算概率；两边用的 kernel 和归约顺序本来就不同，推理端为了吞吐又不用 batch 不变的 kernel、结果随 batch 变，同一个输入两边算出的概率不同。这对训练的影响和修正见「训推不一致与修正」那一页。
+      **为什么 RL 要关心。** RL 训练用推理引擎采样、训练端重算概率；两边用的 kernel 和归约顺序本来就不同，推理端为了吞吐又不用 batch 不变的 kernel、结果随 batch 变，同一个输入两边算出的概率不同。这对训练的影响和修正见「训推不一致与修正」那一页。RL 的 rollout 还有长尾，同步时一步要等最长的那条回答，见「异步 rollout：长尾、过时数据与 decoupled PPO」那一页。
 
       **追问：不改 kernel 能不能确定？** 2026 年的 2608.14376（CoRun）的摘要说，batch 不变的 kernel 限制了分块和拆分归约，延迟高出 2 倍多、吞吐最多降 74%；CoRun 利用多数 kernel 对位置不变的性质，单独做 prefill、decode 用固定形状的 batch（用 CUDA graph 跑），摘要说在 Qwen、DeepSeek 等模型上吞吐比 batch 不变的做法高 15% 到 324%，TTFT 和 TPOT 平均降 51.8% 和 48.6%，没写 GPU。2026 年的 2611.06977（BlockLock）保留共用的批量 prefill，只固定被保护的那个请求看到的 batch 形状，有两种模式；摘要说在同样的工作量下，其中的 BlockLock-Rows 延迟比 vLLM 的 batch 不变模式降 53.5% 到 55.0%、吞吐高 115.2% 到 122.2%（测了五个稠密模型和 A6000、A100、H100 三种单卡，摘要没写这个范围对应哪个设置）。
   - id: batching-conflict
@@ -95,6 +95,7 @@ related:
   - prefill-decode
   - train-inference-mismatch
   - pd-disaggregation
+  - async-rollout
 papers:
   - { title: "Orca: A Distributed Serving System for Transformer-Based Generative Models", url: "https://www.usenix.org/conference/osdi22/presentation/yu", year: 2022 }
   - { title: "SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills", arxiv: "2308.16369", year: 2023 }

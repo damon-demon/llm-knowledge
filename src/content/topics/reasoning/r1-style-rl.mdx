@@ -180,7 +180,7 @@ $A_i<0$ 时，回答越长，每个 token 分到的惩罚 $|A_i|/|y_i|$ 越小�
 
 **同类的做法。**
 
-- Kimi k1.5（2501.12599）：同样不用 MCTS、value function 和 PRM，RL 之前先用一小批长 CoT 做 SFT 热身；把 RL 的上下文扩到 128k，用 partial rollouts 复用之前轨迹的一大段来省生成；加了长度惩罚（同一道题的几条回答里，答对的越短奖励越高，答错的长回答受罚）。和 R1-Zero 不同，数学题的对错交给一个先写推理再下结论的 reward model 判（人工抽查的准确率 98.5%，普通的打分式 reward model 是 84.4%）。另外用 long2short 的几种方法（模型合并、最短拒绝采样、DPO、long2short RL）把长 CoT 的能力转给短 CoT 模型。
+- Kimi k1.5（2501.12599）：同样不用 MCTS、value function 和 PRM，RL 之前先用一小批长 CoT 做 SFT 热身；把 RL 的上下文扩到 128k，用 partial rollouts 复用之前轨迹的一大段来省生成；加了长度惩罚（同一道题的几条回答里，答对的越短奖励越高，答错的长回答受罚）。和 R1-Zero 不同，数学题的对错交给一个先写推理再下结论的 reward model 判（人工抽查的准确率 98.5%，普通的打分式 reward model 是 84.4%）。另外用 long2short 的几种方法（模型合并、最短拒绝采样、DPO、long2short RL）把长 CoT 的能力转给短 CoT 模型。partial rollouts 的做法见「异步 rollout：长尾、过时数据与 decoupled PPO」那一页。
 - Open-Reasoner-Zero（2503.24290）：用原始的 PPO（GAE 的 $\lambda = 1$、$\gamma = 1$）和简单的规则奖励，不加 KL 正则，也不要格式奖励；在同一个 `Qwen2.5-32B` 底座上，AIME 2024、MATH-500 和 GPQA Diamond 都超过 `DeepSeek-R1-Zero-Qwen-32B`，训练步数只要 R1-Zero 流程的 1/10。
 - Qwen3（2505.09388）的旗舰模型也是四个阶段：长 CoT 冷启动、推理 RL、思考模式融合、通用 RL；小模型用蒸馏。
 

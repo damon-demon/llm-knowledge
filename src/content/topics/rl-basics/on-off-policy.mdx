@@ -33,7 +33,7 @@ questions:
 
       **只修正了一部分。** $\rho_t$ 只修正当前这一步的动作，前面的状态分布仍然是旧策略的，所以 PPO 的目标是一个代理目标，策略离采样的策略近时才准。GRPO 每批只更新一次时，比值恒为 1，就是 on-policy 的。
 
-      **异步和训推不一致。** 异步训练时，生成端还在用落后几步的权重采样，数据比 trainer 的策略旧，和 PPO 多步更新是同一类问题，见「RL scaling：ProRL 与 ScaleRL」那一页里 PipelineRL 的异步设置。训推不一致更隐蔽，同一份权重在推理引擎和训练引擎上算出的概率也不一样，真正的行为策略是推理引擎的 $\mu$，名义上 on-policy 的训练也要乘 $\pi/\mu$，见「训推不一致与修正」那一页。
+      **异步和训推不一致。** 异步训练时，生成端还在用落后几步的权重采样，数据比 trainer 的策略旧，和 PPO 多步更新是同一类问题，见「RL scaling：ProRL 与 ScaleRL」那一页里 PipelineRL 的异步设置。怎样限制数据落后几个版本、怎样修正，见「异步 rollout：长尾、过时数据与 decoupled PPO」那一页。训推不一致更隐蔽，同一份权重在推理引擎和训练引擎上算出的概率也不一样，真正的行为策略是推理引擎的 $\mu$，名义上 on-policy 的训练也要乘 $\pi/\mu$，见「训推不一致与修正」那一页。
 
       **为什么 LLM 的 RL 多是 on-policy 的。** ReVal（2603.23355）的摘要说，LLM 上主流的 RL 方法基本是 on-policy 的，每批数据只更新一次就丢掉；引言说这类只有 actor 的方法采到的轨迹很快过时，只能有限地复用。下面几点是推断，不是哪篇论文的结论。生成往往是 RL 训练里最花时间的一步，旧回答却很快过时。策略每更新一步，旧回答的比值就离 1 更远，而一条回答的比值是几千个 token 连乘，方差随长度指数增长（见「重要性采样：无偏、方差与截断」那一页）。所以常见的做法是一批回答只用一两次，异步时只容忍落后几步。反方向的尝试有 ReVal（2603.23355），value-based、用回放缓冲区复用过去的轨迹，在 `DeepSeek-R1-Distill-1.5B` 上 AIME 2024 的 avg@16 比 GRPO 高 2.7 个百分点、GPQA 高 4.5 个百分点（表 1）；同一张表里 `Qwen2.5-Math-7B` 上 AIME 2024 是 34.0，略低于 GRPO 的 34.8，7 个 benchmark 的平均高 1.2 个百分点。
   - id: onoff-compare
@@ -79,7 +79,7 @@ questions:
       - 惩罚的梯度和有限差分一致；数据均匀覆盖所有动作、$Q$ 处处相等时梯度为 0。
       - 加惩罚（$\alpha = 0.1$）以后 $Q(s, a_3)$ 降到数据里的两个动作以下，贪心选 $a_2$，选中的动作的 $Q$ 不高于真实值、差得不到 0.1；$\alpha = 0$ 时和最小二乘的结果一样。
       - 数据覆盖全部动作时，不加惩罚的结果就是真实的 $Q^*$，两种方法选的动作一样。
-related: [importance-sampling, td-q-learning, rl-scaling, dpo-variants]
+related: [importance-sampling, td-q-learning, rl-scaling, dpo-variants, async-rollout]
 papers:
   - { title: "Playing Atari with Deep Reinforcement Learning", arxiv: "1312.5602", year: 2013 }
   - { title: "Reinforcement Learning: An Introduction (2nd edition)", url: "http://incompleteideas.net/book/the-book-2nd.html", year: 2018 }

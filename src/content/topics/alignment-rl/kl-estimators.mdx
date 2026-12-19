@@ -111,7 +111,7 @@ questions:
       - $k_3$ 当 loss：等于 forward KL 的梯度；离 reference 近时和 reverse KL 的梯度的相对误差只是一阶小量，测试里距离缩小到十分之一，相对误差也缩小到十分之一左右。
 
       另外两个测试锁定本页「图示」在 $s = 1$ 时的数字，并用 20 万个样本的蒙特卡洛均值验证 $k_3$ 无偏；还有一个测试检查 reference 收不到梯度。
-related: [ppo-dpo-grpo, ppo-clip-gae, train-inference-mismatch, importance-sampling, maxent-rl]
+related: [ppo-dpo-grpo, ppo-clip-gae, train-inference-mismatch, importance-sampling, maxent-rl, async-rollout]
 papers:
   - { title: "Approximating KL Divergence (John Schulman's blog)", url: "http://joschu.net/blog/kl-approx.html", year: 2020 }
   - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
@@ -185,7 +185,7 @@ $$
 这里 $x$ 是 prompt、$y$ 是整条回答，$r_t$ 是 reward，和上面的记号不同。KL 惩罚经过 GAE 进入优势，后面 token 的惩罚也算进前面 token 的回报，管的是整条序列的 KL。这一步的细节见「PPO 细节：clip、GAE 与 value model」那一页。
 
 <Callout type="warn">
-上面的梯度都假设采样策略就是 $\pi_\theta$。多步更新、复用数据、异步生成时，token 来自旧的策略，KL 项也要乘上重要性权重；或者换一种做法，把 KL 锚在采样策略上，这时 KL 限制的是每一步走多远，不再是离 reference 多远（见本页「面试追问」一节）。
+上面的梯度都假设采样策略就是 $\pi_\theta$。多步更新、复用数据、异步生成时，token 来自旧的策略，KL 项也要乘上重要性权重；或者换一种做法，把 KL 锚在采样策略上，这时 KL 限制的是每一步走多远，不再是离 reference 多远（见本页「面试追问」一节）。异步生成时数据落后几个版本，见「异步 rollout：长尾、过时数据与 decoupled PPO」那一页。
 </Callout>
 
 ## 手撕
