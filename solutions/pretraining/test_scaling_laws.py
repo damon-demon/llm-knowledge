@@ -34,7 +34,7 @@ def test_toy_terms_are_half_at_the_reference_point():
 
 
 @pytest.mark.parametrize("alpha,beta", [(0.3, 0.3), (0.15, 0.5), (0.5, 0.15), (0.34, 0.28)])
-def test_closed_form_spends_the_budget_and_beats_a_grid_search(alpha, beta):
+def test_closed_form_spends_the_budget_and_matches_a_grid_search(alpha, beta):
     e, a, b = toy_params(alpha, beta)
     for c in BUDGETS:
         n, d = compute_optimal(c, a, b, alpha, beta)

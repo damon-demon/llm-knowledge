@@ -104,7 +104,7 @@ test('the code is the loss, the closed form, the parabola vertex and the power-l
   await expect(article).toContainText('「MoE 细粒度专家与共享专家（DeepSeekMoE）」那一页');
 });
 
-test('the four budgets share the accent colour and grow darker with the budget, the vertices take the warning colour, in dark mode', async ({ page }) => {
+test('the four budgets share the accent colour and grow denser (higher stroke opacity) with the budget, the vertices take the warning colour, in dark mode', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   const fig = await open(page);
   const style = (loc: Locator, prop: 'fill' | 'stroke' | 'strokeOpacity') => loc.evaluate((el, p) => getComputedStyle(el)[p], prop);

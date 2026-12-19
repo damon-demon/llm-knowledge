@@ -5,10 +5,10 @@ order: 1
 summary: 预训练的 loss 随参数量 N、训练 token 数 D 和算力 C 按幂律下降，用小几个数量级的实验就能预测大模型的 loss，并决定算力怎么分给 N 和 D。Kaplan 等分别拟合了 loss 对 N（不含嵌入参数）、D 和算力的幂律；Chinchilla 用一个式子 𝓛(N, D) = E + A/N^α + B/D^β，在 C ≈ 6ND 下求最小，最优的 N 正比于 C 的 β/(α + β) 次方。这个指数 Kaplan 给的是 0.73（非嵌入参数，按临界 batch 修正过的算力），Chinchilla 三种方法给的是 0.50、0.49、0.46；各篇把差别归到学习率调度没按训练长度调、数不数嵌入参数、模型偏小、最后一层的计算、warmup 和优化器的调参上，说法不同。拟合时对 log N 拟合 IsoFLOP 曲线的抛物线，或在对数空间里用 Huber 损失拟合参数化的 loss；外推之前看清拟合用的范围
 keyPoints:
   - 'Kaplan 等（2001.08361）：$\mathcal L$ 对参数量 $N$（不含嵌入参数）、数据量 $D$、算力各是一条幂律，指数约 0.076、0.095、0.050（§1.2 的式 1.1 到 1.3，算力是按临界 batch 修正过的 $C_{\min}$）；宽度和深度在很大范围内影响很小；算力固定时应训很大的模型、远在收敛之前停下，最优的 $N \propto C_{\min}^{0.73}$（式 6.1）'
-  - 'Chinchilla（2203.15556）用一个式子 $\hat{\mathcal L}(N,D) = E + A/N^\alpha + B/D^\beta$（式 2），$N$ 和 FLOPs 都含嵌入（附录 F）。在 $C \approx 6ND$ 下求最小得到 $N_{\text{opt}} = G\,(C/6)^a$、$D_{\text{opt}} = G^{-1}(C/6)^b$，$a = \beta/(\alpha+\beta)$、$b = \alpha/(\alpha+\beta)$（式 4）。三种方法的 $a$ 是 0.50、0.49、0.46（表 2），$N$ 和 $D$ 按同一个比例长'
+  - 'Chinchilla（2203.15556）用一个式子 $\hat{\mathcal L}(N,D) = E + A/N^\alpha + B/D^\beta$（式 2），$N$ 和 FLOPs 都含嵌入（附录 F）。在 $C \approx 6ND$ 下求最小得到 $N_{\text{opt}} = G\,(C/6)^a$、$D_{\text{opt}} = G^{-1}(C/6)^b$，$a = \beta/(\alpha+\beta)$、$b = \alpha/(\alpha+\beta)$（式 4）。三种方法的 $a$ 是 0.50、0.49、0.46（表 2），$N$ 和 $D$ 大致按同一个比例长'
   - '两套结论为什么不同，各篇的说法不一样：Chinchilla 的 §2 说 Kaplan 所有模型用同样的 token 数和学习率调度、中间的 loss 偏高，而且模型偏小；Pearce 与 Song（2406.12907）v3 说主要是数的是非嵌入参数、加上规模小；Porian 等（2406.19146）v4 说是最后一层的计算、warmup 太长和优化器没随规模调，修正以后和 Chinchilla 吻合，仔细的学习率衰减并不必要'
   - '拟合：`IsoFLOP` 的做法是对每个算力预算的一组模型、在 $\log N$ 上拟合抛物线取顶点；参数化的 loss 用 Huber 损失（$\delta = 10^{-3}$）拟合预测和观测的 $\log$ loss 之差，`L-BFGS`，在一组初值里取最好的（2203.15556 的式 3 和附录 D.2）。Besiroglu 等（2404.10102）v2 重做第三种方法，说原文的估计和前两种方法不一致、置信区间窄得不合理，重新拟合得到 $a = 0.5126$'
-  - '$\alpha = \beta$ 时 $a = b = 1/2$，每参数的 token 数 $D/N$ 不随算力变；$\beta > \alpha$ 时多出来的算力更多给参数。MoE 把每个 token 的计算量、granularity 也当作变量放进 scaling law（2202.01169、2402.07871），最优的稀疏度见「MoE 细粒度专家与共享专家（DeepSeekMoE）」那一页'
+  - '$\alpha = \beta$ 时 $a = b = 1/2$，每参数的 token 数 $D/N$ 不随算力变；$\beta > \alpha$ 时多出来的算力更多给参数。MoE 把每个 token 的计算量、granularity 也当作变量放进 scaling law（2202.01169 的摘要、2402.07871），最优的稀疏度见「MoE 细粒度专家与共享专家（DeepSeekMoE）」那一页'
 stats:
   - { value: "0.73 → 0.50", label: "最优参数量对算力的指数：Kaplan 等的式 6.1（非嵌入参数、按临界 batch 修正过的算力）对 Chinchilla 方法一（表 2）" }
   - { value: "0.46", label: "Chinchilla 方法三（拟合参数化的 loss，表 2）的指数 a；附录 D.2 的 α = 0.34、β = 0.28 代入 β/(α + β) 是 0.45" }
@@ -19,9 +19,9 @@ questions:
     q: 对照本页「图示」一节，Kaplan 和 Chinchilla 的 scaling law 各得出什么结论？为什么差这么多？
     a: |
       - **Kaplan 等（2001.08361）。** loss 对 $N$、$D$、算力分别是幂律：$\mathcal L(N) = (N_c/N)^{\alpha_N}$，$N_c \approx 8.8\times10^{13}$ 是拟合出的常数，$\alpha_N \approx 0.076$；数据量的 $\alpha_D \approx 0.095$；按临界 batch 修正过的算力 $C_{\min}$ 的指数约 0.050（§1.2 的式 1.1 到 1.3）。这里的 $N$ 不含词表和位置嵌入（§1.3；式 2.1 的 $N \approx 12\,n_{\text{layer}}\,d_{\text{model}}^2$，$n_{\text{layer}}$ 是层数，$d_{\text{model}}$ 是宽度），他们说这样拟合出的曲线干净得多（§2.1、图 6）。算力固定时最优的 $N \propto C_{\min}^{0.73}$（式 6.1），数据只按约 $C^{0.27}$ 长（§1.1）：多出来的算力主要给参数，训很大的模型、远在收敛之前停下（摘要）。
-      - **Chinchilla（2203.15556）。** 400 多个模型，70M 到 16B 以上的参数、5B 到 500B 的 token（摘要），三种方法都得出 $N$ 和 $D$ 按同一个比例长，$a$ 是 0.50、0.49、0.46（表 2）。按这个结论，Gopher（2112.11446）的算力下最优的模型在 40B 到 70B 参数之间（§4；方法三的图 4 给的是 40B），他们取了上端，用 70B 参数、1.4T token 训了 Chinchilla，而 Gopher 是 280B 参数、300B token（表 1）。
+      - **Chinchilla（2203.15556）。** 400 多个模型，70M 到 16B 以上的参数、5B 到 500B 的 token（摘要），三种方法都得出 $N$ 和 $D$ 大致按同一个比例长，$a$ 是 0.50、0.49、0.46（表 2）。按这个结论，Gopher（2112.11446）的算力下最优的模型在 40B 到 70B 参数之间（§4；方法三的图 4 给的是 40B），他们取了上端，用 70B 参数、1.4T token 训了 Chinchilla，而 Gopher 是 280B 参数、300B token（表 1）。
       - **在图上看。** 图里最低点的斜率接近 $\beta/(\alpha+\beta)$：参数那一项降得慢（$\alpha$ 小）、数据那一项降得快（$\beta$ 大）时，多出来的算力该给参数。$\alpha = 0.15$、$\beta = 0.50$ 时斜率是 0.768，四个预算的每参数 token 数从 1799 降到 44.3；$\alpha = \beta$ 时斜率是 0.500，每参数 10 个 token，不随算力变（都是玩具的数）。Kaplan 的 0.73 是直接拟合出来的（图 14），读法一样：指数大于 1/2，算力加上去以后每参数的 token 数越来越少。
-      - **为什么不同，各篇的说法。** Chinchilla 的 §2 给了两条。一是 Kaplan 所有模型用同样的训练 token 数和学习率调度（cosine 到 130B token），用中间的 loss 当作训练更短的模型的 loss，会高估这些模型的 loss、低估少数据训练的效果；二是 Kaplan 的运行多数小得多，不少不到 100M 参数，而算力和 loss 的前沿有弯曲（附录 E）。Pearce 与 Song（2406.12907）v3 说主要是 Kaplan 数的是非嵌入参数、实验又在小规模：在这两个条件下模拟 Chinchilla 的研究，得到 0.74 到 0.78（式 21、22），接近 0.73。Porian 等（2406.19146）v4 在 `OpenWebText2` 和 `RefinedWeb` 上复现 Kaplan，找出三个因素：最后一层的计算没算、warmup 太长、优化器没随规模调。他们复现的是 Kaplan 图 14 里对固定 batch 时的算力 $C$ 拟合的 0.88，不是对 $C_{\min}$ 的 0.73（Porian 等的表 1）。`RefinedWeb` 上一步步修正，指数从 0.835 降到 0.706（算上最后一层）、0.602（改 warmup），调好优化器以后是 0.497（图 1）。这一步用的是常数学习率；只把 cosine 衰减按每次的 token 数调好、不调优化器时是 0.571（§3.4），所以他们说仔细的学习率衰减并不必要，和 Chinchilla 的猜测相反。Porian 等还指出 Pearce 与 Song 没发现 warmup 的问题，所以复现出的是接近 0.73、不是原始的 0.88（§5.1）。
+      - **为什么不同，各篇的说法。** Chinchilla 的 §2 给了两条。一是 Kaplan 所有模型用同样的训练 token 数和学习率调度（cosine 到 130B token），用中间的 loss 当作训练更短的模型的 loss，会高估这些模型的 loss、低估少数据训练的效果；二是 Kaplan 的运行多数小得多，不少不到 100M 参数，而算力和 loss 的前沿有弯曲（附录 E）。Pearce 与 Song（2406.12907）v3 说主要是 Kaplan 数的是非嵌入参数、实验又在小规模：在这两个条件下模拟 Chinchilla 的研究，用 Besiroglu 等的系数得到 0.78（式 21），用 Chinchilla 不取整的系数得到 0.74（式 22），接近 0.73。Porian 等（2406.19146）v4 在 `OpenWebText2` 和 `RefinedWeb` 上复现 Kaplan，找出三个因素：最后一层的计算没算、warmup 太长、优化器没随规模调。他们复现的是 Kaplan 图 14 里对固定 batch 时的算力 $C$ 拟合的 0.88，不是对 $C_{\min}$ 的 0.73（Porian 等的表 1）。`RefinedWeb` 上一步步修正，指数从 0.835 降到 0.706（算上最后一层）、0.602（改 warmup），调好优化器以后是 0.497（图 1）。这一步用的是常数学习率；只把 cosine 衰减按每次的 token 数调好、不调优化器时是 0.571（§3.4），所以他们说仔细的学习率衰减并不必要，和 Chinchilla 的猜测相反。Porian 等还指出 Pearce 与 Song 没发现 warmup 的问题，所以复现出的是接近 0.73、不是原始的 0.88（§5.1）。
   - id: scalelaw-derive
     type: 计算
     q: 从 $\hat{\mathcal L}(N,D)=E+A/N^\alpha+B/D^\beta$ 和 $C = 6ND$ 推出算力最优的 $N_{\text{opt}}$、$D_{\text{opt}}$。$\alpha = \beta$ 时每参数的 token 数怎样随算力变？代入 Chinchilla 的拟合值，$a$ 是多少？
@@ -54,13 +54,13 @@ questions:
       - **方法二，`IsoFLOP`（§3.2）。** 9 个算力预算（$6\times10^{18}$ 到 $3\times10^{21}$ FLOPs），每个预算扫模型大小，cosine 的长度和 token 数匹配，看最终的 loss；对每条曲线拟合抛物线取最低点，$a = 0.49$。论文没写抛物线用了几个点、在多宽的范围里拟合，也没写横轴取不取对数；图 3 的横轴是对数坐标的参数量。
       - **方法三，参数化的 loss（§3.3）。** 用方法一、二的所有最终 loss 拟合 $\hat{\mathcal L}(N,D)$，目标是预测和观测的 $\log$ loss 之差的 Huber 损失（式 3；误差小于 $\delta = 10^{-3}$ 时按平方、大于时按绝对值，附录 D.2 说 $\delta$ 取大了会过拟合小算力的点、对大的留出运行预测变差），`L-BFGS`，在一组初值里取最好的（附录 D.2），再用式 4 得 $a = 0.46$。§3.4 说小算力（$C \le 10^{21}$）的点残差大，Huber 损失把它们当成离群点，加上前沿的弯曲，方法三给出的 $N_{\text{opt}}$ 比另两种小。
       - **在图上看方法二的假设。** 本页的图用玩具照方法二的做法取点：每个预算在 $\log N$ 上每 1/4 个数量级取一个模型，取 loss 最低的和两边各 3 个拟合抛物线。$\alpha = \beta$ 时曲线在 $\log N$ 上左右对称，顶点正好是闭式解；$\alpha = 0.15$、$\beta = 0.50$ 时曲线左边缓、右边陡，四个顶点都比闭式解偏小 0.054 到 0.057 个数量级。偏得差不多，所以斜率 0.768 和闭式解的 0.769 几乎一样；每参数 token 数却偏大约三成，$6\times10^{20}$ FLOPs 时是 153 对 118（玩具的数，按式子算的）。指数比系数稳，按 `IsoFLOP` 的顶点定每参数多少 token 时，要看取点的范围。
-      - **共同的前提。** 三种方法用的都是同一份数据（`MassiveText`）、同一种训练配方下的 loss。附录 C 在 `C4` 和 `GitHub` 代码上各做 4 个预算的方法二，$a$ 是 0.50 和 0.53（表 A2），论文说这表明只要不训超过一个 epoch，结论不依赖数据集；$E$、$A$、$B$ 这些系数换了数据或配方要重新拟合。数据不够、要重复多轮时怎样算，在本模块后面讲数据受限 scaling 的那一页。
+      - **共同的前提。** 三种方法用的都是同一份数据（`MassiveText`）、同一种训练配方下的 loss。附录 C 在 `C4` 和 `GitHub` 代码上各做 4 个预算的方法二，$a$ 是 0.50 和 0.53（表 A2），论文认为这说明只要不训超过一个 epoch，结论不依赖数据集；$E$、$A$、$B$ 这些系数换了数据或配方要重新拟合。数据不够、要重复多轮时怎样算，在本模块后面讲数据受限 scaling 的那一页。
   - id: scalelaw-fit-extrapolate
     type: 开放
     q: 给你一组小模型的训练结果，怎样拟合 scaling law、外推到大十倍、百倍的算力？Besiroglu 等的复现说明了什么？
     a: |
       - **先把实验设计对。** 每个预算扫一组模型，要看得到最低点；学习率调度按每次运行的训练长度设，Chinchilla 的图 A1 里 cosine 的周期比目标步数长 25% 以上时 loss 明显变差（附录 B）。这关系到 loss 本身；对最优 $N$ 的指数，Porian 等（2406.19146）v4 发现学习率衰减影响不大（§3.4），要紧的是 warmup 不能长到和小模型的整个训练差不多（§3.3 让 warmup 的 token 数等于模型的参数量），学习率、batch 和 AdamW 的超参数要按模型大小调（§3.5）。参数量和 FLOPs 的口径从头定好，Pearce 与 Song（2406.12907）v3 建议报告总参数（§7）。
-      - **拟合。** `IsoFLOP` 的做法：每个预算在 $\log N$ 上拟合抛物线取顶点，再对 $(\log C, \log N_{\text{opt}})$ 做最小二乘得 $a$。拟合 loss 随算力的幂律时先减掉 $E$：$\mathcal L - E = k\,C^{p}$ 两边取对数才是直线，Pearce 与 Song v3 的 §7 也建议拟合 loss 和算力的关系时带上这个偏移。参数化的 loss 用 Huber 损失、对 $\log$ loss 拟合，初值扫一组网格，因为目标有多个局部最优。
+      - **拟合。** `IsoFLOP` 的做法：每个预算在 $\log N$ 上拟合抛物线取顶点，再对 $(\log C, \log N_{\text{opt}})$ 做最小二乘得 $a$。拟合 loss 随算力的幂律时先减掉 $E$：$\mathcal L - E = k\,C^{p}$ 两边取对数才是直线，Pearce 与 Song v3 的 §7 也建议拟合 loss 和算力的关系时带上这个偏移。参数化的 loss 用 Huber 损失、对 $\log$ loss 拟合，初值扫一组网格，因为目标可能有多个局部最优（Chinchilla 的 §3.3）。
       - **报区间、留出最大的点。** Chinchilla 的表 2 用 bootstrap（80% 的数据重采样 100 次）报 10% 到 90% 分位的区间。拟合时留出最大的几次运行，看外推得准不准。外推越远，拟合范围里的小偏差放得越大：Chinchilla 附录 E 说算力和 loss 的前沿有弯曲，从很小的模型外推和从大一点的模型外推，结论不同。
       - **Besiroglu 等（2404.10102）。** 他们把 Chinchilla 图 4 的矢量图解析出来重建数据，主拟合用了 240 个点，重做方法三。摘要说原文的估计和前两种方法不一致、拟合不好这些数据，置信区间窄到要 60 万次以上的实验才可能，而原文大概不到 500 次。v2 论文里的摘要（摘要页没有改）给了两个原因：优化器因为 loss 的尺度没选好、在收敛之前就停了；正文里的参数四舍五入得太粗，预测有明显的偏差。重新拟合得到 $E = 1.8172$、$A = 482.01$、$B = 2085.43$、$\alpha = 0.3478$、$\beta = 0.3658$、$a = 0.5126$（v2 的式 3、表 1），和方法一、二相容。v2 的 §3.3 说，按原文的参数算是每参数约 70 个 token，和 Chinchilla 实际用的约 20 不符，重新拟合的结果约是 20。
       - **教训。** 同一份数据，拟合的细节（损失是加和还是平均、优化器停在哪、参数留几位）就能改变结论。外推之前，把拟合的残差、区间和留出的点都看一遍。
@@ -84,7 +84,7 @@ questions:
 
       - `chinchilla_loss` 是 $E + A/N^\alpha + B/D^\beta$；`compute_optimal` 按式 4 返回 $N_{\text{opt}}$ 和 $D = C/(6N)$。测试核对 $6ND = C$、一阶条件 $\alpha A/N^\alpha = \beta B/D^\beta$，并和 $\log_{10} N$ 上步长 $10^{-4}$ 的网格搜索对到 $2\times10^{-4}$ 以内；算力乘上 100，$N$ 乘上 $100^a$。
       - `isoflop_minimum` 在 $\log N$ 上拟合二次多项式 $k_2 x^2 + k_1 x + k_0$，返回 $-k_1/(2k_2)$，开口向下时报错。测试在不等距的点上核对它对真正的抛物线是精确的；$\alpha = \beta$ 时图里的顶点等于闭式解。
-      - `fit_power_law(x, y, offset)` 对 $\log x$ 和 $\log(y - \text{offset})$ 做最小二乘。在算力最优的那条线上 $\mathcal L - E \propto C^{-\alpha\beta/(\alpha+\beta)}$，测试用 Chinchilla 的拟合值核对拟合出的指数；不减掉偏移时，拟合 $3x^{-0.25} + 1.7$ 得到的指数差 0.1 以上。
+      - `fit_power_law(x, y, offset)` 对 `x` 和 `y - offset` 取对数以后做最小二乘。在算力最优的那条线上 $\mathcal L - E \propto C^{-\alpha\beta/(\alpha+\beta)}$，测试用 Chinchilla 的拟合值核对拟合出的指数；不减掉偏移时，拟合 `3 * x**-0.25 + 1.7` 得到的指数差 0.1 以上。
       - 图里的取点是 `isoflop_points`：$\log_{10} N$ 从 6 到 12，每 1/4 个数量级一个模型，取 loss 最低的和两边各 3 个。滑块的 64 种取值下，拟合的斜率和 $\beta/(\alpha+\beta)$ 都差不到 0.0012；$\alpha = 0.15$、$\beta = 0.50$ 时顶点比闭式解偏小 0.054 到 0.057 个数量级。
       - 这里只用 NumPy 的多项式拟合。方法三的 Huber 拟合要用迭代的优化器（Chinchilla 用 `L-BFGS`），本页没有实现。
 related: [params-flops, inference-aware-scaling, moe-fine-grained-shared]
@@ -115,9 +115,9 @@ import ScalingLawExplorer from '@/components/viz/ScalingLawExplorer';
 
 算力给定时，$C \approx 6ND$（见「参数量与 FLOPs（6ND）」那一页），参数多了 token 就少。两套有名的答案不一样：Kaplan 等主张多出来的算力主要给参数，Chinchilla 主张参数和 token 按同一个比例长。
 
-<mark>算力最优的分配看 loss 里参数那一项和数据那一项各降得多快：Chinchilla 的式子下 $N_{\text{opt}} \propto C^{\beta/(\alpha+\beta)}$。后来的几篇工作把两套结论的差别归到实验设置上（参数怎么数、模型多大、学习率调度、warmup 和优化器的调参），说法各不相同；拟合的方法本身也会改变数字。</mark>
+<mark>算力最优的分配看 loss 里参数那一项和数据那一项各降得多快：Chinchilla 的式子下 $N_{\text{opt}} \propto C^{\beta/(\alpha+\beta)}$。Chinchilla 自己和后来的几篇工作把两套结论的差别归到实验设置上（学习率调度、模型多大、参数怎么数、warmup 和优化器的调参），说法各不相同；拟合的方法本身也会改变数字。</mark>
 
-每参数约 20 个 token 的来历和 Llama 的例子在「参数量与 FLOPs（6ND）」那一页；学习率和 batch 随规模怎么变，不在本页讲。把推理成本算进来、训得比算力最优更久时怎样选 $N$ 和 $D$，以及过训练以后 scaling law 还准不准，见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页。
+每参数约 20 个 token 的来历和 Llama 的例子在「参数量与 FLOPs（6ND）」那一页；学习率和 batch 随规模怎么变，本页不展开（MoE 上的一个结果见本页「面试追问」一节里讲参数量算不算嵌入的那道题的追问）。把推理成本算进来、训得比算力最优更久时怎样选 $N$ 和 $D$，以及过训练以后 scaling law 还准不准，见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页。
 
 ## 图示
 
@@ -158,7 +158,7 @@ $\alpha = \beta$ 时不随算力变；$\beta > \alpha$ 时随算力变小，多�
 
 **`IsoFLOP` 的顶点。** 固定 $C$，令 $x = \log_{10} N$，loss 是 $E$ 加上 $x$ 的两个指数函数 $A\cdot10^{-\alpha x}$ 和 $B\,(6/C)^{\beta}\,10^{\beta x}$，最低点附近近似一条抛物线 $k_2 x^2 + k_1 x + k_0$，顶点在 $x^* = -k_1/(2k_2)$。$\alpha = \beta$ 时曲线在 $x$ 上左右对称，左右对称地取点，顶点就是闭式解；$\alpha \ne \beta$ 时一边缓一边陡，拟合的顶点偏向缓的那一边。
 
-**在对数空间里拟合幂律。** $y - E = k\,x^{p}$ 两边取对数是直线 $\log(y - E) = \log k + p\log x$，用最小二乘拟合 $\log k$ 和 $p$。$N_{\text{opt}} \propto C^{a}$ 不用减偏移；loss 要先减掉 $E$。
+**在对数空间里拟合幂律。** $\mathcal L - E = k\,C^{p}$ 两边取对数是直线 $\log(\mathcal L - E) = \log k + p\log C$，用最小二乘拟合 $\log k$ 和 $p$。$N_{\text{opt}} \propto C^{a}$ 不用减偏移；loss 要先减掉 $E$。
 
 <Callout type="warn">
 这些式子的前提是 loss 能写成这样可加的形式，所有运行用同一份数据、同一种配方，学习率调度按训练长度调好。$C \approx 6ND$ 没算 attention 里随序列长度变的那部分（见「参数量与 FLOPs（6ND）」那一页）。外推几个数量级时，拟合范围里的小偏差会被放大；Chinchilla 的附录 E 说算力和 loss 的前沿有弯曲。
