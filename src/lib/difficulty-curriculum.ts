@@ -1,7 +1,7 @@
 /**
  * difficulty-curriculum 页 Explorable 的数据：三个题库、每题采 G 个回答时零优势组的比例、过采样倍数、组内 reward 方差的期望、平衡过滤留下的组的比例。
  * 每个题库 110 道题，按当前模型的通过率 p 分成 0、0.1、…、1 共 11 档。同一道题的 G 个回答相互独立、答对的概率都是 p。
- * 和 solutions/rl-gym/difficulty_curriculum.py 一一对应：同样的题库、同样的公式；Python 用分数算，这里用浮点数。
+ * 和 solutions/rl-gym/difficulty_curriculum.py 一一对应：同样的题库、同样的公式；Python 用 NumPy 的浮点数算，它的测试用分数算出精确值来核对；这里也用浮点数。
  */
 
 /** 11 档通过率 p = k / 10 */

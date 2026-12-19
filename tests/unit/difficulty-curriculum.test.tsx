@@ -96,6 +96,7 @@ describe('the pools and the readouts', () => {
     expect(dcFill(16, 0.9).mean).toBeGreaterThan(160);
     expect(dcFill(16, 0.9).send).toBe(160);
     expect(dcFill(16, 0.305).send).toBe(24);
+    expect(dcFill(10, 0.5)).toEqual({ mean: 20, send: 20 });
   });
 
   it('balanced filtering keeps a group when c/G is in [0.2, 0.8], both ends included', () => {

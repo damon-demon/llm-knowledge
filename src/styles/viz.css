@@ -1774,7 +1774,7 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .viz-svg .dcx__tick { font-size: 9px; fill: var(--text-2); }
 .viz-svg .dcx__name { font-size: 10px; fill: var(--text); }
 .dcx__line { fill: none; stroke-width: 1.8; }
-.dcx__curve--zero .dcx__line, .dcx__key--zero .dcx__line { stroke: var(--warn); }
+.dcx__curve--zero .dcx__line, .dcx__key--zero .dcx__line { stroke: var(--warn-text); }
 .dcx__curve--signal .dcx__line, .dcx__key--signal .dcx__line { stroke: var(--accent); stroke-dasharray: 4 3; }
 /* 曲线细，另画一条透明的粗线接指针 */
 .dcx__hit { fill: none; stroke: transparent; stroke-width: 10; }
@@ -1794,7 +1794,7 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .arx__axis { stroke: var(--viz-muted); stroke-width: 1; }
 .viz-svg .arx__tick, .viz-svg .arx__row { font-size: 9px; fill: var(--text-2); }
 .viz-svg .arx__name { font-size: 10px; fill: var(--text); }
-/* 版本差 0、1 用主色由浅到深，2、3 用警示色由浅到深 */
+/* 版本差 0、1 用主色，2、3 用警示色，同一种颜色里版本差大的颜色浓 */
 .arx__seg--s0 { fill: var(--accent); fill-opacity: 0.3; }
 .arx__seg--s1 { fill: var(--accent); fill-opacity: 0.8; }
 .arx__seg--s2 { fill: var(--warn); fill-opacity: 0.55; }

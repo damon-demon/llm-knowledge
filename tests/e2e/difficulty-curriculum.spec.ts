@@ -123,7 +123,7 @@ test('flat parts take the warning colour, mixed parts the accent colour, and the
   expect(await style(bar.locator('.dcx__mix'), 'fill')).toBe(await tokenColor(page, '--accent'));
   const zero = fig.locator('.dcx__curve--zero .dcx__line');
   const signal = fig.locator('.dcx__curve--signal .dcx__line');
-  expect(await style(zero, 'stroke')).toBe(await tokenColor(page, '--warn'));
+  expect(await style(zero, 'stroke')).toBe(await tokenColor(page, '--warn-text'));
   expect(await style(signal, 'stroke')).toBe(await tokenColor(page, '--accent'));
   expect(await style(zero, 'strokeDasharray')).toBe('none');
   expect(await style(signal, 'strokeDasharray')).not.toBe('none');
@@ -155,6 +155,8 @@ async function stray(fig: Locator): Promise<string[]> {
 test('the figure fits, and the labels stay on the board for every pool at both ends of G', async ({ page }) => {
   test.slow();
   const fig = await open(page);
+  // 浅色主题里 --warn 和 --warn-text 不同（深色主题里一样），P₀ 曲线和图例里它的线用 --warn-text
+  expect(await fig.locator('.dcx__curve--zero .dcx__line').evaluate((el) => getComputedStyle(el).stroke)).toBe(await tokenColor(page, '--warn-text'));
   await expectFiguresFit(page);
   const box = fig.locator('.dcx');
   for (const pk of ['Home', 'End'] as const) {
