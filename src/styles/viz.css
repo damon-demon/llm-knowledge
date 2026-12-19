@@ -1767,3 +1767,24 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .esp__tag { justify-self: end; padding: 0 4px; border-radius: 3px; color: var(--text-2); white-space: nowrap; }
 .esp__item--keep .esp__tag { color: var(--accent); background: var(--accent-soft); }
 .esp__line[data-hl-on], .esp__item[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- CurriculumExplorer（difficulty-curriculum：零优势组的概率、题库的通过率分布、过采样和预采样） ---------- */
+.dcx .viz-svg { max-width: 480px; margin-inline: auto; }
+.dcx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .dcx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .dcx__name { font-size: 10px; fill: var(--text); }
+.dcx__line { fill: none; stroke-width: 1.8; }
+.dcx__curve--zero .dcx__line, .dcx__key--zero .dcx__line { stroke: var(--warn); }
+.dcx__curve--signal .dcx__line, .dcx__key--signal .dcx__line { stroke: var(--accent); stroke-dasharray: 4 3; }
+/* 曲线细，另画一条透明的粗线接指针 */
+.dcx__hit { fill: none; stroke: transparent; stroke-width: 10; }
+.dcx__mix { fill: var(--accent); fill-opacity: 0.55; }
+.dcx__zero { fill: var(--warn); fill-opacity: 0.75; }
+.dcx__curve[data-hl-on] .dcx__line { stroke-width: 3; }
+.dcx__zero[data-hl-on] { fill-opacity: 1; stroke: var(--text); stroke-width: 1; }
+.viz-svg .dcx__tick, .viz-svg .dcx__name, .dcx__mix { pointer-events: none; }
+.dcx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.dcx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.dcx__read b { color: var(--accent); white-space: nowrap; }
+.dcx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.dcx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
