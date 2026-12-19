@@ -157,6 +157,7 @@ test('the figure fits, and the labels stay on the board for every pool at both e
   const fig = await open(page);
   // 浅色主题里 --warn 和 --warn-text 不同（深色主题里一样），P₀ 曲线和图例里它的线用 --warn-text
   expect(await fig.locator('.dcx__curve--zero .dcx__line').evaluate((el) => getComputedStyle(el).stroke)).toBe(await tokenColor(page, '--warn-text'));
+  expect(await fig.locator('.dcx__key--zero .dcx__line').evaluate((el) => getComputedStyle(el).stroke)).toBe(await tokenColor(page, '--warn-text'));
   await expectFiguresFit(page);
   const box = fig.locator('.dcx');
   for (const pk of ['Home', 'End'] as const) {
