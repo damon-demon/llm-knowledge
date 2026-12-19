@@ -724,6 +724,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '让相似的对象以高概率落进同一个桶的哈希方法，用来找相似的对而不两两比较。文本去重里把 MinHash 签名切成 b 段、每段 r 个值，任一段完全相同的两篇文档成为候选对；假设签名的每一位相等的概率都是 Jaccard 相似度 s、各位相互独立，成为候选的概率是 1 − (1 − s^r)^b。',
       topic: 'data-curation',
     },
+    {
+      term: 'DRO',
+      full: 'Distributionally Robust Optimization',
+      zh: '分布鲁棒优化',
+      desc: '不最小化某一个固定分布上的平均 loss，而是最小化一族可能的分布里最坏的那个上的 loss。Group DRO 把训练数据分成若干组，可能的分布是各组的任意加权混合，组的权重取最大、模型参数取最小。DoReMi 用它在小的代理模型上按相对参考模型的超额 loss 调各领域的权重，训练时这些权重给 loss 加权，各步权重的平均再作为大模型的采样比例。',
+      topic: 'data-mixing',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

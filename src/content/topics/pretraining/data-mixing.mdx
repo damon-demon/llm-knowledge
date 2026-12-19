@@ -1,0 +1,186 @@
+---
+title: 数据配比：DoReMi、Data Mixing Laws 与 RegMix
+module: pretraining
+order: 5
+summary: 预训练语料来自网页、代码、数学、书、百科等来源，按什么比例采样会明显影响结果。早期的配比靠经验，The Pile 按来源、数据量和认为的质量定每个来源过几遍，LLaMA 只列出了比例和遍数，没说怎样定的。之后有两类自动的做法：DoReMi 在小的代理模型上用分组的分布鲁棒优化学出领域权重，不看下游任务；Data Mixing Laws 和 RegMix 在许多小规模的训练上拟合配比到 loss 的函数，再选预测最好的配比。它们都要把小规模上的结果用到大模型、长训练上，RegMix 假设配比的好坏排序不随规模变，Data Mixing Laws 用 scaling law 外推每个配比的 loss，DoReMi 直接用代理模型学的权重。
+keyPoints:
+  - 'DoReMi（2305.10429 v4）：先用参考权重（The Pile 上是默认权重，GLaM 上是均匀权重）训一个 280M 的参考模型，再用 `Group DRO` 训同样大小的代理模型，每步按超额 loss 把领域权重乘上 $\exp(\eta\lambda)$、归一化、和均匀分布按 $c$ 混合，输出各步权重的平均（算法 1）；不用下游任务的信息。在 The Pile 上用这组权重训的 8B 模型，22 个领域的困惑度都比默认权重的好（§3.2）'
+  - 'DoReMi 的效果：8B 模型在 5 个生成式任务上的单样本平均准确率比 The Pile 的默认权重高 6.5 个点，75k 步就达到基线 200k 步的准确率（§3.2）；在 GLaM 的数据上要迭代两次，才和按下游任务调好的权重相当（§3.2）'
+  - 'Data Mixing Laws（2403.16952）：固定模型大小和训练量时，领域 $i$ 的验证 loss 写成 $\mathcal L_i(w) = a_i + k_i\exp(\sum_j t_{ij} w_j)$（式 1，原文的常数项叫 $c_i$）；先用训练步数和模型大小的 scaling law 把小规模的 loss 外推到目标规模，再拟合配比的函数（§4.1 的算法 1）。在 RedPajama 上给 1B 参数、100B token 的模型选的配比，按 The Pile 验证集上的 loss 相当于默认配比多训 48% 的步数，这个 48% 是外推默认配比的曲线得到的（§4.2）'
+  - 'RegMix（2407.01492 v2）：训 512 个 1M 参数（不含嵌入）的模型、各 1B token，拟合回归模型预测配比的 loss；选出的配比训 1B 参数、25B token 的模型，在 64 个候选配比训出的 1B 模型里 `Pile-CC` 的验证 loss 最低（摘要、图 2）。报告的配比用的是 LightGBM（§5.3）；1B 参数、25B token 时和 DoReMi 的权重（取自它的论文、在 17 个领域上重新归一化）比，14 个任务 0 到 5 样本的平均分 47.3 对 46.8，只用 `Pile-CC` 的配比也是 46.8，估计的算力是 DoReMi 的约十分之一（表 4）'
+  - '按经验定的配比也在用：LLaMA 的 CommonCrawl 占 67%，Wikipedia 占 4.5% 却过了 2.45 遍（表 1，1.4T token）；Llama 3 用知识分类器下采样网页上过多的类别，再用小模型的 scaling law 实验挑配比，最终约一半通用知识、25% 数学与推理、17% 代码、8% 多语言（2407.21783 的 §3.1.2）。领域数据什么时候混进去也有讲究：2603.16177 在 `OLMo-1B` 的 200B token 预训练里，把约 300M token 的领域数据从开始就反复混入，微调以后比只在最后微调好；领域数据更少时，晚一些再混入更好（§2.1、§3.2）'
+stats:
+  - { value: "6.5 个点", label: "DoReMi 在 280M 的代理模型上学的权重训出的 8B 模型，5 个生成式任务的单样本平均准确率比 The Pile 的默认权重高出的点数（2305.10429 v4 的 §3.2）" }
+  - { value: "512 个", label: "RegMix 为拟合回归训的 1M 参数（不含嵌入）的小模型数，各训 1B token；选出的配比用在 1B 参数、25B token 的模型上（2407.01492 v2 的摘要）" }
+  - { value: "48%", label: "Data Mixing Laws 给 1B 参数、100B token 的模型选的配比，在 The Pile 验证集的 loss 上相当于默认配比多训的步数比例，是用步数的 scaling law 外推默认配比的曲线得到的（2403.16952 v2 的 §4.2）" }
+questions:
+  - id: datamix-why
+    type: 概念
+    q: 预训练的数据配比指什么？为什么重要？通常怎么定？
+    a: |
+      - **配比是什么。** 语料按来源分成 $K$ 个领域，训练时按领域权重 $w_1, \dots, w_K$（非负、和为 1）采样。训 $D$ 个 token 时领域 $i$ 贡献 $w_i D$ 个；它本身的 token 不够时，就要重复好几遍。所以配比和每个领域有多少 token 是一起定的。
+      - **为什么重要。** RegMix（2407.01492）的 64 个 1B 模型只有配比不同，Lambada 上最好和最差的差 14.6，是表 3 的任务里差得最多的；按 13 个任务的平均分，最差和最好的模型是 43.7 和 47.9（§5.1、表 3，每个任务取 0 到 5 样本的平均）。DoReMi（2305.10429）只改配比，8B 模型的单样本平均准确率高了 6.5 个点（§3.2）。
+      - **按经验定。** The Pile（2101.00027）给认为质量高的来源多采几遍：在 The Pile 上过一遍时，Wikipedia 过 3 遍，`Pile-CC` 过 1 遍，Books3 过 1.5 遍（表 1）。附录 D.1 说权重主要看数据的来源和大小，上调最多的是作者认为质量最高的学术文本，较小的数据集也上调，任何数据都不超过 3 遍。LLaMA（2302.13971）的表 1 是 CommonCrawl 67%、C4 15%、Github、Wikipedia、Books 各 4.5%，训 1.4T token 时 Wikipedia 过 2.45 遍、Books 2.23 遍、Github 0.64 遍。论文没说这些比例是怎样定的，§2.1 只说探索实验里多种预处理过的 CommonCrawl 数据有帮助，所以加进了 C4。Data Mixing Laws（2403.16952）的 §1 把这两篇都归为靠启发式上采样高质量或占比小的数据、没公开具体的标准。Llama 3（2407.21783）的 §3.1.2 用知识分类器下采样网页上过多的类别（例如艺术和娱乐），再训几个小模型、用 scaling law 预测大模型在这个配比上的表现，换配比重复几次，挑出的候选再训一个大一些的模型、看几个关键的基准；最终约一半是通用知识，25% 数学与推理，17% 代码，8% 多语言。
+      - **学出来的。** DoReMi 用分组的分布鲁棒优化在 280M 的代理模型上学出领域权重，只看各领域相对参考模型的超额 loss，不看下游任务（本页「推导」一节）。
+      - **拟合出来的。** Data Mixing Laws（2403.16952）把每个领域的 loss 写成配比的指数函数；RegMix 在 512 个小模型上拟合回归模型；BiMix（2405.14908 v4）把每个领域的 loss 写成它自己的比例的幂函数乘上训练步数的函数，每个领域 5 个系数，在 280M 架构的模型上用前面的步数预测 200k 步（约 100B token）时的验证 loss，各领域平均的相对误差低于 0.2%（§5.1、表 1），摘要说没见过的配比上 $R^2$ 高于 0.97。
+      - **领域从哪来。** 网页没有领域标签。`Nemotron-CLIMB`（2504.13161）把 `Nemotron-CC` 和 smollm-corpus 的文档嵌入、做 K-means 聚类，得到 21 个超簇、800B token（§3），再用 350M 的代理模型和一个预测器迭代地搜配比，配比按 `PIQA`、`ARC_E`、`HellaSwag` 的验证集打分，用的是下游任务的信号（§3）；1B 模型先在 10T token 上预训练，再按这个配比继续训 400B token，12 个基准的平均分比 Llama-3.2-1B 高 1.98（53.54 对 51.56，表 2，摘要写作 2.0%）。
+      - **什么时候混进去。** 2603.16177 在 `OLMo-1B` 的 200B token 预训练里，把约 300M token 的领域数据（ChemPile、MusicPile、ProofPile）从一开始就按 0.1% 到 5% 的比例反复混入（5% 时约重复 33 遍，§2.1），再微调；和只在最后微调比，微调以后的领域 loss 更好，通用能力忘得更少。MusicPile 上，标准预训练在 200B token 时的最好结果（看微调以后的领域测试 loss），这样做用 1/1.75 的预训练 token 就达到了（§2.2）；1B 的这种模型超过 3B 的标准预训练模型，只在离网页文本最远的 ProofPile 上成立。它也说，领域数据更少时，晚一些再混入更好（§3.2）。
+      - **和别的页的分工。** 一个领域的权重高、token 少，要重复多少遍才不亏，见「数据受限的 scaling：重复的 token 值多少」那一页。退火阶段换配比、上采样高质量数据，留给以后讲中期训练的页面。RL 阶段按难度选题和排课程，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。
+
+      **追问：配比要不要随训练变？** 2026 年的 2612.04319（9 位作者，只看了摘要）：摘要说，把数学题按 1 到 7 年级的难度改写，按年级的顺序训，比同样的数据均匀采样在 `GSM8K` 和 `MATH-500` 的 pass@8 上高 3 到 6 个点（0.6B 和 1.7B 两种大小），从数学到代码都成立；它也说，它复现的几种有代表性的课程方法里，有一种在一份语料上好 6 个点、在另一份上差同样多，只有均匀采样不挑语料。同年的 2610.32141（5 位作者，只看了摘要）：摘要说，它不改采样的配比，按各领域 loss 的滑动统计调每个领域的 loss 权重（归一化的平方根倒数），1.5B 的模型训 240B token，五个基准都比同配比的直接训练好，平均高 7.84 个点；在知识和数学的对照实验里，一个检查点就超过了分两个阶段训时两条轨迹上各自最好的知识和推理分数。
+  - id: datamix-doremi
+    type: 计算
+    q: DoReMi 怎样学领域权重？写出一步的更新，算出本页「图示」一节第一轮的 $\lambda$ 和权重。为什么要参考模型、为什么最后取平均？
+    a: |
+      - **三步。** 2305.10429 v4 的 §2：先用参考权重训一个参考模型（The Pile 上是它的默认权重，GLaM 上是均匀权重，§3.1）；再用 `Group DRO` 训一个代理模型，同时更新领域权重；最后按各步权重的平均重采样数据，训大模型。参考模型和代理模型都是 280M，主模型 8B；两个 280M 的模型花的 FLOPs 是训 8B 模型的 8%。
+      - **一步更新（算法 1）。** 每步按均匀的权重从各领域采一个 batch，对每个 token 算 $\ell_\theta - \ell_{\text{ref}}$，截断到 0，按领域里的 token 数平均：
+
+        $$
+        \lambda_i = \frac{1}{n_i}\sum \max(\ell_\theta - \ell_{\text{ref}}, 0)
+        $$
+
+        再乘上 $\exp(\eta\lambda_i)$、归一化、和均匀分布混合：
+
+        $$
+        \begin{aligned}
+        w'_i &= w_i \exp(\eta\lambda_i) \\
+        w_i &\leftarrow (1-c)\frac{w'_i}{\sum_j w'_j} + \frac{c}{K}
+        \end{aligned}
+        $$
+
+        代理模型按新的 $w$ 给各领域的 loss 加权、更新参数。论文取 $\eta = 1$、$c = 10^{-3}$（v1、v2 是 $10^{-4}$），说没有仔细调过。
+      - **代入图里的第一轮。** 网页、代码、数学截断以后的平均是 $\lambda = 0.350$、$0.700$、$0.075$；$\exp(\lambda)$ 是 1.419、2.014、1.078，除以总和 4.511 得 0.315、0.446、0.239；按 $c = 0.1$ 混合，每个领域是 $0.9$ 乘上没舍入的更新后权重、再加 $0.1/3$，得 0.316、0.435、0.248。
+      - **为什么要参考模型。** v4 的 §2 说，超额 loss 衡量代理模型相对参考模型还能改进的余量。超额 loss 高的样本，参考模型的 loss 低（学得会）、代理模型的还高；超额 loss 低的样本要么熵很高（最优的 loss 本来就高，参考模型的 loss 也高），要么熵很低（容易学，代理模型的 loss 已经低）。只看代理模型自己的 loss，噪声多、熵高的领域 loss 一直高，容易被一直上调；减去参考模型的 loss 以后，参考模型也学不好的那部分抵掉了。§4 的消融（图 6 右）里，只用代理模型的 loss（偏向最难的领域）或只用参考模型 loss 的相反数（偏向最容易的领域），平均下游准确率都不如 DoReMi。参考模型和代理模型一样大、架构相同，是为了两边的 loss 尺度相近（§5，相关工作）。
+      - **为什么截断。** `Group DRO` 的优化器要求 loss 非负，所以每个 token 的超额 loss 截断到 0（v4 §2）。v1 是按样本截断的，v2 起按 token。截断要逐个 token 做，先平均再截断会让学得好的 token 抵消学得差的。
+      - **为什么取平均。** 论文照 Nemirovski 等的做法，输出整条轨迹上权重的平均，不是最后一步的，没有另外说理由。这是随机镜像下降的常见做法，凸凹的极小极大问题里收敛的保证是对各步的平均给的，单步的权重可能来回摆；代理模型的训练不是凸的，这只是类比。图里 $c = 0.1$ 时三轮的平均是 0.329、0.440、0.231；$c$ 取论文 v4 的 $10^{-3}$ 时是 0.326、0.463、0.211（本页的代码算的）。
+      - **迭代。** GLaM 的数据上，第一次得到的权重训出的主模型和均匀权重的基线相当；用它当参考权重再跑一次，第二次才和按下游任务调好的权重相当，三次以内收敛（§3.2、表 2）。论文猜测调权重在 GLaM 上作用小，是因为它只有 8 个领域，The Pile 有 22 个。代理模型的大小也有关系：主模型 8B 时，代理模型从 70M 加到 280M，下游准确率变好，1B 的代理模型不如 280M 的，但仍用约一半的步数就达到基线的准确率（§4、图 6 左）；论文猜测是 `Group DRO` 在大的代理模型上效果变差，建议用 280M 这样较小的代理模型省算力。
+  - id: datamix-laws-regmix
+    type: 开放
+    q: Data Mixing Laws 和 RegMix 都在小规模的训练上拟合配比到 loss 的函数，再给大模型选配比。各自在什么上拟合、在多大的规模上验证过？假设在哪里可能不成立？
+    a: |
+      - **Data Mixing Laws 的函数。** 2403.16952 的式 1：
+
+        $$
+        \mathcal L_i(w) = a_i + k_i \exp\Bigl(\sum_j t_{ij} w_j\Bigr)
+        $$
+
+        原文的常数项叫 $c_i$。$t_{ij} < 0$ 表示领域 $j$ 的数据让领域 $i$ 的验证 loss 变小（§3.2）。§3.2 在 The Pile 的 GitHub、Books3、`Pile-CC` 三个领域上训 30B token，24 个配比拟合、8 个验证，验证的平均绝对误差 0.0365、0.0074、0.0078（表 1）。总 loss 是各验证领域的加权和（式 8）。
+      - **外推到大规模。** 函数是在固定的模型大小和训练量上拟合的（§1）。§4.1 的算法 1 对每个配比先拟合训练步数的 scaling law、预测目标步数的 loss，再拟合模型大小的 scaling law、预测目标大小的 loss，最后在这些预测的 loss 上拟合配比的函数。§4.2 在 RedPajama 的 7 个领域上训 70M、160M、305M、410M 的模型（各 30B token），目标是 The Pile 验证集上的 loss；选出的配比训 1B 参数、100B token 的模型，73% 的步数就达到默认配比训完的结果，训完相当于默认配比多训 48% 的步数（这个 48% 是外推默认配比的曲线得到的）。v2 还在同样的规模上和 DoReMi、DoGE 比过（§4.2 的图 9），The Pile 验证集上的 loss 最低。这个 loss 正是 Data Mixing Laws 优化的目标，DoReMi 不看验证集，比较用的 DoReMi 配比一份取自 DoGE 的论文，一份由 DoReMi 在 The Pile 上的权重按领域对应改过来（附录 F.4）。
+      - **继续训练。** §5 用 Pythia-70M 在 The Pile 和 Python 代码的混合上继续训 10B token，用 4 个配比拟合两个领域的式 6，预测出不让 The Pile 的 loss 变差的临界比例。
+      - **RegMix。** 2407.01492 v2 的 512 个 1M 参数（不含嵌入）的模型，各训 1B token，用 The Pile 的 17 个领域，目标是 `Pile-CC` 的验证 loss。§3.2 有线性回归（带 L2 正则）和 LightGBM 两种，报告的配比用 LightGBM（§5.3），预测最好的 100 个配比取平均（§3.4）。选出的配比训 1B 参数、25B token 的模型，在 64 个候选配比里 `Pile-CC` 的验证 loss 最低（图 2）；v2 的附录 J 训到 7B、100B token，13 个基准的平均分 56.5 对 The Pile 人工配比的 54.5。v1 没有 7B 的实验。
+      - **假设一，小规模的结果能用到大规模。** Data Mixing Laws 不假设配比的排序不变，2403.16952 v2 的脚注 7 说排序会随模型大小和训练的 token 数变，小规模上最好的配比到目标规模可能不是最好的，所以它用两条 scaling law 外推每个配比的 loss，从 410M 到 1B。RegMix 把配比的排序不随规模变当作关键假设（§1），不对规模建模，直接把 1M 模型上的排序用到 1B 模型（大 1000 倍）；v2 的附录 I 在 1M、60M、280M、1B 四种规模之间量到的 Spearman 相关系数在 0.94 到 0.99，附录 B 说更大的规模没有验证。表 2 用 1M 模型拟合的回归，在 1B 参数、25B token 的没见过的配比上，预测和实际的 Spearman 相关系数是线性回归 0.8801、LightGBM 0.9712（表里写成百分数 88.01、97.12）。
+      - **假设二，目标对。** RegMix 优化 `Pile-CC` 的验证 loss，是因为 §5.2 在 64 个 1B 模型上发现它和多数下游任务的相关最强（`HellaSwag` 接近 1.0），比 Wikipedia 的验证 loss 强。换一个目标，选出的配比可能不同；论文也说 `Pile-CC` 的验证 loss 不一定能代表每个关心的任务（§5.3）。
+      - **假设三，交互能被函数表示。** 领域之间不是可加的：§5.4 的线性回归系数显示 PhilPapers 对其他领域都有帮助，这不直观；§5.5 把 1M 模型的训练记录里各领域的 loss 对它自己的权重画出来，`DM Mathematics` 接近对数对数的线性关系，`Pile-CC` 等多数领域的规律复杂得多。预测若是 $w$ 的线性函数，在单纯形上的最小值总在顶点取到，即只用一个领域（这一点是按式子推的），本页「手撕」一节的测试就是这样。
+      - **假设四，数据够用。** 配比定高了，token 少的领域就要重复很多遍。Sedova 等（2605.12715）说混合训练里稀缺的目标语料能重复得更多，最优的遍数随训练预算增长，最多到 15 到 20 遍（101M 到 805M 的模型，§4），见「数据受限的 scaling：重复的 token 值多少」那一页。
+
+      **追问：领域之间的交互能不能单独估出来？** 2026 年的 2608.23922（2 位作者，只看了摘要）：摘要说，它把配比当作经典的混料试验，用稀疏的二阶 Scheffé 响应面模型和 I-最优设计；在 RegMix 的数据上，领域的价值很依赖和谁组合，几个单看不好的领域和网页文本组合以后变好，这个模型在不同规模之间保留了配比的排序。同年的 2607.11052（3 位作者，只看了摘要）：摘要说，它用开源模型之间预训练配比的差别，估领域到基准、领域和领域的协同（摘要开头举的已有发现是加代码帮数学推理），按估出的最优、最差配比训的模型，排序和预测的一致。同年的 CausalMix（2607.01104，10 位作者，只看了摘要）：v2 的摘要说，它把数据池的统计特征当协变量、配比当处理，在 512 次 Qwen2.5-0.5B 的训练上拟合因果模型，外推出配比训 7B 模型，表现有竞争力；v1 的摘要说的是好于 RegMix。
+  - id: datamix-compare
+    type: 对比
+    q: 对照本页「图示」一节，按经验定的配比、DoReMi、Data Mixing Laws 和 RegMix，各要训几个模型、用不用下游任务的信号、能不能预测没试过的配比？
+    a: |
+      - **按经验定。** 不额外训模型，或者只做几次消融。The Pile 按来源、数据量和对质量的判断定遍数，LLaMA 没说怎样定的；Llama 3 的 §3.1.2 在几个候选配比上训小模型、用 scaling law 预测，再训一个大一些的模型、看关键的基准，用到了下游的信号。不能预测没试过的配比。
+      - **DoReMi。** 训两个 280M 的模型（参考、代理），FLOPs 是 8B 主模型的 8%。只用各领域相对参考模型的 loss，不用下游任务。输出一组权重，不是配比到 loss 的函数，没试过的配比的效果预测不了；权重从 280M 用到 8B（约 30 倍）是实验验证的。权重还依赖参考模型用的权重，GLaM 上要迭代两次（§3.2）。
+      - **Data Mixing Laws。** 在 70M 到 410M 的模型上训几十个配比（§4.2），信号是验证集上的 loss，不是下游任务。能预测没试过的配比，还用两条 scaling law 外推到更大的模型和更长的训练。
+      - **RegMix。** 训 512 个 1M 参数的模型，算力约是训一个 1B 模型的 2%（脚注 3）。信号是 `Pile-CC` 的验证 loss，选它是因为它和下游任务最相关（§5.2）。能预测没试过的配比，但只在 1M 的规模上；排序能不能用到大模型靠实验验证。和 DoReMi 比，估计的 FLOPs 是 $3.5\times10^{18}$ 对 $3.7\times10^{19}$（表 4，DoReMi 的权重取自它的论文、在 17 个领域上重新归一化）。
+      - **在图上看。** 图里只有 DoReMi。第 1 步代码的超额 loss 最大，第 2 步它的 $\lambda = 0.700$，第 3 步它的权重从 1/3 升到 0.446，$\lambda = 0.075$ 的数学降到 0.239，$\lambda = 0.350$ 的网页也降到 0.315，因为归一化以后只有 $e^{\eta\lambda_i}$ 高于加权平均 $\sum_j w_j e^{\eta\lambda_j}$ 的领域权重上升（这一点是按式子推的）；第 4 步混合以后是 0.435 和 0.248，往 1/3 靠了一点。第 5 步三轮的平均是网页 0.329、代码 0.440、数学 0.231。权重的高低只由超额 loss 定，不看哪个领域「质量高」。另外三种做法画不进这张图：按经验定的不算超额 loss，Data Mixing Laws 和 RegMix 要先有很多个（配比，loss）的点。
+      - **共同的假设。** 小规模上得到的结果能用到大规模（RegMix 假设配比的排序不变，Data Mixing Laws 假设 scaling law 外推得准，DoReMi 假设 280M 上学的权重在 8B 上也好），配比和每个领域的 token 数相容（不会把一个小领域重复太多遍）。
+
+      **追问：能不能只训一个代理模型就把配比学出来？** 2026 年的 FastMix（2606.14971，8 位作者，只看了摘要）：摘要说，把选配比写成双层优化，证明按来源均匀采样时，调配比在数学上等价于给每个来源的 loss 加权；训练时交替地按当前配比更新模型参数（内层）、按验证集的反馈更新配比（外层），只训一个代理模型，在预训练和后训练里都好于基线、搜索的代价小得多。DoReMi 的代理模型也是这样：按均匀的权重采样，用 $w$ 给各领域的 loss 加权（算法 1）。
+  - id: datamix-code
+    type: 手撕
+    q: 手撕：实现 DoReMi 的一步权重更新和各步权重的平均，在对数空间里拟合 Data Mixing Laws 的指数形式，用线性回归预测候选配比的 loss、选预测最低的。
+    a: |
+      见本页「手撕」一节。要点：
+
+      - `doremi_step(w, excess, eta, c)` 逐个 token 截断到 0、按领域平均得到 $\lambda$，乘上 $\exp(\eta\lambda)$、归一化，再和均匀分布按 $c$ 混合。测试：权重非负、和为 1；两个领域的超额 loss 是 $(1, -1)$ 和 $(0, 0)$ 时 $\lambda = 0.5$，新权重是 $e^{0.5}/(e^{0.5}+1) = 0.622$，不截断就是 0.5；超额 loss 都不是正的、且 $c = 0$ 或权重本来均匀时，权重不变；$c = 0.3$ 时每个领域不低于 $0.3/3 = 0.1$。
+      - `doremi_average` 取各步的平均，不是最后一步；`doremi_figure` 给出图里的数，测试逐个核对。
+      - `fit_mixing_law(w, loss)` 对 $a$ 在 $[0, \min \mathcal L)$ 上搜 200 格，每格对 $\log(\mathcal L - a)$ 做最小二乘，令最后一个领域的 $t = 0$。测试用三个领域、步长 0.125 的 45 个配比，真值 $a = 1.2$、$k = 0.9$、$t = (-0.8, -0.3, 0)$：$a$ 差 0.0033（一格约 0.008），在没参与拟合的 231 个配比上预测差 $1.9\times10^{-4}$；真值的最后一个 $t$ 不是 0 时，拟合给出的是 $t_j - t_K$ 和 $k e^{t_K}$。
+      - `regmix_select(mixtures, losses, candidates)` 用最小二乘拟合线性模型（RegMix 的线性版本带 L2 正则，报告的配比用的是 LightGBM），选预测最低的候选。测试里真值是 $2 - 0.3w_1 + 0.1w_2$，选出的是只用第一个领域的 $(1, 0, 0)$，预测 1.7：线性的预测选的总是候选里的极端配比。
+related: [data-curation, difficulty-curriculum]
+papers:
+  - { title: "The Pile: An 800GB Dataset of Diverse Text for Language Modeling", arxiv: "2101.00027", year: 2021 }
+  - { title: "LLaMA: Open and Efficient Foundation Language Models", arxiv: "2302.13971", year: 2023 }
+  - { title: "DoReMi: Optimizing Data Mixtures Speeds Up Language Model Pretraining", arxiv: "2305.10429", year: 2023 }
+  - { title: "Data Mixing Laws: Optimizing Data Mixtures by Predicting Language Modeling Performance", arxiv: "2403.16952", year: 2024 }
+  - { title: "BiMix: Bivariate Data Mixing Law for Language Model Pretraining", arxiv: "2405.14908", year: 2024 }
+  - { title: "RegMix: Data Mixture as Regression for Language Model Pre-training", arxiv: "2407.01492", year: 2024 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+  - { title: "Nemotron-CLIMB: Clustering-based Iterative Data Mixture Bootstrapping for Language Model Pre-training", arxiv: "2504.13161", year: 2025 }
+  - { title: "The Finetuner's Fallacy: When to Pretrain with Your Finetuning Data", arxiv: "2603.16177", year: 2026 }
+  - { title: "Scaling Laws for Mixture Pretraining Under Data Constraints", arxiv: "2605.12715", year: 2026 }
+  - { title: "FastMix: Fast Data Mixture Optimization via Gradient Descent", arxiv: "2606.14971", year: 2026 }
+  - { title: "CausalMix: Data Mixture as Causal Inference for Language Model Training", arxiv: "2607.01104", year: 2026 }
+  - { title: "Domain-Aware Scaling Laws Uncover Data Synergy", arxiv: "2607.11052", year: 2026 }
+  - { title: "Data Mixing as Mixture Experiment: Response Surface Methodology and Optimal Design for Large Language Model Pretraining", arxiv: "2608.23922", year: 2026 }
+  - { title: "Beyond Data Schedule: Fast LLM Pretraining on Data Mixtures by Loss-Reweighting", arxiv: "2610.32141", year: 2026 }
+  - { title: "Generative Curriculum Learning", arxiv: "2612.04319", year: 2026 }
+reviewed: false
+updated: 2026-12-19
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import DoremiStepper from '@/components/viz/DoremiStepper';
+
+## 直觉
+
+预训练语料按来源分成若干领域：网页、代码、数学、书、百科、论文、多语言。训练时每个 batch 按一组比例从各领域采样，这组比例就是配比，本页记作领域权重 $w$。配比和数据量绑在一起，一个领域只有那么多 token，权重定高了，它就要被重复好几遍。
+
+早期的配比靠经验，The Pile 给认为质量高的来源和较小的数据集多采几遍，LLaMA 只列出了各来源的比例和遍数，没说怎样定的。之后有两类自动的做法。一类在小的代理模型上直接学出一组权重，DoReMi 用的是分布鲁棒优化（Distributionally Robust Optimization，DRO）的分组版本 `Group DRO`；另一类在许多小规模的训练上拟合配比到 loss 的函数，再在函数上找最好的配比，Data Mixing Laws 和 RegMix 属于这一类。
+
+<mark>DoReMi 不看下游任务，只看代理模型在每个领域上比参考模型差多少（超额 loss），差得多的领域权重上调；Data Mixing Laws 和 RegMix 能预测没试过的配比的 loss。它们都要把小规模上的结果用到大模型、长训练上：RegMix 假设配比的好坏排序不随规模变，Data Mixing Laws 用 scaling law 外推每个配比的 loss，DoReMi 直接用代理模型学的权重，这些都要在大规模上验证。</mark>
+
+数据先要去重和过滤，见「网页数据流水线：去重与质量过滤」那一页。一个领域的数据不够、权重又高时，重复的 token 还值多少，见「数据受限的 scaling：重复的 token 值多少」那一页。RL 阶段按难度选题和排课程，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。退火阶段换配比、上采样高质量数据，留给以后讲中期训练的页面。
+
+## 图示
+
+<DoremiStepper client:visible />
+
+图里是 DoReMi 在三个玩具领域（网页、代码、数学）上的更新。第 1 步是每个领域 4 个 token 的超额 loss $\ell_\theta - \ell_{\text{ref}}$，负的数用警示色。第 2 步把负的截断成 0（虚线框），按领域平均得到 $\lambda$。第 3 步权重乘上 $\exp(\eta\lambda)$ 再归一化，主色的条是新的权重，虚线的空心框是更新前的 1/3。第 4 步和均匀分布按 $c$ 混合。第 5 步是三轮权重的平均，条上的三道刻度是每一轮的权重。图里的一轮就是算法 1 的一步，代理模型训一步，权重更新一次。
+
+示意：超额 loss 是编的，不是真的训出来的；$\eta = 1$ 和论文一样，$c = 0.1$ 是为了让混合看得出来，论文 v4 用 $10^{-3}$（v1、v2 是 $10^{-4}$）。每一步的数字按公式精确算。
+
+## 推导
+
+**记号。** $K$ 个领域，领域权重 $w = (w_1, \dots, w_K)$ 非负、和为 1，所有这样的 $w$ 组成单纯形 $\Delta^K$（DoReMi 原文把权重记作 $\alpha$）。$\ell_\theta$、$\ell_{\text{ref}}$ 是代理模型和参考模型在一个 token 上的 loss，$\lambda_i$ 是领域 $i$ 的超额 loss，$n_i$ 是一个 batch 里领域 $i$ 的 token 数，$\eta$ 是权重更新的步长，$c$ 是和均匀分布混合的系数，$T$ 是代理模型训练的步数。Data Mixing Laws 一段里 $\mathcal L_i(w)$ 是领域 $i$ 的验证 loss，$a_i$、$k_i$、$t_{ij}$ 是拟合的系数。
+
+**DoReMi 的目标。** 2305.10429 v4 的式 1 是一个极小极大问题：代理模型的参数要让加权的超额 loss 小，权重 $w$ 在 $\Delta^K$ 上要让它大，超额 loss 按领域里的 token 数平均。$w$ 一侧的最优是把权重都放在超额 loss 最大的领域上，所以 `Group DRO` 优化的是最坏的领域。
+
+**一步更新（算法 1）。** 每步按均匀的权重从各领域采一个 batch（论文照 Sagawa 等的做法，和参考模型的权重无关），算每个 token 的 $\ell_\theta - \ell_{\text{ref}}$：
+
+$$
+\lambda_i = \frac{1}{n_i} \sum_{\text{领域 } i \text{ 的 token}} \max(\ell_\theta - \ell_{\text{ref}},\, 0)
+$$
+
+再更新权重：
+
+$$
+\begin{aligned}
+w'_i &= w_i \exp(\eta\,\lambda_i) \\
+w_i &\leftarrow (1-c)\,\frac{w'_i}{\sum_j w'_j} + \frac{c}{K}
+\end{aligned}
+$$
+
+然后按新的 $w$ 给各领域的 loss 加权，更新代理模型的参数。目标对 $w_i$ 的梯度是领域 $i$ 的超额 loss（式 1 里没有截断），$\lambda_i$ 是它在一个 batch 上、逐个 token 截断以后的估计，第一行是在单纯形上做指数梯度上升。输出的是 $T$ 步权重的平均 $\bar w = \frac{1}{T}\sum_{\tau=1}^{T} w^{(\tau)}$，不是最后一步的。和均匀分布混合让每个领域的权重不低于 $c/K$。
+
+**Data Mixing Laws。** 固定模型大小和训练量时，2403.16952 的式 1 把领域 $i$ 的验证 loss 写成
+
+$$
+\mathcal L_i(w) = a_i + k_i \exp\Bigl(\sum_{j=1}^{K} t_{ij}\, w_j\Bigr)
+$$
+
+原文的常数项叫 $c_i$，本页的 $c$ 已经是 DoReMi 的混合系数。因为 $\sum_j w_j = 1$，把 $k_i$ 换成 $k_i e^{t_{iK}}$、$t_{ij}$ 换成 $t_{ij} - t_{iK}$ 是同一个函数，$k_i$ 和 $t_{i1}, \dots, t_{iK}$ 只能定下 $K$ 个（这一点是按式子推的），本页的代码令 $t_{iK} = 0$。给定 $a_i$，$\log(\mathcal L_i - a_i)$ 是 $w$ 的线性函数，代码对每个候选的 $a_i$ 做一次最小二乘，留误差最小的。
+
+换规模时，§4.1 的算法 1 先对每个配比拟合训练步数和模型大小的 scaling law，把小模型的 loss 外推到目标的步数和大小，再在外推的 loss 上拟合式 1。
+
+**RegMix。** 把配比当特征、`Pile-CC` 的验证 loss 当目标，在 512 个小模型的结果上拟合回归模型，对候选配比预测 loss，取预测最好的 100 个的平均（2407.01492 v2 的 §3.4）。论文报告的配比用的是 LightGBM（§5.3），它在表 2 里排得比线性回归准（§4.2）。回归若是线性的，预测在单纯形上的最小值总在顶点取到，即只用一个领域（这一点是按式子推的）。
+
+<Callout type="warn">
+这些方法都在小规模上训练，再把结果用到大模型。Data Mixing Laws 的式 1 是在固定的模型大小和训练量上拟合的，换规模要靠嵌套的步数和模型大小的 scaling law；RegMix 不对规模建模，直接假设 1M 模型上的排序能用到 1B 模型；DoReMi 的权重是在 280M 的代理模型上学的，用到 8B 模型的效果是实验验证的。配比还要和每个领域的 token 数一起看，权重高、token 少的领域会被重复很多遍。
+</Callout>
+
+## 手撕
+
+NumPy：`doremi_step` 做一步 DoReMi 的权重更新（截断、按领域平均、乘 exp、归一化、和均匀分布混合），`doremi_average` 输出各步权重的平均，`fit_mixing_law` 在对数空间里拟合 Data Mixing Laws 的指数形式，`regmix_select` 用线性回归预测候选配比的 loss、选预测最低的。图里的数字和 `doremi_figure` 给出的一样。
+
+<AnnotatedCode src="pretraining/data_mixing.py" region="main" />

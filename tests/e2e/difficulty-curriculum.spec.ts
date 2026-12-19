@@ -171,16 +171,16 @@ test('the figure fits, and the labels stay on the board for every pool at both e
   await expectFiguresFit(page);
 });
 
-test('four pages point here, three list it as related, and difficulty-curriculum is the eighth page of rl-gym', async ({ page }) => {
+test('five pages point here, four list it as related, and difficulty-curriculum is the eighth page of rl-gym', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['env-scaling', 'rl-reasoning-boundary', 'rl-scaling']);
-  for (const p of ['rl-gym/env-scaling/', 'alignment-rl/rl-scaling/', 'alignment-rl/grpo-variants/', 'reasoning/rl-reasoning-boundary/']) {
+  expect(related.sort()).toEqual(['data-mixing', 'env-scaling', 'rl-reasoning-boundary', 'rl-scaling']);
+  for (const p of ['rl-gym/env-scaling/', 'alignment-rl/rl-scaling/', 'alignment-rl/grpo-variants/', 'reasoning/rl-reasoning-boundary/', 'pretraining/data-mixing/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);
   }
-  for (const p of ['rl-gym/env-scaling/', 'alignment-rl/rl-scaling/', 'reasoning/rl-reasoning-boundary/']) {
+  for (const p of ['rl-gym/env-scaling/', 'alignment-rl/rl-scaling/', 'reasoning/rl-reasoning-boundary/', 'pretraining/data-mixing/']) {
     await page.goto(p);
     await expect(page.locator('#related a[href$="rl-gym/difficulty-curriculum/"]'), p).toHaveCount(1);
   }
