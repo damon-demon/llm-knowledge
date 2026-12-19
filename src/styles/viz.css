@@ -1974,3 +1974,30 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .edx__read b { color: var(--accent); white-space: nowrap; }
 .edx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .edx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- CollapseExplorer（synthetic-data：长尾分布上递归训练的三种做法，还活着的类和尾部的频率随代数的变化） ---------- */
+.mcx .viz-svg { max-width: 480px; margin-inline: auto; }
+.mcx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .mcx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .mcx__name { font-size: 10px; fill: var(--text); }
+.viz-svg .mcx__tick, .viz-svg .mcx__name { font-family: var(--font-sans); pointer-events: none; }
+/* 两块图里的六条线各另画一条透明的粗线接指针，两个点画在最上面；竖的细线和真实分布的虚线不接指针。
+   高亮时全局的规则给图元描上 --link-hl 的边（.viz-svg [data-hl-on] …），透明的线要写得比它更具体，才不会被描出来 */
+.mcx__line { fill: none; stroke-width: 1.5; }
+.mcx__line--replace { stroke: var(--text); stroke-dasharray: 5 3; }
+.mcx__line--keep { stroke: var(--ok); }
+.mcx__line--accumulate { stroke: var(--accent); }
+.viz-svg .mcx__run--on .mcx__line { stroke-width: 2.5px; }
+.viz-svg .mcx__hit, .viz-svg [data-hl-on] .mcx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.mcx__guide { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 2 3; pointer-events: none; }
+.mcx__true { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 1 2; pointer-events: none; }
+.mcx__dot { stroke: var(--surface); stroke-width: 1; }
+.mcx__dot--replace { fill: var(--text); }
+.mcx__dot--keep { fill: var(--ok); }
+.mcx__dot--accumulate { fill: var(--accent); }
+.viz-svg .mcx__run[data-hl-on] .mcx__line { stroke-width: 3px; }
+.mcx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.mcx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.mcx__read b { color: var(--accent); white-space: nowrap; }
+.mcx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.mcx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
