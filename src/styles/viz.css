@@ -1906,3 +1906,26 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .zlx__read b { color: var(--accent); white-space: nowrap; }
 .zlx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .zlx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- LshCurveExplorer（data-curation：MinHash LSH 成为候选的概率、近似阈值、最陡的点和两种错误） ---------- */
+.lshx .viz-svg { max-width: 480px; margin-inline: auto; }
+.lshx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .lshx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .lshx__name { font-size: 10px; fill: var(--text); }
+.viz-svg .lshx__tick, .viz-svg .lshx__name { font-family: var(--font-sans); pointer-events: none; }
+/* 曲线是主色，另画一条透明的粗线接指针；两条竖线各有一个透明的窄条接指针，圆点画在最上面。
+   高亮时全局的规则给图元描上 --link-hl 的边（.viz-svg [data-hl-on] …），透明的线和窄条要写得比它更具体，才不会被描出来 */
+.lshx__curve-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.viz-svg .lshx__hit, .viz-svg [data-hl-on] .lshx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.viz-svg .lshx__hitbox, .viz-svg [data-hl-on] .lshx__hitbox { fill: transparent; stroke: none; }
+.lshx__thr { stroke: var(--text); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.lshx__cut { stroke: var(--text-2); stroke-width: 1.5; }
+.lshx__steep { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+.lshx__probe { fill: var(--warn); stroke: var(--surface); stroke-width: 1; }
+.lshx__key--probe { pointer-events: none; }
+.viz-svg .lshx__curve[data-hl-on] .lshx__curve-line { stroke-width: 3px; }
+.lshx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.lshx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.lshx__read b { color: var(--accent); white-space: nowrap; }
+.lshx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.lshx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
