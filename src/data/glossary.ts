@@ -717,6 +717,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '最大熵 RL 的 off-policy actor-critic，目标是回报加上 α 倍的策略熵。soft Q 网络从回放缓冲区按 soft Bellman 回归，两个 Q 取较小的那个（论文 v2 起才有）；策略用重参数化的梯度朝 exp(Q/α) 归一化的方向做 KL 投影。后来的版本按目标熵自动调温度 α。',
       topic: 'maxent-rl',
     },
+    {
+      term: 'LSH',
+      full: 'Locality-Sensitive Hashing',
+      zh: '局部敏感哈希',
+      desc: '让相似的对象以高概率落进同一个桶的哈希方法，用来找相似的对而不两两比较。文本去重里把 MinHash 签名切成 b 段、每段 r 个值，任一段完全相同的两篇文档成为候选对；假设签名的每一位相等的概率都是 Jaccard 相似度 s、各位相互独立，成为候选的概率是 1 − (1 − s^r)^b。',
+      topic: 'data-curation',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
