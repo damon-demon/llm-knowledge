@@ -124,6 +124,14 @@ test('the four budgets share the accent colour and grow darker with the budget, 
   // 透明的粗线接指针
   expect(await style(fig.locator('.slx__curve[data-c="0"] .slx__hit'), 'stroke')).toBe('rgba(0, 0, 0, 0)');
   expect(await style(fig.locator('.slx__fit .slx__hit'), 'stroke')).toBe('rgba(0, 0, 0, 0)');
+  // 亮起时透明的粗线不显出来，顶点描正文色的边（全站的亮起规则不能盖过它们）
+  await fig.locator('.slx__curve[data-c="0"]').evaluate((el) => el.setAttribute('data-hl-on', ''));
+  expect(await style(fig.locator('.slx__curve[data-c="0"] .slx__hit'), 'stroke')).toBe('rgba(0, 0, 0, 0)');
+  await fig.locator('.slx__fit').evaluate((el) => el.setAttribute('data-hl-on', ''));
+  expect(await style(fig.locator('.slx__fit .slx__hit'), 'stroke')).toBe('rgba(0, 0, 0, 0)');
+  const vtx = fig.locator('.slx__vtx[data-c="0"]').first();
+  await vtx.evaluate((el) => el.setAttribute('data-hl-on', ''));
+  expect(await style(vtx, 'stroke')).toBe(await tokenColor(page, '--text'));
 });
 
 /** 出了画板的字，和图例里相互压住的字 */

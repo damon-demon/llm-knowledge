@@ -1846,11 +1846,11 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .slx__c--3 .slx__line { stroke-opacity: 1; }
 .slx__fit .slx__line, .slx__key--fit .slx__line { stroke: var(--accent); }
 /* 曲线和直线细，另画一条透明的粗线接指针；顶点画在它们上面 */
-.slx__hit { fill: none; stroke: transparent; stroke-width: 10; }
+.viz-svg .slx__hit, .viz-svg [data-hl-on] .slx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
 .slx__pt { fill: var(--text-2); }
 .slx__vtx { fill: var(--warn); stroke: var(--surface); stroke-width: 1; }
 .slx__curve[data-hl-on] .slx__line, .slx__fit[data-hl-on] .slx__line { stroke-width: 3; }
-.slx__vtx[data-hl-on], .slx__key[data-hl-on] .slx__vtx { stroke: var(--text); stroke-width: 1.5; }
+.viz-svg .slx__vtx[data-hl-on], .viz-svg .slx__key[data-hl-on] .slx__vtx { stroke: var(--text); stroke-width: 1.5; }
 .viz-svg .slx__tick, .viz-svg .slx__name, .slx__pt { pointer-events: none; }
 .slx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
 .slx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
