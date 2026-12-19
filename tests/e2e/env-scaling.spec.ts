@@ -141,7 +141,7 @@ test('three pages point here, three list it as related, and env-scaling is the s
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['code-env-hacking', 'tool-use-rl', 'verifiers']);
+  expect(related.sort()).toEqual(['code-env-hacking', 'difficulty-curriculum', 'tool-use-rl', 'verifiers']);
   const title = '「环境规模化：真实仓库、合成环境与自动出题」那一页';
   for (const p of ['rl-gym/verifiers/', 'rl-gym/tool-use-rl/', 'rl-gym/rl-env-interface/']) {
     await page.goto(p);

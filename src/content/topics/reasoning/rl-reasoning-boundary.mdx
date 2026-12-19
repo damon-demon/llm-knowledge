@@ -113,7 +113,7 @@ questions:
       - **边界**：前提是 $k \le n$，否则 $c = 0$ 时也会走到「直接返回 1」；$k = 1$ 时等于 $c/n$；$c = 0$ 时乘积是空的，结果是 0；$n - c < k$ 时直接返回 1。
       - **测试无偏**：对 $c \sim \mathrm{Binomial}(n, p)$ 精确求期望，等于 $1-(1-p)^k$；先估 $\hat p$ 再代入的版本期望偏低。
       - **曲线和交叉点**：成功率已知时，题目集合上的 pass@k 是 $1-(1-p_i)^k$ 的平均，$k$ 可以取实数；从 $k = 1$ 起在对数轴上往右找第一个 RL 低于底座的点，再二分。
-related: [r1-style-rl, entropy-collapse, rl-scaling, exploration-bandits]
+related: [r1-style-rl, entropy-collapse, rl-scaling, exploration-bandits, difficulty-curriculum]
 papers:
   - { title: "Evaluating Large Language Models Trained on Code", arxiv: "2107.03374", year: 2021 }
   - { title: "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?", arxiv: "2504.13837", year: 2025 }
@@ -139,7 +139,7 @@ import PassKExplorer from '@/components/viz/PassKExplorer';
 
 pass@k 问的是：同一道题采 $k$ 次，只要有一次对就算解出，解出的概率是多少。$k = 1$ 时它就是平均每次的成功率；$k$ 很大时，它几乎只看「底座有没有可能解出这道题」。
 
-RL 之后，模型把概率集中到它已经会的解法上：会做的题更稳了，pass@1 上涨。代价可能落在那些只有很少几条正确路径的题上：训练时一组只采几条回答，常常一条对的都采不到，这些路径得不到强化，概率还被挤掉。$k$ 小时这部分损失看不出来，$k$ 一大，底座「偶尔能解」的题都算解出，RL 之后的模型反而被反超。
+RL 之后，模型把概率集中到它已经会的解法上：会做的题更稳了，pass@1 上涨。代价可能落在那些只有很少几条正确路径的题上：训练时一组只采几条回答，常常一条对的都采不到，这些路径得不到强化，概率还被挤掉。$k$ 小时这部分损失看不出来，$k$ 一大，底座「偶尔能解」的题都算解出，RL 之后的模型反而被反超。训练时怎样挑难度合适的题，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。
 
 <mark>pass@1 看平均每次的成功率，大 $k$ 的 pass@k 看能不能解出；锐化提高前者，可能牺牲后者。交叉是真实的现象，但它本身分不清「RL 只会锐化」和「有限采样丢掉了边界题」。</mark>
 
