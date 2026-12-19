@@ -93,7 +93,7 @@ describe('the simulator', () => {
       for (const g of r.segs) if (!first.has(g.req)) first.set(g.req, g);
       expect(first.size).toBe(24);
       for (const [j, g] of first) expect(Math.floor(j / 4), `${c.key} request ${j}`).toBeLessThanOrEqual(g.version + c.eta);
-      // 版本差不超过 η；η 是 1 到 3 时，总有请求的版本差正好是 min(η, 能落后的最多版本)
+      // 版本差不超过 η；循环后面的两个设置钉住上界到得了（长尾重、η = 3）和到不了（长尾中、η = 3、partial 开）的情形
       expect(r.staleMax).toBeLessThanOrEqual(c.eta);
       expect(r.segs.every((g) => g.stale >= 0 && g.stale <= c.eta)).toBe(true);
     }

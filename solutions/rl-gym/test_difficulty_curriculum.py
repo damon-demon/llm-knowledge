@@ -96,6 +96,7 @@ def test_sending_rounds_up_to_whole_groups_without_pushing_a_whole_number_up():
     assert 16 * oversample_factor(0.9) > 160
     assert groups_to_send(16, 0.9) == 160
     assert groups_to_send(16, 0.305) == 24
+    assert groups_to_send(10, 0.5) == 20
 
 
 def test_a_seeded_dynamic_sampling_run_draws_about_b_over_one_minus_z_groups():
@@ -135,6 +136,7 @@ def test_the_band_probability_is_the_binomial_mass_inside_the_window():
     # G = 2、4 时窗口留下的正好是有对有错的组
     for G in (2, 4):
         assert band_keep_prob(P_LEVELS, G) == pytest.approx(1 - zero_adv_prob(P_LEVELS, G), abs=1e-14)
+    assert band_keep_prob(0.5, 16, lo=0.4, hi=0.6) == pytest.approx(sum(comb(16, k) for k in (7, 8, 9)) / 2**16, abs=1e-15)
     with pytest.raises(ValueError):
         band_keep_prob(0.5, 0)
 
@@ -160,6 +162,9 @@ def test_the_readouts_match_the_figure():
         st = pool_stats(name, G)
         return [f"{st['zero']:.3f}", f"{st['factor']:.2f}", f"{st['fill']:.2f}", st["send"], f"{st['var']:.3f}", f"{st['band']:.3f}", f"{st['band_factor']:.2f}"]
 
+    st = pool_stats("uniform", 8, B=10)
+    assert st["fill"] == pytest.approx(10 * st["factor"], abs=1e-12)
+    assert st["send"] == 15
     assert show("uniform", 8) == ["0.305", "1.44", "23.02", 24, "0.131", "0.505", "1.98"]
     assert show("hard", 2) == ["0.752", "4.04", "64.56", 65, "0.062", "0.248", "4.04"]
     assert show("hard", 32) == ["0.315", "1.46", "23.36", 24, "0.120", "0.424", "2.36"]
@@ -191,6 +196,7 @@ def test_an_update_adds_the_successes_to_alpha_and_the_failures_to_beta():
         with pytest.raises(ValueError):
             est.update(1, bad, 8)
     assert BetaPassRate(2, a0=2, b0=3).a.tolist() == [2.0, 2.0]
+    assert BetaPassRate(2, a0=2, b0=3).b.tolist() == [3.0, 3.0]
 
 
 def test_the_posterior_mixed_probability_and_the_selection():

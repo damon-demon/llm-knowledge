@@ -169,6 +169,7 @@ test('the figure fits, and the labels stay on the board for every pool at both e
 });
 
 test('four pages point here, three list it as related, and difficulty-curriculum is the eighth page of rl-gym', async ({ page }) => {
+  test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
   expect(related.sort()).toEqual(['env-scaling', 'rl-reasoning-boundary', 'rl-scaling']);

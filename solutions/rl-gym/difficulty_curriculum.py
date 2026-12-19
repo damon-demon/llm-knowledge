@@ -55,8 +55,8 @@ def groups_to_send(B, z):
 
 def balanced_filter(rewards, lo=LO, hi=HI):
     # @step:3 平衡过滤：一组的通过率（组内 reward 的平均）在 [lo, hi] 里才留下
-    # ⚠️ 两端都算在窗口里：G = 10 时答对 2 个和 8 个的组都留下
     rate = float(np.mean(rewards))
+    # ⚠️ 两端都算在窗口里：G = 10 时答对 2 个和 8 个的组都留下
     return lo - 1e-12 <= rate <= hi + 1e-12
 
 
@@ -85,7 +85,7 @@ class BetaPassRate:
         self.b = np.full(n_tasks, float(b0))
 
     def update(self, task, successes, G):
-        # 采了 G 个回答、对了 c 个：α 加 c，β 加 G − c
+        # 采了 G 个回答、对了 c 个：a 加 c，b 加 G − c
         if not 0 <= successes <= G:
             raise ValueError("successes must be between 0 and G")
         self.a[task] += successes
@@ -98,8 +98,7 @@ class BetaPassRate:
 
     def select(self, k, G):
         # 选这个概率最高的 k 道题，一样高时取编号小的
-        # 💡 没见过的题均值也是 1/2，但后验很宽，全对、全错都有可能
-        # 所以排在见过一半对一半错的题后面
+        # 💡 没见过的题均值也是 1/2，但后验很宽，全对、全错都有可能，所以排在见过一半对一半错的题后面
         score = self.mixed_prob(G)
         return [int(i) for i in np.lexsort((np.arange(len(score)), -score))[:k]]
 # @endregion
