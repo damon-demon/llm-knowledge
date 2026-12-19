@@ -1951,3 +1951,26 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .drx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .drx__read b { color: var(--accent); white-space: nowrap; }
 .drx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- EffectiveDataExplorer（data-constrained-scaling：重复的 token 的有效数据量、最后一遍的价值和上限） ---------- */
+.edx .viz-svg { max-width: 480px; margin-inline: auto; }
+.edx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .edx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .edx__name { font-size: 10px; fill: var(--text); }
+.viz-svg .edx__tick, .viz-svg .edx__name { font-family: var(--font-sans); pointer-events: none; }
+/* 两条线各另画一条透明的粗线接指针，上限的虚线有一个透明的窄条，两个点画在最上面；竖的细线不接指针。
+   高亮时全局的规则给图元描上 --link-hl 的边（.viz-svg [data-hl-on] …），透明的线和窄条要写得比它更具体，才不会被描出来 */
+.edx__eff-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.edx__raw-line { fill: none; stroke: var(--text-2); stroke-width: 1.5; }
+.viz-svg .edx__hit, .viz-svg [data-hl-on] .edx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.viz-svg .edx__hitbox, .viz-svg [data-hl-on] .edx__hitbox { fill: transparent; stroke: none; }
+.edx__cap { stroke: var(--text); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.edx__guide { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 2 3; pointer-events: none; }
+.edx__dot--eff { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+.edx__dot--raw { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.5; }
+.viz-svg .edx__curve[data-hl-on] .edx__eff-line, .viz-svg .edx__diag[data-hl-on] .edx__raw-line { stroke-width: 3px; }
+.edx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.edx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.edx__read b { color: var(--accent); white-space: nowrap; }
+.edx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.edx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
