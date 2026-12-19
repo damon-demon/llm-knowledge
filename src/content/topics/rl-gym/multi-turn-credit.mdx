@@ -67,7 +67,7 @@ questions:
     a: |
       - **贵在哪。** 组内 baseline 要对每个 prompt 跑 $G$ 条完整的多轮 rollout，每条都要和环境交互几十次（沙箱、浏览器、模拟的用户），慢的那条拖住整批。GiGPO 在 `ALFWorld`、`WebShop` 上用 $G = 8$（v3 附录 E.1），搜索问答上 $G = 5$、最多 4 轮。
       - **换成 value model。** 每个 prompt 一条 rollout，轮级的 critic 给每一轮估值，用 GAE。代价是 critic 本身：要训练、要显存，不准时 $\lambda < 1$ 的优势有偏差。ArCHer 用 off-policy 的 TD 训练轮级的价值，旧数据也能用。
-      - **让 critic 多知道一点。** `HCAPO`（2603.08754）的摘要说，它让 LLM 自己事后当 critic，用 hindsight 推理修正步级的 $Q$ 值，用 `Qwen2.5-7B-Instruct` 时成功率比 GRPO 在 `WebShop` 上高 7.7%、`ALFWorld` 上高 13.8%（摘要没说是百分点还是相对的提升）。`SWEET-RL` 的 critic 训练时能看到参考答案这类只有训练时才有的信息，按轮给优势：它把轮级优势写成 critic 模型给这一轮动作的 log 概率减去一个冻结的初始模型给的、再按 token 平均（式 3），在轨迹级上用 Bradley–Terry 目标训练，策略用 DPO 更新（§4.2、§4.3）。摘要说在 ColBench（和模拟的人类协作者多轮合作，写后端代码和前端设计）上成功率和胜率比其他多轮 RL 方法高 6 个百分点，`Llama-3.1-8B` 追上或超过 `GPT-4o`；表 2 里两者在后端编程上的成功率都是 40.4%，前端设计的胜率是 48.2% 对 50.0%。
+      - **让 critic 多知道一点。** `HCAPO`（2603.08754）的摘要说，它让 LLM 自己事后当 critic，用 hindsight 推理修正步级的 $Q$ 值，用 `Qwen2.5-7B-Instruct` 时成功率比 GRPO 在 `WebShop` 上高 7.7%、`ALFWorld` 上高 13.8%（摘要没说是百分点还是相对的提升）。`SWEET-RL` 的 critic 训练时能看到参考答案这类只有训练时才有的信息，按轮给优势：它把轮级优势写成 critic 模型给这一轮动作的 log 概率减去一个冻结的初始模型给的、再按 token 平均（式 3），在轨迹级上用 Bradley–Terry 目标训练，策略用 DPO 更新（§4.2、§4.3）。摘要说在 `ColBench`（和模拟的人类协作者多轮合作，写后端代码和前端设计）上成功率和胜率比其他多轮 RL 方法高 6 个百分点，`Llama-3.1-8B` 追上或超过 `GPT-4o`；表 2 里两者在后端编程上的成功率都是 40.4%，前端设计的胜率是 48.2% 对 50.0%。
       - **还用组，但少花 rollout。** 组小一点、用留一法的 baseline（见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页）；用锚状态在同一批 rollout 里多比较一层（GiGPO）；从中间状态分叉，兄弟分支共享前缀（Tree-GRPO）。
       - **怎样选。** 状态会重复（网页、房间）时先试锚状态；环境能便宜地存档、恢复时用分叉；两者都不行、轨迹又长时用 critic。轮级的过程奖励怎样当附加项而不改变最优策略，见「Reward shaping：势函数、附加奖励项与部分分」那一页。
 
@@ -151,7 +151,7 @@ $$
 \hat A_{i,t} = \sum_{l \ge 0} (\gamma\lambda)^l \delta_{i,t+l}
 $$
 
-$\lambda = 1$ 时中间的 $\hat V$ 全部抵消，$\hat A_{i,t} = R_{i,t} - \hat V(s_{i,t})$，$\hat V$ 只是 baseline；$\lambda = 0$ 时只剩一个 TD 误差，准不准全看 critic（TD 误差和 $n$ 步回报见「Actor-critic：critic、TD 误差与 n 步回报」那一页）。轮里的每个 token（下标 $j$）都用 $\hat A_{i,t}$。
+$\lambda = 1$ 时中间的 $\hat V$ 全部抵消，$\hat A_{i,t} = R_{i,t} - \hat V(s_{i,t})$，$\hat V$ 只是 baseline；$\lambda = 0$ 时只剩一个 TD 误差，准不准全看 critic（TD 误差和 n 步回报见「Actor-critic：critic、TD 误差与 n 步回报」那一页）。轮里的每个 token（下标 $j$）都用 $\hat A_{i,t}$。
 
 **分叉比较。** 从第 $t$ 轮开始时的状态（上下文 $s_{i,t}$ 和环境状态 $e_{i,t}$ 一起）再按策略跑 $m$ 条兄弟分支，$\tilde R_{i,t}$ 是它们从第 $t$ 轮起的平均回报：
 

@@ -65,6 +65,7 @@ describe('the generator, the verifier and the toy solver', () => {
     expect(esVerify({ ...t, answer: 22 }, '答案是 -22')).toBe(0);
     // 题面写的减号是「−」（U+2212），不是「-」
     expect([-22, 22].map((a) => esVerify({ ...t, answer: a }, '答案是 \u221222'))).toEqual([1, 0]);
+    expect(esVerify(t, '答案是 ４４')).toBe(0); // 只认半角数字，全角的不算
   });
 
   it('the toy solver slips by +1 with probability 15% per step, so the count falls with difficulty', () => {

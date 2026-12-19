@@ -66,6 +66,7 @@ describe('the rewards', () => {
     expect(trNormalize('The  Answer, 1881!')).toBe('answer 1881');
     expect(trNormalize('an apple a day')).toBe('apple day');
     expect(trEm('Lu Xun.', 'lu xun')).toBe(1);
+    expect(trEm('lu xun', 'Lu Xun.')).toBe(1); // 标准答案也规范化
     expect(trEm('1881 年', '1881')).toBe(0);
   });
 
@@ -76,6 +77,7 @@ describe('the rewards', () => {
     expect(trF1('1881 1881', '1881 1881')).toBe(1);
     expect(trF1('1882', '1881')).toBe(0);
     expect(trF1('1881', '1881')).toBe(1);
+    expect(trF1('The 1881!', '1881')).toBe(1); // F1 也先规范化
   });
 
   it('Search-R1 gets the exact match 1, ReTool +1 for a right answer, ZeroSearch the F1 2/3 where the exact match would be 0', () => {
@@ -87,6 +89,7 @@ describe('the rewards', () => {
       'F1：「1881 年」对「1881」，奖励 0.667（精确匹配给 0）',
     ]);
     expect(trFmt(2 / 3)).toBe('0.667');
+    expect(trFmt(1)).toBe('1');
   });
 
   it('ReTool gives −1 for a wrong answer, and a rollout with no answer in its last segment throws', () => {

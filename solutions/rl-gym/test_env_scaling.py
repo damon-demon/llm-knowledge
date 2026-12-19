@@ -52,6 +52,7 @@ def test_the_verifier_takes_the_last_integer_negative_ones_too():
     assert verify({**t, "answer": 22}, "答案是 -22") == 0
     # 题面写的减号是「−」（U+2212），不是「-」
     assert [verify({**t, "answer": a}, "答案是 \u221222") for a in (-22, 22)] == [1, 0]
+    assert verify(t, "答案是 ４４") == 0  # 只认半角数字，全角的不算
 
 
 def test_the_toy_solver_is_right_only_without_a_slip_so_the_count_falls_with_difficulty():

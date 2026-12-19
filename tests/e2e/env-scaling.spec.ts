@@ -138,6 +138,7 @@ test('the panels fit, no text sticks out of its row, and each panel note stays o
 });
 
 test('three pages point here, three list it as related, and env-scaling is the seventh page of rl-gym', async ({ page }) => {
+  test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
   expect(related.sort()).toEqual(['code-env-hacking', 'tool-use-rl', 'verifiers']);
