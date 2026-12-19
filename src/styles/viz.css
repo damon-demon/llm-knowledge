@@ -1826,6 +1826,6 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .rfp__line { margin: 6px 0 0; padding: 2px 4px; border-radius: 4px; font-size: 0.7rem; line-height: 1.45; }
 .rfp__k { display: block; font-weight: 700; color: var(--text-2); }
 .rfp__v { display: block; color: var(--text); overflow-wrap: anywhere; }
-/* 配置名连同紧挨着的括号和标点整组移到下一行，标点不落到行首；只有比一行还长时才在里面断开 */
-.rfp__c { display: inline-block; max-width: 100%; }
+/* 配置名连同紧挨着的括号和标点整组移到下一行，标点不落到行首；组里不换行，比一行还长时只在 `_ . - /` 后面的 <wbr> 断开 */
+.rfp__c { display: inline-block; max-width: 100%; white-space: nowrap; }
 .rfp__place[data-hl-on], .rfp__line[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }

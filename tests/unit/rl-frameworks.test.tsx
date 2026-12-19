@@ -1,14 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import RlFwPanel from '../../src/components/viz/RlFwPanel';
-import { RF_GPUS, RF_KINDS, RF_NAME, RF_VERSION, rfGpus, rfPanel, rfRuns, rfSegs, type RfKind } from '../../src/lib/rl-frameworks';
+import { RF_GPUS, RF_KINDS, RF_NAME, RF_VERSION, rfCodeParts, rfGpus, rfPanel, rfRuns, rfSegs, type RfKind } from '../../src/lib/rl-frameworks';
 
 const render = (kind: RfKind) => renderToStaticMarkup(<RlFwPanel kind={kind} />);
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
 const gpus = (html: string) => [...html.matchAll(/<span class="rfp__gpu rfp__gpu--(\w+)" data-gpu="(\d)"><\/span>/g)].map((m) => `${m[2]}${m[1]}`);
 const lines = (html: string) =>
   [...html.matchAll(/<p class="rfp__line" data-hl="(\w+)" data-k="([^"]+)"><span class="rfp__k">([^<]+)<\/span><span class="rfp__v">(.*?)<\/span><\/p>/g)].map(
-    (m) => [m[1], m[2], m[3], m[4].replace(/<span>([^<]*)<\/span>/g, '$1').replace(/<span class="rfp__c">([^<]*)<code>([^<]*)<\/code>([^<]*)<\/span>/g, '$1`$2`$3')].join('|'),
+    (m) => [m[1], m[2], m[3], m[4].replace(/<wbr\/>/g, '').replace(/<span>([^<]*)<\/span>/g, '$1').replace(/<span class="rfp__c">([^<]*)<code>([^<]*)<\/code>([^<]*)<\/span>/g, '$1`$2`$3')].join('|'),
   );
 
 describe('the panel data', () => {
@@ -47,6 +47,14 @@ describe('the panel data', () => {
     expect(rfRuns('分卡要 `x`、`y` 或 `z`')).toEqual(['分卡要 ', { pre: '', code: 'x', post: '、' }, { pre: '', code: 'y', post: '' }, ' 或 ', { pre: '', code: 'z', post: '' }]);
     expect(rfRuns('（`a`），超了')).toEqual([{ pre: '（', code: 'a', post: '），' }, '超了']);
     expect(rfRuns('，开头的逗号不属于任何一组')).toEqual(['，开头的逗号不属于任何一组']);
+    // 配置名只在 _ . - / 后面分段，开头的 -- 和连着的分隔符不单独成段，空格不分段
+    expect(rfCodeParts('--train.async_queue_size')).toEqual(['--train.', 'async_', 'queue_', 'size']);
+    expect(rfCodeParts('max_off_policy_threshold')).toEqual(['max_', 'off_', 'policy_', 'threshold']);
+    expect(rfCodeParts('staleness/mean')).toEqual(['staleness/', 'mean']);
+    expect(rfCodeParts('a-b')).toEqual(['a-', 'b']);
+    expect(rfCodeParts('--colocate')).toEqual(['--colocate']);
+    expect(rfCodeParts('a__b_')).toEqual(['a__', 'b_']);
+    expect(rfCodeParts('CUDA IPC')).toEqual(['CUDA IPC']);
   });
 
   it('every line keys 摆放 to place, 同步 and 过时 to async and 权重 to wsync', () => {
@@ -129,5 +137,13 @@ describe('RlFwPanel', () => {
     expect(count(render('slime'), /<code>/g)).toBe(5);
     expect(count(render('openrlhf'), /<code>/g)).toBe(5);
     expect(count(render('areal'), /<code>/g)).toBe(5);
+    // 配置名里的 <wbr> 只在 _ . - / 后面：verl 7 个、OpenRLHF 7 个、slime 2 个、AReaL 2 个
+    expect(RF_KINDS.map((k) => count(render(k), /<wbr\/>/g))).toEqual([7, 7, 2, 2]);
+    expect(render('verl')).toContain('（<code>hybrid_<wbr/>engine</code>）；</span>');
+    expect(render('verl')).toContain('<code>max_<wbr/>off_<wbr/>policy_<wbr/>threshold</code></span>');
+    expect(render('openrlhf')).toContain('<code>--train.<wbr/>async_<wbr/>queue_<wbr/>size</code></span>');
+    expect(render('slime')).toContain('<code>--colocate</code></span>');
+    expect(render('slime')).toContain('<code>staleness/<wbr/>mean</code></span>');
+    expect(render('areal')).toContain('<code>max_<wbr/>head_<wbr/>offpolicyness</code></span>');
   });
 });

@@ -20,8 +20,12 @@ def test_colocated_adds_the_phases_and_the_switch():
     assert colocated_step_time(F(6), F(1), F(1), F(1)) == 9
     assert colocated_step_time(F(6), F(1), F(1), F(0)) == 8
     assert colocated_step_time(0, 0, 0, 0) == 0
-    with pytest.raises(ValueError, match=">= 0"):
-        colocated_step_time(6, 1, 1, -1)
+    # 四个时间各自为负时都报错
+    for i in range(4):
+        args = [1, 1, 1, 1]
+        args[i] = -1
+        with pytest.raises(ValueError, match=">= 0"):
+            colocated_step_time(*args)
 
 
 def test_disaggregated_scales_each_side_by_its_share_of_the_gpus():
@@ -44,8 +48,12 @@ def test_alpha_must_be_strictly_between_0_and_1():
             disaggregated_step_time(**TOY, alpha=bad, t_sync=0)
     assert disaggregated_step_time(**TOY, alpha=F(1, 1000), t_sync=0) == 6000
     assert disaggregated_step_time(**TOY, alpha=F(999, 1000), t_sync=0) == 2000
-    with pytest.raises(ValueError, match=">= 0"):
-        disaggregated_step_time(**TOY, alpha=F(1, 2), t_sync=-1)
+    # 四个时间各自为负时都报错
+    for name in ("t_gen", "t_logp", "t_train", "t_sync"):
+        args = dict(t_gen=1, t_logp=1, t_train=1, t_sync=1)
+        args[name] = -1
+        with pytest.raises(ValueError, match=">= 0"):
+            disaggregated_step_time(alpha=F(1, 2), **args)
 
 
 @pytest.mark.parametrize("t_gen,t_logp,t_train", [(F(6), F(1), F(1)), (F(5), F(1), F(2)), (F(1), F(0), F(3))])

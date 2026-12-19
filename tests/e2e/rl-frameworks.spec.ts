@@ -123,23 +123,72 @@ test('training GPUs are accent, generation GPUs muted and shared ones half and h
   expect(await style(both, 'backgroundImage')).toBe(`linear-gradient(${accent} 50%, ${muted} 50%)`);
 });
 
-test('the panels fit, no line sticks out, no configuration name breaks across lines, and the notes take two lines at most', async ({ page }) => {
+test('the panels fit, no line sticks out, configuration names break only after _ . - /, no line starts with punctuation, and the notes take two lines at most', async ({ page }) => {
   await page.goto(URL);
-  await expectFiguresFit(page);
-  const over = await page.locator('.rfp__line, .rfp__place').evaluateAll((rows) =>
-    rows.flatMap((r) => [...r.querySelectorAll('*')].filter((c) => c.getBoundingClientRect().right > r.getBoundingClientRect().right + 0.5).map((c) => c.textContent)),
-  );
-  expect(over).toEqual([]);
-  // 行数按 Range 的矩形数不同的 top 算，不用元素高度（含 padding）
-  const lineCount = (els: Element[]) =>
-    els.map((n) => {
-      const r = document.createRange();
-      r.selectNodeContents(n);
-      return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
+  // 按字符的 Range 矩形分行：top 比本行第一个字大半个行高以上就是新的一行（代码和中文的字体不同，同一行的 top 也不一样）
+  const split = (els: Element[]) =>
+    els.map((root) => {
+      const half = parseFloat(getComputedStyle(root).lineHeight) / 2;
+      const out: string[] = [];
+      let top: number | null = null;
+      let line = '';
+      const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = tw.nextNode() as Text | null; n; n = tw.nextNode() as Text | null) {
+        for (let i = 0; i < n.length; i++) {
+          const r = document.createRange();
+          r.setStart(n, i);
+          r.setEnd(n, i + 1);
+          const rc = r.getClientRects()[0];
+          if (rc && rc.width > 0) {
+            if (top === null) top = rc.top;
+            else if (rc.top > top + half) {
+              out.push(line);
+              line = '';
+              top = rc.top;
+            }
+          }
+          line += n.data[i];
+        }
+      }
+      out.push(line);
+      return out;
     });
-  expect(await page.locator('.rfp__v code').evaluateAll(lineCount)).toEqual(Array(await page.locator('.rfp__v code').count()).fill(1));
-  const notes = await page.locator('.cmp__note').evaluateAll(lineCount);
-  expect(notes.every((n) => n >= 1 && n <= 2), String(notes)).toBe(true);
+  // 配置名连同紧挨着的括号和标点是一组，组里不换行，只在组件放的 <wbr> 处断开
+  const ws = await page.locator('.rfp__c').evaluateAll((gs) => gs.map((g) => getComputedStyle(g).whiteSpace));
+  expect(ws).toEqual(Array(25).fill('nowrap'));
+  // 先量项目本身的宽度（1280、390），再量 768（iPad 竖屏，四个面板并排，每栏约 144 px）
+  for (const width of [0, 768]) {
+    const at = width ? `${width} px` : 'project width';
+    if (width) await page.setViewportSize({ width, height: 1024 });
+    await expectFiguresFit(page);
+    // 每一行、行里放字的 .rfp__v 和卡的那一块：子元素都不伸出右边（伸进 .rfp__line 的内边距也算伸出）
+    const over = await page.locator('.rfp__line, .rfp__v, .rfp__place').evaluateAll((rows) =>
+      rows.flatMap((r) => [...r.querySelectorAll('*')].filter((c) => c.getBoundingClientRect().right > r.getBoundingClientRect().right + 0.5).map((c) => c.textContent)),
+    );
+    expect(over, at).toEqual([]);
+    const codes = await page.locator('.rfp__v code').evaluateAll(split);
+    expect(codes.length, at).toBe(25);
+    if (!width) expect(codes.map((c) => c.length), at).toEqual(Array(codes.length).fill(1));
+    // 768 下栏窄，长的配置名可以断开，但只在 _ . - / 后面，开头的 -- 不单独成行
+    for (const c of codes) {
+      const ok = c.slice(0, -1).every((x) => /[_./-]$/.test(x) && /[^_./-]/.test(x)) && c.slice(1).every((x) => /^[^_./-]/.test(x));
+      expect(ok, `${at}: ${c.join(' / ')}`).toBe(true);
+    }
+    const starts = (await page.locator('.rfp__v').evaluateAll(split)).flatMap((ls) => ls.slice(1)).filter((l) => /^[，、；：。）]/.test(l));
+    expect(starts, at).toEqual([]);
+    // 说明只在项目本身的宽度查：768 下 AReaL 的说明占 3 行
+    if (!width) {
+      // 说明的行数按 Range 的矩形数不同的 top 算，不用元素高度（含 padding）
+      const notes = await page.locator('.cmp__note').evaluateAll((els) =>
+        els.map((n) => {
+          const r = document.createRange();
+          r.selectNodeContents(n);
+          return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
+        }),
+      );
+      expect(notes.every((n) => n >= 1 && n <= 2), String(notes)).toBe(true);
+    }
+  }
 });
 
 test('five pages point here, four list it as related, and rl-frameworks closes the ten pages of rl-gym', async ({ page }) => {

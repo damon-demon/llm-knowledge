@@ -65,8 +65,8 @@ def sync_bytes(n_params, dtype, changed_frac=None, index_bytes=4, shards=1):
 
 
 def breakeven(dtype, index_bytes=4):
-    # 💡 变了的比例超过它时，稀疏同步反而比全量大；BF16 加 4 字节的下标是 1/3
     per = DTYPE_BYTES[dtype]
+    # 💡 变了的比例超过它时，稀疏同步反而比全量大；BF16 加 4 字节的下标是 1/3
     return Fraction(per, per + index_bytes)
 
 

@@ -132,3 +132,21 @@ export function rfRuns(v: string): (string | RfRun)[] {
   }
   return out;
 }
+
+const SEP = /[_./-]/;
+const WORD = /[^_./-]/;
+
+/** 排版用：配置名比一行还长时只在 `_`、`.`、`-`、`/` 后面断开，开头的 `--` 不和后面的字分开；组件在各段之间放 <wbr> */
+export function rfCodeParts(code: string): string[] {
+  const parts: string[] = [];
+  let cur = '';
+  for (const ch of code) {
+    if (!SEP.test(ch) && SEP.test(cur.slice(-1)) && WORD.test(cur)) {
+      parts.push(cur);
+      cur = '';
+    }
+    cur += ch;
+  }
+  if (cur !== '') parts.push(cur);
+  return parts;
+}
