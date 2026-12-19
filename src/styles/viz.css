@@ -1929,3 +1929,25 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .lshx__read b { color: var(--accent); white-space: nowrap; }
 .lshx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .lshx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- DoremiStepper（data-mixing：DoReMi 的超额 loss、截断、指数更新、和均匀分布混合、各轮的平均） ---------- */
+.drx .viz-svg { max-width: 480px; margin-inline: auto; }
+.viz-svg .drx__head { font-size: 9px; fill: var(--text-2); }
+.viz-svg .drx__name { font-size: 10px; fill: var(--text); }
+.viz-svg .drx__v { font-size: 9px; font-family: var(--font-mono); fill: var(--text); }
+.viz-svg .drx__cell--neg + .drx__v { fill: var(--warn-text); }
+.viz-svg .drx__lam { font-size: 10px; font-family: var(--font-mono); fill: var(--text); }
+.viz-svg .drx__head, .viz-svg .drx__name { font-family: var(--font-sans); }
+.viz-svg .drx__head, .viz-svg .drx__name, .viz-svg .drx__v { pointer-events: none; }
+/* 格子和条形有填充，直接接指针；更新前的权重是空心的框，叠在条上；三轮的刻度不接指针。
+   λ 的字挂着 lam，点亮时换成主色、加粗（全局的高亮规则只给图元描边） */
+.drx__cell { fill: var(--surface-2); stroke: var(--border); stroke-width: 1; }
+.drx__cell--clip { stroke: var(--text-2); stroke-dasharray: 3 2; }
+.drx__fill { fill: var(--accent); }
+.drx__prev { fill: none; stroke: var(--text); stroke-width: 1.2; stroke-dasharray: 3 2; }
+.drx__tick { stroke: var(--text); stroke-width: 1.5; pointer-events: none; }
+.viz-svg .drx__lam[data-hl-on] { fill: var(--accent); font-weight: 700; }
+.drx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.drx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.drx__read b { color: var(--accent); white-space: nowrap; }
+.drx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
