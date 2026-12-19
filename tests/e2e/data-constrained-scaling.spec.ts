@@ -226,7 +226,13 @@ test('scaling-laws, data-curation, data-mixing and synthetic-data point here, fi
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
   expect(related).toEqual(['scaling-laws', 'inference-aware-scaling', 'data-curation', 'data-mixing', 'synthetic-data']);
-  for (const p of ['pretraining/scaling-laws/', 'pretraining/data-curation/', 'pretraining/data-mixing/', 'pretraining/synthetic-data/']) {
+  // data-curation 和 data-mixing 的正文和一道题的答案里各有一句指过来：分开查，删掉任一句都会失败
+  for (const [p, qid] of [['pretraining/data-curation/', 'curation-why-dedup'], ['pretraining/data-mixing/', 'datamix-laws-regmix']] as const) {
+    await page.goto(p);
+    await expect(page.locator('.prose'), p).toContainText(TITLE);
+    await expect(page.locator(`#interview .qi[data-qid="${qid}"]`), p).toContainText(TITLE);
+  }
+  for (const p of ['pretraining/scaling-laws/', 'pretraining/synthetic-data/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);
   }

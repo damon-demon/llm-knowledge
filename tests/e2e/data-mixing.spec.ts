@@ -125,7 +125,7 @@ test('the code is the hand-written solution of the page, and the page has five q
   for (const type of ['概念', '计算', '对比', '开放', '手撕'])
     await expect(page.locator(`#interview .qi[data-type="${type}"]`), type).toHaveCount(1);
   await expect(page.locator('#interview .qi__fig')).toHaveCount(1);
-  const article = page.locator('.article');
+  const article = page.locator('.prose');
   for (const t of [
     '「网页数据流水线：去重与质量过滤」那一页',
     '「数据受限的 scaling：重复的 token 值多少」那一页',

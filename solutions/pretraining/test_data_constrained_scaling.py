@@ -35,6 +35,13 @@ def test_no_repeats_is_the_unique_data_and_few_repeats_are_almost_fresh():
     assert effective_data(1.0, 0.01) == pytest.approx(1.01, abs=1e-5)
     with pytest.raises(ValueError, match="R_D = -1"):
         effective_data(1.0, -1)
+    with pytest.raises(ValueError, match="R_D = -1"):
+        marginal_value(-1)
+    # R_D* 不是正数（含 0、负数、nan）时四个函数都拒绝，和 effective-data.ts 的 checkStar 一样
+    for bad in (0, -5.0, float("nan")):
+        for call in (lambda: effective_data(1.0, 1, bad), lambda: marginal_value(1, bad), lambda: max_effective(1.0, bad), lambda: repetitions_for(1.5, bad)):
+            with pytest.raises(ValueError, match=r"R_D\* = .* must be positive"):
+                call()
 
 
 def test_effective_data_grows_but_never_reaches_the_ceiling():
@@ -74,9 +81,9 @@ def test_the_worked_examples_on_the_page():
     assert f"{R_D_STAR * math.log(2):.1f}" == "10.7"
     assert (f"{marginal_value(R_D_STAR):.2f}", f"{(effective_data(1.0, R_D_STAR) - 1) / R_D_STAR:.2f}") == ("0.37", "0.63")
     assert f"{max_effective(100):.0f}" == "1639"
-    # loss 里数据的一项 B/D′^β：4 个 epoch 时 D′ 少 6.9%，β ≈ 0.35 时这一项大 2.5%
+    # loss 里数据的一项 B/D′^β：4 个 epoch 时 D′ 少 6.9%，β ≈ 0.353 时这一项大 2.5%
     short = 1 - effective_data(1.0, 3) / 4
-    assert (f"{short:.1%}", f"{(1 - short) ** -0.35 - 1:.1%}") == ("6.9%", "2.5%")
+    assert (f"{short:.1%}", f"{(1 - short) ** -0.3526596 - 1:.1%}") == ("6.9%", "2.5%")
 
 
 def test_marginal_value_is_the_slope_of_effective_data():
@@ -120,3 +127,5 @@ def test_figure_readouts_match_the_page():
     assert fmt_value(0.0005) == "5.00×10⁻⁴"
     with pytest.raises(ValueError, match="value 0"):
         fmt_value(0)
+    with pytest.raises(ValueError, match="value 1.5"):
+        fmt_value(1.5)

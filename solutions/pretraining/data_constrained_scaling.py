@@ -11,6 +11,11 @@ FIGURE_EPOCHS = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64)
 FIGURE_RSTARS = (5, 10, 15.4, 20, 30)
 
 
+def _check_star(r_star):
+    if not r_star > 0:  # 也挡住 nan，和 effective-data.ts 的 checkStar 一样
+        raise ValueError(f"R_D* = {r_star} must be positive")
+
+
 # @region:main
 def raw_tokens(u_d, epochs):
     # @step:1 训 epochs 遍：原始 token 数 D = U_D·epochs，重复的次数 R_D = epochs − 1（训一遍时 R_D = 0）
@@ -21,6 +26,7 @@ def raw_tokens(u_d, epochs):
 
 def effective_data(u_d, r_d, r_star=R_D_STAR):
     # @step:2 每多重复一遍，这一遍的 token 的价值再乘上约 e^(−1/R_D*)，加起来是 D′
+    _check_star(r_star)
     if r_d < 0:
         raise ValueError(f"R_D = {r_d} must be non-negative")
     return u_d + u_d * r_star * -math.expm1(-r_d / r_star)  # @hl:eff
@@ -29,17 +35,22 @@ def effective_data(u_d, r_d, r_star=R_D_STAR):
 def marginal_value(r_d, r_star=R_D_STAR):
     # @step:3 D′ 对 R_D 的导数除以 U_D：最后一遍里一个 token 值多少个新 token
     # 💡 它在 R_D = R_D*·ln 2（约 10.7）时降到一半，在 R_D = R_D* 时是 1/e
+    _check_star(r_star)
+    if r_d < 0:
+        raise ValueError(f"R_D = {r_d} must be non-negative")
     return math.exp(-r_d / r_star)  # @hl:marg
 
 
 def max_effective(u_d, r_star=R_D_STAR):
     # @step:4 重复无穷多遍，D′ 也到不了 (1 + R_D*)·U_D
+    _check_star(r_star)
     return u_d * (1 + r_star)  # @hl:cap
 
 
 def repetitions_for(ratio, r_star=R_D_STAR):
     # @step:5 反过来：要让 D′/U_D 到 ratio，要重复几次
     # ⚠️ ratio 不小于 1 + R_D* 时，重复多少遍都到不了
+    _check_star(r_star)
     if not 1 <= ratio < 1 + r_star:
         raise ValueError(f"D'/U_D = {ratio} is not in [1, 1 + R_D*) = [1, {1 + r_star})")
     return -r_star * math.log1p(-(ratio - 1) / r_star)
