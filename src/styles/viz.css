@@ -1812,3 +1812,20 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .arx__read b { color: var(--accent); white-space: nowrap; }
 .arx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .arx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- RlFwPanel（rl-frameworks 的 Compare 面板：默认摆放的 8 张卡，摆放、同步、过时、权重四行） ---------- */
+.cmp:has(.rfp) .cmp__panels { grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.cmp:has(.rfp) .cmp__arrow { display: none; }
+.rfp__place { margin: 6px 0 0; padding: 4px; border-radius: 4px; }
+.rfp__gpus { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; max-width: 200px; margin-inline: auto; }
+/* 主色的卡只训练，灰色的只生成；上半主色、下半灰色的是同一张卡分时做训练和生成 */
+.rfp__gpu { display: block; aspect-ratio: 1; border-radius: 3px; border: 1px solid var(--viz-muted); background: var(--viz-muted); }
+.rfp__gpu--train { border-color: var(--accent); background: var(--accent); }
+.rfp__gpu--both { border-color: var(--accent); background: linear-gradient(to bottom, var(--accent) 50%, var(--viz-muted) 50%); }
+.rfp__cap { margin: 4px 0 0; font-size: 0.68rem; line-height: 1.4; color: var(--text-2); text-align: center; }
+.rfp__line { margin: 6px 0 0; padding: 2px 4px; border-radius: 4px; font-size: 0.7rem; line-height: 1.45; }
+.rfp__k { display: block; font-weight: 700; color: var(--text-2); }
+.rfp__v { display: block; color: var(--text); overflow-wrap: anywhere; }
+/* 配置名连同紧挨着的括号和标点整组移到下一行，标点不落到行首；只有比一行还长时才在里面断开 */
+.rfp__c { display: inline-block; max-width: 100%; }
+.rfp__place[data-hl-on], .rfp__line[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
