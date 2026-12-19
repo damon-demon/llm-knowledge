@@ -1788,3 +1788,27 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .dcx__read b { color: var(--accent); white-space: nowrap; }
 .dcx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .dcx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- AsyncExplorer（async-rollout：4 个生成槽和训练端的时间线、版本差、partial rollout） ---------- */
+.arx .viz-svg { max-width: 640px; margin-inline: auto; }
+.arx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .arx__tick, .viz-svg .arx__row { font-size: 9px; fill: var(--text-2); }
+.viz-svg .arx__name { font-size: 10px; fill: var(--text); }
+/* 版本差 0、1 用主色由浅到深，2、3 用警示色由浅到深 */
+.arx__seg--s0 { fill: var(--accent); fill-opacity: 0.3; }
+.arx__seg--s1 { fill: var(--accent); fill-opacity: 0.8; }
+.arx__seg--s2 { fill: var(--warn); fill-opacity: 0.55; }
+.arx__seg--s3 { fill: var(--warn); fill-opacity: 1; }
+.arx__seg--resumed { stroke: var(--text); stroke-width: 0.8; stroke-dasharray: 2 1.2; }
+.arx__seg[data-hl-on], .arx__key[data-hl-on] .arx__seg { stroke: var(--text); stroke-width: 1.4; stroke-dasharray: none; }
+.arx__train rect { fill: var(--text-2); fill-opacity: 0.3; }
+.viz-svg .arx__train text { font-size: 9px; fill: var(--text); }
+.arx__train[data-hl-on] rect { fill-opacity: 0.5; }
+.arx__switch { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 2; }
+/* 版本差是 0、又不是接着写的段，和刻度、行名、竖虚线都不接指针 */
+.arx__seg--s0:not([data-hl]), .arx__key:not([data-hl]), .arx__switch, .viz-svg .arx__tick, .viz-svg .arx__row, .viz-svg .arx__name, .viz-svg .arx__train text { pointer-events: none; }
+.arx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.arx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.arx__read b { color: var(--accent); white-space: nowrap; }
+.arx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.arx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
