@@ -30,8 +30,8 @@ def z_loss(logits, c_z):
 
 
 def z_loss_grad(logits, c_z):
-    # @step:4 对 logit 的解析梯度：2 c_z · log Z · softmax(z)，再除以 batch 大小；每一行各分量之和是 2 c_z · log Z / batch 大小
-    n = logits.shape[0]
+    # @step:4 对 logit 的解析梯度：2 c_z · log Z · softmax(z)，再除以行数（token 数）；每一行各分量之和是 2 c_z · log Z / 行数
+    n = logits.numel() // logits.shape[-1]
     # 💡 交叉熵的梯度 softmax(z) − y 每行加起来是 0：一起平移的方向上只有 z-loss 有梯度
     return 2 * c_z * log_z(logits).unsqueeze(-1) * logits.softmax(dim=-1) / n  # @hl:grad
 

@@ -8,7 +8,7 @@ keyPoints:
   - '最省的点满足 $6ND\,(\alpha u/(\beta r) - 1) = 2N D_{\text{inf}}$，$u = A/N^\alpha$、$r = \ell - E - u$：$N$ 再小一点，推理省下的算力正好抵掉为了同样的 loss 多花的训练算力。用 Sardana 等（2401.00448）的系数（Chinchilla 的拟合），30B 的 Chinchilla 质量、推理 $10^{13}$ 个 token 时改训 13.6B 参数、数据是原来的 2.84 倍，总 FLOPs 降低 28%（v3 §2），本页的代码复现了这几个数'
   - '过训练：Gadre 等（2403.08540）把每参数 token 数记作 $M = D/N$，$M$ 大于算力最优的值就是过训练。设 $\alpha = \beta$，$\mathcal L(C, M) = E + (A'' M^{\alpha/2} + B'' M^{-\alpha/2})\,C^{-\alpha/2}$（v2 的式 4）：$M$ 固定时 $\mathcal L - E$ 对算力是幂律，指数不随 $M$ 变。构造预测的算力是目标运行的 1/300，预测 `RedPajama` 上训的 1.4B 参数、900B token 那次运行在 `C4` 验证集上的 loss，相对误差 0.7%（v2 §4）'
   - 'Sardana 等（2401.00448）v2 起训了 47 个模型，每参数 10 到 10,000 个 token（训到 10,000 的只有 150M 的模型），loss 没有饱和；只用常规配比的数据拟合系数，会高估极端配比下多出来的 token 的作用（v3 §5、表 1）。MiniCPM（2404.06395）用 Warmup-Stable-Decay 调度在 0.04B 到 2B 的模型上做实验（实测到每参数 60 个 token），拟合出平均每参数 192 个 token 的算力最优配比（v3 §4.5）'
-  - '下游指标用两步法：先预测一个中间的 loss，再映射到准确率（Gadre 等 v2 的式 5，Bhagia 等的 2412.04403）。可靠性要看任务：Lourie 等（2507.00885）重看 Gadre 等的 46 个任务，平滑可预测的只有 18 个（39%）；「涌现」（2206.07682）和「涌现来自度量的选择」（2304.15004）是同一现象的两种解释'
+  - '下游指标用两步法：先预测一个中间的 loss，再映射到准确率（Gadre 等 v2 的式 5，Bhagia 等的 2412.04403）。可靠性要看任务：Lourie 等（2507.00885）重看 Gadre 等的 46 个任务，平滑可预测的只有 18 个（39%）；「涌现」（2206.07682）和「涌现可能来自度量的选择」（2304.15004）是两篇论文的摘要对同一现象的两种说法'
 stats:
   - { value: "28%", label: "Sardana 等 v3 §2（按 Chinchilla 的拟合算）：30B 的 Chinchilla 质量、推理 10¹³ 个 token，改训 13.6B、数据是原来的 2.84 倍，总 FLOPs 降低的比例" }
   - { value: "0.7%", label: "Gadre 等 v2 §4：在 RedPajama 上训 1.4B 参数、900B token 的那次运行，预测它在 C4 验证集上的 loss 的相对误差，构造预测的算力是它的 1/300" }
@@ -18,7 +18,7 @@ questions:
     type: 概念
     q: 为什么现在的小模型训得远比 Chinchilla 的配比久？把推理成本加进目标以后，最省的 $N$ 和 $D$ 往哪边移？
     a: |
-      - **Chinchilla 只算训练。** Chinchilla（2203.15556）在训练算力固定时找 loss 最低的 $N$、$D$。模型训完要部署，每个推理 token 前向约 $2N$ FLOPs（见「参数量与 FLOPs（6ND）」那一页），推理的总量可能远超训练。Sardana 等（2401.00448）的摘要说，包括 Chinchilla 在内的这些公式都没有算推理的成本。
+      - **Chinchilla 只算训练。** Chinchilla（2203.15556）在训练算力固定时找 loss 最低的 $N$、$D$。模型训完要部署，每个推理 token 前向约 $2N$ FLOPs（不算 attention 里随上下文变长的那一项，见「参数量与 FLOPs（6ND）」那一页），推理的总量可能远超训练。Sardana 等（2401.00448）的摘要说，包括 Chinchilla 在内的这些公式都没有算推理的成本。
       - **换一个问题。** 用预训练 loss $\ell$ 代表质量，固定 $\ell$，找总算力最低的 $N$、$D_{\text{tr}}$：最小化 $6N D_{\text{tr}} + 2N D_{\text{inf}}$，约束是 $\mathcal L(N, D_{\text{tr}}) = \ell$（v3 的式 3）。$D_{\text{inf}}$ 是部署期间所有请求的输入加输出 token 数。他们假设，给定 loss，推理需求和模型大小、训练 token 数无关（脚注说，实际上同样质量的小模型延迟低，可能有更多请求）；模型的大小和数据量在训练前就要定下来，所以还假设训练前就能估出推理需求（v3 §2）。Chinchilla 是固定算力求 loss 最低，这里反过来，固定 loss 求算力最低。
       - **往哪边移。** 沿着 $\mathcal L = \ell$ 这条曲线，$N$ 越小要训练的 token 越多；训练算力在 Chinchilla 的点最低，往两边都变大。推理算力 $2N D_{\text{inf}}$ 随 $N$ 变小而变小。在 Chinchilla 的点上，训练算力对 $N$ 的导数是 0，推理那一项的导数是正的，往小的 $N$ 挪一点，总算力就降下来：最省的 $N$ 更小，$D_{\text{tr}}$ 更大。摘要说，预期推理需求较大（约 10 亿次请求）时，应训比 Chinchilla 最优更小、更久的模型。v3 §2 说，推理的 token 数远不到预训练的 token 数时，Chinchilla 的模型基本就是最省的；推理需求越接近预训练的数据量，最优点越偏向更小、训得更久的模型（v3 §8）。
       - **在图上看。** 本页「图示」一节 $\ell = 2.7$、$D_{\text{inf}} = 10^{12}$ 时，只算训练最省的是 $3.28\times10^9$ 个参数、每参数 10 个 token，算上推理最省的是 $9.89\times10^8$ 个参数、每参数 220 个 token，总算力省下 54.6%；$D_{\text{inf}} = 10^{13}$ 时每参数 1499 个 token（都是玩具的数）。
@@ -52,7 +52,7 @@ questions:
     q: 每参数的 token 数远超常规配比（过训练）时，Chinchilla 式的 scaling law 还准吗？Gadre 等和 Sardana 等各发现了什么，拟合时要注意什么？
     a: |
       - **定义。** Gadre 等（2403.08540）v2 的 §2.1 把每参数 token 数记作 token multiplier $M = D/N$，$M$ 大于算力最优的 $M^*$ 就是过训练：同样的训练算力 loss 更高，但参数少，推理便宜。在他们的设置里 $M = 20$ 大致在算力最优的前沿上，但 10、40、80 也大致在前沿上，所以他们说最优的 $M$ 可能是一个范围（§4）。
-      - **Gadre 等的式子。** 从 $\mathcal L = E + A/N^{\alpha} + B/D^{\beta}$ 出发，设 $\alpha = \beta$，代入 $N = \sqrt{C/6M}$、$D = \sqrt{CM/6}$：
+      - **Gadre 等的式子。** 从 $\mathcal L = E + A/N^{\alpha} + B/D^{\beta}$ 出发，设 $\alpha = \beta$，代入 $N = \sqrt{C/(6M)}$、$D = \sqrt{CM/6}$：
 
         $$
         \begin{aligned}
@@ -125,7 +125,7 @@ import InferenceCostExplorer from '@/components/viz/InferenceCostExplorer';
 
 <InferenceCostExplorer client:visible />
 
-玩具的 loss 和「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页的图同一个式子，取 $\alpha = \beta = 0.3$，只算训练时最省的点每参数 10 个 token。loss 固定为 $\ell$，横轴是参数量 $N$，纵轴是 FLOPs，都是对数坐标。主色的曲线是训练的算力 $6N\,D(N)$：$N$ 越小要训练的 token 越多，靠近 $N$ 的下限时趋于无穷。紫色虚线是推理的算力 $2N D_{\text{inf}}$（$D_{\text{inf}} = 0$ 时没有），粗线是两者之和。空心圆点是只算训练最省的 $N$（Chinchilla 的配比），警示色的圆点是算上推理最省的 $N$，两个点都画在合计那条曲线上。读数是两个点的 $N$ 和每参数 token 数、两个总算力和省下的比例。电脑上把鼠标移到曲线、圆点或某一行读数上（手机上点一下），对应的曲线、圆点、读数和「手撕」里算它的那一行一起高亮；推理和合计两条曲线同属总算力，一起亮。
+玩具的 loss 和「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页的图同一个式子，取 $\alpha = \beta = 0.3$，只算训练时最省的点每参数 10 个 token。loss 固定为 $\ell$，横轴是参数量 $N$，纵轴是 FLOPs，都是对数坐标。主色的曲线是训练的算力 $6N\,D(N)$：$N$ 越小要训练的 token 越多，靠近 $N$ 的下限时趋于无穷。紫色虚线是推理的算力 $2N D_{\text{inf}}$（$D_{\text{inf}} = 0$ 时没有），粗线是两者之和。空心圆点是只算训练最省的 $N$（Chinchilla 的配比），警示色的圆点是算上推理最省的 $N$，两个点都画在合计那条曲线上；$D_{\text{inf}} = 0$ 时粗线和训练的线重合、盖住了主色的曲线，两个圆点也重合。读数是两个点的 $N$ 和每参数 token 数、两个总算力和省下的比例。电脑上把鼠标移到曲线、圆点或某一行读数上（手机上点一下），对应的曲线、圆点、读数和「手撕」里算它的那一行一起高亮；推理和合计两条曲线同属总算力，一起亮。
 
 示意：$\alpha$、$\beta$、$A$、$B$ 都是编的，不是哪篇论文的拟合值。
 

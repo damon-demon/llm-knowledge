@@ -139,3 +139,11 @@ def test_figure_readouts(l, d_inf, want):
     assert r["chin"]["total"] == pytest.approx(chin_total, rel=0.005)
     assert r["opt"]["total"] == pytest.approx(opt_total, rel=0.005)
     assert r["saving"] == pytest.approx(save, abs=0.0005)
+
+
+def test_iters_sets_the_bracket():
+    l, d_inf = 2.7, 1e12
+    lo, hi = math.log(n_min(l, *TOY)), math.log(chinchilla_at_loss(l, *TOY)[0])
+    n5, _ = optimal_with_inference(l, d_inf, *TOY, iters=5)
+    n100, _ = optimal_with_inference(l, d_inf, *TOY)
+    assert n5 != n100 and abs(math.log(n5) - math.log(n100)) <= (hi - lo) / 2**6

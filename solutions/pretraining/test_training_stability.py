@@ -57,6 +57,10 @@ def test_the_analytic_gradient_matches_autograd():
         z = LOGITS.clone().requires_grad_(True)
         z_loss(z, c_z).backward()
         torch.testing.assert_close(z_loss_grad(LOGITS, c_z), z.grad, rtol=1e-12, atol=1e-18)
+    # (batch, 序列, 词表) 的 logit：和 z_loss 一样按所有 token 平均
+    z3 = LOGITS.reshape(1, 3, 16).clone().requires_grad_(True)
+    z_loss(z3, 1e-4).backward()
+    torch.testing.assert_close(z_loss_grad(LOGITS.reshape(1, 3, 16), 1e-4), z3.grad, rtol=1e-12, atol=1e-18)
 
 
 def test_each_row_of_the_z_loss_gradient_sums_to_2_c_z_log_z_and_the_cross_entropy_gradient_to_0():
@@ -101,6 +105,11 @@ def test_spike_guard_compares_with_the_running_average_not_with_the_previous_ste
     # spike 那一步不进平均
     assert guard.avg == avg
     assert not guard.is_spike(2.1)
+    # beta 不是默认值时平均跟着变（0.5 · 2.0 + 0.5 · 1.0），正好是平均的 ratio 倍不算 spike
+    other = SpikeGuard(beta=0.5, ratio=2.0)
+    assert [other.is_spike(x) for x in (2.0, 1.0)] == [False, False]
+    assert other.avg == 1.5
+    assert not other.is_spike(3.0)
 
 
 # 正常的 batch 目标在 0.9 和 1.1 之间交替，第 41 到 43 个是坏数据
@@ -120,6 +129,10 @@ def test_a_spike_rolls_back_to_the_latest_checkpoint_and_skips_the_batches_after
     assert events_ref == []
     assert torch.equal(w, w_ref)
     assert abs(w.item() - 1) < 0.01
+    # 每 7 次更新存一个 checkpoint 时回到第 35 次更新时的那个，跳 9 个刚好盖到第 43 个
+    _, used, events = train_with_rollback(TARGETS, n_updates=60, lr=0.1, guard=SpikeGuard(), ckpt_every=7, skip=9)
+    assert events == [(41, 35, list(range(35, 44)))]
+    assert used == list(range(35)) + list(range(44, 69))
 
 
 def test_skipping_too_few_batches_runs_into_the_bad_data_again():
@@ -129,3 +142,8 @@ def test_skipping_too_few_batches_runs_into_the_bad_data_again():
     _, used, events = train_with_rollback(TARGETS, n_updates=60, lr=0.1, guard=SpikeGuard(), ckpt_every=10, skip=4)
     assert events == [(41, 40, [40, 41, 42, 43])]
     assert used[40] == 44
+    # 要回滚 1 次时，上限 0 报错，上限 1 不报错
+    with pytest.raises(RuntimeError):
+        train_with_rollback(TARGETS, n_updates=60, lr=0.1, guard=SpikeGuard(), ckpt_every=10, skip=4, max_rollbacks=0)
+    _, _, events = train_with_rollback(TARGETS, n_updates=60, lr=0.1, guard=SpikeGuard(), ckpt_every=10, skip=4, max_rollbacks=1)
+    assert events == [(41, 40, [40, 41, 42, 43])]

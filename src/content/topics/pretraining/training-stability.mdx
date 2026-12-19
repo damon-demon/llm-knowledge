@@ -2,11 +2,11 @@
 title: 训练稳定性：loss spike、z-loss 与输出 logit 发散
 module: pretraining
 order: 3
-summary: 大模型预训练里 loss 会突然跳高（spike），有时自己回落，有时一路发散，模型越大越常见、代价越高。成因大致有几类：attention logit 增长、输出 logit 发散、Adam 的二阶矩估计跟不上梯度、坏数据、嵌入和子层的尺度。交叉熵对所有 logit 加同一个数不变，这个方向上没有回复力，log Z 可以漂得很远；z-loss 加一项 c_z·(log Z)² 把它拉回 0，PaLM 取 c_z = 10⁻⁴。工程上监控梯度范数和最大 logit，出了 spike 就回到更早的 checkpoint、跳过一段数据，并用小模型加大学习率复现不稳定
+summary: 大模型预训练里 loss 会突然跳高（spike），有时自己回落，有时一路发散，模型越大越常见、代价越高。成因大致有几类：attention logit 增长、输出 logit 发散、Adam 的二阶矩估计跟不上梯度、坏数据、嵌入和子层的尺度。交叉熵对所有 logit 加同一个数不变，在这个方向上不给回复力，log Z 可以漂得很远；z-loss 加一项 c_z·(log Z)² 把它拉回 0，PaLM 取 c_z = 10⁻⁴。工程上监控梯度范数和最大 logit，出了 spike 就回到更早的 checkpoint、跳过一段数据，并用小模型加大学习率复现不稳定
 keyPoints:
   - 'loss spike 和发散的几类来源：attention logit 增长（见「QK-norm 与 attention logit 增长」那一页），输出 logit 发散，Adam 的二阶矩 $v_t$ 跟不上梯度的变化，噪声数据和坏 batch，嵌入和子层的尺度。Wortsman 等（2309.14322）在小模型上加大学习率复现了前两类，他们看的是慢慢变坏的发散、不是 loss spike（v2 §1 的脚注），以前在大模型上用的 QK-norm 和 z-loss 在小模型上同样有效'
   - 'z-loss 是 $\mathcal L_z = c_z \log^2 Z$，$Z = \sum_j e^{z_j}$。对 logit 的梯度是 $2c_z \log Z\cdot p_j$，$p = \mathrm{softmax}(z)$，各分量之和是 $2c_z\log Z$；交叉熵的梯度 $p_j - [j = y]$ 各分量之和是 0（$y$ 是正确的 token，$[j = y]$ 在 $j = y$ 时是 1、否则是 0）。所有 logit 一起平移的方向上只有 z-loss 有梯度，它把 $\log Z$ 拉向 0。PaLM（2204.02311）用 $c_z = 10^{-4}$（v5 §5），Chameleon（2405.09818）用 $10^{-5}$（§2.3）'
-  - 'BF16 有 8 位指数、7 位尾数，范围和 FP32 一样（1905.12322）。$|x|$ 在 $[2^e, 2^{e+1})$ 里时相邻两个数差 $2^{e-7}$，logit 在 40 附近时间距是 0.25。logit 整体离 0 越远，绝对的舍入误差越大（相对误差的上限一直是 $2^{-8}$）'
+  - 'BF16 有 8 位指数、7 位尾数，范围和 FP32 一样（1905.12322）。$|x|$ 在 $[2^e, 2^{e+1})$ 里时相邻两个数差 $2^{e-7}$，logit 在 40 附近时间距是 0.25。logit 整体离 0 越远，绝对的舍入误差越大（在正规数的范围里，相对误差的上限一直是 $2^{-8}$）'
   - 'Adam：Molybog 等（2304.09871）在 7B 到 546B 的训练里看到更新向量的范数较大、方向却和下降方向基本不相关；Bai 等（2506.04805）v2 说 $v_t$ 和 $g_t^2$ 脱节、自顾自衰减，预条件后 Hessian 的最大特征值超过 $2/\eta$ 时不稳定开始，梯度方向上的曲率也长时间超过 $2/\eta$ 时表现为 spike，降低 $\beta_2$ 能缓解'
   - '工程上：PaLM（2204.02311）最大的模型训练中 spike 约 20 次，开着梯度裁剪也有，做法是从 spike 开始前约 100 步的 checkpoint 重启、跳过约 200–500 个 batch（v5 §5.1）。OLMo 2（2501.00656）的稳定性改动包括过滤重复 n-gram、改初始化、调整 norm 的位置并加 QK-norm、z-loss、把 AdamW 的 $\epsilon$ 从 $10^{-5}$ 降到 $10^{-8}$、嵌入不加 weight decay（v3 §3）'
 stats:
@@ -19,12 +19,12 @@ questions:
     q: 大模型预训练里的 loss spike 有哪几类成因？分别看哪些指标来诊断？
     a: |
       - **现象。** loss 在几步之内突然跳高，有时自己回落，有时收不回来、一路发散；也有不跳、慢慢变坏的发散。PaLM（2204.02311）最大的模型在训练中 spike 了约 20 次，开着梯度裁剪也有，小模型上没有出现（v5 §5.1）。OLMo 2（2501.00656）v3 §3 说，模型越大 spike 越频繁，梯度范数的大 spike 常常出现在 loss spike 之前。
-      - **attention logit 增长。** query 和 key 的范数跟着权重变大，attention 的 softmax 趋于 one-hot。看每层的最大 attention logit。QK-norm 一类的办法见「QK-norm 与 attention logit 增长」那一页。
-      - **输出 logit 发散。** 交叉熵对所有 logit 加同一个数不变，$\log Z$ 没有约束，可以漂得很远。Wortsman 等（2309.14322）v2 §3.1.2 看到输出 logit 变得很负，而且出现在训练后期；没有 weight decay 时各个规模都会出现，z-loss 能解决，weight decay 在他们试的较大模型上也能缓解。看 $\log Z$ 和输出 logit 的范数。Chameleon（2405.09818）§2.3 画的是最后一层 Transformer 输出的范数，说它不受控的增长和之后的 loss 发散高度相关（他们混合图文训练，不做图像生成的消融没有发散）。
-      - **优化器。** Adam 的二阶矩估计跟不上梯度的突变，或者梯度小到和 $\epsilon$ 同一量级。看更新的 RMS、各层的梯度范数。
-      - **数据。** 重复的 n-gram、乱码一类的噪声数据。Zhang 等（2602.02400）在不加 qk-layernorm 的 `Llama 3` 一类结构上往干净数据里注入均匀随机噪声，480M 到 5.2B 的模型都会因此发散，概率取决于噪声类型、噪声量和模型规模，更深的模型更容易发散；加上 qk-layernorm 以后，他们试的噪声比例下都不再发散（§4.4）。看出 spike 的那几个 batch 的内容。
-      - **结构和初始化。** 嵌入太小、子层相对 shortcut 太大时，梯度范数容易突然变大（Spike No More，2312.16903）。norm 放在哪里见「norm 的位置：Post-LN、Pre-LN、Sandwich、Peri-LN」那一页。
-      - **怎样定位。** 先看 spike 前后梯度范数、最大 attention logit、$\log Z$、更新的 RMS 哪个先变，再从更早的 checkpoint 喂同一段数据，看会不会复现。PaLM 这样做过，同一段数据从更早的 checkpoint 开始训没有 spike，他们的结论是 spike 来自特定数据和特定参数状态的组合（v5 §5.1）。
+      - **attention logit 增长。** attention logit 越来越大，softmax 趋于 one-hot。Wortsman 等（2309.14322）v2 §3.1.1 提到，Dehghani 等训练 220 亿参数的视觉 Transformer 时遇到过；Wortsman 等在小模型上用大学习率复现了，不加 qk-layernorm 时 loss 发散，他们认为变大的是 query 和 key 的范数、不是两者的对齐，并推测原因是 attention logit 和参数范数成二次关系。Chameleon（2405.09818）§2.3 说，不加 QK-Norm 的 `Chameleon-7B` 训到一个 epoch 的约 20% 就发散了。看每层的最大 attention logit。QK-norm 一类的办法见「QK-norm 与 attention logit 增长」那一页。
+      - **输出 logit 发散。** 交叉熵对所有 logit 加同一个数不变，在这个方向上不给回复力，$\log Z$ 可以漂得很远。Wortsman 等（2309.14322）v2 §3.1.2 看到输出 logit 变得很负，而且出现在训练后期；没有 weight decay 时各个规模都会出现，z-loss 能解决，weight decay 在他们试的较大模型上也能缓解。看 $\log Z$ 和输出 logit 的范数。Chameleon（2405.09818）§2.3 画的是最后一层 Transformer 输出的范数，说它不受控的增长和之后的 loss 发散高度相关（他们混合图文训练，不做图像生成的消融没有发散）。
+      - **优化器。** Adam 的二阶矩估计跟不上梯度的突变，或者梯度小到和 $\epsilon$ 同一量级。Bai 等（2506.04805）v2 在约 10M 参数的 8 层 Transformer 和 187M 非嵌入参数的 LLaMA 结构模型上把 spike 归因于前一种；Molybog 等（2304.09871）在 7B 到 546B 的训练里把发散归因于前面几层的梯度估计在时间上相关（§9），546B 的模型上这些层的梯度范数平时就和 $\epsilon$ 差不多大（§6）。细节见本页「面试追问」一节里讲 Adam 为什么会引发 loss spike 的那道题。看更新的 RMS、各层的梯度范数。
+      - **数据。** 重复的 n-gram、乱码一类的噪声数据。OLMo 2 v3 §3.1 在出 spike 的 batch 里常常看到很长的重复 n-gram 序列，但两者的关系不是确定的，同一段 n-gram 可能在较大的模型上 spike、在较小的模型上不 spike。Zhang 等（2602.02400）在不加 qk-layernorm 的 `Llama 3` 一类结构上往干净数据里注入均匀随机噪声，480M 到 5.2B 的模型都会因此发散，概率取决于噪声类型、噪声量和模型规模，更深的模型更容易发散；加上 qk-layernorm 以后，他们试的噪声比例下都不再发散（§4.4）。看出 spike 的那几个 batch 的内容。
+      - **结构和初始化。** 嵌入太小、子层相对 shortcut 太大时，梯度范数容易突然变大（Spike No More，2312.16903，v4 按 Pre-LN 的结构分析，在 350M 和 1.7B 的模型上验证）。norm 放在哪里见「norm 的位置：Post-LN、Pre-LN、Sandwich、Peri-LN」那一页。
+      - **怎样定位。** 先看 spike 前后梯度范数、最大 attention logit、$\log Z$、更新的 RMS 哪个先变，再从更早的 checkpoint 喂同一段数据，看会不会复现，这要求训练从 checkpoint 起逐位可复现、一个 batch 的内容只由步数决定（PaLM 的训练就是这样，v5 §5）。PaLM 这样做过，同一段数据从更早的 checkpoint 开始训没有 spike，他们的结论是 spike 来自特定数据和特定参数状态的组合（v5 §5.1）。
   - id: stability-zloss
     type: 计算
     q: z-loss 是什么？推导它对 logit 的梯度，说明它为什么能防输出 logit 发散。每个 logit 加 5 时 z-loss 怎么变？
@@ -37,7 +37,7 @@ questions:
         $$
 
         各分量之和是 $2c_z\log Z$。交叉熵 $\log Z - z_y$ 的梯度是 $p_j - [j = y]$（$[j = y]$ 在 $j = y$ 时是 1、否则是 0），各分量之和是 $1 - 1 = 0$。
-      - **为什么管用。** 所有 logit 加同一个数时 $p$ 和交叉熵都不变。沿 $(1, \dots, 1)$ 方向的导数等于各分量之和，交叉熵的是 0，这个方向上没有回复力，$\log Z$ 可以随着训练漂走。z-loss 的是 $2c_z\log Z$：$\log Z > 0$ 时梯度下降把所有 logit 一起往下推，$\log Z < 0$ 时往上推，把 $\log Z$ 拉回 0。$\log Z = 0$ 时 $p_j = e^{z_j}$，logit 本身就是对数概率。
+      - **为什么管用。** 所有 logit 加同一个数时 $p$ 和交叉熵都不变。沿 $(1, \dots, 1)$ 方向的导数等于各分量之和，交叉熵的是 0，交叉熵本身在这个方向上不给回复力，$\log Z$ 可以随着训练漂走。z-loss 的是 $2c_z\log Z$：$\log Z > 0$ 时梯度下降把所有 logit 一起往下推，$\log Z < 0$ 时往上推，把 $\log Z$ 拉回 0。$\log Z = 0$ 时 $p_j = e^{z_j}$，logit 本身就是对数概率。
       - **加 5。** 加 $c$ 以后 $\log Z$ 变成 $\log Z + c$，z-loss 变成 $c_z(\log Z + c)^2$。加 5 时，$\log Z > -2.5$ 的 z-loss 变大，$\log Z < -2.5$ 的变小，所以要说清楚加的数和 $\log Z$ 的符号。本页「图示」一节 $s = 1$、$c = 0$ 时 $\log Z = 3.56$，z-loss 是 $1.27\times10^{-3}$（$c_z = 10^{-4}$）。同一组 logit 加 5 时 $\log Z = 8.56$，z-loss 变成 $7.32\times10^{-3}$，乘上了约 5.8；图上的 $c$ 每档差 4，取不到 5，拖到 8 时 z-loss 是 $1.34\times10^{-2}$。
       - **和 BF16 的关系。** `ST-MoE`（2202.08906）v2 §3.4 这样解释 router z-loss 的作用：BF16 只有 7 位尾数，相邻两个 2 的幂之间的数用同样多的尾数表示，数越大舍入误差越大，z-loss 让 logit 保持较小，表示得更准；他们还把要取 exp 的张量都转成 float32 再算。§3 说 router z-loss 是从 Mesh TensorFlow 里用在最后一层 softmax logit 上的 z-loss 改来的。router 上的那一项见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页。
 
@@ -81,7 +81,7 @@ questions:
     q: 用 PyTorch 写 z-loss 和它的解析梯度、BF16 在 $x$ 处相邻两个数的间距，以及一个发现 loss spike 就回到最近的 checkpoint、跳过一段 batch 的训练循环。
     a: |
       - **log Z。** 先减掉每行的最大值再取 exp，否则 float32 的 exp 在 logit 大于 88.7 左右时溢出成 inf。交叉熵也从这个 $\log Z$ 算，不要先算 softmax 再取对数。
-      - **梯度。** `z_loss_grad` 返回 $2c_z\log Z\cdot\mathrm{softmax}(z)$ 除以 batch 大小。测试和 autograd 对照，并检查每行各分量之和是 $2c_z\log Z$ 除以 batch 大小、交叉熵的梯度每行加起来是 0。
+      - **梯度。** `z_loss_grad` 返回 $2c_z\log Z\cdot\mathrm{softmax}(z)$ 除以行数（logit 有几行就是几个 token，和 `z_loss` 的平均一致）。测试和 autograd 对照（也试了 batch、序列、词表三维的输入），并检查每行各分量之和是 $2c_z\log Z$ 除以行数、交叉熵的梯度每行加起来是 0。
       - **BF16 的间距。** `torch.frexp` 把 $x$ 写成 $m\cdot 2^k$，$0.5 \le |m| < 1$，所以 $e = k - 1$，间距是 $2^{e-7} = 2^{k-8}$。测试拿 `torch.bfloat16` 核对，从 $x$ 往离 0 更远的方向挪不到半个间距的数存成 BF16 以后舍回 $x$，超过半个间距的进到下一个数。
       - **SpikeGuard。** loss 超过它的指数移动平均的 `ratio` 倍就算 spike，spike 那一步不进平均。和上一步的 loss 比会误报，上一步碰巧很低时，正常的一步也像 spike。
       - **回滚。** 每 `ckpt_every` 次更新存一个 checkpoint（参数和读到第几个 batch）。发现 spike 时回到最近的 checkpoint，从它读到的位置起跳过 `skip` 个 batch，盖住 checkpoint 和 spike 之间读过的 batch。测试里（batch 和更新都从 0 数）第 41 到 43 个 batch 是坏数据，第 41 次更新前发现 spike，回到第 40 次更新时的 checkpoint，跳过第 40 到 44 个 batch；之后的参数和直接在去掉这 5 个 batch 的数据上训练完全一样。`skip` 太小会再碰上坏数据，回滚次数超过上限就报错。
@@ -156,7 +156,7 @@ $$
 
 各分量之和是 $2c_z\log Z$。沿 $(1, \dots, 1)$ 方向的导数等于各分量之和，所以平移方向上只有 z-loss 的梯度，它让梯度下降把 $\log Z$ 往 0 推。
 
-**数值。** BF16 有 1 位符号、8 位指数、7 位尾数，范围和 FP32 一样；FP16 是 1、5、10 位（1905.12322 的表 1）。$|x|$ 在 $[2^e, 2^{e+1})$ 里时，BF16 相邻两个数差 $2^{e-7}$，FP16 差 $2^{e-10}$，FP32 差 $2^{e-23}$。logit 是 3 时 BF16 的间距是 $2^{-6} \approx 0.016$，是 40 时是 0.25。交叉熵是 $\log Z$ 和 $z_y$ 两个数的差，两者都在 40 附近、又都存成 BF16 时，各自的舍入误差就到了 0.1 的量级，比训练中每一步交叉熵的变化大得多。Chameleon（2405.09818）§2.3 说，他们混合图文训练时，各个模态在共享的权重上靠慢慢加大范数「竞争」，超出 BF16 的有效表示范围以后就发散了；不做图像生成的消融没有发散。
+**数值。** BF16 有 1 位符号、8 位指数、7 位尾数，范围和 FP32 一样；FP16 是 1、5、10 位（1905.12322 的表 1）。$|x|$ 在 $[2^e, 2^{e+1})$ 里时（正规数，BF16 和 FP32 要 $e \ge -126$，FP16 要 $e \ge -14$），BF16 相邻两个数差 $2^{e-7}$，FP16 差 $2^{e-10}$，FP32 差 $2^{e-23}$。logit 是 3 时 BF16 的间距是 $2^{-6} \approx 0.016$，是 40 时是 0.25。交叉熵是 $\log Z$ 和 $z_y$ 两个数的差，两者都在 40 附近、又都存成 BF16 时，各自的舍入误差就到了 0.1 的量级，比训练中每一步交叉熵的变化大得多。Chameleon（2405.09818）§2.3 说，他们混合图文训练时，各个模态在共享的权重上靠慢慢加大范数「竞争」，超出 BF16 的有效表示范围以后就发散了；不做图像生成的消融没有发散。
 
 **Adam 与 $2/\eta$。** 在一个二次的 loss 上用学习率 $\eta$ 做梯度下降，曲率大于 $2/\eta$ 的方向每一步都会越过最低点、越走越远。Adam 记下第 $t$ 步梯度 $g_t$ 和 $g_t^2$（逐个坐标平方）的指数移动平均 $m_t$、$v_t$，衰减系数是 $\beta_1$、$\beta_2$，偏差校正后记作 $\hat m_t$、$\hat v_t$。它相当于用 $1/(\sqrt{\hat v_t} + \epsilon)$ 给每个坐标换了学习率，$\epsilon$ 是分母里防止除以 0 的小常数。Bai 等（2506.04805）v2 看的是预条件以后的 Hessian，$v_t$ 衰减时它的最大特征值变大，超过 $2/\eta$ 时不稳定开始，梯度方向上的曲率也超过 $2/\eta$ 时 loss 才上升（v2 §5）。
 
@@ -166,6 +166,6 @@ PaLM 的 z-loss 系数 $10^{-4}$、OLMo 2 和 Chameleon 用的值，都是各自
 
 ## 手撕
 
-CPU 上的 PyTorch：`log_z` 先减最大值再求 $\log\sum_j e^{z_j}$，`cross_entropy` 和 `z_loss` 都从它算，`z_loss_grad` 是解析梯度，`bf16_spacing` 用 `torch.frexp` 求 BF16 的间距，`SpikeGuard` 拿 loss 和它的指数移动平均比，`train_with_rollback` 在一个只有一个参数的玩具模型上演示回到 checkpoint、跳过 batch。图里的读数 `figure_readouts` 也在 `training_stability.py` 里，下面的代码没有列出。测试核对解析梯度和 autograd 一致、平移时交叉熵不变、z-loss 的变化和 $(\log Z + c)^2$ 一致、BF16 的间距和 `torch.bfloat16` 的舍入一致，以及在一串人为放进坏数据的 batch 上，回滚在正确的一步触发、跳过正确的 batch、恢复后和去掉这些 batch 直接训练完全一样。
+CPU 上的 PyTorch：`log_z` 先减最大值再求 $\log\sum_j e^{z_j}$，`cross_entropy` 和 `z_loss` 都从它算，`z_loss_grad` 是解析梯度，`bf16_spacing` 用 `torch.frexp` 求 BF16 的间距，`SpikeGuard` 拿 loss 和它的指数移动平均比，`train_with_rollback` 在一个只有一个参数的玩具模型上演示回到 checkpoint、跳过 batch。图里的读数 `figure_readouts` 也在 `training_stability.py` 里，下面的代码没有列出。测试核对解析梯度和 autograd 一致、平移时交叉熵不变、z-loss 的变化和 $(\log Z + c)^2$ 一致、BF16 的间距和 `torch.bfloat16` 的舍入一致，以及在一串人为放进坏数据的 batch 上，回滚在正确的一步触发、跳过正确的 batch、恢复后和去掉这些 batch 直接训练完全一样；换一个 checkpoint 间隔、回滚上限或指数移动平均的衰减系数，结果也跟着变。
 
 <AnnotatedCode src="pretraining/training_stability.py" region="main" />

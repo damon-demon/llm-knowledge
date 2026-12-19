@@ -115,7 +115,7 @@ test('the code solves for the tokens, adds the two costs and bisects the derivat
   await expect(article).toContainText('「RL scaling：ProRL 与 ScaleRL」那一页');
 });
 
-test('training takes the accent colour, inference a dashed purple, the total the text colour, and the two dots stand apart, in dark mode', async ({ page }) => {
+test('training takes the accent colour, inference a dashed purple, the total the text colour, and the two dots stand apart, in dark mode, and the optimal dot takes --warn in light mode too', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   const fig = await open(page);
   const style = (loc: Locator, prop: 'fill' | 'stroke' | 'strokeDasharray' | 'strokeWidth') => loc.evaluate((el, p) => getComputedStyle(el)[p], prop);
@@ -137,6 +137,11 @@ test('training takes the accent colour, inference a dashed purple, the total the
   expect(await style(fig.locator('.icx__curve.icx__total .icx__hit'), 'stroke')).toBe('rgba(0, 0, 0, 0)');
   await fig.locator('circle.icx__opt[data-hl]').evaluate((el) => el.setAttribute('data-hl-on', ''));
   expect(await style(fig.locator('circle.icx__opt[data-hl]'), 'stroke')).toBe(want.total);
+  // 浅色下 --warn 和 --warn-text 不同（深色里两者相同），圆点用的是 --warn；主题在加载时定，所以重新打开页面
+  await page.emulateMedia({ colorScheme: 'light' });
+  const light = await open(page);
+  expect(await tokenColor(page, '--warn')).not.toBe(await tokenColor(page, '--warn-text'));
+  expect(await style(light.locator('circle.icx__opt[data-hl]'), 'fill')).toBe(await tokenColor(page, '--warn'));
 });
 
 /** 出了画板的字，和图例里相互压住的段 */
