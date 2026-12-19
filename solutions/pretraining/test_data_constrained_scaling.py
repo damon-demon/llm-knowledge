@@ -37,8 +37,8 @@ def test_no_repeats_is_the_unique_data_and_few_repeats_are_almost_fresh():
         effective_data(1.0, -1)
     with pytest.raises(ValueError, match="R_D = -1"):
         marginal_value(-1)
-    # R_D* 不是正数（含 0、负数、nan）时四个函数都拒绝，和 effective-data.ts 的 checkStar 一样
-    for bad in (0, -5.0, float("nan")):
+    # R_D* 不是有限的正数（含 0、负数、nan、inf）时四个函数都拒绝，和 effective-data.ts 的 checkStar 一样
+    for bad in (0, -5.0, float("nan"), float("inf")):
         for call in (lambda: effective_data(1.0, 1, bad), lambda: marginal_value(1, bad), lambda: max_effective(1.0, bad), lambda: repetitions_for(1.5, bad)):
             with pytest.raises(ValueError, match=r"R_D\* = .* must be positive"):
                 call()

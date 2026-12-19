@@ -173,6 +173,6 @@ $P$ 是过拟合的系数。重复的 token 一边继续让数据项变小，一
 
 ## 手撕
 
-纯 Python：`raw_tokens` 是训几遍时的原始 token 数，`effective_data` 是式 5 的有效数据量，`marginal_value` 是最后一遍里一个 token 的价值，`max_effective` 是上限，`repetitions_for` 反过来求 $D'/U_D$ 到某个值要重复几次。图里的读数和 `figure_readouts` 给出的一样。
+纯 Python：`raw_tokens` 是训几遍时的原始 token 数，`effective_data` 是式 5 的有效数据量，`marginal_value` 是最后一遍里一个 token 的价值，`max_effective` 是上限，`repetitions_for` 反过来求 $D'/U_D$ 到某个值要重复几次。图里的读数和 `figure_readouts` 给出的一样。`_check_star` 检查 $R_D^{*}$ 是有限的正数，也在 `data_constrained_scaling.py` 里，本页「手撕」一节没有列出。
 
 <AnnotatedCode src="pretraining/data_constrained_scaling.py" region="main" />
