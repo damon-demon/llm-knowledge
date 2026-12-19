@@ -132,6 +132,9 @@ test('the code is the hand-written solution of the page, and the page has five q
     '「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页',
   ])
     await expect(article).toContainText(t);
+  // datamix-why 的答案里也指向这两页，和正文分开查
+  for (const t of ['「数据受限的 scaling：重复的 token 值多少」那一页', '「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页'])
+    await expect(page.locator('#interview .qi[data-qid="datamix-why"]'), t).toContainText(t);
   await expect(page.locator('#gl-dro')).toHaveCount(1);
   await expect(page.locator('#gl-dro .gl-pop__link')).toHaveCount(0); // 当前页就是详解
 });

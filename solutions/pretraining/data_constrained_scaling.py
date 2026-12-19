@@ -19,7 +19,7 @@ def _check_star(r_star):
 # @region:main
 def raw_tokens(u_d, epochs):
     # @step:1 训 epochs 遍：原始 token 数 D = U_D·epochs，重复的次数 R_D = epochs − 1（训一遍时 R_D = 0）
-    if epochs < 1:
+    if not (epochs >= 1 and math.isfinite(epochs)):
         raise ValueError(f"epochs = {epochs} must be at least 1")
     return u_d * epochs  # @hl:raw
 
@@ -27,7 +27,7 @@ def raw_tokens(u_d, epochs):
 def effective_data(u_d, r_d, r_star=R_D_STAR):
     # @step:2 每多重复一遍，这一遍的 token 的价值再乘上约 e^(−1/R_D*)，加起来是 D′
     _check_star(r_star)
-    if r_d < 0:
+    if not (r_d >= 0 and math.isfinite(r_d)):
         raise ValueError(f"R_D = {r_d} must be non-negative")
     return u_d + u_d * r_star * -math.expm1(-r_d / r_star)  # @hl:eff
 
@@ -35,7 +35,7 @@ def effective_data(u_d, r_d, r_star=R_D_STAR):
 def marginal_value(r_d, r_star=R_D_STAR):
     # @step:3 D′ 对 R_D 的导数除以 U_D：最后一遍里一个 token 值多少个新 token
     _check_star(r_star)
-    if r_d < 0:
+    if not (r_d >= 0 and math.isfinite(r_d)):
         raise ValueError(f"R_D = {r_d} must be non-negative")
     # 💡 它在 R_D = R_D*·ln 2（约 10.7）时降到一半，在 R_D = R_D* 时是 1/e
     return math.exp(-r_d / r_star)  # @hl:marg

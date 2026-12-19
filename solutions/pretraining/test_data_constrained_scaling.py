@@ -27,6 +27,9 @@ def test_raw_tokens_count_every_pass_and_one_epoch_has_no_repeats():
     assert raw_tokens(10.0, 4) == 40.0
     with pytest.raises(ValueError, match="epochs = 0.5"):
         raw_tokens(10.0, 0.5)
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="epochs = "):
+            raw_tokens(10.0, bad)
 
 
 def test_no_repeats_is_the_unique_data_and_few_repeats_are_almost_fresh():
@@ -37,6 +40,11 @@ def test_no_repeats_is_the_unique_data_and_few_repeats_are_almost_fresh():
         effective_data(1.0, -1)
     with pytest.raises(ValueError, match="R_D = -1"):
         marginal_value(-1)
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="R_D = "):
+            effective_data(1.0, bad)
+        with pytest.raises(ValueError, match="R_D = "):
+            marginal_value(bad)
     # R_D* 不是有限的正数（含 0、负数、nan、inf）时四个函数都拒绝，和 effective-data.ts 的 checkStar 一样
     for bad in (0, -5.0, float("nan"), float("inf")):
         for call in (lambda: effective_data(1.0, 1, bad), lambda: marginal_value(1, bad), lambda: max_effective(1.0, bad), lambda: repetitions_for(1.5, bad)):
@@ -124,6 +132,7 @@ def test_figure_readouts_match_the_page():
     # 不小于 0.001 写三位小数，更小的写成 a.bc×10⁻ⁿ
     assert fmt_value(0.001) == "0.001"
     assert fmt_value(0.0012) == "0.001"
+    assert fmt_value(0.00099) == "9.90×10⁻⁴"
     assert fmt_value(0.0005) == "5.00×10⁻⁴"
     with pytest.raises(ValueError, match="value 0"):
         fmt_value(0)

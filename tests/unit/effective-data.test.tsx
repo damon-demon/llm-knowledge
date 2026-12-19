@@ -97,6 +97,9 @@ describe('the readouts', () => {
   it('three decimals down to 0.001, smaller values as a power of ten', () => {
     expect(edFmtValue(1)).toBe('1.000');
     expect(edFmtValue(0.0012)).toBe('0.001');
+    expect(edFmtValue(0.001)).toBe('0.001');
+    expect(edFmtValue(0.00099)).toBe('9.90×10⁻⁴');
+    expect(() => edFmtValue(1.5)).toThrow('value 1.5');
     expect(edFmtValue(3.37e-6)).toBe('3.37×10⁻⁶');
     expect(() => edFmtValue(0)).toThrow('value 0');
   });

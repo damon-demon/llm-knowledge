@@ -168,6 +168,8 @@ describe('the stepper', () => {
     expect(DRM_STEPS[3].caption).toContain('网页 0.316、代码 0.435、数学 0.248');
     expect(DRM_STEPS[3].caption).toContain('c = 0.1');
     expect(DRM_STEPS[3].caption).toContain('论文是 10⁻³');
+    expect(DRM_STEPS[3].caption).toContain('这是 v3 起的值，v1、v2 是 10⁻⁴');
+    expect(DRM_STEPS[2].caption).toContain('只有 exp(ηλ) 高于加权平均的领域权重变大');
     expect(DRM_STEPS[4].caption).toContain('第 1 轮 0.316 / 0.435 / 0.248，第 2 轮 0.327 / 0.447 / 0.227，第 3 轮 0.344 / 0.437 / 0.219');
     expect(DRM_STEPS[4].caption).toContain('网页 0.329、代码 0.440、数学 0.231');
     expect(DRM_STEPS[4].caption).toContain('示意');

@@ -156,6 +156,12 @@ test('the code has the raw tokens, the effective data, the last pass, the ceilin
     '把网页改写成别的说法是重复之外另一种多用数据的办法，见「预训练里的合成数据：改写、教科书与模型崩溃」那一页。',
   ])
     await expect(article).toContainText(t);
+  // 两道题的答案里各指向一页，和正文的整句分开查
+  for (const [qid, t] of [
+    ['multiepoch-compare', '「网页数据流水线：去重与质量过滤」那一页'],
+    ['multiepoch-mixture', '「数据配比：DoReMi、Data Mixing Laws 与 RegMix」那一页'],
+  ] as const)
+    await expect(page.locator(`#interview .qi[data-qid="${qid}"]`), qid).toContainText(t);
 });
 
 test('the curve and its dot take the accent, the diagonal the secondary text colour, and the hit strokes stay transparent when lit, in dark mode and again in light mode', async ({ page }) => {
@@ -242,6 +248,8 @@ test('scaling-laws, data-curation, data-mixing and synthetic-data point here, fi
   }
   await page.goto('pretraining/scaling-laws/');
   await expect(page.locator('#interview .qi[data-qid="scalelaw-three-methods"]')).toContainText(TITLE);
+  await page.goto('pretraining/inference-aware-scaling/');
+  await expect(page.locator('#interview .qi[data-qid="overtrain-fit"]')).toContainText(TITLE);
   await page.goto('pretraining/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 6)).toEqual(['scaling-laws', 'inference-aware-scaling', 'training-stability', 'data-curation', 'data-mixing', 'data-constrained-scaling']);
