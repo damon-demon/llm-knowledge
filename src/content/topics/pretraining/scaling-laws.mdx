@@ -87,7 +87,7 @@ questions:
       - `fit_power_law(x, y, offset)` 对 `x` 和 `y - offset` 取对数以后做最小二乘。在算力最优的那条线上 $\mathcal L - E \propto C^{-\alpha\beta/(\alpha+\beta)}$，测试用 Chinchilla 的拟合值核对拟合出的指数；不减掉偏移时，拟合 `3 * x**-0.25 + 1.7` 得到的指数差 0.1 以上。
       - 图里的取点是 `isoflop_points`：$\log_{10} N$ 从 6 到 12，每 1/4 个数量级一个模型，取 loss 最低的和两边各 3 个。滑块的 64 种取值下，拟合的斜率和 $\beta/(\alpha+\beta)$ 都差不到 0.0012；$\alpha = 0.15$、$\beta = 0.50$ 时顶点比闭式解偏小 0.054 到 0.057 个数量级。
       - 这里只用 NumPy 的多项式拟合。方法三的 Huber 拟合要用迭代的优化器（Chinchilla 用 `L-BFGS`），本页没有实现。
-related: [params-flops, inference-aware-scaling, moe-fine-grained-shared]
+related: [params-flops, inference-aware-scaling, training-stability, moe-fine-grained-shared]
 papers:
   - { title: "Deep Learning Scaling is Predictable, Empirically", arxiv: "1712.00409", year: 2017 }
   - { title: "Scaling Laws for Neural Language Models", arxiv: "2001.08361", year: 2020 }

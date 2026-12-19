@@ -58,7 +58,7 @@ questions:
       - 先 norm 后 RoPE：$(R_m\Gamma\hat q)^\top(R_n\Gamma\hat k) = (\Gamma\hat q)^\top R_{n-m}\,(\Gamma\hat k)$，仍然只依赖相对位置 $n - m$；
       - 先 RoPE 后 norm：$(\Gamma R_m\hat q)^\top(\Gamma R_n\hat k) = \hat q^\top R_m^\top\Gamma^2R_n\,\hat k$。$\Gamma^2$ 和旋转不交换（除非每一对维度的 $\gamma$ 相同），结果同时依赖 $m$ 和 $n$，相对位置的性质就没了。
 
-      追问：QK-norm 和 z-loss 管的是两回事。QK-norm 限制 attention 的 logit；z-loss 惩罚输出层 softmax 的 $\log Z$，防止输出 logit 漂移。
+      追问：QK-norm 和 z-loss 管的是两回事。QK-norm 限制 attention 的 logit；z-loss 惩罚输出层 softmax 的 $\log Z$，防止输出 logit 漂移。推导和其他来源的 loss spike 见「训练稳定性：loss spike、z-loss 与输出 logit 发散」那一页。
   - id: qk-norm-vs-capping
     type: 对比
     q: QK-norm、logit soft-capping、QK-Clip 都是为了限制 attention logit，有什么区别？
@@ -83,7 +83,7 @@ questions:
       - 只在需要时打开 QK-norm：QK-Guard（2608.02091），检测到 QK 谱开始失控时才启用。
 
       面试时可以这样总结：QK-norm 是 OLMo 2、Qwen3、Gemma 3 等的默认选项（MLA 系的 Kimi K2 没用，改用 QK-Clip），因为便宜、稳定；它的代价（丢掉范数信息）有新工作在补，但还缺少大规模验证。
-related: [attention-basics, gated-attention, attention-variants, norm-placement]
+related: [attention-basics, gated-attention, attention-variants, norm-placement, training-stability]
 papers:
   - { title: "Query-Key Normalization for Transformers", arxiv: "2010.04245", year: 2020 }
   - { title: "Scaling Vision Transformers to 22 Billion Parameters", arxiv: "2302.05442", year: 2023 }

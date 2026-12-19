@@ -51,7 +51,7 @@ questions:
       - **为什么不直接裁剪 logits**：论文说裁剪发生在舍入误差之后，反而造成更大的不连续（从某种角度看，裁剪本身就是一种舍入误差）；z-loss 让模型自己产生小的 logits。
       - **和辅助损失的区别**：z-loss 只看 logits 的大小，不看分给谁。每个 logit 都加同一个常数 $c$，softmax 不变、负载不变，$\log \sum_j e^{z_j}$ 却也加上了 $c$，z-loss 跟着变（本页「手撕」一节的测试加 5，z-loss 变大）；辅助损失只看分配和概率，不管 logits 的绝对大小。两者常一起用。
 
-      追问：论文的脚注说，他们也试过在 attention 的 logits 上加 z-loss，同样改善了不稳定，不伤质量。论文说 router z-loss 是从 Mesh TensorFlow 里用在最后一层 softmax logits 上的 z-loss 改来的；输出层上的那一项管的是预训练里输出 softmax 的数值稳定。
+      追问：论文的脚注说，他们也试过在 attention 的 logits 上加 z-loss，同样改善了不稳定，不伤质量。论文说 router z-loss 是从 Mesh TensorFlow 里用在最后一层 softmax logits 上的 z-loss 改来的；输出层上的那一项管的是预训练里输出 softmax 的数值稳定，见「训练稳定性：loss spike、z-loss 与输出 logit 发散」那一页。
   - id: moe-lb-compare
     type: 对比
     q: 对照本页「图示」一节，比较第 2 步的辅助损失和第 3、4 步的 aux-loss-free：两种做法各改动了什么、靠什么让负载变均匀？第 5 步的 token 9 说明了什么？
@@ -104,7 +104,7 @@ questions:
       - **aux-loss-free**：按 $s + b$ 选，门权重从原始的 $s$ 里取；更新只看负载和平均之差的符号。
       - **统计范围**：按 micro-batch 时每块各算一次再平均；按整个 batch 时 $f$ 在所有 token 上一起数。
       - **测试**：均匀时是 1、塌缩时是 $N$；top-2 按 $kT$ 次分配算；对概率的梯度是 $N f_i / T$；z-loss 的值、logits 都加 5 以后变大；两项加权的总和；偏置改变选择、不改门权重；更新的方向；本页图里的玩具例子 3 次更新均衡；只有 1 个 micro-batch 时两种统计一样；第 6 步的 1.341 对 1.000。
-related: [moe-basics, moe-fine-grained-shared, moe-inference]
+related: [moe-basics, moe-fine-grained-shared, moe-inference, training-stability]
 papers:
   - { title: "Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer", arxiv: "1701.06538", year: 2017 }
   - { title: "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity", arxiv: "2101.03961", year: 2021 }
