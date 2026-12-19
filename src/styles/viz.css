@@ -1883,3 +1883,26 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .icx__read b { color: var(--accent); white-space: nowrap; }
 .icx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .icx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- ZLossExplorer（training-stability：logit 整体平移、缩放时的 log Z、交叉熵、z-loss、梯度和 BF16 的间距） ---------- */
+.zlx .viz-svg { max-width: 480px; margin-inline: auto; }
+.zlx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .zlx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .zlx__name { font-size: 10px; fill: var(--text); }
+.viz-svg .zlx__tick, .viz-svg .zlx__name { font-family: var(--font-sans); pointer-events: none; }
+/* 16 个 z′ 是灰色短竖线，正确的 token 用主色、更粗，画在最后；log Z 是警示色的竖线 */
+.zlx__tok { stroke: var(--text-2); stroke-width: 1.2; }
+.zlx__tok--y { stroke: var(--accent); stroke-width: 2.5; }
+.zlx__lz { fill: var(--warn); }
+.viz-svg .zlx__hit, .viz-svg [data-hl-on] .zlx__hit { fill: transparent; stroke: none; }
+/* 交叉熵的梯度是灰色条形，正确的 token 用主色；z-loss 的梯度用警示色 */
+.zlx__bars--ce .zlx__bar { fill: var(--text-2); }
+.zlx__bars--ce .zlx__bar--y { fill: var(--accent); }
+.zlx__bars--z .zlx__bar { fill: var(--warn); }
+.zlx__bars[data-hl-on] .zlx__bar { stroke: var(--text); stroke-width: 1; }
+.zlx__logz[data-hl-on] .zlx__lz { stroke: var(--text); stroke-width: 1; }
+.zlx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.zlx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.zlx__read b { color: var(--accent); white-space: nowrap; }
+.zlx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.zlx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
