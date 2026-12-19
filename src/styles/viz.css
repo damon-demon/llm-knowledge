@@ -1857,3 +1857,29 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .slx__read b { color: var(--accent); white-space: nowrap; }
 .slx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .slx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- InferenceCostExplorer（inference-aware-scaling：loss 固定时训练、推理和合计的算力随参数量怎样变） ---------- */
+.icx .viz-svg { max-width: 480px; margin-inline: auto; }
+.icx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .icx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .icx__name { font-size: 10px; fill: var(--text); }
+/* 10²⁴ 这样的上标数字在等宽字体里留出整格的空，这张图的字用无衬线字体 */
+.viz-svg .icx__tick, .viz-svg .icx__name { font-family: var(--font-sans); }
+.icx__line { fill: none; stroke-width: 1.8; }
+/* 训练用主色，推理用紫色虚线，合计用正文色的粗线；图例的短线和曲线是同一个 class */
+.icx__train .icx__line { stroke: var(--accent); }
+.icx__infer .icx__line { stroke: var(--viz-latent); stroke-dasharray: 4 3; }
+.icx__total .icx__line { stroke: var(--text); stroke-width: 2.2; }
+/* 曲线细，另画一条透明的粗线接指针；圆点画在它们上面 */
+.viz-svg .icx__hit, .viz-svg [data-hl-on] .icx__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.icx__chin { fill: var(--surface); stroke: var(--text); stroke-width: 1.5; }
+.icx__opt { fill: var(--warn); stroke: var(--surface); stroke-width: 1; }
+.icx__curve[data-hl-on] .icx__line { stroke-width: 3.2; }
+.viz-svg .icx__opt[data-hl-on], .viz-svg .icx__key[data-hl-on] .icx__opt { stroke: var(--text); stroke-width: 1.5; }
+.icx__chin[data-hl-on], .icx__key[data-hl-on] .icx__chin { stroke-width: 2.5; }
+.viz-svg .icx__tick, .viz-svg .icx__name { pointer-events: none; }
+.icx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.icx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.icx__read b { color: var(--accent); white-space: nowrap; }
+.icx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.icx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
