@@ -70,7 +70,7 @@ const PANELS: Record<RfKind, RfPanel> = {
       line('摆放', '默认分卡（`separation`）；`NCCL` 同步要求训练和生成不共用卡'),
       line('同步', '`max_head_offpolicyness` 默认 0，就是同步，大于 0 是异步；也能 partial rollout'),
       line('过时', '最多落后的版本数就是这个参数，文档说常用 2 到 8'),
-      line('权重', '默认 `xccl`（`NCCL` 广播），也可以经磁盘；论文里经分布式存储'),
+      line('权重', '默认 `xccl`（`NCCL` 广播），也可以经磁盘；论文 v5 里经分布式存储'),
     ],
   },
 };

@@ -53,7 +53,7 @@ def simulate(lengths, eta, partial, max_ticks=10_000):
         if trainer is None and k < K and all(done[k * B : (k + 1) * B]):
             trainer = TT  # 训练端空着、第 k + 1 个 batch 也写完了
             updates.append((t, t + TT))
-        # @step:3 放行：第 j 个请求要 ⌊j/B⌋ ≤ v_eng + η 才开始（AReaL 的式 3）
+        # @step:3 放行：第 j 个请求要 ⌊j/B⌋ ≤ v_eng + η 才开始（AReaL v5 的式 3）
         # ⚠️ η = 0 就是同步：下一个 batch 要等新版本到了才开始写
         for s in range(S):
             if slots[s] is None and not pending and nxt < n and nxt // B <= v_eng + eta:  # @hl:admit

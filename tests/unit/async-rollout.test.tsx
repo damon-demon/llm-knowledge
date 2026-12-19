@@ -114,7 +114,7 @@ describe('the simulator', () => {
       expect(r.staleness[j]).toBe(Math.floor(j / 4) - own[0].version);
     }
     expect(r.staleness).toEqual(STALE_HEAVY_2_ON);
-    // 按 token 平均比按回答小：接着写的部分用的是新版本
+    // 这个设置下按 token 平均比按回答小：接着写的部分用的是新版本
     expect(r.tokStaleMean).toBeLessThan(r.staleMean);
   });
 
@@ -152,6 +152,8 @@ describe('the simulator', () => {
     expect(() => arSimulate(AR_LENGTHS.some, 1.5, false)).toThrow();
     expect(() => arSimulate(AR_LENGTHS.some.slice(1), 1, false)).toThrow();
     expect(() => arSimulate([0, ...AR_LENGTHS.some.slice(1)], 1, false)).toThrow();
+    // 长度不是整数：守卫拒绝它，而不是跑满上限才报错
+    expect(() => arSimulate([2.5, ...AR_LENGTHS.some.slice(1)], 1, false)).toThrow('need 24 positive integer lengths');
     expect(() => arSimulate(AR_LENGTHS.some, 0, false)).not.toThrow();
     // 最多跑几格：长尾重、η = 0 正好要 72 格
     expect(() => arSimulate(AR_LENGTHS.heavy, 0, false, 71)).toThrow();

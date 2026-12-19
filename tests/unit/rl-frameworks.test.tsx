@@ -107,7 +107,7 @@ describe('RlFwPanel', () => {
       'place|摆放|摆放|默认分卡（`separation`）；`NCCL` 同步要求训练和生成不共用卡',
       'async|同步|同步|`max_head_offpolicyness` 默认 0，就是同步，大于 0 是异步；也能 partial rollout',
       'async|过时|过时|最多落后的版本数就是这个参数，文档说常用 2 到 8',
-      'wsync|权重|权重|默认 `xccl`（`NCCL` 广播），也可以经磁盘；论文里经分布式存储',
+      'wsync|权重|权重|默认 `xccl`（`NCCL` 广播），也可以经磁盘；论文 v5 里经分布式存储',
     ]);
   });
 
@@ -127,5 +127,7 @@ describe('RlFwPanel', () => {
     // 一组之外的文字不以标点开头，也不以「（」结尾
     for (const k of RF_KINDS) for (const t of render(k).matchAll(/<span>([^<]*)<\/span>/g)) expect(t[1], t[1]).not.toMatch(/^[，、；：。）]|（$/);
     expect(count(render('slime'), /<code>/g)).toBe(5);
+    expect(count(render('openrlhf'), /<code>/g)).toBe(5);
+    expect(count(render('areal'), /<code>/g)).toBe(5);
   });
 });

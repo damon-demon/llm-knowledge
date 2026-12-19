@@ -93,7 +93,7 @@ def test_the_bound_is_reached_and_counts_versions_not_ticks():
     assert max(simulate(LENGTHS["some"], 3, True)["stale"]) == 2
     r = simulate(LENGTHS["heavy"], 2, True)
     assert r["stale"] == [0, 0, 0, 0, 1, 1, 1, 1] + [2] * 16
-    # 按回答取最旧的一段；按 token 平均时接着写的部分用的是新版本，所以更小
+    # 按回答取最旧的一段；按 token 平均时接着写的部分用的是新版本，这个设置下更小
     assert r["stale"] == [j // B - vs[0] for j, vs in enumerate(r["versions"])]
     assert r["stale_tok"] < sum(r["stale"]) / 24
 
@@ -126,6 +126,8 @@ def test_rejects_bad_inputs():
         simulate(LENGTHS["some"][1:], 1, False)
     with pytest.raises(ValueError):
         simulate([0] + LENGTHS["some"][1:], 1, False)
+    with pytest.raises(ValueError):
+        simulate([2.5] + LENGTHS["some"][1:], 1, False)
     simulate(LENGTHS["some"], 0, False)
     with pytest.raises(RuntimeError):
         simulate(LENGTHS["heavy"], 0, False, max_ticks=71)
