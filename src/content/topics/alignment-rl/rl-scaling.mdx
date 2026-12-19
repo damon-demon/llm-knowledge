@@ -102,7 +102,7 @@ import ScalingCurveExplorer from '@/components/viz/ScalingCurveExplorer';
 
 ## 直觉
 
-预训练有成熟的 scaling law：算力、数据、参数量加上去，loss 沿着一条幂律往下走。RL 后训练要回答同一个问题：算力继续加，成绩还能涨多少，哪个 recipe 更值得放大？
+预训练有成熟的 scaling law：算力、数据、参数量加上去，loss 沿着一条幂律往下走。RL 后训练要回答同一个问题：算力继续加，成绩还能涨多少，哪个 recipe 更值得放大？预训练的幂律怎么拟合、怎么外推，见「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页。
 
 难点在于成绩有上限。通过率不会超过 1，不同的 recipe 到顶的位置也不一样。ScaleRL 把一个 recipe 的训练曲线概括成两个数：最后能到多高（渐近值 $A$），以多快的速度接近它（效率 $B$）。
 

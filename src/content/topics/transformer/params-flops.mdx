@@ -87,7 +87,7 @@ questions:
 
       都是每个参数约 20 个 token。按这个结论，他们用 Gopher 的算力训练了 70B 参数、1.4T token 的 Chinchilla，而当时的大模型多数只训了约 300B token（Gopher 是 280B 参数、300B token）。
 
-      **现在的模型为什么远超 20。** Chinchilla 只优化训练算力。模型训完要部署很久，推理成本和参数量成正比，所以宁可用更多 token 训一个小一点的模型：Llama 2 7B 训了 2.0T token，约每个参数 297 个。Llama 3 论文（2407.21783）也写明：较小的模型训得远比算力最优更久；405B 的旗舰按他们自己的 scaling law 大致是这份算力下的最优大小（外推到 $3.8\times10^{25}$ FLOPs 得到 402B 参数、16.55T token）。405B 实际训了 15.6T token，$6 \times 405\times10^9 \times 15.6\times10^{12} = 3.79\times10^{25}$，和论文写的 $3.8\times10^{25}$ FLOPs 对得上。
+      **现在的模型为什么远超 20。** Chinchilla 只优化训练算力。模型训完要部署很久，推理成本和参数量成正比，所以宁可用更多 token 训一个小一点的模型：Llama 2 7B 训了 2.0T token，约每个参数 297 个。Llama 3 论文（2407.21783）也写明：较小的模型训得远比算力最优更久；405B 的旗舰按他们自己的 scaling law 大致是这份算力下的最优大小（外推到 $3.8\times10^{25}$ FLOPs 得到 402B 参数、16.55T token）。405B 实际训了 15.6T token，$6 \times 405\times10^9 \times 15.6\times10^{12} = 3.79\times10^{25}$，和论文写的 $3.8\times10^{25}$ FLOPs 对得上。scaling law 怎么拟合、Kaplan 与 Chinchilla 差在哪，见「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页。把推理成本算进来，见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页。
   - id: params-flops-time
     type: 计算
     q: Llama 2 7B 训了 2.0T token，论文报告用了 184,320 个 A100-80GB 的 GPU 小时。A100 的矩阵乘峰值（16 位浮点、不用 2:4 稀疏）按每秒 $312\times10^{12}$ FLOPs 算（PaLM 附录 B 用的数），反推 MFU 是多少？如果换成 2048 张卡、MFU 40%，要训几天？
@@ -140,7 +140,7 @@ questions:
       2. 共享嵌入时，数参数把输出矩阵算两遍，或者算 FLOPs 时把输出矩阵那次矩阵乘漏掉；
       3. 把输入嵌入也当成矩阵乘算 FLOPs（Chinchilla 附录 F 就这样计入，属于口径约定；实际执行的只是查表）；
       4. attention 那一项写成 $6LTq$（只算了 $QK^\top$，或按 causal 减了半却没说明口径）。
-related: [glu-ffn, weight-tying, attention-variants, attention-basics]
+related: [glu-ffn, weight-tying, attention-variants, attention-basics, scaling-laws]
 papers:
   - { title: "Scaling Laws for Neural Language Models", arxiv: "2001.08361", year: 2020 }
   - { title: "Training Compute-Optimal Large Language Models", arxiv: "2203.15556", year: 2022 }
