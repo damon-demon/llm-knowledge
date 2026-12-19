@@ -83,7 +83,7 @@ questions:
       - `lsh_candidates` 按（第几段，这一段的 $r$ 个值）分桶，同桶的两篇是候选对；签名长度不是 $b\cdot r$ 就报错。测试用 2000 对、每位以概率 0.7 相等的签名（固定种子），$b = 14$、$r = 8$ 时成为候选的比例 0.5465，公式是 0.5645。
       - `near_duplicates` 先找候选、再算真正的 Jaccard、只留不低于 $t$ 的。验证能去掉假阳性，漏掉的对找不回来；$b = 20$、$r = 1$ 时只前一半相同的一对也会成为候选，验证把它去掉；它的 Jaccard 正好是 96/296，$t$ 取这个数时留下、再大一点就去掉。测试还核对 $n$ 和 `seed` 都用到了：按单个词切，这一对的 Jaccard 是 1/3；$b = 1$、$r = 2$ 时换个种子，候选就不一样（固定种子）。
       - `candidate_probability`、`lsh_threshold`、`steepest_point`、`error_rates` 和图里的公式一样，测试逐条核对图里的读数。
-related: [data-mixing]
+related: [data-mixing, data-constrained-scaling]
 papers:
   - { title: "On the resemblance and containment of documents", url: "https://doi.org/10.1109/SEQUEN.1997.666900", year: 1997 }
   - { title: "Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer", arxiv: "1910.10683", year: 2019 }

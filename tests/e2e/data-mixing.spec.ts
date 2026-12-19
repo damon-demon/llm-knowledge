@@ -166,7 +166,7 @@ test('the bars take the accent, negative excess losses the warning text colour, 
   expect(await style(fig.locator('rect.drx__fill').first(), 'fill')).toBe(await tokenColor(page, '--accent'));
 });
 
-test('the figure fits at every step, data-curation and difficulty-curriculum list it, and it is the fifth page of the module', async ({ page }) => {
+test('the figure fits at every step, data-curation, data-constrained-scaling and difficulty-curriculum list it, and it is the fifth page of the module', async ({ page }) => {
   test.slow();
   const fig = await stepTo(page, 0);
   const next = fig.getByRole('button', { name: '下一步 →' });
@@ -186,7 +186,7 @@ test('the figure fits at every step, data-curation and difficulty-curriculum lis
     expect(out, `step ${s + 1}`).toEqual([]);
   }
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['data-curation', 'difficulty-curriculum']);
+  expect(related.sort()).toEqual(['data-constrained-scaling', 'data-curation', 'difficulty-curriculum']);
   await page.goto('pretraining/data-curation/');
   await expect(page.locator('#related a[href$="pretraining/data-mixing/"]')).toHaveCount(1);
   await expect(page.locator('.article')).toContainText(TITLE);

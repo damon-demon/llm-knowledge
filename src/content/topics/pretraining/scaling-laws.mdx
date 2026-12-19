@@ -54,7 +54,7 @@ questions:
       - **方法二，`IsoFLOP`（§3.2）。** 9 个算力预算（$6\times10^{18}$ 到 $3\times10^{21}$ FLOPs），每个预算扫模型大小，cosine 的长度和 token 数匹配，看最终的 loss；对每条曲线拟合抛物线取最低点，$a = 0.49$。论文没写抛物线用了几个点、在多宽的范围里拟合，也没写横轴取不取对数；图 3 的横轴是对数坐标的参数量。
       - **方法三，参数化的 loss（§3.3）。** 用方法一、二的所有最终 loss 拟合 $\hat{\mathcal L}(N,D)$，目标是预测和观测的 $\log$ loss 之差的 Huber 损失（式 3；误差小于 $\delta = 10^{-3}$ 时按平方、大于时按绝对值，附录 D.2 说 $\delta$ 取大了会过拟合小算力的点、对大的留出运行预测变差），`L-BFGS`，在一组初值里取最好的（附录 D.2），再用式 4 得 $a = 0.46$。§3.4 说小算力（$C \le 10^{21}$）的点残差大，Huber 损失把它们当成离群点，加上前沿的弯曲，方法三给出的 $N_{\text{opt}}$ 比另两种小。
       - **在图上看方法二的假设。** 本页的图用玩具照方法二的做法取点：每个预算在 $\log N$ 上每 1/4 个数量级取一个模型，取 loss 最低的和两边各 3 个拟合抛物线。$\alpha = \beta$ 时曲线在 $\log N$ 上左右对称，顶点正好是闭式解；$\alpha = 0.15$、$\beta = 0.50$ 时曲线左边缓、右边陡，四个顶点都比闭式解偏小 0.054 到 0.057 个数量级。偏得差不多，所以斜率 0.768 和闭式解的 0.769 几乎一样；每参数 token 数却偏大约三成，$6\times10^{20}$ FLOPs 时是 153 对 118（玩具的数，按式子算的）。指数比系数稳，按 `IsoFLOP` 的顶点定每参数多少 token 时，要看取点的范围。
-      - **共同的前提。** 三种方法用的都是同一份数据（`MassiveText`）、同一种训练配方下的 loss。附录 C 在 `C4` 和 `GitHub` 代码上各做 4 个预算的方法二，$a$ 是 0.50 和 0.53（表 A2），论文认为这说明只要不训超过一个 epoch，结论不依赖数据集；$E$、$A$、$B$ 这些系数换了数据或配方要重新拟合。数据不够、要重复多轮时怎样算，在本模块后面讲数据受限 scaling 的那一页。
+      - **共同的前提。** 三种方法用的都是同一份数据（`MassiveText`）、同一种训练配方下的 loss。附录 C 在 `C4` 和 `GitHub` 代码上各做 4 个预算的方法二，$a$ 是 0.50 和 0.53（表 A2），论文认为这说明只要不训超过一个 epoch，结论不依赖数据集；$E$、$A$、$B$ 这些系数换了数据或配方要重新拟合。数据不够、要重复多轮时怎样算，见「数据受限的 scaling：重复的 token 值多少」那一页。
   - id: scalelaw-fit-extrapolate
     type: 开放
     q: 给你一组小模型的训练结果，怎样拟合 scaling law、外推到大十倍、百倍的算力？Besiroglu 等的复现说明了什么？
@@ -87,7 +87,7 @@ questions:
       - `fit_power_law(x, y, offset)` 对 `x` 和 `y - offset` 取对数以后做最小二乘。在算力最优的那条线上 $\mathcal L - E \propto C^{-\alpha\beta/(\alpha+\beta)}$，测试用 Chinchilla 的拟合值核对拟合出的指数；不减掉偏移时，拟合 `3 * x**-0.25 + 1.7` 得到的指数差 0.1 以上。
       - 图里的取点是 `isoflop_points`：$\log_{10} N$ 从 6 到 12，每 1/4 个数量级一个模型，取 loss 最低的和两边各 3 个。滑块的 64 种取值下，拟合的斜率和 $\beta/(\alpha+\beta)$ 都差不到 0.0012；$\alpha = 0.15$、$\beta = 0.50$ 时顶点比闭式解偏小 0.054 到 0.057 个数量级。
       - 这里只用 NumPy 的多项式拟合。方法三的 Huber 拟合要用迭代的优化器（Chinchilla 用 `L-BFGS`），本页没有实现。
-related: [params-flops, inference-aware-scaling, training-stability, moe-fine-grained-shared]
+related: [params-flops, inference-aware-scaling, training-stability, data-constrained-scaling, moe-fine-grained-shared]
 papers:
   - { title: "Deep Learning Scaling is Predictable, Empirically", arxiv: "1712.00409", year: 2017 }
   - { title: "Scaling Laws for Neural Language Models", arxiv: "2001.08361", year: 2020 }

@@ -187,7 +187,7 @@ test('scaling-laws and params-flops point here, scaling-laws lists it as related
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['scaling-laws']);
+  expect(related).toEqual(['scaling-laws', 'data-constrained-scaling']);
   for (const p of ['pretraining/scaling-laws/', 'transformer/params-flops/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);

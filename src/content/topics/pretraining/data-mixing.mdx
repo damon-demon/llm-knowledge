@@ -96,7 +96,7 @@ questions:
       - `doremi_average` 取各步的平均，不是最后一步；`doremi_figure` 给出图里的数，测试逐个核对。
       - `fit_mixing_law(w, loss)` 对 $a$ 在 $[0, \min \mathcal L)$ 上搜 200 格，每格对 $\log(\mathcal L - a)$ 做最小二乘，令最后一个领域的 $t = 0$。测试用三个领域、步长 0.125 的 45 个配比，真值 $a = 1.2$、$k = 0.9$、$t = (-0.8, -0.3, 0)$：$a$ 差 0.0033（一格约 0.008），在没参与拟合的 231 个配比上预测差 $1.9\times10^{-4}$；真值的最后一个 $t$ 不是 0 时，拟合给出的是 $t_j - t_K$ 和 $k e^{t_K}$。
       - `regmix_select(mixtures, losses, candidates)` 用最小二乘拟合线性模型（RegMix 的线性版本带 L2 正则，报告的配比用的是 LightGBM），选预测最低的候选。测试里真值是 $2 - 0.3w_1 + 0.1w_2$，选出的是只用第一个领域的 $(1, 0, 0)$，预测 1.7：线性的预测选的总是候选里的极端配比。
-related: [data-curation, difficulty-curriculum]
+related: [data-curation, data-constrained-scaling, difficulty-curriculum]
 papers:
   - { title: "The Pile: An 800GB Dataset of Diverse Text for Language Modeling", arxiv: "2101.00027", year: 2021 }
   - { title: "LLaMA: Open and Efficient Foundation Language Models", arxiv: "2302.13971", year: 2023 }

@@ -88,7 +88,7 @@ questions:
       - **在图上看。** 本页「图示」一节的图按目标 loss $\ell$ 选 $N$ 和 $D$，用的是按 loss 外推的式子。要按任务指标定目标，先要用两步法把指标换成 loss，再像图里那样选，两步法的误差会带进选出来的 $N$ 和 $D$。
       - **两者可能不一致。** Isik 等（2402.04177）v3 的摘要说，他们在预训练后再微调做机器翻译：预训练数据和下游足够对齐时，下游的交叉熵和翻译分数（`BLEU`、`COMET`）都随预训练数据单调变好，翻译分数可以用一个对数律预测；中等程度不对齐时，下游的交叉熵仍单调变好，翻译分数却可能波动、甚至变差。loss 降了不等于指标一定涨。
       - **怎么配合用。** loss 当作主要的外推对象，任务指标通过两步法挂在 loss 上，再用留出的大模型核对映射。指标和 loss 走向不一致时，先查数据对齐和度量本身。
-related: [scaling-laws]
+related: [scaling-laws, data-constrained-scaling]
 papers:
   - { title: "Training Compute-Optimal Large Language Models", arxiv: "2203.15556", year: 2022 }
   - { title: "Emergent Abilities of Large Language Models", arxiv: "2206.07682", year: 2022 }
