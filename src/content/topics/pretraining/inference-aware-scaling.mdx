@@ -1,0 +1,182 @@
+---
+title: 超过 Chinchilla：推理成本、过训练与下游指标的预测
+module: pretraining
+order: 2
+summary: Chinchilla 的配比只让训练算力最省。模型要部署、推理很多 token 时，每个推理 token 约 2N FLOPs，Sardana 等把目标改成固定 loss 下最小化训练加推理的总算力 6N·D_tr + 2N·D_inf：推理越多，最省的模型越小、训得越久。这样训出来的模型远在常规配比之外，要能在过训练的区间里外推 loss（Gadre 等按每参数 token 数 M = D/N 写的 𝓛(C, M)），还要从 loss 预测下游指标；下游指标的外推常常不可靠，Lourie 等重看 Gadre 等的 46 个下游任务，平滑可预测的只有 18 个
+keyPoints:
+  - 'Sardana 等（2401.00448）：固定预训练 loss $\ell$，最小化训练加推理的总 FLOPs $6N D_{\text{tr}} + 2N D_{\text{inf}}$（v1、v3 的式 3），$D_{\text{inf}}$ 是部署期间所有请求的输入加输出 token 数，假设训练前就能估出来、给定 loss 时和模型大小无关。不算推理时有闭式解；算上推理以后，他们说解析地求出最优的 $N$、$D_{\text{tr}}$ 不可行（v3 附录 A），改用 Newton 法数值求解。摘要的结论：预期推理需求较大（约 10 亿次请求）时，应训比 Chinchilla 最优更小、更久的模型'
+  - '最省的点满足 $6ND\,(\alpha u/(\beta r) - 1) = 2N D_{\text{inf}}$，$u = A/N^\alpha$、$r = \ell - E - u$：$N$ 再小一点，推理省下的算力正好抵掉为了同样的 loss 多花的训练算力。用 Sardana 等（2401.00448）的系数（Chinchilla 的拟合），30B 的 Chinchilla 质量、推理 $10^{13}$ 个 token 时改训 13.6B 参数、数据是原来的 2.84 倍，总 FLOPs 降低 28%（v3 §2），本页的代码复现了这几个数'
+  - '过训练：Gadre 等（2403.08540）把每参数 token 数记作 $M = D/N$，$M$ 大于算力最优的值就是过训练。设 $\alpha = \beta$，$\mathcal L(C, M) = E + (A'' M^{\alpha/2} + B'' M^{-\alpha/2})\,C^{-\alpha/2}$（v2 的式 4）：$M$ 固定时 $\mathcal L - E$ 对算力是幂律，指数不随 $M$ 变。构造预测的算力是目标运行的 1/300，预测 `RedPajama` 上训的 1.4B 参数、900B token 那次运行在 `C4` 验证集上的 loss，相对误差 0.7%（v2 §4）'
+  - 'Sardana 等（2401.00448）v2 起训了 47 个模型，每参数 10 到 10,000 个 token（训到 10,000 的只有 150M 的模型），loss 没有饱和；只用常规配比的数据拟合系数，会高估极端配比下多出来的 token 的作用（v3 §5、表 1）。MiniCPM（2404.06395）用 Warmup-Stable-Decay 调度在 0.04B 到 2B 的模型上做实验（实测到每参数 60 个 token），拟合出平均每参数 192 个 token 的算力最优配比（v3 §4.5）'
+  - '下游指标用两步法：先预测一个中间的 loss，再映射到准确率（Gadre 等 v2 的式 5，Bhagia 等的 2412.04403）。可靠性要看任务：Lourie 等（2507.00885）重看 Gadre 等的 46 个任务，平滑可预测的只有 18 个（39%）；「涌现」（2206.07682）和「涌现来自度量的选择」（2304.15004）是同一现象的两种解释'
+stats:
+  - { value: "28%", label: "Sardana 等 v3 §2（按 Chinchilla 的拟合算）：30B 的 Chinchilla 质量、推理 10¹³ 个 token，改训 13.6B、数据是原来的 2.84 倍，总 FLOPs 降低的比例" }
+  - { value: "0.7%", label: "Gadre 等 v2 §4：在 RedPajama 上训 1.4B 参数、900B token 的那次运行，预测它在 C4 验证集上的 loss 的相对误差，构造预测的算力是它的 1/300" }
+  - { value: "18 / 46", label: "Lourie 等 v2：Gadre 等的 46 个下游任务里平滑可预测的个数（39%）" }
+questions:
+  - id: overtrain-why
+    type: 概念
+    q: 为什么现在的小模型训得远比 Chinchilla 的配比久？把推理成本加进目标以后，最省的 $N$ 和 $D$ 往哪边移？
+    a: |
+      - **Chinchilla 只算训练。** Chinchilla（2203.15556）在训练算力固定时找 loss 最低的 $N$、$D$。模型训完要部署，每个推理 token 前向约 $2N$ FLOPs（见「参数量与 FLOPs（6ND）」那一页），推理的总量可能远超训练。Sardana 等（2401.00448）的摘要说，包括 Chinchilla 在内的这些公式都没有算推理的成本。
+      - **换一个问题。** 用预训练 loss $\ell$ 代表质量，固定 $\ell$，找总算力最低的 $N$、$D_{\text{tr}}$：最小化 $6N D_{\text{tr}} + 2N D_{\text{inf}}$，约束是 $\mathcal L(N, D_{\text{tr}}) = \ell$（v3 的式 3）。$D_{\text{inf}}$ 是部署期间所有请求的输入加输出 token 数。他们假设，给定 loss，推理需求和模型大小、训练 token 数无关（脚注说，实际上同样质量的小模型延迟低，可能有更多请求）；模型的大小和数据量在训练前就要定下来，所以还假设训练前就能估出推理需求（v3 §2）。Chinchilla 是固定算力求 loss 最低，这里反过来，固定 loss 求算力最低。
+      - **往哪边移。** 沿着 $\mathcal L = \ell$ 这条曲线，$N$ 越小要训练的 token 越多；训练算力在 Chinchilla 的点最低，往两边都变大。推理算力 $2N D_{\text{inf}}$ 随 $N$ 变小而变小。在 Chinchilla 的点上，训练算力对 $N$ 的导数是 0，推理那一项的导数是正的，往小的 $N$ 挪一点，总算力就降下来：最省的 $N$ 更小，$D_{\text{tr}}$ 更大。摘要说，预期推理需求较大（约 10 亿次请求）时，应训比 Chinchilla 最优更小、更久的模型。v3 §2 说，推理的 token 数远不到预训练的 token 数时，Chinchilla 的模型基本就是最省的；推理需求越接近预训练的数据量，最优点越偏向更小、训得更久的模型（v3 §8）。
+      - **在图上看。** 本页「图示」一节 $\ell = 2.7$、$D_{\text{inf}} = 10^{12}$ 时，只算训练最省的是 $3.28\times10^9$ 个参数、每参数 10 个 token，算上推理最省的是 $9.89\times10^8$ 个参数、每参数 220 个 token，总算力省下 54.6%；$D_{\text{inf}} = 10^{13}$ 时每参数 1499 个 token（都是玩具的数）。
+      - **实际的模型。** 很多发布的模型训得远比 Chinchilla 的配比久，Llama 2、Llama 3 的例子见「参数量与 FLOPs（6ND）」那一页。配置不同，最优点本身也可能不同：MiniCPM（2404.06395）用 Warmup-Stable-Decay 学习率调度做数据和模型大小的 scaling 实验（6 个 0.04B 到 2B 的模型，每个从稳定阶段每参数 10 到 60 个 token 的检查点各衰减一次），拟合出的算力最优配比平均是每参数 192 个 token（v3 §4.5）。这个数比他们实测的最大配比还大，是拟合式外推出来的（这一步是按他们写的设置推的）。他们把和 Chinchilla 的差别归于 Chinchilla 的实验配置不够新，并说数据对模型的比例大，对推理和部署更高效。
+      - **按钱算。** Sardana 等 v3 §6 再按真实成本算：训练、推理的输入、推理的生成各有自己的 MFU，训练和推理的单位算力各有自己的价格。他们的设置是训练 50% MFU、输入 50%、生成 1%，每个请求 70 个输入 token、215 个输出 token，训练在 A100-80GB 上、推理在 INT8 量化以后的 A100-40GB 上（图 6 的说明），并假设 MFU 和单位算力的价格不随模型大小、配置和序列长度变。推理需求是 2T token 时，Chinchilla 的 70B 只比同质量、总 FLOPs 最省的模型多花 1.3% 的 FLOPs，却比成本最省的模型贵 36%，他们归因于生成 token 的 MFU 只有训练的 1/50。
+  - id: overtrain-derive
+    type: 计算
+    q: 写出算上推理以后的目标，推导最省的点满足的条件。为什么没有闭式解？用 Chinchilla 的系数算 30B 质量、推理 $10^{13}$ 个 token 的例子。
+    a: |
+      - **把 $D$ 写成 $N$ 的函数。** 由 $\ell = E + A/N^{\alpha} + B/D^{\beta}$ 解出
+
+        $$
+        D(N) = \left(\frac{B}{\ell - E - A/N^{\alpha}}\right)^{1/\beta}
+        $$
+
+        要 $A/N^{\alpha} < \ell - E$，所以 $N$ 有下限：$N$ 小到参数那一项已经不低于 $\ell - E$ 时，数据再多也到不了 $\ell$。
+      - **求导。** 记 $u = A/N^{\alpha}$、$r = \ell - E - u$，有 $d\ln D/d\ln N = -\alpha u/(\beta r)$。总算力 $f(N) = 6N D(N) + 2N D_{\text{inf}}$ 对 $\ln N$ 求导：
+
+        $$
+        \begin{aligned}
+        \frac{df}{d\ln N} &= 6ND\left(1 - \frac{\alpha u}{\beta r}\right) \\
+        &\quad + 2N D_{\text{inf}}
+        \end{aligned}
+        $$
+
+      - **条件。** 令它为 0，得到 $3D\,(\alpha u/(\beta r) - 1) = D_{\text{inf}}$。$D_{\text{inf}} = 0$ 时 $\alpha u = \beta r$，就是 Chinchilla 的 $\alpha A/N^\alpha = \beta B/D^\beta$；$D_{\text{inf}} > 0$ 时要 $\alpha u > \beta r$，参数那一项占得更多，$N$ 更小。$N$ 从下限增大到 Chinchilla 的 $N$ 时，左边从正无穷单调降到 0，所以正好有一个解。
+      - **为什么没有闭式解。** $D$ 里是 $\ell - E - A/N^{\alpha}$ 的 $-1/\beta$ 次方；消去 $N$ 以后是 $D_{\text{tr}}$ 的方程，里面 $D_{\text{tr}}$ 的指数是 $-\beta - 1$ 和 $-\beta$（v3 附录 A 的式 12，按他们的系数是 $-1.283$ 和 $-0.283$），除了个别能化成低次多项式的 $\beta$，没有一般的解析解。Sardana 等 v3 说，算上推理以后把 $N^*$、$D_{\text{tr}}^*$ 解析地写成 $\ell$ 和 $D_{\text{inf}}$ 的函数不可行（intractable），证明在附录 A，他们改用 Newton 法数值求解。本页的代码在 $N$ 的下限和 Chinchilla 的 $N$ 之间对 $\ln N$ 二分这个导数。
+      - **代入 Chinchilla 的系数。** Sardana 等 v3 用 $E = 1.69$、$A = 406.4$、$B = 410.7$、$\alpha = 0.336$、$\beta = 0.283$（$\alpha$、$\beta$ 没用 Chinchilla 论文里四舍五入的 0.34、0.28，他们说照 De Vries（2023）取这两个数，更贴合 Chinchilla 表 A3 的结果，v3 脚注 2）。「30B 的 Chinchilla 质量」是 30B 参数按只算训练最省的配比训出来的 loss：这时 $D = 1.56$T，$\ell \approx 1.958$（v3 表 2 写 1.96）。这组系数下只算训练最省的配比不是每参数约 20 个 token，30B 时约 52 个、7B 时约 39 个（这一步是按式子推的）。Sardana 等 v3 §5 也引了 Besiroglu 等的复现，说 Chinchilla 原文报告的系数取整的方式让 scaling law 的预测有明显的偏差，所以这几个例子的数只在这组系数下成立。$D_{\text{inf}} = 10^{13}$ 时解出 $N \approx 13.6$B、$D_{\text{tr}} \approx 4.43$T，数据是原来的 2.84 倍，总 FLOPs 降低 28.0%，和 v3 §2 的「13.6B、2.84 倍的数据、28%」一致。同样算，7B 的质量、推理 $10^{11}$ 个 token 时是 6.0B、数据是原来的 1.18 倍；13B 的质量、推理 2T token 时是 6.97B，总算力省下 $1.69\times10^{22}$ FLOPs（17.4%），v3 图 1 写的是改训 7B、省下 $1.7\times10^{22}$ FLOPs（17%）。这几个数是本页的 Python 按他们的系数算出来的，测试里核对了。
+  - id: overtrain-fit
+    type: 概念
+    q: 每参数的 token 数远超常规配比（过训练）时，Chinchilla 式的 scaling law 还准吗？Gadre 等和 Sardana 等各发现了什么，拟合时要注意什么？
+    a: |
+      - **定义。** Gadre 等（2403.08540）v2 的 §2.1 把每参数 token 数记作 token multiplier $M = D/N$，$M$ 大于算力最优的 $M^*$ 就是过训练：同样的训练算力 loss 更高，但参数少，推理便宜。在他们的设置里 $M = 20$ 大致在算力最优的前沿上，但 10、40、80 也大致在前沿上，所以他们说最优的 $M$ 可能是一个范围（§4）。
+      - **Gadre 等的式子。** 从 $\mathcal L = E + A/N^{\alpha} + B/D^{\beta}$ 出发，设 $\alpha = \beta$，代入 $N = \sqrt{C/6M}$、$D = \sqrt{CM/6}$：
+
+        $$
+        \begin{aligned}
+        \mathcal L(C, M) = E &+ A' M^{\alpha/2} C^{-\alpha/2} \\
+        &+ B' M^{-\alpha/2} C^{-\alpha/2}
+        \end{aligned}
+        $$
+
+        $A' = 6^{\alpha/2}A$、$B' = 6^{\alpha/2}B$。这是把 v2 的式 4 展开写，原文把两项合在一起，并把 $\alpha/2$ 记作 $\eta$。$M$ 固定时 $\mathcal L - E$ 对算力是幂律，指数 $\alpha/2$ 不随 $M$ 变，过训练只改变前面的系数，所以几种配比的小运行一起拟合式 4 的全部系数，就能同时往更大的模型和更大的 $M$ 外推（他们用 SciPy 的 Levenberg–Marquardt 做非线性最小二乘，v2 §3.3）。
+      - **Gadre 等的结果。** 104 个模型，0.011B 到 6.9B 参数，三种数据，$M$ 从 5 到 640（v2 摘要、§3.2）。构造预测的算力是目标运行的 1/300，预测 1.4B 参数、900B token（论文说 32× over-trained，$1.4\text{B}\times640 \approx 900\text{B}$，$M = 640$ 是 $M = 20$ 的 32 倍）和 6.9B 参数、138B token 两次运行在 `C4` 验证集上的 loss（v2 图 1 的模型都在 `RedPajama` 上训），相对误差都是 0.7%（§4）。$M = 5$ 时 scaling 变得不可靠。
+      - **Sardana 等的实验（v2 起，v1 没有）。** 47 个 `MPT` 架构的模型，150M 到 6B 参数，每参数 10 到 10,000 个 token；训到 10,000 的只有 150M 的模型，更大的最多 1,000（v3 §3、§4）。loss 和下游的平均分都没有看到饱和。但拟合用的数据配比越极端，拟合出的曲线越平：只用常规配比的数据拟合系数，会高估极端配比下多出来的 token 的作用（§5、表 1），他们说模型在极长的训练里还在学，只是比 scaling law 预测的慢；几条拟合曲线也都没拟合好 150M 模型在长配比上的结果（§5）。按每参数 token 数分组画 loss 对 FLOPs（他们照 Gadre 等的做法），配比不低于 20 时几条拟合直线几乎平行，一直到每参数 500 个 token（§4、图 4）。
+      - **拟合时要注意。** 两篇不矛盾。Gadre 等默认用五次小运行拟合式 4：0.011B 到 0.411B 参数、$M = 20$ 的四次，加上 0.011B、$M = 320$ 的一次（v2 表 1），拟合里已经有一个过训练的点，再外推到 1.4B、$M = 640$。Sardana 等说只用常规配比（每参数约 100 个 token 以内）的数据拟合的系数，外推到上千的配比会偏乐观（v3 §5）。打算训多少 token，就在相近的配比上取点拟合，并留出最极端的几次运行核对。学习率调度按每次运行的长度设，Warmup-Stable-Decay 调度可以从稳定阶段的检查点分出去衰减，MiniCPM（2404.06395）v3 §4.5 说，测 $m$ 个模型大小、$m$ 个数据量的 scaling law，原来的代价约是 $m^2$ 次训练，这样只随 $m$ 线性增长。数据不够、要重复多轮时怎样算，在本模块后面讲数据受限 scaling 的那一页。
+  - id: overtrain-downstream
+    type: 开放
+    q: 怎样从小模型预测大模型在下游任务上的准确率？为什么这类预测常常不准？
+    a: |
+      - **为什么不直接拟合准确率。** 准确率对 loss 是非线性的，小模型常在随机水平附近，没有趋势可外推。常见的做法是两步：先从 $N$、$D$ 或算力预测一个中间的 loss，再把它映射到准确率。
+      - **Gadre 等（2403.08540）。** v2 的式 5 是 $\text{Err}(\mathcal L) = \epsilon - k\,e^{-\gamma\mathcal L}$，$\mathcal L$ 是验证集（`C4`）的 loss，Err 是 17 个下游任务的平均 top-1 错误率，$\epsilon$、$k$、$\gamma$ 是拟合出来的常数。构造预测的算力是目标的 1/20，预测 6.9B、138B token 的模型的相对误差是 0.05%，1.4B、900B token 的是 3.6%（§4，都在 `RedPajama` 上训）；他们说平均的准确率可以预测，单个任务的预测噪声大得多。拟合式 5 时去掉 1.4B 的模型，6.9B 那次的相对误差从 0.05% 跳到 10.64%，他们说预测下游比预测 loss 要多花算力拟合（§4）。
+      - **Bhagia 等（2412.04403）的模型阶梯。** 一组 190M 到 1.3B 非嵌入参数的小模型，训练 1 到 10 倍的 Chinchilla 最优数据量，算力是两个目标模型合计的 1%（v2 §1）。第一步预测任务上的 loss（v2 §2.2 定义为正确答案的负对数似然除以它的字节数，即每字节比特数），第二步预测准确率；直接从 $N$、$D$ 一步预测准确率，两个目标模型的平均预测误差都超过 30 个百分点（v2 §3.3）。目标是 OLMo 2 第一阶段预训练以后、退火以前的 7B（训 4T token）和 13B（训 5T token），在 `MMLU`、HellaSwag、`PIQA`、Social IQa 四个任务上绝对误差在 2 个百分点以内（v2 §4）；另外几个任务误差更大，v2 的摘要说预测误差大的任务，检查点之间指标的方差也大。
+      - **为什么常常不准。** Lourie 等（2507.00885）v2 重看 Gadre 等研究的 46 个任务，平滑可预测的只有 18 个（39%），其余是反向、非单调、噪声大、没有趋势或突变（图 1、§4）；验证集换一份、实验设置换一个，同样的任务趋势可能完全不同（§3、§5）。这个 39% 是一个测试台上的比例，不是所有已发表结果的比例。
+      - **涌现和度量。** Wei 等（2206.07682）的摘要把小模型没有、大模型有的能力叫涌现，说它不能简单地从小模型外推。Schaeffer 等（2304.15004）的摘要给出另一种解释，说对一个任务和一个模型家族、分析固定的模型输出时，涌现来自研究者选的度量，而不是模型行为随规模的根本变化：非线性或不连续的度量产生看起来的涌现，换成线性、连续的度量，变化是平滑可预测的。摘要的结论是，涌现可能不是 scaling 的根本性质。
+      - **做的时候。** 预测平均指标而不是单个任务；用连续的中间量（任务上的 loss）；留出大一点的模型核对；外推的结论写明是哪个测试台、哪组任务。
+
+      **追问：小模型在难题上得 0 分，还能外推吗？** 2026 年的 2611.02270（9 位作者，只看了摘要）提出 hinted scaling laws，用额外的提示把一个 benchmark 变成一串由易到难的版本，让小模型也能得分。摘要说，在 Delphi 预训练阶梯上，用最多 $10^{20}$ FLOPs 的模型拟合，预测 $10^{23}$ FLOPs 的模型在 `GSM8K` 上的准确率（25.9%）误差在 3 个百分点以内，普通的 scaling law 低估 13 个百分点；在这个阶梯和几组后训练的模型上，`GSM8K`、`AIME`、`HLE` 的中位预测误差从 21 个百分点降到 4.3。
+
+      **追问：后训练、量化以后，预训练 loss 还能预测下游吗？** 2026 年的 2612.18699（3 位作者，只看了摘要）说，后训练和量化让参数漂移，下游表现变化很大，和漂移后的预训练 loss 不相关；摘要说 loss 的值本身解释不了下游表现，局部的 loss landscape 在同一个模型家族里能解释很大一部分。同年的 2608.30320（36 位作者，只看了摘要）的摘要说，他们的 MoE 模型在主干之外加了一层 n-gram 嵌入，加大它的 n-gram 词表让 loss 单调下降，下游准确率却饱和了。
+  - id: overtrain-loss-vs-task
+    type: 对比
+    q: 对照本页「图示」一节，按 loss 外推和按任务指标外推，各自有多可靠、各用来做什么？
+    a: |
+      - **按 loss 外推。** 同一份数据、同一种配方下，loss 随 $N$、$D$、算力平滑下降，幂律能外推几个数量级：Gadre 等（2403.08540）用目标运行 1/300 的算力预测 `RedPajama` 上训的 1.4B 参数、900B token 那次运行在 `C4` 验证集上的 loss，相对误差 0.7%（v2 §4）。不同数据上的 loss 之间也有规律：Brandfonbrener 等（2411.12925）的摘要说，两个数据集上训的模型的 loss、同一个模型在训练集和下游数据上的 loss 之间都是平移过的幂律，外推到拟合用的最大算力的 20 倍还准。用途：定模型大小和 token 数、比较数据和配方、在大训练开跑前预报 loss。
+      - **按任务指标外推。** 准确率在随机水平和上限之间，对 loss 是非线性的，题少时噪声大；2304.15004 的摘要说，度量非线性或不连续时，能力看起来是突然出现的。两步法在平均指标上比较准：Gadre 等用式 5 预测 `RedPajama` 上训的 6.9B、1.4B 两个模型在 17 个任务上的平均 top-1 错误率，相对误差 0.05% 和 3.6%（v2 §4）。单个任务因任务而异：Bhagia 等（2412.04403）在 4 个任务上误差在 2 个百分点以内，另外几个更大（v2 §4）；Lourie 等（2507.00885）重看 Gadre 等的 46 个任务，只有 39% 平滑可预测。用途：预报产品关心的能力、决定要不要投更大的训练，但结论要带上测试台和任务。
+      - **在图上看。** 本页「图示」一节的图按目标 loss $\ell$ 选 $N$ 和 $D$，用的是按 loss 外推的式子。要按任务指标定目标，先要用两步法把指标换成 loss，再像图里那样选，两步法的误差会带进选出来的 $N$ 和 $D$。
+      - **两者可能不一致。** Isik 等（2402.04177）v3 的摘要说，他们在预训练后再微调做机器翻译：预训练数据和下游足够对齐时，下游的交叉熵和翻译分数（`BLEU`、`COMET`）都随预训练数据单调变好，翻译分数可以用一个对数律预测；中等程度不对齐时，下游的交叉熵仍单调变好，翻译分数却可能波动、甚至变差。loss 降了不等于指标一定涨。
+      - **怎么配合用。** loss 当作主要的外推对象，任务指标通过两步法挂在 loss 上，再用留出的大模型核对映射。指标和 loss 走向不一致时，先查数据对齐和度量本身。
+related: [scaling-laws]
+papers:
+  - { title: "Training Compute-Optimal Large Language Models", arxiv: "2203.15556", year: 2022 }
+  - { title: "Emergent Abilities of Large Language Models", arxiv: "2206.07682", year: 2022 }
+  - { title: "Are Emergent Abilities of Large Language Models a Mirage?", arxiv: "2304.15004", year: 2023 }
+  - { title: "Beyond Chinchilla-Optimal: Accounting for Inference in Language Model Scaling Laws", arxiv: "2401.00448", year: 2024 }
+  - { title: "Scaling Laws for Downstream Task Performance of Large Language Models", arxiv: "2402.04177", year: 2024 }
+  - { title: "Language models scale reliably with over-training and on downstream tasks", arxiv: "2403.08540", year: 2024 }
+  - { title: "MiniCPM: Unveiling the Potential of Small Language Models with Scalable Training Strategies", arxiv: "2404.06395", year: 2024 }
+  - { title: "Loss-to-Loss Prediction: Scaling Laws for All Datasets", arxiv: "2411.12925", year: 2024 }
+  - { title: "Establishing Task Scaling Laws via Compute-Efficient Model Ladders", arxiv: "2412.04403", year: 2024 }
+  - { title: "Scaling Laws Are Unreliable for Downstream Tasks: A Reality Check", arxiv: "2507.00885", year: 2025 }
+  - { title: "On the Design of Qwen3.8-Next Architecture: Evaluation, Efficiency, and Training Stability", arxiv: "2608.30320", year: 2026 }
+  - { title: "Hinted Scaling Laws", arxiv: "2611.02270", year: 2026 }
+  - { title: "Pretraining Loss Landscape Predicts Downstream Task Performance of Instruction-tuned and Quantized Large Language Models", arxiv: "2612.18699", year: 2026 }
+reviewed: false
+updated: 2026-12-19
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import InferenceCostExplorer from '@/components/viz/InferenceCostExplorer';
+
+## 直觉
+
+「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页的配比回答的是，训练算力给定时 loss 最低的 $N$ 和 $D$ 是多少。模型训完还要部署，每个推理 token 前向约 $2N$ FLOPs（不算 attention 里随上下文变长的那一项，见「参数量与 FLOPs（6ND）」那一页）。部署期间推理的 token 数和训练 token 数之比超过 3 时，推理的算力就超过训练（$2N$ 对 $6N$，这一步是按式子推的），用的人多、用得久时可能如此。
+
+这时问题换成：要一个 loss 为 $\ell$ 的模型、预计推理 $D_{\text{inf}}$ 个 token，训练加推理一共最少花多少。小模型推理便宜，但要同样的 loss 得训更多 token。
+
+<mark>推理越多，越值得多花训练算力换一个小模型：总算力最省的 $N$ 比 Chinchilla 的小，每参数的 token 数更多。推理需求大时，这样训出来的模型远在常规配比之外，scaling law 要能在过训练的区间里外推；产品关心的是下游指标，从 loss 到指标的那一步常常最不可靠。</mark>
+
+推理系统的真实成本（带宽、batch）在「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页。RL 阶段的 scaling 曲线在「RL scaling：ProRL 与 ScaleRL」那一页。
+
+## 图示
+
+<InferenceCostExplorer client:visible />
+
+玩具的 loss 和「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页的图同一个式子，取 $\alpha = \beta = 0.3$，只算训练时最省的点每参数 10 个 token。loss 固定为 $\ell$，横轴是参数量 $N$，纵轴是 FLOPs，都是对数坐标。主色的曲线是训练的算力 $6N\,D(N)$：$N$ 越小要训练的 token 越多，靠近 $N$ 的下限时趋于无穷。紫色虚线是推理的算力 $2N D_{\text{inf}}$（$D_{\text{inf}} = 0$ 时没有），粗线是两者之和。空心圆点是只算训练最省的 $N$（Chinchilla 的配比），警示色的圆点是算上推理最省的 $N$，两个点都画在合计那条曲线上。读数是两个点的 $N$ 和每参数 token 数、两个总算力和省下的比例。电脑上把鼠标移到曲线、圆点或某一行读数上（手机上点一下），对应的曲线、圆点、读数和「手撕」里算它的那一行一起高亮；推理和合计两条曲线同属总算力，一起亮。
+
+示意：$\alpha$、$\beta$、$A$、$B$ 都是编的，不是哪篇论文的拟合值。
+
+## 推导
+
+**记号。** $N$ 是总参数量，$D_{\text{tr}}$ 是训练 token 数（不会混淆时写 $D$），$D_{\text{inf}}$ 是部署期间推理的 token 总数，输入和输出的 token 都算。$\ell$ 是目标的预训练 loss，$\mathcal L(N, D) = E + A/N^\alpha + B/D^\beta$ 和「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页同一个式子。$u = A/N^\alpha$ 是参数那一项，$r = \ell - E - u$ 是留给数据那一项的部分。$M = D/N$ 是每参数 token 数。
+
+**目标。** Sardana 等（2401.00448）v3 的式 3：
+
+$$
+\begin{aligned}
+\min_{N,\,D_{\text{tr}}}\ & 6N D_{\text{tr}} + 2N D_{\text{inf}} \\
+\text{s.t.}\ & \mathcal L(N, D_{\text{tr}}) = \ell
+\end{aligned}
+$$
+
+训练每个 token 算 $6N$（前向加反向），推理每个 token 算 $2N$（只有前向）。
+
+**最省的点。** 约束把 $D$ 定成 $N$ 的函数，$D = (B/r)^{1/\beta}$，$d\ln D/d\ln N = -\alpha u/(\beta r)$。总算力对 $\ln N$ 的导数是
+
+$$
+6ND\left(1 - \frac{\alpha u}{\beta r}\right) + 2N D_{\text{inf}}
+$$
+
+在 $N$ 的下限（$r \to 0$）是负无穷，在 Chinchilla 的点（$\alpha u = \beta r$）是 $2N D_{\text{inf}} \ge 0$，中间单调，所以最省的 $N$ 在两者之间，可以二分。导数为 0 的意思是：$N$ 再小一点，推理省下的算力正好抵掉为了同样的 loss 多花的训练算力。
+
+**过训练区间的 scaling law。** Gadre 等（2403.08540）设 $\alpha = \beta$，按每参数 token 数 $M$ 和算力 $C = 6ND$ 改写（v2 的式 4）：
+
+$$
+\begin{aligned}
+\mathcal L(C, M) = E &+ A' M^{\alpha/2} C^{-\alpha/2} \\
+&+ B' M^{-\alpha/2} C^{-\alpha/2}
+\end{aligned}
+$$
+
+$A' = 6^{\alpha/2}A$、$B' = 6^{\alpha/2}B$，原文的式 4 把两项合在一起写。$M$ 固定时 $\mathcal L - E$ 对算力是幂律，指数 $\alpha/2$ 不随 $M$ 变，过训练只改变系数；他们说 $\alpha \ne \beta$ 时指数也不随过训练变（v2 §2.2）。
+
+**从 loss 到下游指标。** Gadre 等 v2 的式 5 把平均 top-1 错误率写成验证集 loss 的函数：
+
+$$
+\text{Err}(\mathcal L) = \epsilon - k\,e^{-\gamma\mathcal L}
+$$
+
+$\epsilon$、$k$、$\gamma$ 是拟合出来的常数，$\epsilon$ 是上限，$\epsilon - k\,e^{-\gamma E}$ 是下限（v2 §2.3）。先从算力和 $M$ 预测 $\mathcal L$，再代入这个式子。
+
+<Callout type="warn">
+这些结论都建立在几个假设上：给定 loss，推理需求和模型大小无关，而且训练前就能估出来（Sardana 等 v3 §2 的假设）；FLOPs 代表成本，而推理生成的 MFU 比训练低得多（v3 §6），按钱算的最优点更偏小模型（例如 30B 的 Chinchilla 质量、约 5T 推理 token 时，成本最省的是 8.58B，总 FLOPs 最省的是 16.4B，v3 附录 B 的表 2、表 3）；过训练区间的拟合要用相近配比的数据，否则外推偏乐观（v3 §5）；从 loss 到指标的映射只在平均指标上比较稳（Gadre 等 v2 §4 说平均的准确率可以预测，单个任务的预测噪声大得多）。
+</Callout>
+
+## 手撕
+
+纯 Python：`tokens_for_loss` 解出 loss 为 $\ell$ 时要训练的 token 数，`total_flops` 是训练加推理的总算力，`chinchilla_at_loss` 是只算训练最省的点，`optimal_with_inference` 在 $N$ 的下限和 Chinchilla 的 $N$ 之间对 $\ln N$ 二分总算力的导数。玩具的系数从同目录的 `scaling_laws.py` 导入；图里的读数 `figure_readouts` 也在 `inference_aware_scaling.py` 里，下面的代码没有列出。测试核对解出的点 loss 等于目标、和细网格搜索一致、$D_{\text{inf}} = 0$ 时等于闭式解、推理越多最省的 $N$ 越小，并用 Sardana 等的系数复现他们的三个例子。
+
+<AnnotatedCode src="pretraining/inference_aware_scaling.py" region="main" />

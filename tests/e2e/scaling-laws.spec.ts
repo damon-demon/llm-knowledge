@@ -177,7 +177,7 @@ test('params-flops, moe-fine-grained-shared and rl-scaling point here, the first
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['moe-fine-grained-shared', 'params-flops']);
+  expect(related.sort()).toEqual(['inference-aware-scaling', 'moe-fine-grained-shared', 'params-flops']);
   for (const p of ['transformer/params-flops/', 'architectures/moe-fine-grained-shared/', 'alignment-rl/rl-scaling/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);

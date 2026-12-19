@@ -87,7 +87,7 @@ questions:
       - `fit_power_law(x, y, offset)` 对 $\log x$ 和 $\log(y - \text{offset})$ 做最小二乘。在算力最优的那条线上 $\mathcal L - E \propto C^{-\alpha\beta/(\alpha+\beta)}$，测试用 Chinchilla 的拟合值核对拟合出的指数；不减掉偏移时，拟合 $3x^{-0.25} + 1.7$ 得到的指数差 0.1 以上。
       - 图里的取点是 `isoflop_points`：$\log_{10} N$ 从 6 到 12，每 1/4 个数量级一个模型，取 loss 最低的和两边各 3 个。滑块的 64 种取值下，拟合的斜率和 $\beta/(\alpha+\beta)$ 都差不到 0.0012；$\alpha = 0.15$、$\beta = 0.50$ 时顶点比闭式解偏小 0.054 到 0.057 个数量级。
       - 这里只用 NumPy 的多项式拟合。方法三的 Huber 拟合要用迭代的优化器（Chinchilla 用 `L-BFGS`），本页没有实现。
-related: [params-flops, moe-fine-grained-shared]
+related: [params-flops, inference-aware-scaling, moe-fine-grained-shared]
 papers:
   - { title: "Deep Learning Scaling is Predictable, Empirically", arxiv: "1712.00409", year: 2017 }
   - { title: "Scaling Laws for Neural Language Models", arxiv: "2001.08361", year: 2020 }
@@ -117,7 +117,7 @@ import ScalingLawExplorer from '@/components/viz/ScalingLawExplorer';
 
 <mark>算力最优的分配看 loss 里参数那一项和数据那一项各降得多快：Chinchilla 的式子下 $N_{\text{opt}} \propto C^{\beta/(\alpha+\beta)}$。后来的几篇工作把两套结论的差别归到实验设置上（参数怎么数、模型多大、学习率调度、warmup 和优化器的调参），说法各不相同；拟合的方法本身也会改变数字。</mark>
 
-每参数约 20 个 token 的来历和 Llama 的例子在「参数量与 FLOPs（6ND）」那一页；学习率和 batch 随规模怎么变，不在本页讲。
+每参数约 20 个 token 的来历和 Llama 的例子在「参数量与 FLOPs（6ND）」那一页；学习率和 batch 随规模怎么变，不在本页讲。把推理成本算进来、训得比算力最优更久时怎样选 $N$ 和 $D$，以及过训练以后 scaling law 还准不准，见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页。
 
 ## 图示
 
