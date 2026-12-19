@@ -1829,3 +1829,31 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 /* 配置名连同紧挨着的括号和标点整组移到下一行，标点不落到行首；组里不换行，比一行还长时只在 `_ . - /` 后面的 <wbr> 断开 */
 .rfp__c { display: inline-block; max-width: 100%; white-space: nowrap; }
 .rfp__place[data-hl-on], .rfp__line[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- ScalingLawExplorer（scaling-laws：四个算力预算的 IsoFLOP 曲线和最低点，最低点的 N 对算力的斜率） ---------- */
+.slx .viz-svg { max-width: 480px; margin-inline: auto; }
+.slx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .slx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .slx__name { font-size: 10px; fill: var(--text); }
+/* 10¹⁸ 这样的上标数字在等宽字体里留出整格的空，这张图的字用无衬线字体 */
+.viz-svg .slx__tick, .viz-svg .slx__name { font-family: var(--font-sans); }
+.slx__line { fill: none; stroke-width: 1.8; }
+/* 四个预算都用主色，颜色越浓预算越大；图例的短线和曲线是同一个 class */
+.slx__c .slx__line { stroke: var(--accent); }
+.slx__c--0 .slx__line { stroke-opacity: 0.35; }
+.slx__c--1 .slx__line { stroke-opacity: 0.55; }
+.slx__c--2 .slx__line { stroke-opacity: 0.78; }
+.slx__c--3 .slx__line { stroke-opacity: 1; }
+.slx__fit .slx__line, .slx__key--fit .slx__line { stroke: var(--accent); }
+/* 曲线和直线细，另画一条透明的粗线接指针；顶点画在它们上面 */
+.slx__hit { fill: none; stroke: transparent; stroke-width: 10; }
+.slx__pt { fill: var(--text-2); }
+.slx__vtx { fill: var(--warn); stroke: var(--surface); stroke-width: 1; }
+.slx__curve[data-hl-on] .slx__line, .slx__fit[data-hl-on] .slx__line { stroke-width: 3; }
+.slx__vtx[data-hl-on], .slx__key[data-hl-on] .slx__vtx { stroke: var(--text); stroke-width: 1.5; }
+.viz-svg .slx__tick, .viz-svg .slx__name, .slx__pt { pointer-events: none; }
+.slx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.slx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.slx__read b { color: var(--accent); white-space: nowrap; }
+.slx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.slx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
