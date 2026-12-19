@@ -96,7 +96,7 @@ def test_vertex_is_off_when_the_curve_is_lopsided_but_the_slope_is_not():
     r = figure_readouts(0.15, 0.5)
     closed = np.array([np.log10(compute_optimal(c, a, b, 0.15, 0.5)[0]) for c in BUDGETS])
     # 抛物线拟合不对称的曲线，四个顶点都偏小 0.054 到 0.057 个数量级，偏得差不多，斜率几乎不变
-    assert np.allclose(r["log_n"] - closed, -0.0556, atol=0.002)
+    assert np.allclose(r["log_n"] - closed, -0.0556, rtol=0, atol=0.002)
     assert r["slope"] == pytest.approx(0.7681, abs=1e-4)
     assert r["a"] == pytest.approx(0.7692, abs=1e-4)
     for alpha in SLIDER:
@@ -121,7 +121,7 @@ def test_the_page_readouts():
     r = figure_readouts(0.3, 0.3)
     assert r["slope"] == pytest.approx(0.5, abs=1e-12)
     assert np.allclose(r["tpp"], 10, rtol=1e-9)
-    assert np.allclose(r["log_n"], [8.5, 9, 9.5, 10], atol=1e-10)
+    assert np.allclose(r["log_n"], [8.5, 9, 9.5, 10], rtol=0, atol=1e-10)
     r = figure_readouts(0.15, 0.5)
     assert [f"{t:.3g}" for t in r["tpp"]] == ["1.8e+03", "524", "153", "44.3"]
     assert round(r["tpp"][0]) == 1799

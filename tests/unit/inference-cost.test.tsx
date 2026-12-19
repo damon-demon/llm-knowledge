@@ -148,11 +148,14 @@ describe('training to a fixed loss and the total cost with inference', () => {
     expect(b.ratio).toBeCloseTo(2.84, 2);
     expect(b.save).toBeCloseTo(0.28, 2);
     expect(b.l).toBeCloseTo(1.96, 2);
+    // 页面上写的位数
+    expect([b.l.toFixed(3), (b.N / 1e9).toFixed(1), b.ratio.toFixed(2), (b.save * 100).toFixed(1)]).toEqual(['1.958', '13.6', '2.84', '28.0']);
     // 13B、推理 2T token（v3 图 1）：训 7B，省 1.7×10²² FLOPs（17%）
     const c = run(13e9, 2e12);
     expect(c.N / 1e9).toBeCloseTo(7.0, 1);
     expect(c.save).toBeCloseTo(0.17, 2);
     expect(c.cut / 1e22).toBeCloseTo(1.7, 1);
+    expect([(c.N / 1e9).toFixed(2), (c.save * 100).toFixed(1), (c.cut / 1e22).toFixed(2)]).toEqual(['6.97', '17.4', '1.69']);
   });
 
   it('formats numbers with three significant figures and superscript powers', () => {

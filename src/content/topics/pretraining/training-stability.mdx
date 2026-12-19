@@ -6,7 +6,7 @@ summary: 大模型预训练里 loss 会突然跳高（spike），有时自己回
 keyPoints:
   - 'loss spike 和发散的几类来源：attention logit 增长（见「QK-norm 与 attention logit 增长」那一页），输出 logit 发散，Adam 的二阶矩 $v_t$ 跟不上梯度的变化，噪声数据和坏 batch，嵌入和子层的尺度。Wortsman 等（2309.14322）在小模型上加大学习率复现了前两类，他们看的是慢慢变坏的发散、不是 loss spike（v2 §1 的脚注），以前在大模型上用的 QK-norm 和 z-loss 在小模型上同样有效'
   - 'z-loss 是 $\mathcal L_z = c_z \log^2 Z$，$Z = \sum_j e^{z_j}$。对 logit 的梯度是 $2c_z \log Z\cdot p_j$，$p = \mathrm{softmax}(z)$，各分量之和是 $2c_z\log Z$；交叉熵的梯度 $p_j - [j = y]$ 各分量之和是 0（$y$ 是正确的 token，$[j = y]$ 在 $j = y$ 时是 1、否则是 0）。所有 logit 一起平移的方向上只有 z-loss 有梯度，它把 $\log Z$ 拉向 0。PaLM（2204.02311）用 $c_z = 10^{-4}$（v5 §5），Chameleon（2405.09818）用 $10^{-5}$（§2.3）'
-  - 'BF16 有 8 位指数、7 位尾数，范围和 FP32 一样（1905.12322）。$|x|$ 在 $[2^e, 2^{e+1})$ 里时相邻两个数差 $2^{e-7}$，logit 在 40 附近时间距是 0.25。logit 整体离 0 越远，绝对的舍入误差越大（在正规数的范围里，相对误差的上限一直是 $2^{-8}$）'
+  - 'BF16 有 8 位指数、7 位尾数，范围和 FP32 一样（1905.12322）。$x$ 是正规数、$|x|$ 在 $[2^e, 2^{e+1})$ 里时相邻两个数差 $2^{e-7}$，logit 在 40 附近时间距是 0.25。logit 整体离 0 越远，绝对的舍入误差越大（在正规数的范围里，相对误差的上限一直是 $2^{-8}$）'
   - 'Adam：Molybog 等（2304.09871）在 7B 到 546B 的训练里看到更新向量的范数较大、方向却和下降方向基本不相关；Bai 等（2506.04805）v2 说 $v_t$ 和 $g_t^2$ 脱节、自顾自衰减，预条件后 Hessian 的最大特征值超过 $2/\eta$ 时不稳定开始，梯度方向上的曲率也长时间超过 $2/\eta$ 时表现为 spike，降低 $\beta_2$ 能缓解'
   - '工程上：PaLM（2204.02311）最大的模型训练中 spike 约 20 次，开着梯度裁剪也有，做法是从 spike 开始前约 100 步的 checkpoint 重启、跳过约 200–500 个 batch（v5 §5.1）。OLMo 2（2501.00656）的稳定性改动包括过滤重复 n-gram、改初始化、调整 norm 的位置并加 QK-norm、z-loss、把 AdamW 的 $\epsilon$ 从 $10^{-5}$ 降到 $10^{-8}$、嵌入不加 weight decay（v3 §3）'
 stats:
@@ -47,7 +47,7 @@ questions:
     q: 对照本页「图示」一节，QK-norm、z-loss、logit soft-capping、输出嵌入中心化各管哪一处？各有什么代价？
     a: |
       - **QK-norm。** 管 attention 里面的 logit：对每个 head 的 query、key 做 RMSNorm，logit 只由夹角和可学习的 scale 决定。它不管输出层。Chameleon（2405.09818）§2.3 说 QK-Norm 帮了 Transformer 里面的 softmax，却解决不了最后一层 softmax 的 logit 平移，所以还要加 z-loss。细节见「QK-norm 与 attention logit 增长」那一页。
-      - **z-loss。** 管输出层的 $\log Z$：给所有 logit 一起平移的方向加上回复力，梯度和 $p_j$ 成正比，概率接近 0 的 logit 几乎拿不到这个梯度（这一步是按式子推的）。Stollenwerk 等（2601.02031）v3 §2.4（v2 起才有这一节）也指出，z-loss 对正负两个方向的发散不对称，压不住单个 logit 往 $-\infty$ 跑，也不要求 logit 的均值是 0。代价是多一个超参 $c_z$，各家的取值不同，PaLM 是 $10^{-4}$，Chameleon 是 $10^{-5}$，OLMo 2 v3 的正文（§3.3.3）写 $10^{-4}$、表 1 写 $10^{-5}$。OLMo 2 还发现 Flash Attention 融合实现的 z-loss 和普通的 PyTorch 实现前向一样、反向不同，他们怀疑是精度的差别（§3.3.3）。
+      - **z-loss。** 管输出层的 $\log Z$：给所有 logit 一起平移的方向加上回复力，梯度和 $p_j$ 成正比，概率接近 0 的 logit 几乎拿不到这个梯度（这一步是按式子推的）。Stollenwerk 等（2601.02031）v3 §2.4（v2 起才有这一节）也指出，z-loss 对正负两个方向的发散不对称，压不住单个 logit 往 $-\infty$ 跑，也不要求 logit 的均值是 0。代价是多一个超参 $c_z$，各家的取值不同，PaLM 是 $10^{-4}$，Chameleon 是 $10^{-5}$，OLMo 2 v3 的正文（§3.3.3）写 $10^{-4}$、表 1 写 $10^{-5}$。OLMo 2 还发现 FlashAttention 融合实现的 z-loss 和普通的 PyTorch 实现前向一样、反向不同，他们怀疑是精度的差别（§3.3.3）。
       - **logit soft-capping。** 把 logit 换成 $\kappa\tanh(z/\kappa)$，直接限定在 $(-\kappa, \kappa)$ 里。Gemma 2（2408.00118）§2 对 attention 取 $\kappa = 50$、对最后一层取 30，论文没有说是为了稳定。tanh 在大 logit 处饱和，梯度跟着变小；它只限幅，不管 logit 为什么变大。attention 上和 QK-norm 的比较见「QK-norm 与 attention logit 增长」那一页。
       - **输出嵌入中心化。** Stollenwerk 等（2601.02031）v3 认为 z-loss 和 soft-capping 只治症状，把输出 logit 发散归因于输出嵌入的各向异性。$\mu$-centering 在每步优化之后把每个输出嵌入减去它们的均值 $\mu$，$\mu$-loss 加一项 $\lambda\,\mu\cdot\mu$，$\lambda$ 是正则系数（默认 $10^{-4}$）。两者训练的稳定性都好于 z-loss、和 soft-capping 相当，绑不绑定嵌入都成立（v2 起的实验），$\mu$-loss 对正则系数远不如 z-loss 敏感。论文说两者都只在训练时介入、不改模型本身，soft-capping 改的是模型的结构（v3 §2.4）。代价是 $\mu$-centering 每步优化之后要多算一次均值，$\mu$-loss 多一个系数 $\lambda$；实验只做到 221M 的模型（§3）。
       - **在图上看。** 本页「图示」一节的图只画输出层的 16 个 logit。拖动 $c$ 时所有 logit 加同一个数，交叉熵不变，$c_z$ 不是 0 时 z-loss 的读数跟着变，这是 z-loss 管的方向。把 $s$ 调大或把 $c$ 拖得离 0 更远，最大的 $|z'|$ 变大；它那里的 BF16 间距只在最大的 $|z'|$ 跨过一个 2 的幂时才跳一档，比如 $c = 0$ 时 $s$ 从 0.5 调到 3，间距从 1/128 变成 1/32（读数 0.0078125 和 0.03125），$c = -32$ 时怎么拖 $s$ 都是 0.25。soft-capping 限制的正是每个 logit 的绝对值。QK-norm 管的 attention logit 不在图里。
@@ -166,6 +166,6 @@ PaLM 的 z-loss 系数 $10^{-4}$、OLMo 2 和 Chameleon 用的值，都是各自
 
 ## 手撕
 
-CPU 上的 PyTorch：`log_z` 先减最大值再求 $\log\sum_j e^{z_j}$，`cross_entropy` 和 `z_loss` 都从它算，`z_loss_grad` 是解析梯度，`bf16_spacing` 用 `torch.frexp` 求 BF16 的间距，`SpikeGuard` 拿 loss 和它的指数移动平均比，`train_with_rollback` 在一个只有一个参数的玩具模型上演示回到 checkpoint、跳过 batch。图里的读数 `figure_readouts` 也在 `training_stability.py` 里，下面的代码没有列出。测试核对解析梯度和 autograd 一致、平移时交叉熵不变、z-loss 的变化和 $(\log Z + c)^2$ 一致、BF16 的间距和 `torch.bfloat16` 的舍入一致，以及在一串人为放进坏数据的 batch 上，回滚在正确的一步触发、跳过正确的 batch、恢复后和去掉这些 batch 直接训练完全一样；换一个 checkpoint 间隔、回滚上限或指数移动平均的衰减系数，结果也跟着变。
+CPU 上的 PyTorch：`log_z` 先减最大值再求 $\log\sum_j e^{z_j}$，`cross_entropy` 和 `z_loss` 都从它算，`z_loss_grad` 是解析梯度，`bf16_spacing` 用 `torch.frexp` 求 BF16 的间距，`SpikeGuard` 拿 loss 和它的指数移动平均比，`train_with_rollback` 在一个只有一个参数的玩具模型上演示回到 checkpoint、跳过 batch。图里的读数 `figure_readouts` 也在 `training_stability.py` 里，下面的代码没有列出。测试核对解析梯度和 autograd 一致、平移时交叉熵不变、z-loss 的变化和 $(\log Z + c)^2$ 一致、BF16 的间距和 `torch.bfloat16` 的舍入一致，以及在一串人为放进坏数据的 batch 上，回滚在正确的一步触发、跳过正确的 batch、恢复后和去掉这些 batch 直接训练完全一样；换一个 checkpoint 间隔、回滚上限、指数移动平均的衰减系数、学习率或更新次数，结果也跟着变。
 
 <AnnotatedCode src="pretraining/training_stability.py" region="main" />

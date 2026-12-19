@@ -127,7 +127,7 @@ test('the code has log Z, the two losses, the gradient, the BF16 spacing, the gu
     await expect(article).toContainText(t);
 });
 
-test('the target takes the accent colour, log Z and the z-loss bars the warning colour, the other logits and cross-entropy bars a muted grey, in dark mode', async ({ page }) => {
+test('the target takes the accent colour, log Z and the z-loss bars the warning colour, the other logits and cross-entropy bars a muted grey, in dark mode, and log Z and the z-loss bars take --warn, not --warn-text, in light mode', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   const fig = await open(page);
   const style = (loc: Locator, prop: 'fill' | 'stroke' | 'strokeWidth') => loc.evaluate((el, p) => getComputedStyle(el)[p], prop);
@@ -146,6 +146,13 @@ test('the target takes the accent colour, log Z and the z-loss bars the warning 
   // 亮起时接指针的透明矩形不描边（全站的亮起规则不能盖过它）
   await fig.locator('.zlx__logz').evaluate((el) => el.setAttribute('data-hl-on', ''));
   expect(await style(fig.locator('.zlx__hit'), 'stroke')).toBe('none');
+  // 浅色下 --warn 和 --warn-text 不同（深色里两者相同），log Z 和 z-loss 的条形用的是 --warn；主题在加载时定，所以重新打开页面
+  await page.emulateMedia({ colorScheme: 'light' });
+  const light = await open(page);
+  const lightWarn = await tokenColor(page, '--warn');
+  expect(lightWarn).not.toBe(await tokenColor(page, '--warn-text'));
+  expect(await style(light.locator('.zlx__lz'), 'fill')).toBe(lightWarn);
+  expect(await style(light.locator('.zlx__bars--z .zlx__bar').first(), 'fill')).toBe(lightWarn);
 });
 
 /** 出了画板的字，和压在一起的字 */

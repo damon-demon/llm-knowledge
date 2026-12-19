@@ -133,6 +133,13 @@ def test_a_spike_rolls_back_to_the_latest_checkpoint_and_skips_the_batches_after
     _, used, events = train_with_rollback(TARGETS, n_updates=60, lr=0.1, guard=SpikeGuard(), ckpt_every=7, skip=9)
     assert events == [(41, 35, list(range(35, 44)))]
     assert used == list(range(35)) + list(range(44, 69))
+    # 学习率和更新次数换了，结果跟着变：30 次更新碰不到坏数据，和手算的梯度下降一样
+    w, used, events = train_with_rollback(TARGETS, n_updates=30, lr=0.5, guard=SpikeGuard(), ckpt_every=10, skip=5)
+    w_ref = 1.0
+    for t in TARGETS[:30]:
+        w_ref -= 0.5 * (w_ref - t)
+    assert events == [] and used == list(range(30))
+    assert w.item() == pytest.approx(w_ref, abs=1e-12)
 
 
 def test_skipping_too_few_batches_runs_into_the_bad_data_again():

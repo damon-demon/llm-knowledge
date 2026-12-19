@@ -1891,7 +1891,7 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .viz-svg .zlx__name { font-size: 10px; fill: var(--text); }
 .viz-svg .zlx__tick, .viz-svg .zlx__name { font-family: var(--font-sans); pointer-events: none; }
 /* 16 个 z′ 是灰色短竖线，正确的 token 用主色、更粗，画在最后；log Z 是警示色的竖线 */
-.zlx__tok { stroke: var(--text-2); stroke-width: 1.2; }
+.zlx__tok { stroke: var(--text-2); stroke-width: 1.2; pointer-events: none; }
 .zlx__tok--y { stroke: var(--accent); stroke-width: 2.5; }
 .zlx__lz { fill: var(--warn); }
 .viz-svg .zlx__hit, .viz-svg [data-hl-on] .zlx__hit { fill: transparent; stroke: none; }

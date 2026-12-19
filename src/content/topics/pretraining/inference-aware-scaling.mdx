@@ -2,7 +2,7 @@
 title: 超过 Chinchilla：推理成本、过训练与下游指标的预测
 module: pretraining
 order: 2
-summary: Chinchilla 的配比只让训练算力最省。模型要部署、推理很多 token 时，每个推理 token 约 2N FLOPs，Sardana 等把目标改成固定 loss 下最小化训练加推理的总算力 6N·D_tr + 2N·D_inf：推理越多，最省的模型越小、训得越久。这样训出来的模型远在常规配比之外，要能在过训练的区间里外推 loss（Gadre 等按每参数 token 数 M = D/N 写的 𝓛(C, M)），还要从 loss 预测下游指标；下游指标的外推常常不可靠，Lourie 等重看 Gadre 等的 46 个下游任务，平滑可预测的只有 18 个
+summary: Chinchilla 的配比只让训练算力最省。模型要部署、推理很多 token 时，每个推理 token 约 2N FLOPs（不算 attention 里随上下文变长的那一项），Sardana 等把目标改成固定 loss 下最小化训练加推理的总算力 6N·D_tr + 2N·D_inf：推理越多，最省的模型越小、训得越久。这样训出来的模型远在常规配比之外，要能在过训练的区间里外推 loss（Gadre 等按每参数 token 数 M = D/N 写的 𝓛(C, M)），还要从 loss 预测下游指标；下游指标的外推常常不可靠，Lourie 等重看 Gadre 等的 46 个下游任务，平滑可预测的只有 18 个
 keyPoints:
   - 'Sardana 等（2401.00448）：固定预训练 loss $\ell$，最小化训练加推理的总 FLOPs $6N D_{\text{tr}} + 2N D_{\text{inf}}$（v1、v3 的式 3），$D_{\text{inf}}$ 是部署期间所有请求的输入加输出 token 数，假设训练前就能估出来、给定 loss 时和模型大小无关。不算推理时有闭式解；算上推理以后，他们说解析地求出最优的 $N$、$D_{\text{tr}}$ 不可行（v3 附录 A），改用 Newton 法数值求解。摘要的结论：预期推理需求较大（约 10 亿次请求）时，应训比 Chinchilla 最优更小、更久的模型'
   - '最省的点满足 $6ND\,(\alpha u/(\beta r) - 1) = 2N D_{\text{inf}}$，$u = A/N^\alpha$、$r = \ell - E - u$：$N$ 再小一点，推理省下的算力正好抵掉为了同样的 loss 多花的训练算力。用 Sardana 等（2401.00448）的系数（Chinchilla 的拟合），30B 的 Chinchilla 质量、推理 $10^{13}$ 个 token 时改训 13.6B 参数、数据是原来的 2.84 倍，总 FLOPs 降低 28%（v3 §2），本页的代码复现了这几个数'
@@ -142,7 +142,7 @@ $$
 \end{aligned}
 $$
 
-训练每个 token 算 $6N$（前向加反向），推理每个 token 算 $2N$（只有前向）。
+训练每个 token 算 $6N$（前向加反向），推理每个 token 算 $2N$（只有前向），两者都不算 attention 里随上下文变长的那一项。
 
 **最省的点。** 约束把 $D$ 定成 $N$ 的函数，$D = (B/r)^{1/\beta}$，$d\ln D/d\ln N = -\alpha u/(\beta r)$。总算力对 $\ln N$ 的导数是
 
@@ -177,6 +177,6 @@ $\epsilon$、$k$、$\gamma$ 是拟合出来的常数，$\epsilon$ 是上限，$\
 
 ## 手撕
 
-纯 Python：`tokens_for_loss` 解出 loss 为 $\ell$ 时要训练的 token 数，`total_flops` 是训练加推理的总算力，`chinchilla_at_loss` 是只算训练最省的点，`optimal_with_inference` 在 $N$ 的下限和 Chinchilla 的 $N$ 之间对 $\ln N$ 二分总算力的导数。玩具的系数从同目录的 `scaling_laws.py` 导入；图里的读数 `figure_readouts` 也在 `inference_aware_scaling.py` 里，下面的代码没有列出。测试核对解出的点 loss 等于目标、和细网格搜索一致、$D_{\text{inf}} = 0$ 时等于闭式解、推理越多最省的 $N$ 越小，并用 Sardana 等的系数复现他们的三个例子。
+纯 Python：`tokens_for_loss` 解出 loss 为 $\ell$ 时要训练的 token 数，`total_flops` 是训练加推理的总算力，`chinchilla_at_loss` 是只算训练最省的点，`optimal_with_inference` 在 $N$ 的下限和 Chinchilla 的 $N$ 之间对 $\ln N$ 二分总算力的导数。玩具的系数从同目录的 `scaling_laws.py` 导入；图里的读数 `figure_readouts` 也在 `inference_aware_scaling.py` 里，下面的代码没有列出。测试核对解出的点 loss 等于目标、和细网格搜索一致、$D_{\text{inf}} = 0$ 时等于闭式解、推理越多最省的 $N$ 越小，并用 Sardana 等的系数复现他们的三个例子；`iters` 设成 5 时解和默认的 100 次不同，在 $\ln N$ 上差不到初始区间长度的 1/64。
 
 <AnnotatedCode src="pretraining/inference_aware_scaling.py" region="main" />

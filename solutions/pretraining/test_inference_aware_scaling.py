@@ -112,11 +112,14 @@ def test_reproduces_the_worked_examples_of_sardana_et_al():
     assert ratio == pytest.approx(2.84, abs=0.005)
     assert save == pytest.approx(0.28, abs=0.005)
     assert l == pytest.approx(1.96, abs=0.005)
+    # 页面上写的位数
+    assert f"{l:.3f} {n / 1e9:.1f} {ratio:.2f} {save:.1%}" == "1.958 13.6 2.84 28.0%"
     # v3 图 1：13B、推理 2T token，改训 7B，总算力少 1.7×10²² FLOPs（17%）
     _, n, _, save, cut = sardana(13e9, 2e12)
     assert n == pytest.approx(7e9, rel=0.01)
     assert save == pytest.approx(0.17, abs=0.005)
     assert cut == pytest.approx(1.7e22, rel=0.01)
+    assert f"{n / 1e9:.2f} {save:.1%} {cut:.2e}" == "6.97 17.4% 1.69e+22"
 
 
 @pytest.mark.parametrize(

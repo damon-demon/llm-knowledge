@@ -37,7 +37,7 @@ def z_loss_grad(logits, c_z):
 
 
 def bf16_spacing(x):
-    # @step:5 |x| 在 [2^e, 2^(e+1)) 里时 BF16 相邻两个数差 2^(e−7)：尾数只有 7 位
+    # @step:5 x 是正规数、|x| 在 [2^e, 2^(e+1)) 里时 BF16 相邻两个数差 2^(e−7)：尾数只有 7 位
     # frexp 把 x 写成 m · 2^k，0.5 ≤ |m| < 1，所以 e = k − 1
     _, k = torch.frexp(torch.as_tensor(x, dtype=torch.float64))
     return torch.ldexp(torch.ones((), dtype=torch.float64), k - 8)  # @hl:bf16

@@ -148,7 +148,7 @@ export default function ZLossExplorer() {
       {({ c, s, cz }) => (
         <>
           <ZLossPlot c={ZL_SHIFTS[c]} s={ZL_SCALES[s]} cz={ZL_CZ[cz]} />
-          <p className="zlx__note">{`玩具词表有 16 个 token，z 是一组固定的 logit，图里是 z′ = s·z + c，正确的 token 是 z 最大的那个。每个 logit 加同一个数时 softmax 和交叉熵都不变，只有 log Z 跟着移；乘一个数会让 softmax 变尖或变平。条形朝上表示梯度下降会把那个 logit 往下压。|x| 在 [2^e, 2^(e+1)) 里时 BF16 相邻两个数差 2^(e−7)。示意。`}</p>
+          <p className="zlx__note">{`玩具词表有 16 个 token，z 是一组固定的 logit，图里是 z′ = s·z + c，正确的 token 是 z 最大的那个。每个 logit 加同一个数时 softmax 和交叉熵都不变，只有 log Z 跟着移；乘一个数会让 softmax 变尖或变平。条形朝上表示梯度下降会把那个 logit 往下压。x 是正规数、|x| 在 [2^e, 2^(e+1)) 里时 BF16 相邻两个数差 2^(e−7)。示意。`}</p>
         </>
       )}
     </Explorable>
