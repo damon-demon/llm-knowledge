@@ -158,6 +158,13 @@ test('the code has the Gaussian and the categorical collapse with the three mode
     '这里讲的是预训练的文本；RL 里合成的是任务和环境，见「环境规模化：真实仓库、合成环境与自动出题」那一页。',
   ])
     await expect(article).toContainText(t);
+  // 答案里的指向各自核对：这几页的标题在页面上出现不止一次，删掉一道题里的那句，上面的整句核对发现不了
+  for (const [qid, t] of [
+    ['synth-why', '见「数据受限的 scaling：重复的 token 值多少」那一页'],
+    ['synth-ratio', '见「数据受限的 scaling：重复的 token 值多少」那一页'],
+    ['synth-sources', '见「网页数据流水线：去重与质量过滤」那一页'],
+  ] as const)
+    await expect(page.locator(`#interview .qi[data-qid="${qid}"]`), qid).toContainText(t);
 });
 
 test('replace is dashed in the text colour, keep green, accumulate the accent, and the hit strokes stay transparent when lit, in dark mode and again in light mode', async ({ page }) => {
@@ -174,6 +181,12 @@ test('replace is dashed in the text colour, keep green, accumulate the accent, a
     expect(await style(fig.locator('.mcx__run path.mcx__line--replace').first(), 'strokeDasharray'), scheme).toBe('5px, 3px');
     expect(await style(fig.locator('.mcx__run path.mcx__line--keep').first(), 'strokeDasharray'), scheme).toBe('none');
     expect(await style(fig.locator('circle.mcx__dot--replace').first(), 'fill'), scheme).toBe(want.replace);
+    // 保留和累积的点：切到那种做法才画出来
+    for (const [m, key] of [['keep', 'ArrowRight'], ['accumulate', 'ArrowRight']] as const) {
+      await slider(fig, 'm').press(key);
+      expect(await style(fig.locator(`circle.mcx__dot--${m}`).first(), 'fill'), `${scheme} ${m} dot`).toBe(want[m]);
+    }
+    await slider(fig, 'm').press('Home');
     expect(await style(fig.locator('line.mcx__true'), 'stroke'), scheme).toBe(await tokenColor(page, '--viz-muted'));
     // 选中的做法画粗
     expect(await style(fig.locator('.mcx__run--on path.mcx__line').first(), 'strokeWidth'), scheme).toBe('2.5px');

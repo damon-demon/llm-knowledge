@@ -148,5 +148,8 @@ def test_tail_mass_alive_histogram_and_the_mode_check():
     assert [alive(c) for c in collapse_categorical(zipf_weights(), 200, 3, "replace", 6)] == [42, 31, 28, 25]
     # generations 用到了：只跑 3 代就是 4 行，和图里 30 代的前 4 行一样
     assert collapse_categorical(zipf_weights(), 200, 3, "keep", 5) == figure_run(200, "keep")[:4]
+    # weights 用到了：权重 (1, 1, 0) 时每代只有 3 类，第 3 类的权重是 0，一次也采不到
+    h = collapse_categorical([1.0, 1.0, 0.0], 100, 2, "accumulate", 5)
+    assert [len(c) for c in h] == [3, 3, 3] and [c[2] for c in h] == [0, 0, 0] and min(h[0][:2]) > 0
     # 50 个权重之和是调和数 H_50，写到小数点后 9 位，舍入误差不到 5e-10，所以容差取 1e-9
     assert math.isclose(sum(zipf_weights()), 4.499205338, rel_tol=0, abs_tol=1e-9)
