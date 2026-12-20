@@ -1,7 +1,7 @@
 /**
  * sft-data-synthesis 页 Explorable 的数据（示意）：20 道题的通过率 p（采一个回答、答对的概率），从 0.9 降到 0.02。
  * 每道题采 k 个回答，留下答对的，每道题最多留 cap 条（null 是不限）；打开补采时，一条都没留下的题再采 2k 个。
- * 全部是二项分布上的精确期望，幂按循环乘出来，没有随机数。
+ * 全部按二项分布精确算（占比是两个期望之比），幂按循环乘出来，没有随机数。
  * 和 solutions/sft-peft/sft_data_synthesis.py 一一对应（keep_prob、capped_mean、prompt_stats、totals、figure_readouts）。
  */
 
