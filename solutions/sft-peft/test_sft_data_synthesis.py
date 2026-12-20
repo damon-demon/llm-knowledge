@@ -61,6 +61,10 @@ def test_capped_mean_matches_listing_every_outcome():
     for bad in (0, 1.5, True, float('nan')):
         with pytest.raises(ValueError, match='cap = '):
             capped_mean(0.4, 4, bad)
+    with pytest.raises(ValueError, match='n = -1'):
+        capped_mean(0.4, -1, 2)
+    with pytest.raises(ValueError, match='pass rate 1.5'):
+        capped_mean(1.5, 4, 2)
 
 
 def test_resampling_draws_2k_more_only_when_the_first_k_keep_nothing():
@@ -94,6 +98,10 @@ def test_resampling_draws_2k_more_only_when_the_first_k_keep_nothing():
         prompt_stats(float('nan'), 8)
     # k = 0 是允许的：什么都不采，补采也是 0 个
     assert prompt_stats(0.5, 0, resample=True) == {'band': 'easy', 'base': 0, 'keep': 0, 'kept': 0, 'samples': 0}
+    # 什么都没留下时占比没有定义：k = 0，或者每道题的 p 都是 0
+    for ps, k in ((FIG_P, 0), ([0.0], 8), ([], 8)):
+        with pytest.raises(ValueError, match='nothing is kept'):
+            totals(ps, k)
 
 
 def test_the_hard_share_is_over_kept_samples_not_over_prompts():
@@ -107,6 +115,8 @@ def test_the_hard_share_is_over_kept_samples_not_over_prompts():
     assert f"{100 * t['hard_share']:.1f}" == '6.3'
     assert f"{100 * t['hard_prompts'] / t['prompts']:.1f}" == '17.7'
     assert t['samples'] == 160
+    # ps 也是参数：两道题 0.5 和 0.05、各采 2 个，难题占 0.1 / 1.1
+    assert math.isclose(totals([0.5, 0.05], 2)['hard_share'], 0.1 / 1.1, **EXACT)
     # 每道题只留 1 条时两种算法一样
     for k in FIG_KS:
         t = totals(FIG_P, k, 1)

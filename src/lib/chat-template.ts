@@ -38,7 +38,7 @@ export interface CtToken {
 export function ctRender(messages: readonly CtMessage[], generation = false): CtToken[] {
   const out: CtToken[] = [{ text: CT_BOS, role: null, part: 'bos', msg: -1 }];
   messages.forEach((m, k) => {
-    if (!(m.role in CT_HEADER)) throw new Error(`unknown role ${m.role}`);
+    if (!Object.hasOwn(CT_HEADER, m.role)) throw new Error(`unknown role ${m.role}`);
     out.push({ text: CT_HEADER[m.role], role: m.role, part: 'header', msg: k });
     for (const t of m.content.split(' ').filter((s) => s.length > 0)) out.push({ text: t, role: m.role, part: 'content', msg: k });
     out.push({ text: CT_EOT, role: m.role, part: 'eot', msg: k });

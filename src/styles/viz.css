@@ -2122,6 +2122,10 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .ctx__m--cross { fill: none; stroke: var(--warn); stroke-width: 1; stroke-dasharray: 2 2; }
 /* 点亮时联动色和 --warn 一样，块对角的格子会和旁边警示色虚线的跨样本格子连成一片：改成细的正文色边 */
 .viz-svg .ctx__mask[data-hl-on] .ctx__m--on { stroke: var(--text); stroke-width: 0.6px; }
+/* 点亮标签时，有标签的 <eot> 格子（挂的 key 是 eot）和有标签的内容格子一样不变淡 */
+html[data-hl-active]:has(.ctx__labg[data-hl-on]) .viz-svg .ctx__cell:has(.ctx__tok--lab) { opacity: 1; }
+/* 点亮的不是掩码时，跨样本的格子和掩码一起变淡（它们没有 key，又和点亮的 padding 一样是警示色虚线） */
+html[data-hl-active]:not(:has(.ctx__mask[data-hl-on])) .viz-svg .ctx__crossg { opacity: 0.25; }
 /* 没有联动的格子不接指针：消息框、内容和 <bos> 的格子、-100 的小框、样本的格子、跨样本的格子 */
 .viz-svg .ctx__msg, .viz-svg .ctx__tok--content, .viz-svg .ctx__tok--bos, .viz-svg .ctx__labbox:not(.ctx__labbox--on), .viz-svg .ctx__slot--d0, .viz-svg .ctx__slot--d1, .viz-svg .ctx__m--cross { pointer-events: none; }
 /* padding 的框没有填充，默认只有描边接指针：整个框都接 */

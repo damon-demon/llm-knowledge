@@ -122,6 +122,7 @@ export function rsTotals(k: number, cap: number | null, resample: boolean, ps: r
   const rows = ps.map((p) => rsPrompt(p, k, cap, resample));
   const sum = (f: (r: RsPrompt) => number, only?: RsBand) => rows.reduce((a, r) => (only && r.band !== only ? a : a + f(r)), 0);
   const kept = sum((r) => r.kept);
+  if (kept === 0) throw new Error('nothing is kept');
   const hardKept = sum((r) => r.kept, 'hard');
   return {
     rows,

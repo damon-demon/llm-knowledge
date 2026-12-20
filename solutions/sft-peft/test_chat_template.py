@@ -150,9 +150,9 @@ def test_the_loss_of_a_packed_row_has_no_term_across_the_boundary():
     parts = per_sample(nll, keep, row['lengths'])
     for mode in ('token', 'sample'):
         assert torch.allclose(sft_loss(parts, mode), sft_loss([(na, ka), (nb, kb)], mode), **CLOSE)
-    # 和 PyTorch 自己跳过 -100 的平均一样
-    ref = torch.nn.functional.cross_entropy(alone(m, a)[:-1], torch.tensor(a[1:]), ignore_index=IGNORE)
-    assert torch.allclose(sft_loss([(na, ka)]), ref, **CLOSE)
+    # 和 PyTorch 自己跳过 -100 的平均一样（打包的一行的标签里有 -100）
+    ref = torch.nn.functional.cross_entropy(packed(m, row)[:-1], torch.tensor(row['labels'][1:]), ignore_index=IGNORE)
+    assert IGNORE in row['labels'][1:] and torch.allclose(sft_loss([(nll, keep)]), ref, **CLOSE)
 
 
 def test_token_and_sample_averages_weigh_long_and_short_samples_differently():
@@ -165,6 +165,8 @@ def test_token_and_sample_averages_weigh_long_and_short_samples_differently():
         sft_loss(parts, 'mean')
     with pytest.raises(ValueError, match='a sample has no labelled token'):
         sft_loss(parts + [(torch.tensor([0.0]), torch.tensor([False]))], 'sample')
+    with pytest.raises(ValueError, match='no samples'):
+        sft_loss([], 'sample')
     with pytest.raises(ValueError, match='no labelled token'):
         sft_loss([(torch.tensor([0.0]), torch.tensor([False]))], 'token')
 

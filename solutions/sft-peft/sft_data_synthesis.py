@@ -76,6 +76,8 @@ def totals(ps, k, cap=None, resample=False):
     # @step:4 各题加起来，难题在保留的样本里的占比是两个期望之比
     rows = [prompt_stats(p, k, cap, resample) for p in ps]
     kept = sum(r['kept'] for r in rows)
+    if kept == 0:
+        raise ValueError('nothing is kept')
     hard_kept = sum(r['kept'] for r in rows if r['band'] == 'hard')
     return {
         'prompts': sum(r['keep'] for r in rows),

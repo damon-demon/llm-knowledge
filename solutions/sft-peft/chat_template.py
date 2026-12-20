@@ -103,6 +103,8 @@ def sft_loss(parts, reduction='token'):
             raise ValueError('no labelled token')
         return sum(n.sum() for n, _ in parts) / total
     if reduction == 'sample':
+        if not parts:
+            raise ValueError('no samples')
         if any(k.sum() == 0 for _, k in parts):
             raise ValueError('a sample has no labelled token')
         return sum(n.sum() / k.sum() for n, k in parts) / len(parts)

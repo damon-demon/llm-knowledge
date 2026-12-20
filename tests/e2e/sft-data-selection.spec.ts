@@ -10,7 +10,7 @@ const column = (page: import('@playwright/test').Page, i: number) =>
 test('the table compares five ways to pick SFT data on five dimensions, with no empty board', async ({ page }) => {
   await page.goto(URL);
   const fig = page.locator('figure.cmp');
-  await expect(fig.locator('thead th')).toHaveText(['办法', '需要什么', '挑一次的成本', '偏向', '论文报告的比例', '已知的失败情形']);
+  await expect(fig.locator('thead th')).toHaveText(['办法', '需要什么', '挑一次的成本', '偏向', '论文里挑了多少', '已知的失败情形']);
   await expect(fig.locator('tbody th')).toHaveText(['随机', '强模型打分', 'IFD', 'LESS', '多样性采样']);
   await expect(fig.locator('.cmp__key')).toHaveCount(0);
   expect(await column(page, 0)).toEqual(['什么都不要', '打分的模型', '要训的模型', '目标样例、梯度', '嵌入']);

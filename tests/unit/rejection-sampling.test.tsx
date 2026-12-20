@@ -106,6 +106,7 @@ describe('the expectations', () => {
     expect(() => rsCappedMean(0.4, 4, 1.5)).toThrow('cap = 1.5');
     expect(() => rsCappedMean(0.4, 4, Number.NaN)).toThrow('cap = NaN');
     expect(() => rsCappedMean(0.4, -1, 2)).toThrow('n = -1');
+    expect(() => rsCappedMean(1.5, 4, 2)).toThrow('pass rate 1.5');
     expect(rsCappedMean(0.4, 1, 1)).toBe(0.4);
   });
 
@@ -149,6 +150,8 @@ describe('the expectations', () => {
     expect(() => rsPrompt(Number.NaN, 8, null, false)).toThrow('pass rate NaN');
     // k = 0 是允许的：什么都不采，补采也是 0 个
     expect(rsPrompt(0.5, 0, null, true)).toEqual({ p: 0.5, band: 'easy', base: 0, keep: 0, kept: 0, samples: 0 });
+    // 什么都没留下时占比没有定义：k = 0，或者每道题的 p 都是 0
+    for (const [k, ps] of [[0, RS_P], [8, [0]], [8, []]] as const) expect(() => rsTotals(k, null, false, ps), `${k} ${ps}`).toThrow('nothing is kept');
   });
 
   it('the hard share is over kept samples: 6.3% at every k without a cap, the same as over prompts only at cap 1', () => {
@@ -166,6 +169,9 @@ describe('the expectations', () => {
     expect((100 * (t.hardPrompts / t.prompts)).toFixed(1)).toBe('17.7');
     expect(t.kept).toBeCloseTo(8 * sumP, 12);
     expect(t.samples).toBe(160);
+    // ps 也是参数：两道题 0.5 和 0.05、各采 2 个，难题占 0.1 / 1.1
+    expect(rsTotals(2, null, false, [0.5, 0.05]).hardShare).toBeCloseTo(0.1 / 1.1, 14);
+    expect(rsBandCounts([0.5, 0.05])).toEqual({ easy: 1, mid: 0, hard: 1 });
     expect(t.rows).toHaveLength(20);
     expect(t.hardKept).toBeCloseTo(8 * hardP, 12);
     // 难题在留下样本的题里的份额随 k 变大，补采再往上推
@@ -194,7 +200,7 @@ describe('the expectations', () => {
   });
 
   it('no readout of the 70 slider positions lies near a rounding midpoint', () => {
-    // 两个孪生的每一步是同样的加法和乘法；离进位的中点远，保留一位小数时不会因为最后一位进得不一样
+    // 每道题的数两个孪生逐位一样；加总时 Python 的 sum 做补偿求和，总数只差在末几位（不到 1e-12）；离进位的中点远（最近的差末位的 0.01），保留一位小数时两边进得一样
     for (const k of RS_KS)
       for (const cap of RS_CAPS)
         for (const rs of [false, true]) {

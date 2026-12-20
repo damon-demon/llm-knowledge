@@ -43,6 +43,7 @@ describe('rendering, roles and labels', () => {
     expect(g[10]).toEqual({ text: '<助手>', role: 'assistant', part: 'header', msg: 2 });
     expect(ctRender(CT_MESSAGES.slice(0, 2))).toHaveLength(10);
     expect(() => ctRender([{ role: 'tool' as never, content: 'x' }])).toThrow('unknown role tool');
+    expect(() => ctRender([{ role: 'toString' as never, content: 'x' }])).toThrow('unknown role toString');
   });
 
   it('every token keeps its role: system 4, user 10, assistant 8 and the <bos>', () => {
@@ -60,6 +61,7 @@ describe('rendering, roles and labels', () => {
     // train 也是参数：连 user 一起训，多 2 条 user 的 3 个内容和 <eot>
     expect(ctLabelled(t, ['assistant', 'user']).filter(Boolean)).toHaveLength(6 + 8);
     expect(ctLabelled(t, ['system']).flatMap((k, i) => (k ? [i] : []))).toEqual([2, 3, 4]);
+    expect(ctLabels(t, ['system']).filter((x) => x !== -100)).toEqual(['简短', '回答', '<eot>']);
   });
 
   it('the rows put the <bos> in front of the system message', () => {
@@ -82,7 +84,7 @@ describe('packing', () => {
     expect(ctPack([1], 1)).toEqual([[0]]);
     expect(() => ctPack([9], 8)).toThrow('a sample of 9 tokens does not fit in max_len 8');
     for (const bad of [0, 1.5, Number.NaN]) expect(() => ctPack([bad], 8), String(bad)).toThrow('must be a positive integer');
-    for (const bad of [0, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => ctPack([1], bad), String(bad)).toThrow('max_len');
+    for (const bad of [0, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => ctPack([1], bad), String(bad)).toThrow(`max_len ${bad} must be a positive integer`);
   });
 
   it('padding: 32 slots with 16 padded against 2 full rows; another set leaves 4 slots in the packed rows', () => {
