@@ -2099,3 +2099,34 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 
 /* ---------- 只有维度表的 Compare（例如 instruction-tuning）：没有面板、也没有图例时不画上面的点阵框 ---------- */
 .cmp__board:not(:has(.cmp__panel, .cmp__legend)) { display: none; }
+
+/* ---------- ChatTemplateStepper（chat-template 的 Stepper；数据和几何在 src/lib/chat-template.ts） ---------- */
+.viz-svg .ctx__name, .viz-svg .ctx__v { font-size: 10px; fill: var(--text); }
+.viz-svg .ctx__head, .viz-svg .ctx__idx, .viz-svg .ctx__lab, .viz-svg .ctx__s { font-size: 9px; fill: var(--text-2); }
+.viz-svg .ctx__lab--on { fill: var(--accent); font-weight: 600; }
+.viz-svg .ctx__name, .viz-svg .ctx__v, .viz-svg .ctx__head, .viz-svg .ctx__idx, .viz-svg .ctx__lab, .viz-svg .ctx__s { font-family: var(--font-sans); pointer-events: none; }
+.ctx__msg, .ctx__tok { fill: var(--surface-2); stroke: var(--border); stroke-width: 1; }
+.ctx__tok--header, .ctx__tok--eot, .ctx__tok--bos { stroke: var(--text-2); stroke-dasharray: 3 2; }
+.ctx__tok--system { fill: color-mix(in srgb, var(--viz-latent) 18%, transparent); }
+.ctx__tok--user { fill: color-mix(in srgb, var(--ok) 18%, transparent); }
+.ctx__tok--assistant { fill: color-mix(in srgb, var(--accent) 18%, transparent); }
+.ctx__tok--lab { stroke: var(--accent); stroke-dasharray: none; }
+.ctx__labbox { fill: none; stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 2; }
+.ctx__labbox--on { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); stroke-dasharray: none; }
+.ctx__slot { stroke-width: 1; }
+.ctx__slot--d0 { fill: color-mix(in srgb, var(--accent) 30%, transparent); stroke: var(--accent); }
+.ctx__slot--d1 { fill: color-mix(in srgb, var(--ok) 30%, transparent); stroke: var(--ok); }
+.ctx__slot--pad { fill: none; stroke: var(--text-2); stroke-dasharray: 2 2; }
+.ctx__slot--pos { fill: var(--surface-2); stroke: var(--border); }
+.ctx__m--on { fill: var(--accent); }
+.ctx__m--cross { fill: none; stroke: var(--warn); stroke-width: 1; stroke-dasharray: 2 2; }
+/* 点亮时联动色和 --warn 一样，块对角的格子会和旁边警示色虚线的跨样本格子连成一片：改成细的正文色边 */
+.viz-svg .ctx__mask[data-hl-on] .ctx__m--on { stroke: var(--text); stroke-width: 0.6px; }
+/* 没有联动的格子不接指针：消息框、内容和 <bos> 的格子、-100 的小框、样本的格子、跨样本的格子 */
+.viz-svg .ctx__msg, .viz-svg .ctx__tok--content, .viz-svg .ctx__tok--bos, .viz-svg .ctx__labbox:not(.ctx__labbox--on), .viz-svg .ctx__slot--d0, .viz-svg .ctx__slot--d1, .viz-svg .ctx__m--cross { pointer-events: none; }
+/* padding 的框没有填充，默认只有描边接指针：整个框都接 */
+.viz-svg .ctx__slot--pad { pointer-events: visible; }
+.ctx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.ctx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.ctx__read b { color: var(--accent); white-space: nowrap; }
+.ctx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
