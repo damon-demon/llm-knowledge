@@ -62,7 +62,7 @@ questions:
       - **负载均衡损失。** 预训练时靠辅助损失让负载均匀；后训练的数据分布窄，要不要再加、加了会不会抹掉底座的路由结构，见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页「面试追问」一节里讲按 micro-batch 还是整个 batch 统计的那道题末尾讲后训练的追问。
       - **合并和服务。** 加在 expert 上的 LoRA 训完照样能合并进各个 expert 的权重；不合并时，每个 expert 多一支低秩的乘法，一个 batch 里不同的 token 走不同的 expert，多 LoRA 的批处理更难排。
       - **追问：能不能只改 expert 里的一部分？** 2026 年的 2609.25655（5 位作者，只看了摘要）：摘要说，被激活的 expert 内部也是稀疏的，只有一小部分中间通道对下游任务响应强，按整个 expert 更新还是太粗。摘要说，它提出 `NSFT`（Neural Sub-expert Fine-Tuning），把每个 expert 沿中间维度分成结构化的通道组，结合路由的重要性和 expert 内部激活的显著性挑出和任务有关的组，只更新这些，并用学习率缩放和动态的梯度缩放补偿变小了的更新量。摘要说，在 `OLMoE` 和 `Ling-mini-2.0` 的领域任务和通用基准上，它一直好于有代表性的 PEFT 和 expert 级稀疏微调的基线，可训练参数少得多，通用能力也保持得不错；摘要里没有给数字和模型大小，也没有和全量微调比。
-related: [lora, qlora]
+related: [lora, qlora, model-merging]
 papers:
   - { title: "Parameter-Efficient Transfer Learning for NLP", arxiv: "1902.00751", year: 2019 }
   - { title: "Prefix-Tuning: Optimizing Continuous Prompts for Generation", arxiv: "2101.00190", year: 2021 }

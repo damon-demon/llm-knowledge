@@ -1,0 +1,206 @@
+---
+title: 模型合并：model soups、task arithmetic、TIES 与 DARE
+module: sft-peft
+order: 8
+summary: 从同一个预训练模型微调出来的几个模型，可以直接在权重上合并成一个，推理和显存都不增加。model soups 把不同超参微调出的模型平均，贪心的 soup 只留下让验证集不变差的。task arithmetic 把微调后的权重减去底座叫任务向量，几个任务向量相加得到多任务模型，取负能让模型去掉一种行为。直接相加时任务之间会互相干扰：TIES 先修剪掉每个向量里变化小的值，再按总量给每个参数选符号，只平均符号一致的值；DARE 把增量随机丢掉一大半、剩下的放大，期望不变。合并几个 LoRA 时要合并它们的乘积，不能把两个低秩矩阵各自平均。
+keyPoints:
+  - 'Model soups（2203.05482）：同一个预训练模型用不同超参微调出的模型常落在同一个低误差的盆地里，权重平均以后推理和显存都不增加。贪心的 soup 按验证集准确率从高到低逐个试，加进来以后准确率不下降才留下（Recipe 1）；`CLIP ViT-B/32` 的 72 个微调模型里，均匀平均在 ImageNet 上是 79.97%，不如最好的单个模型的 80.38%，贪心的 soup 是 81.03%（表 3）'
+  - 'Task arithmetic（2212.04089）：任务向量 $\Delta_t = \theta_t - \theta_0$，合并写成 $\theta_0 + \lambda \sum_t \Delta_t$，$\lambda$ 在验证集上挑。把有害文本上微调出的任务向量取负，`GPT-2 Large` 生成的文本里被判为有害的从 4.8% 降到 0.8%，`WikiText-103` 上的困惑度从 16.4 到 16.9（表 2）'
+  - 'TIES（TrIm, Elect Sign & Merge，修剪、选符号、合并；2306.01708）把干扰归到两处：变化很小的冗余值，和不同任务在同一个参数上符号不一致。三步：每个任务向量只留绝对值最大的比例 $k$（不用验证集时 $k = 20\%$、$\lambda = 1$），每个参数按修剪后的值之和选符号，只平均和选出的符号一致的非零值'
+  - 'DARE（Drop And REscale，随机丢弃再放大；2311.03099）把每个增量以概率 $p$ 置 0、剩下的乘上 $1/(1-p)$：期望不变（论文粗略地证明了），方差是 $\frac{p}{1-p}\delta^2$（本页按伯努利分布算的）。SFT 的增量很小（v3 §1 说通常在 0.002 以内），单个模型丢掉 90% 的增量性能通常差不多，70B 的模型丢掉 99% 也行（v3 摘要、§4.2）；持续预训练以后增量可能很快到约 0.03，就不行。论文里 DARE 接在已有的合并做法前面用，解码器模型上用的是任务算术和 TIES'
+  - '合并几个 LoRA 时要合并的是 $\frac{\alpha}{r}B_tA_t$：把 $B$ 和 $A$ 各自平均会多出 $B_sA_t$（$s \ne t$）的交叉项。`peft` v0.22.0 的 `add_weighted_adapter` 默认是 `svd`（先合并完整的增量、再做奇异值分解截断），`cat` 沿秩拼接是精确的，`linear` 把 $A$、$B$ 分开加权，文档说它是很粗的近似'
+stats:
+  - { value: "90.94%", label: "ViT-G 上 58 个微调模型里贪心地选出 14 个平均以后的 ImageNet top-1，当时最好（2203.05482 表 4）" }
+  - { value: "4.8% → 0.8%", label: "任务向量取负以后 GPT-2 Large 生成的有害文本（2212.04089 表 2）" }
+  - { value: "90%–99%", label: "DARE 丢掉单个 SFT 模型这么多的增量，性能差不多（这里没有合并）；99% 是 70B 的模型（2311.03099 v3 摘要、§4.2）" }
+questions:
+  - id: merge-why
+    type: 概念
+    q: 为什么同一个底座微调出来的几个模型可以直接平均权重？从不同的随机初始化训出来的为什么不行？
+    a: |
+      - **同一个盆地。** 从同一个预训练模型微调时，模型离初始点不远，常常落在 loss 的同一个盆地里。Neyshabur 等（2008.11687 §1）发现，从同一个预训练权重出发训的两个模型之间没有性能的 barrier，线性插值的中间点不比两端差。Frankle 等（1912.05671 v4 §1）在从头训练时看到，两个副本只要共享了早期的一段训练（`ResNet-20` 在 `CIFAR-10` 上训了 3%、`ResNet-50` 在 ImageNet 上训了 20%），之后换不同的 SGD 噪声训出来的模型就是线性连通的。这叫线性模式连通，平均以后还在低 loss 的地方。model soups（2203.05482 §1）就是从这一点出发的。
+      - **不同的初始化。** 网络的隐藏单元换个排列，函数不变，所以两个从不同随机初始化训出来的网络即使学到同样的特征，也可能放在不同的位置上；逐个参数平均等于把不相干的单元混在一起，中间点的 loss 很高。model soups 的 §6 转述 Frankle 等的结果：在 ImageNet 上用同样的初始化、只换数据顺序从头训的两个模型，插值以后的准确率不比随机好。Git Re-Basin（2209.04836 v6）先按排列把一个模型的单元对齐到另一个、再合并，在 `CIFAR-10` 上独立训练的 ResNet 之间做到了线性插值没有 barrier（论文说据作者所知是第一次；图 2 用的是 32 倍宽的 `ResNet20`，§5.3 里模型越宽 barrier 越低），ImageNet 上 1 倍宽的 `ResNet50` 仍然有。
+      - **同一个底座也会失败。** model soups 里学习率太大时（`CLIP ViT-B/32` 用 AdamW、学习率 $10^{-4}$），微调出的模型离初始点远，两个模型之间有误差的 barrier；均匀平均因此可能不如最好的单个模型，贪心的 soup 会把这些模型挑掉（v3 §3.3.1、附录 F、附录 J.1）。
+      - **和集成的区别。** 集成要跑 $n$ 个模型、把输出平均，推理的算力和显存是一个模型的 $n$ 倍；平均权重以后只有一个模型。`CLIP ViT-B/32` 上 72 个模型的 logit 集成在 ImageNet 上是 81.19%，贪心的 soup 是 81.03%，5 个分布偏移的平均是 50.77% 和 50.75%（2203.05482 表 3）；集成能改善校准，soup 没有这个效果（v3 §5）。
+      - **追问：每个参数能不能按不同的权重平均？** Fisher 合并（2111.09832，2 位作者）把每个模型的后验近似成高斯，精度取 Fisher 信息的对角，合并时每个参数按各模型的 Fisher 加权平均；后验取各向同性的高斯时就是直接平均（v2 §1、§2.3 到 §2.4）。它也只考虑同一个初始化训出的模型。
+      - **追问：`WiSE-FT` 是什么？** 把零样本的 `CLIP` 的权重 $\theta_0$ 和它微调以后的权重 $\theta_1$ 插值，$\theta = (1-\lambda)\theta_0 + \lambda\theta_1$（2109.01903 v3 §3 式 1，论文写 $\alpha$；§4 说没有领域知识时用 0.5）。相比以前的做法，在 ImageNet 的 5 个分布偏移上高 4 到 6 个百分点，ImageNet 上高 1.6 个百分点（v3 摘要）。它也是合并：两端是同一个底座和它的一个微调版本。
+  - id: merge-task-vector
+    type: 概念
+    q: 任务向量是什么？相加、取负、类比各能做什么？
+    a: |
+      - **定义。** $\Delta_t = \theta_t - \theta_0$，在同一个底座 $\theta_0$ 上微调任务 $t$ 以后权重的变化（2212.04089 v3 §2；论文写 $\tau$，本站的 $\tau$ 是温度，所以写 $\Delta_t$）。编辑后的模型是 $\theta_0 + \lambda\Delta$，$\lambda$ 在留出的验证集上挑；几个任务相加时共用一个 $\lambda$，网格是 0 到 1、步长 0.05（附录 D）。
+      - **取负。** $\theta_0 - \lambda\Delta_t$ 让模型在任务 $t$ 上变差，别的任务几乎不变。`GPT-2 Large` 在有害文本上微调得到任务向量，取负以后生成的 1000 条里被判为有害的从 4.8% 降到 0.8%，`WikiText-103` 上的困惑度从 16.4 到 16.9；在无害文本上微调只降到 1.8%、困惑度 17.2，梯度上升把困惑度推到 $10^{10}$ 以上（表 2）。图像上，`CLIP ViT-L/14` 在 8 个目标任务上的平均准确率降了 45.8 个百分点，ImageNet 只从 75.5% 到 72.9%（表 1）。
+      - **相加。** 几个任务向量加起来得到一个多任务模型。`T5-base` 在 4 个 `GLUE` 任务上，加上从 427 个 Hugging Face 的 checkpoint 里挑出的任务向量，平均分从 78.1 到 78.6（表 3）。
+      - **类比。** 任务之间有「A 之于 B 如同 C 之于 D」的关系时，用三个任务的向量改善第四个，不用第四个任务的标注数据。亚马逊评论的情感、亚马逊评论的语言模型、Yelp 评论的语言模型三个向量组合成 Yelp 情感的向量（情感加上两个语言模型之差），`T5-small` 在 Yelp 上从只用亚马逊数据微调的 88.6% 到 89.9%（表 4）。
+      - **前提。** 任务向量逐个参数加减，只能用在结构相同的模型上；论文的实验也都在同一个预训练初始化上微调的模型上（§6）。底座不同时，任务向量不在同一个坐标里，不能直接这样加；论文说已有工作有望放宽这个前提，引的是 Git Re-Basin。
+      - **追问：为什么能取负、能相加？** 微调的增量小，模型在 $\theta_0$ 附近近似线性，几个增量的效果近似叠加；取负相当于往反方向走同样一步。论文附录 A 引前人的结果说，loss 在局部能用线性展开近似时，把权重线性组合近似于把输出集成；§6 的图 5 在 `CLIP` 上量了不同任务的任务向量之间的余弦相似度，大多接近 0，作者推测正是近似正交让相加时干扰小。论文没有证明这些，只在这些设置上验证了。
+  - id: merge-compare
+    type: 对比
+    q: 对照本页「图示」一节，TIES 的三步和 DARE 的随机丢弃、放大各针对哪一种干扰？为什么丢掉 90% 的增量还能用？
+    a: |
+      - **两种干扰。** TIES（2306.01708 v2 摘要、§3）说直接相加或平均时有两种干扰。一是冗余，微调里变化很小的参数也算进平均，把别的任务里大的变化冲淡；二是符号冲突，同一个参数在一个任务里要变大、在另一个里要变小，平均以后互相抵消。
+      - **TIES 的三步。** 修剪针对冗余，每个任务向量只留绝对值最大的比例 $k$；选符号针对冲突，每个参数按修剪后的值之和定一个符号，看总量、不看票数；不相交的合并只平均和选出的符号一致的非零值，被置 0 的和符号相反的都不进分母，再乘 $\lambda$。消融里（`T5-base` 和 `(IA)³`，v2 表 6）掉得最多的是去掉缩放和去掉不相交的平均，去掉选符号在两边分别掉 1.4 和 1.1。不用验证集时，`T5-base` 上 TIES 是 69.7、任务算术是 73.2（表 1），TIES 不是处处更好。
+      - **DARE。** 针对的是冗余，不管符号：每个任务向量先随机丢掉比例 $p$、留下的乘上 $1/(1-p)$，然后照常用任务算术或 TIES 合并（2311.03099 v3 §3、表 1）。能丢的原因是 SFT 的增量很小，v3 说通常在 0.002 以内，参数又多；一层的输出是大量参数的和，各参数的丢弃互相独立，期望不变（v3 §3.1 给了一个粗略的证明）。本页的解释是，波动在求和里被大量参数摊薄；论文在 §4.2 看到的是模型越大、能丢的比例越高（`WizardMath-70B` 丢 99% 仍然好，7B、13B 的不行）。增量大时就不行：持续预训练以后增量可能很快到约 0.03，`WizardCoder-Python-13B` 相对 `Llama-2-13b` 的增量常大于 0.01（Code Llama 多训了 5000 亿个 token 的代码），只丢 10% 时 `HumanEval` 的 pass@1 就从 63.41 掉到 0（v3 §1、§4.6）。
+      - **在图上看。** 第 2 步（任务算术，$\lambda = 1/3$）第 2 维的 0.60 和 −0.50 互相抵消，加上 Δ₃ 的 0.20 再平均只剩 0.10，第 4 维只有 Δ₂ 动得多（0.70），平均成 0.25：这是两种干扰。第 3 步修剪以后，符号不一致的维从 6 个降到 2 个（第 2、5 维），丢掉的值绝对值都不超过 0.10。第 4 步第 5 维两个是正的、一个是 −0.70，按总量选负号；第 5 步第 4 维是 0.70、第 5 维是 −0.70，范数从平均的 0.53 到 1.20。第 6 步 DARE 用固定种子 8 的掩码丢掉一半、留下的乘上 2，这一次 Δ₂ 第 4 维的 0.70 被丢掉，结果只剩 0.02。只有 8 维时一次抽样的波动很大，这正是 DARE 要靠参数多、增量小的原因。
+      - **追问：两个增量的尺度差得多时，按幅度挑的合并会怎样？** 2026 年的 2607.27240（5 位作者，只看了摘要）：摘要说，这是一个受控的案例研究，两个 `Gemma-3-1B-IT` 的安全微调，一个做 `CARES` 的危害分级，一个做 `WildJailbreak` 的对抗拒答，用 Linear、`SLERP`、TIES、`DARE-TIES` 四种做法合并。摘要说，四种做法都保住了 81% 到 85% 的越狱拒答率，`CARES` 的准确率却最多 12.9%。摘要说，权重空间的测量表明，这种不对称不是因为两个任务向量方向相反，它们几乎正交（余弦相似度 0.011）；而是拒答的那个微调在各层的任务向量幅度一贯更大，对幅度敏感的做法因此偏向它。
+  - id: merge-dare
+    type: 计算
+    q: DARE 把增量的每个值以概率 $p$ 置 0、留下的乘上 $1/(1-p)$。一个值 $\delta$ 处理以后的期望和方差各是什么？$p = 0.5$、$0.9$、$0.99$ 时方差是 $\delta^2$ 的几倍？$p$ 越大代价在哪？
+    a: |
+      - **期望。** 留下的概率是 $1-p$，留下时的值是 $\delta/(1-p)$：
+
+        $$
+        \mathbb E[\hat\delta] = (1-p)\cdot\frac{\delta}{1-p} = \delta
+        $$
+
+      - **方差。** 二阶矩是 $(1-p)\cdot\delta^2/(1-p)^2 = \delta^2/(1-p)$，减去期望的平方：
+
+        $$
+        \mathrm{Var}[\hat\delta] = \frac{p}{1-p}\,\delta^2
+        $$
+
+        $p = 0.5$ 时是 $\delta^2$，$p = 0.9$ 时是 $9\delta^2$，$p = 0.99$ 时是 $99\delta^2$。这是本页按伯努利分布算的，论文（2311.03099 v3 §3.1）只粗略地证明了期望不变。
+      - **代价。** 单个值的标准差是 $\sqrt{p/(1-p)}\,|\delta|$，$p = 0.99$ 时约是 $|\delta|$ 的 9.95 倍。一层的输出是很多个增量乘上输入的和，各值的丢弃独立，方差相加；增量本身小（SFT 的通常在 0.002 以内）时，这份波动相对底座的输出仍然小，增量大时就会把输出推得很远（持续预训练以后增量可能很快到约 0.03，论文说这时 DARE 不能用）。$p$ 越大，留下的参数越少、每个放大得越多，波动越大；合并多个任务时，各任务留下的位置重叠得少，干扰也少，这是丢弃的好处。
+      - **追问：`mergekit` 的 DARE 也是乘 $1/(1-p)$ 吗？** v0.1.5 的 `rescale` 是把每个张量丢弃以后的 L1 范数放大到和丢弃前一样，期望上约等于 $1/(1-p)$，不是固定的倍数（`sparsify.py`）；`peft` v0.22.0 的 `random_pruning` 是除以保留的比例，正好是 $1/(1-p)$。
+  - id: merge-practice
+    type: 开放
+    q: 模型合并在实际里怎么用？什么时候会崩？
+    a: |
+      - **代替只挑一组超参。** 超参搜索训出的一堆模型不扔掉，贪心地平均成一个 soup（2203.05482）。它的 ImageNet 实验里 `ViT-G/14` 的 58 个微调模型选出 14 个，top-1 是 90.94%，比按验证集选出的最好的单个模型的 90.72% 高 0.22 个百分点，5 个分布偏移的平均从 84.38% 到 85.02%（表 4）；自然语言处理上只做了 `BERT`、`T5` 在 4 个 `GLUE` 任务上的初步实验，贪心的 soup 在 20 个组合里的 10 个上好于最好的单个模型，其余的一样（v3 附录 J.5 的表 J.1）。
+      - **把几个能力专家合成一个。** 数学、代码、对话的专家从同一个底座微调出来，用任务算术、TIES 或先 DARE 再合并。DARE 论文用 DARE 加任务算术把两个基于 `Mistral-7B-v0.1` 的模型合起来，到 2024 年 1 月 28 日为止在 Open LLM Leaderboard 的 7B 模型里排第一（2311.03099 v3 §4.3、附录 A.5）。社区常用的 `mergekit`（v0.1.5）还有 `SLERP`，只合并两个模型，沿球面插值。进化式的合并（2403.13187）用进化算法搜合并的配方，把日语模型和两个数学模型合成 7B 的日语数学模型，`MGSM-JA` 上是 52.0%，最好的源模型是 30.0%（表 1）。
+      - **规模和底座。** 2410.03617 在 1B 到 64B 的 `PaLM-2` 和指令微调过的 `PaLM-2-IT` 上比了平均、任务算术、`DARE-TIES` 和 TIES：专家从零样本好的强底座（指令微调过的 `PaLM-2-IT`）微调出来时比从只预训练的 `PaLM-2` 出来好合并，模型越大越好合并、能合并的专家越多；合并 8 个大的专家时，在留出的任务上常常比多任务训练的模型泛化得好；规模大时几种合并做法差别不大。
+      - **同一次训练的 checkpoint。** 退火以后平均几次退火的结果，见「Mid-training 与退火：最后阶段喂什么数据」那一页。
+      - **合并回底座，减少遗忘。** `WiSE-FT` 把微调后的模型往零样本的底座拉回一部分，换回分布外的鲁棒性。微调为什么会遗忘、还有哪些办法，留给本模块后面讲灾难性遗忘的那一页。
+      - **什么时候会崩。** 底座不同、学习率太大走得远（model soups 的 barrier）、增量太大（持续预训练，DARE 不能用）、任务之间冲突大、合并的模型太多而模型太小（2410.03617）。合并前后都要在每个源任务上测一遍，留一个验证集挑 $\lambda$ 和 $k$。综述见 2603.09938（2 位作者）。
+      - **追问：合并会不会崩，能不能事先知道？** 2026 年的 2610.03199（6 位作者，只看了摘要）：摘要说，平均时去掉的能量等于各个专家的任务向量之间的方差，作者把它当作干扰的度量，在一个噪声模型下得到合并前就能算的分数；四个模型家族的二十二种合并配置里，只有破坏性的超过阈值。摘要说，专家之间符号冲突的统计量（TIES 这类做法针对的东西）反而是反向的预测指标（anti-predictive）；十四个合并在评测前做了预测，对了十二个。
+      - **追问：RL 训出的专家、MoE 合并起来有什么不同？** 2026 年的 2606.02252（9 位作者，只看了摘要）：摘要说，把 RL 得到的任务向量分成主导的奇异方向和其余的残差以后，两部分各自都能恢复相当多的行为，主导部分更集中、专家之间更容易冲突，残差更分散，是更稳的合并基础。同年的 2606.03391（6 位作者，只看了摘要）：摘要说，合并 MoE 以后 router 可能把 token 派给不合适的 expert（作者叫它 routing breakdown），softmax 和 top-k 对参数的扰动敏感，预训练时的负载均衡约束又放大了这种敏感。摘要说，它用二阶的曲率信息、不训练就重新校准 router（`HARC`），在数学推理和代码生成上缓解了这个问题。MoE 的路由见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页。
+  - id: merge-code
+    type: 手撕
+    q: 用 NumPy 写 TIES（修剪、选符号、不相交的合并）和 DARE。再说明合并两个 LoRA 时为什么不能把 $A$ 和 $B$ 各自平均。
+    a: |
+      - **代码。** `deltas` 是 $n \times D$ 的任务向量，每一行各自修剪：
+
+        ```python
+        import numpy as np
+
+        def ties(deltas, k, lam):
+            d = np.asarray(deltas, dtype=float)
+            m = int(np.floor(k * d.shape[1] + 0.5))
+            idx = np.argsort(-np.abs(d), axis=1, kind='stable')[:, :m]
+            t = np.zeros_like(d)
+            np.put_along_axis(t, idx, np.take_along_axis(d, idx, 1), 1)
+            # 按总量选符号，不是数票
+            s = np.sign(t.sum(axis=0))
+            ok = (t != 0) & (np.sign(t) == s)
+            return lam * (t * ok).sum(0) / np.maximum(ok.sum(0), 1)
+
+        def dare(delta, p, rng):
+            keep = rng.random(np.shape(delta)) >= p
+            return np.where(keep, delta / (1 - p), 0.0)
+        ```
+
+      - **要点。** 修剪按每个任务向量各自排，不是几个向量放在一起排；分母是一致的非零值的个数；`dare` 放大的倍数是 $1/(1-p)$，不是 $1/p$。合并时先对每个 $\Delta_t$ 做 `dare`，再相加或交给 `ties`。
+      - **LoRA 要合并的是乘积。** 第 $t$ 个 LoRA 的增量是 $\frac{\alpha}{r}B_tA_t$。两个 LoRA（同样的 $\alpha$、$r$）合并的增量应该是 $\frac{\alpha}{r}\cdot\frac12(B_1A_1 + B_2A_2)$。把 $B$、$A$ 各自平均再相乘：
+
+        $$
+        \bar B\bar A = \frac{1}{n^2}\sum_{s,t} B_sA_t
+        $$
+
+        多出 $s \ne t$ 的交叉项，$n = 2$ 时和正确的结果差
+
+        $$
+        \tfrac14(B_1 - B_2)(A_1 - A_2)
+        $$
+
+        两个 LoRA 的 $B$ 一样或 $A$ 一样时这一项是 0，一般情况下不是。两个 LoRA 各自从随机的 $A$ 开始训，$B_1A_2$ 没有意义。
+      - **库里怎么做。** `peft` v0.22.0 的 `add_weighted_adapter` 默认 `combination_type="svd"`：先算每个 LoRA 的完整增量（含缩放）、加权相加，再做奇异值分解截断到新的秩（默认是几个秩里最大的）；`cat` 把各个 LoRA 的 $A$ 按行、$B$ 按列拼起来，乘积正好是加权和，秩是几个秩之和；`linear` 把权重开方分给 $A$ 和 $B$、各自相加，就是上面的交叉项，文档说它是很粗的近似。`ties`、`dare_ties` 不带 `_svd` 时也是在 $A$ 和 $B$ 上分别做，带 `_svd` 的在完整的增量上做。
+papers:
+  - { title: "Linear Mode Connectivity and the Lottery Ticket Hypothesis", arxiv: "1912.05671", year: 2019 }
+  - { title: "What is being transferred in transfer learning?", arxiv: "2008.11687", year: 2020 }
+  - { title: "Robust fine-tuning of zero-shot models", arxiv: "2109.01903", year: 2021 }
+  - { title: "Merging Models with Fisher-Weighted Averaging", arxiv: "2111.09832", year: 2021 }
+  - { title: "Model soups: averaging weights of multiple fine-tuned models improves accuracy without increasing inference time", arxiv: "2203.05482", year: 2022 }
+  - { title: "Git Re-Basin: Merging Models modulo Permutation Symmetries", arxiv: "2209.04836", year: 2022 }
+  - { title: "Editing Models with Task Arithmetic", arxiv: "2212.04089", year: 2022 }
+  - { title: "TIES-Merging: Resolving Interference When Merging Models", arxiv: "2306.01708", year: 2023 }
+  - { title: "Language Models are Super Mario: Absorbing Abilities from Homologous Models as a Free Lunch", arxiv: "2311.03099", year: 2023 }
+  - { title: "Evolutionary Optimization of Model Merging Recipes", arxiv: "2403.13187", year: 2024 }
+  - { title: "What Matters for Model Merging at Scale?", arxiv: "2410.03617", year: 2024 }
+  - { title: "Model Merging in the Era of Large Language Models: Methods, Applications, and Future Directions", arxiv: "2603.09938", year: 2026 }
+  - { title: "ResMerge: Residual-based Spectral Merging of Large Language Models", arxiv: "2606.02252", year: 2026 }
+  - { title: "When Model Merging Breaks Routing: Training-Free Calibration for MoE", arxiv: "2606.03391", year: 2026 }
+  - { title: "Asymmetric Collapse in Model Merging: When Refusal Overwrites Recognition", arxiv: "2607.27240", year: 2026 }
+  - { title: "Predicting and Repairing Merge Collapse in Large Language Models", arxiv: "2610.03199", year: 2026 }
+related: [lora, peft-variants, mid-training-annealing]
+reviewed: false
+updated: 2026-12-20
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import MergeStepper from '@/components/viz/MergeStepper';
+
+## 直觉
+
+同一个预训练模型 $\theta_0$ 可以按不同的超参、在不同的任务上微调出好几个模型。要一个模型同时有这些能力，可以把数据混起来重新训，也可以把这几个模型的权重直接合并成一个。合并不用再训练，推理和显存也和一个模型一样。
+
+最简单的合并是平均。model soups 把不同超参微调出的模型平均，贪心的版本按验证集准确率从高到低逐个试，加进来不变差才留下。task arithmetic 把微调后的权重减去底座，叫任务向量 $\Delta_t$；几个任务向量相加再乘一个系数 $\lambda$ 加回底座，得到多任务模型，取负则让模型去掉一种行为。
+
+<mark>能直接平均，是因为同一个底座微调出来的模型常常落在同一个低 loss 的盆地里；不同的随机初始化训出来的模型，隐藏单元的排列不一样，直接平均以后 loss 很高。直接相加时，变化很小的冗余值会冲淡别的任务里大的变化，符号相反的值会互相抵消。TIES（TrIm, Elect Sign & Merge，修剪、选符号、合并）修剪、选符号、只平均一致的值，DARE（Drop And REscale，随机丢弃再放大）随机丢掉大部分增量、再放大剩下的。</mark>
+
+合并 LoRA 的低秩更新、怎样合并回权重，见「LoRA：低秩更新、α/r 与合并回去」那一页。LoRA 的各种变体里哪些能合并回权重，见「LoRA 的变体与其他 PEFT 做法」那一页。退火以后把几次退火平均，见「Mid-training 与退火：最后阶段喂什么数据」那一页。
+
+## 图示
+
+<MergeStepper client:visible />
+
+三个 8 维的任务向量是编的，有 6 维三个向量的符号不全一样，其中不少只是很小的值（0.03、0.06 这样）。第 2 步的任务算术取 $\lambda = 1/3$，也就是三个模型权重的平均；第 3 到 5 步是 TIES 的三步，每个向量留 4 个（$k = 50\%$，论文默认 20%），合并时 $\lambda = 1$（论文不用验证集时的默认）；第 6 步的 DARE 取 $p = 0.5$（论文在单个 SFT 模型上丢掉 90%，70B 的模型甚至 99%），掩码来自固定种子 8 的伪随机数，丢弃以后再按 $\lambda = 1/3$ 平均。
+
+平均时第 2 维的 0.60 和 −0.50 互相抵消，第 4 维只有 Δ₂ 动得多（0.70），被平均成 0.25。TIES 把第 4 维留在 0.70、第 5 维定成 −0.70，合并后的范数从 0.53 到 1.20；它的 $\lambda = 1$ 乘的是一致的值的平均，所以每个任务的幅度保住了，任务算术的 $\lambda$ 乘的是和，一般要小于 1。DARE 这一次恰好把 Δ₂ 第 4 维的 0.70 丢掉了：8 维里一次抽样的波动很大，真实的模型参数多、SFT 的增量又小，论文里单个模型丢掉 90% 的增量以后性能通常差不多。
+
+<Callout type="warn">
+
+示意：真实的任务向量有几十亿维，修剪按整个模型（论文的代码）或者按每个张量（`mergekit` v0.1.5、`peft` v0.22.0）排；图里只说明每一步对每个值做了什么。
+
+</Callout>
+
+## 推导
+
+**记号。** $\theta_0$ 是底座的权重，$\theta_t$ 是在任务 $t$ 上微调以后的权重（$t = 1, \dots, n$，$s$ 也是任务的下标），$\theta$ 是合并后的权重，$\theta_j$、$\theta_{0,j}$ 是 $\theta$、$\theta_0$ 的第 $j$ 个值。任务向量 $\Delta_t = \theta_t - \theta_0$，$\Delta_{t,j}$ 是它的第 $j$ 个值，$\delta$ 是其中一个值。$\lambda$ 是合并系数，$k$ 是 TIES 每个向量保留的比例，$\hat\Delta_t$ 是修剪以后的任务向量，$\gamma_j$ 是第 $j$ 个参数选出的符号，$\mathcal A_j$ 是第 $j$ 个参数上修剪后的值非零、符号和 $\gamma_j$ 一致的任务的集合。$p$ 是 DARE 的丢弃概率，$b \sim \mathrm{Bernoulli}(1-p)$ 表示一个值是否留下，$\hat\delta$ 是 $\delta$ 丢弃、放大以后的值。LoRA 的 $B_t$、$A_t$、$\alpha$、$r$ 和「LoRA：低秩更新、α/r 与合并回去」那一页一样，$\bar B$、$\bar A$ 是 $n$ 个 $B_t$、$A_t$ 的平均。
+
+**任务算术。** 合并后的模型是
+
+$$
+\theta = \theta_0 + \lambda\sum_{t=1}^n \Delta_t
+$$
+
+$\lambda = 1/n$ 时就是 $n$ 个模型权重的平均。
+
+**TIES。** 修剪以后的 $\hat\Delta_t$ 只留 $\Delta_t$ 里绝对值最大的 $k$ 比例，其余置 0。第 $j$ 个参数选的符号是
+
+$$
+\gamma_j = \mathrm{sgn}\Big(\sum_t \hat\Delta_{t,j}\Big)
+$$
+
+$\hat\Delta_{t,j}$ 非零、符号和 $\gamma_j$ 一致的任务 $t$ 组成 $\mathcal A_j$，合并后
+
+$$
+\theta_j = \theta_{0,j} + \frac{\lambda}{|\mathcal A_j|}\sum_{t \in \mathcal A_j}\hat\Delta_{t,j}
+$$
+
+$\mathcal A_j$ 是空集时这个参数不动。
+
+**DARE。** 每个值 $\delta$ 变成 $\hat\delta = b\,\delta/(1-p)$，所以 $\mathbb E[\hat\delta] = \delta$，
+
+$$
+\mathrm{Var}[\hat\delta] = \frac{p}{1-p}\,\delta^2
+$$
+
+（方差是按伯努利分布算的，论文只证明了期望。）
+
+**合并 LoRA。** 要合并的是乘积 $\frac{\alpha}{r}B_tA_t$。把 $B$、$A$ 各自平均再相乘，$\bar B\bar A = \frac{1}{n^2}\sum_{s,t}B_sA_t$，多出 $s \ne t$ 的交叉项，和 $\frac1n\sum_t B_tA_t$ 一般不等。
+
+## 手撕
+
+NumPy：`task_vector`、`task_arithmetic`、TIES 的 `trim`、`elect_sign`、`disjoint_merge` 和合起来的 `ties_merge`，`dare`，均匀和贪心的 `uniform_soup`、`greedy_soup`。`_stack` 把一组向量叠成二维数组，`_check_k`、`_check_p` 检查 $k$ 和 $p$ 的范围，都在文件开头；`dare` 的 `rng` 是一个每次返回 $[0, 1)$ 里一个数的函数，图和测试用 `rl-basics/mulberry32.py` 的固定种子。文件末尾还有 `conflicts`（符号不一致的维）、手撕题里讲的 `lora_mean_product` 和 `lora_product_of_means`，以及算出图里全部数的 `figure`，和图的逐个对上。
+
+<AnnotatedCode src="sft-peft/model_merging.py" region="main" />

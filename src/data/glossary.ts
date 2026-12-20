@@ -767,6 +767,20 @@ export const GLOSSARY: GlossaryData = {
       desc: '冻结预训练模型的大部分参数，只训练新加的或选出来的一小部分，省下其余参数的梯度和优化器状态，每个任务也只存这一小部分；LoRA、adapter、prompt tuning 都属于这一类。',
       topic: 'peft-variants',
     },
+    {
+      term: 'TIES',
+      full: 'TIES-Merging: Trim, Elect Sign & Merge',
+      zh: '修剪、选符号、合并',
+      desc: '合并几个从同一个底座微调出来的模型的一种做法：每个任务向量只留绝对值最大的一部分，每个参数按留下的值之和选一个符号，只平均和这个符号一致的非零值。',
+      topic: 'model-merging',
+    },
+    {
+      term: 'DARE',
+      full: 'Drop And REscale',
+      zh: '随机丢弃再放大',
+      desc: '合并前处理任务向量的一种做法：每个增量以概率 p 置 0，留下的乘上 1/(1 − p)，期望不变；常接在任务算术或 TIES 前面。',
+      topic: 'model-merging',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

@@ -205,7 +205,7 @@ test('four pages point here, zero-fsdp lists it as related both ways, and it is 
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['qlora', 'peft-variants', 'zero-fsdp']);
+  expect(related).toEqual(['qlora', 'peft-variants', 'zero-fsdp', 'model-merging']);
   for (const [p, where, t, both] of [
     ['distributed/zero-fsdp/', '.prose', `只训练少量参数、其余冻结时这笔账怎么变，见${TITLE}。`, true],
     ['inference/prefix-caching/', '.prose', `LoRA 本身见${TITLE}。`, false],
