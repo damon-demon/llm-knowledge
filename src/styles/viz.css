@@ -2153,3 +2153,31 @@ html[data-hl-active]:not(:has(.ctx__mask[data-hl-on])) .viz-svg .ctx__crossg { o
 .rsx__read b { color: var(--accent); white-space: nowrap; }
 .rsx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .rsx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- LoraExplorer（lora）：Llama 3 8B 每层 7 个线性层的参数和 LoRA 的 A、B，对数轴 ---------- */
+.viz-svg .lox__label { font-size: 10px; fill: var(--text); }
+.viz-svg .lox__mod--off .lox__label { fill: var(--text-2); }
+.viz-svg .lox__name { font-size: 10px; fill: var(--text); }
+.viz-svg .lox__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .lox__label--zh, .viz-svg .lox__name, .viz-svg .lox__tick { font-family: var(--font-sans); }
+.lox__grid { stroke: var(--border); stroke-width: 0.6; }
+.lox__sep { stroke: var(--viz-muted); stroke-width: 0.8; }
+.lox__gap { stroke: var(--viz-muted); stroke-width: 1.5; }
+/* 空心点是整个矩阵，实心点是 LoRA；点亮时实心点的描边是 --link-hl，和主色的填充分得开 */
+.lox__full { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.2; }
+.lox__lora { fill: var(--accent); }
+/* 实心点只有 8px：外面套一个透明的大圆接指针，点亮时也不画出来 */
+.viz-svg .lox__hit, .viz-svg [data-hl-on] .lox__hit { fill: transparent; stroke: none; pointer-events: all; }
+/* 没有联动的东西不接指针：空心点、连线、网格、分隔线、图例的点和所有的字 */
+.viz-svg .lox__full, .viz-svg .lox__gap, .viz-svg .lox__grid, .viz-svg .lox__sep, .viz-svg .lox__dead, .viz-svg .lox__label, .viz-svg .lox__name, .viz-svg .lox__tick { pointer-events: none; }
+.lox__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.lox__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.lox__read b { color: var(--accent); white-space: nowrap; }
+.lox__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.lox__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 手机上 7 个开关两个一行，秩 r 的滑块占满一行（390px 时每个轨道约 150px） */
+@media (max-width: 600px) {
+  .viz-explorable:has(.lox) .viz-explorable__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .viz-explorable:has(.lox) .viz-explorable__controls > :first-child { grid-column: 1 / -1; }
+}
+
