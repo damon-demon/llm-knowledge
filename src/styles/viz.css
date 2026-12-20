@@ -2067,3 +2067,25 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .anp__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .anp__read b { color: var(--accent); }
 .anp__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- RlExposureExplorer（mid-training-for-rl：底座给正确解法的概率决定期望的策略梯度学得多快） ---------- */
+.epg .viz-svg { max-width: 480px; margin-inline: auto; }
+.epg__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .epg__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .epg__name { font-size: 10px; fill: var(--text); }
+.viz-svg .epg__tick, .viz-svg .epg__name { font-family: var(--font-sans); pointer-events: none; }
+/* 主色的线是滑块选的接触度，下面垫一条透明的粗线接指针；灰色的参照曲线和竖的细线不接指针。
+   高亮时全局的规则给图元描上 --link-hl 的边（.viz-svg [data-hl-on] …），透明的线和窄条要写得比它更具体，才不会被描出来 */
+.epg__line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.viz-svg .epg__ref { fill: none; stroke: var(--viz-muted); stroke-width: 1; pointer-events: none; }
+.viz-svg .epg__hit, .viz-svg [data-hl-on] .epg__hit { fill: none; stroke: transparent; stroke-width: 10px; }
+.viz-svg .epg__hitbox, .viz-svg [data-hl-on] .epg__hitbox { fill: transparent; stroke: none; }
+.epg__dash { stroke: var(--text); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.viz-svg .epg__guide { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 2 3; pointer-events: none; }
+.epg__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+.viz-svg .epg__curve[data-hl-on] .epg__line { stroke-width: 3px; }
+.epg__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.epg__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.epg__read b { color: var(--accent); white-space: nowrap; }
+.epg__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.epg__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
