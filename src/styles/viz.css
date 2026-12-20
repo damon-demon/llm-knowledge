@@ -2238,3 +2238,23 @@ html[data-hl-active] .viz-svg .mgx__c--against { opacity: 0.25; }
 .mgx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .mgx__read b { color: var(--accent); white-space: nowrap; }
 .mgx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- ForgetExplorer（catastrophic-forgetting 的 Explorable；数据和几何在 src/lib/forgetting.ts） ---------- */
+.viz-svg .cfx__name { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .cfx__col { font-size: 9px; fill: var(--text-2); }
+.viz-svg .cfx__col--s { fill: var(--accent); font-weight: 600; }
+.viz-svg .cfx__val { font-size: 9px; fill: var(--text); }
+.viz-svg .cfx__name, .viz-svg .cfx__col, .viz-svg .cfx__val { pointer-events: none; }
+.cfx__axis { stroke: var(--border); stroke-width: 1; }
+.cfx__bar--s { fill: var(--accent); stroke: none; }
+.cfx__bar--o { fill: color-mix(in srgb, var(--text-2) 45%, transparent); stroke: none; }
+/* 柱子很矮时也好指：每行挂了 key 的组里有一块透明的大矩形接指针，柱子和轴线不接 */
+.viz-svg .cfx__bar, .viz-svg .cfx__axis, .viz-svg .cfx__swatch { pointer-events: none; }
+.viz-svg .cfx__hit, .viz-svg [data-hl-on] .cfx__hit { fill: transparent; stroke: none; pointer-events: all; }
+/* 图例没有 key：点亮任何一行时跟着变淡 */
+html[data-hl-active] .viz-svg .cfx__key { opacity: 0.25; }
+.cfx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.cfx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.cfx__read b { color: var(--accent); white-space: nowrap; }
+.cfx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.cfx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
