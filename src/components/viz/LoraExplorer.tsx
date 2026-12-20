@@ -30,7 +30,7 @@ export function LoraPlot({ on, r }: Props) {
   const ticks = Array.from({ length: LOX.HI - LOX.LO + 1 }, (_, i) => LOX.LO + i);
   return (
     <div className="lox" data-r={r} data-on={names.join(',')}>
-      <Board width={LOX.W} height={LOX.H} label={`秩 r = ${r}，LoRA 加在 ${names.length ? names.join('、') : '没有矩阵'}上：可训练参数 ${rd.params}，占全部参数的 ${rd.share}；显存（不含激活）全量微调 ${rd.full}、LoRA ${rd.lora}；每个 token 的训练 FLOPs 是全量微调的 ${rd.flops}`}>
+      <Board width={LOX.W} height={LOX.H} label={`秩 r = ${r}，${names.length ? `LoRA 加在 ${names.join('、')} 上` : '没有给任何矩阵加 LoRA'}：可训练参数 ${rd.params}，占全部参数的 ${rd.share}；显存（不含激活）全量微调 ${rd.full}、LoRA ${rd.lora}；每个 token 的训练 FLOPs 是全量微调的 ${rd.flops}`}>
         <circle className="lox__full lox__dead" cx={8} cy={8} r={3.5} />
         <text className="lox__name" x={16} y={11.5}>
           整个矩阵（最后一行是整个模型）

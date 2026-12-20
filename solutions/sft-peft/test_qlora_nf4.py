@@ -99,6 +99,7 @@ def test_memory_of_the_three_ways():
     assert count_params(LLAMA3_70B) == 70_553_706_496
     assert linear_params(LLAMA3_70B) == 68_451_041_280
     assert memory(LLAMA3_70B, 64, 64, True)[2] == 52_771_110_912
+    assert figure_readouts(LLAMA3_70B, 32, 64, True)['qlora'] == '46.1 GB'
     # 1B 共享嵌入和输出矩阵，只算一次
     assert count_params(LLAMA32_1B) == 1_235_814_400
     assert count_params(LLAMA32_1B) - linear_params(LLAMA32_1B) == 128256 * 2048 + 33 * 2048

@@ -148,6 +148,7 @@ describe('the samples and the errors', () => {
     // 换一个格数：4 格时中间两格多、两边少，左右不对称
     expect(qlHistogram(xs, 64, 4)).toEqual([428, 1623, 1607, 438]);
     expect(qlHistogram(xs, 64, 2)).toEqual([2051, 2045]);
+    expect(() => qlHistogram(xs, 3, 4)).toThrow('4096 samples do not split into blocks of 3');
   });
 });
 
@@ -246,6 +247,13 @@ describe('the plot', () => {
     expect(count(html, /data-hl="nf4"/g)).toBe(2);
     expect(count(html, /data-hl="int4"/g)).toBe(2);
     expect(count(html, /data-hl=/g)).toBe(9);
+    // 读数的 key 挂在各自那一行，NF4 那一排在上（y = 202）、INT4 在下（y = 220）：两行对调时个数不变，这几条会失败
+    expect(html).toMatch(/<p class="qlx__row" data-hl="mem">显存（不含激活）：/);
+    expect(html).toMatch(/<p class="qlx__row" data-hl="bits">4 bit 的权重平均每个 /);
+    expect(html).toMatch(/<p class="qlx__row" data-hl="nf4">NF4 的均方误差：/);
+    expect(html).toMatch(/<p class="qlx__row" data-hl="int4">INT4 的均方误差：/);
+    expect(row('nf4')?.[2]).toContain(`<text class="qlx__label" x="4" y="${QLX.NF4Y + 3.5}">NF4</text>`);
+    expect(row('int4')?.[2]).toContain(`<text class="qlx__label" x="4" y="${QLX.INT4Y + 3.5}">INT4</text>`);
     expect(readouts(html)).toEqual(Object.values(qlReadouts(LLAMA3_8B, 64, 64, true)));
     expect(html).toContain('data-model="Llama 3 8B" data-r="64" data-block="64" data-dq="on"');
   });

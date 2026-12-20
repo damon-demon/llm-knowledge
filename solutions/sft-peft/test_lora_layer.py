@@ -147,6 +147,8 @@ def test_llama3_8b_shapes_and_counts():
     assert trainable(LLAMA3_8B, ON_INIT, 8) == 3_407_872
     with pytest.raises(ValueError, match='expected 7 switches, got 2'):
         trainable(LLAMA3_8B, [True, True], 8)
+    with pytest.raises(ValueError, match='expected 7 switches, got 8'):
+        trainable(LLAMA3_8B, [False] * 7 + [True], 8)
     with pytest.raises(ValueError, match=re.escape('shapes expects a gated (SwiGLU) FFN with gate, up and down projections')):
         shapes(dict(LLAMA3_8B, gated=False))
     assert shapes(dict(LLAMA3_8B, gated=True)) == shapes(LLAMA3_8B)

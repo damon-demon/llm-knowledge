@@ -83,6 +83,7 @@ test('each linked line lights its part of the figure, and pointing at the figure
     await point(line.locator('span').first(), mobile);
     await expect(fig.locator('[data-hl-on]'), key).toHaveCount(IN_FIG[key]);
     await expect(page.locator('[data-hl-on]'), key).toHaveCount(IN_FIG[key] + 1);
+    await expect(fig.locator('circle.lox__lora.lox__dead'), key).toHaveCSS('opacity', key === 'params' ? '1' : '0.25');
   }
   const fig = await open(page);
   const lit = page.locator(`${CODE} .ac__ln[data-hl-on]`);
@@ -127,7 +128,7 @@ test('the code is the hand-written solution of the page, the page has six questi
   await expect(page.locator('#interview .qi[data-qid="lora-count"] .answer__body')).toContainText('32 层是 41,943,040，占');
   const prose = page.locator('.prose');
   for (const t of ['这笔账见「ZeRO-1/2/3 与 FSDP」那一页。', 'SFT 本身在学什么，见「指令微调：SFT 在学什么」那一页。', '的来历，见「参数量与 FLOPs（6ND）」那一页。']) await expect(prose).toContainText(t);
-  await expect(page.locator('#interview')).toContainText('见「Prefix caching：radix tree、前缀命中与驱逐」那一页。');
+  await expect(page.locator('#interview .qi[data-qid="lora-what"]')).toContainText('见「Prefix caching：radix tree、前缀命中与驱逐」那一页。');
   for (const id of ['2606.12921']) {
     await expect(prose, id).not.toContainText(id);
     await expect(page.locator('#interview'), id).toContainText(id);
@@ -209,7 +210,7 @@ test('four pages point here, zero-fsdp lists it as related both ways, and it is 
     ['distributed/zero-fsdp/', '.prose', `只训练少量参数、其余冻结时这笔账怎么变，见${TITLE}。`, true],
     ['inference/prefix-caching/', '.prose', `LoRA 本身见${TITLE}。`, false],
     ['sft-peft/sft-data-selection/', '.prose', `梯度只取 LoRA 的参数，再随机投影到 8192 维。LoRA 本身见${TITLE}。`, false],
-    ['sft-peft/sft-data-synthesis/', '#interview', `每组三个种子上的结果。LoRA 本身见${TITLE}。`, false],
+    ['sft-peft/sft-data-synthesis/', '#interview .qi[data-qid="sftsynth-rft-rl"]', `每组三个种子上的结果。LoRA 本身见${TITLE}。`, false],
   ] as const) {
     await page.goto(p);
     await expect(page.locator(where), p).toContainText(t);

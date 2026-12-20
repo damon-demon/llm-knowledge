@@ -151,9 +151,9 @@ export function QloraPlot({ m, r, block, dq }: Props) {
         <p className="qlx__row" data-hl="bits">
           {'4 bit 的权重平均每个 '}
           <b data-v="bits">{rd.bits}</b>
-          {' bit，其中量化常数 '}
+          {'\u00a0bit，其中量化常数 '}
           <b data-v="consts">{rd.consts}</b>
-          {' bit'}
+          {'\u00a0bit'}
         </p>
         <p className="qlx__row" data-hl="nf4">
           {'NF4 的均方误差：'}

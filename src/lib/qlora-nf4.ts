@@ -129,6 +129,7 @@ export function qlBlockMse(xs: readonly number[], levels: readonly number[], blo
 /** 分块归一化以后的数落在 [−1, 1] 的哪一格：bins 格的直方图 */
 export function qlHistogram(xs: readonly number[], block: number, bins: number): number[] {
   checkBlock(block);
+  if (xs.length % block !== 0) throw new Error(`${xs.length} samples do not split into blocks of ${block}`);
   const h = new Array<number>(bins).fill(0);
   for (let b = 0; b < xs.length; b += block) {
     const am = absmaxOf(xs, b, block);

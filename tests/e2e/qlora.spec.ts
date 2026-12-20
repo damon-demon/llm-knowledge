@@ -53,6 +53,7 @@ test('every slider track is wider than 100px and every name is one line; Llama 3
   await slider(fig, '块大小').press('End');
   await slider(fig, '双重量化').press('End');
   await expect(box).toHaveAttribute('data-block', '256');
+  await expect(box).toHaveAttribute('data-dq', 'on');
   expect(await reads(fig)).toEqual(['128.5 GB', '18.7 GB', '8.3 GB', '4.032', '0.032', '9.72 × 10⁻³', '16.09 × 10⁻³']);
   // 换成 70B：三条竖线都在横轴以内
   await slider(fig, '模型').press('End');
@@ -84,6 +85,7 @@ test('each linked line lights its part of the figure, and pointing at the figure
     await point(line.locator('span').first(), mobile);
     await expect(fig.locator('[data-hl-on]'), key).toHaveCount(IN_FIG[key]);
     await expect(page.locator('[data-hl-on]'), key).toHaveCount(IN_FIG[key] + 1);
+    for (const sw of await fig.locator('rect.qlx__dead').all()) await expect(sw, key).toHaveCSS('opacity', key === 'mem' ? '1' : '0.25');
   }
   const fig = await open(page);
   const lit = page.locator(`${CODE} .ac__ln[data-hl-on]`);
@@ -213,7 +215,7 @@ test('two pages point here, both list it as related, and it is the sixth page of
   expect(related).toEqual(['lora', 'peft-variants', 'weight-quantization']);
   for (const [p, where, t, both] of [
     ['sft-peft/lora/', '.prose', `再省就要把冻结的权重也压小，这就是 QLoRA，见${TITLE}。`, true],
-    ['inference/weight-quantization/', '#interview', `微调时把底座存成 4 bit、只训练 LoRA，见${TITLE}。`, true],
+    ['inference/weight-quantization/', '#interview .qi[data-qid="wquant-below4"]', `微调时把底座存成 4 bit、只训练 LoRA，见${TITLE}。`, true],
   ] as const) {
     await page.goto(p);
     await expect(page.locator(where), p).toContainText(t);

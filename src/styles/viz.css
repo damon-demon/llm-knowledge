@@ -2181,7 +2181,6 @@ html[data-hl-active]:not(:has(.ctx__mask[data-hl-on])) .viz-svg .ctx__crossg { o
   .viz-explorable:has(.lox) .viz-explorable__controls > :first-child { grid-column: 1 / -1; }
 }
 
-
 /* ---------- QloraExplorer（qlora）：全量微调、LoRA、QLoRA 的模型状态，NF4 和 INT4 的格点与分块误差 ---------- */
 .viz-svg .qlx__label { font-size: 10px; fill: var(--text); }
 .viz-svg .qlx__name { font-size: 9.5px; fill: var(--text); }
@@ -2212,3 +2211,7 @@ html[data-hl-active]:not(:has(.ctx__mask[data-hl-on])) .viz-svg .ctx__crossg { o
 @media (max-width: 600px) {
   .viz-explorable:has(.qlx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* 图例里的点和色块没有 key、颜色和图里的一组一样：点亮的不是那一组时跟着变淡 */
+html[data-hl-active]:not(:has(.lox__pt[data-hl-on])) .viz-svg .lox__lora.lox__dead { opacity: 0.25; }
+html[data-hl-active]:not(:has(.qlx__bar[data-hl-on])) .viz-svg .qlx__dead { opacity: 0.25; }

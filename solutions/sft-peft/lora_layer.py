@@ -30,7 +30,7 @@ class LoRALinear(nn.Module):
         self.base = base.requires_grad_(False)
         d_out, d_in = base.weight.shape
         self.A = nn.Parameter(torch.empty(r, d_in, dtype=base.weight.dtype))
-        # 💡 A 像 nn.Linear 的 weight 一样用 Kaiming 均匀初始化（loralib 和 peft 库都这样；论文写的是高斯）
+        # 💡 A 像 nn.Linear 的 weight 一样用 Kaiming 均匀初始化（loralib 和 peft v0.22.0 都这样；论文写的是高斯）
         nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))
         # ⚠️ B 是 0、A 随机，开始时 BA = 0，输出和原模型一样；两个都是 0 的话梯度也都是 0，永远学不动
         self.B = nn.Parameter(torch.zeros(d_out, r, dtype=base.weight.dtype))

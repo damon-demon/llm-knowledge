@@ -70,6 +70,7 @@ describe('the shapes and the counts', () => {
     expect(lrTrainable(LLAMA32_1B, ALL, 16)).toBe(16 * 16 * (2 * (2048 + 2048) + 2 * (2048 + 512) + 3 * (2048 + 8192)));
     for (const bad of [0, 1.5, -2]) expect(() => lrParams(4096, 4096, bad), String(bad)).toThrow(`rank r = ${bad} must be a positive integer`);
     expect(() => lrTrainable(LLAMA3_8B, [true, true], 8)).toThrow('expected 7 switches, got 2');
+    expect(() => lrTrainable(LLAMA3_8B, [...NONE, true], 8)).toThrow('expected 7 switches, got 8');
   });
 });
 
@@ -200,10 +201,12 @@ describe('the plot', () => {
     // 读数的 key 挂在各自那一行：mem 是显存，flops 是 FLOPs；两行对调 key 时个数不变，这两条会失败
     expect(html).toMatch(/<p class="lox__row" data-hl="mem">显存（不含激活）/);
     expect(html).toMatch(/<p class="lox__row" data-hl="flops">每个 token 的训练 FLOPs/);
+    expect(html).toMatch(/<p class="lox__row" data-hl="params">可训练参数：/);
+    expect(html).toMatch(/<p class="lox__row">A 和 B 存成 BF16：/);
     expect(html).toContain('data-r="16"');
     expect(html).toContain(`data-on="${LR_MODULES.join(',')}"`);
     expect(render(NONE, 8)).toContain('data-on=""');
-    expect(render(NONE, 8)).toContain('LoRA 加在 没有矩阵上');
+    expect(render(NONE, 8)).toContain('秩 r = 8，没有给任何矩阵加 LoRA：');
   });
 
   it('the explorer starts at r = 8 with q_proj and v_proj on, with the rank slider first and one switch per module', () => {

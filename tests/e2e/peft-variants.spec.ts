@@ -25,7 +25,7 @@ test('the table compares seven ways to fine-tune on five dimensions, merging is 
   const cap = fig.locator('figcaption');
   await expect(cap).toContainText('可训练参数占比按 Llama 3 8B 算（8,030,261,248 个参数，形状同「参数量与 FLOPs（6ND）」那一页）');
   await expect(cap).toContainText('78.4 对同样秩的 LoRA 的 74.7（2402.09353 v6 表 1，v1 是 78.1）');
-  await expect(cap).toContainText('在 Llama-2-7B 的代码和数学上，常用的低秩设置下不如全量微调，持续预训练里每种配置都更差（2405.09673）');
+  await expect(cap).toContainText('在 Llama-2-7B 的代码和数学上，常用的低秩设置下不如全量微调，持续预训练里每种配置都更差（2405.09673 v2）');
   await expectFiguresFit(page);
 });
 
