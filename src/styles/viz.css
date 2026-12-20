@@ -2181,3 +2181,34 @@ html[data-hl-active]:not(:has(.ctx__mask[data-hl-on])) .viz-svg .ctx__crossg { o
   .viz-explorable:has(.lox) .viz-explorable__controls > :first-child { grid-column: 1 / -1; }
 }
 
+
+/* ---------- QloraExplorer（qlora）：全量微调、LoRA、QLoRA 的模型状态，NF4 和 INT4 的格点与分块误差 ---------- */
+.viz-svg .qlx__label { font-size: 10px; fill: var(--text); }
+.viz-svg .qlx__name { font-size: 9.5px; fill: var(--text); }
+.viz-svg .qlx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .qlx__val { font-size: 9px; fill: var(--text); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.viz-svg .qlx__gpu text { font-size: 8.5px; fill: var(--text-2); }
+.viz-svg .qlx__name, .viz-svg .qlx__tick, .viz-svg .qlx__gpu text { font-family: var(--font-sans); }
+.qlx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.qlx__gpu line { stroke: var(--viz-muted); stroke-width: 1; stroke-dasharray: 3 2; }
+.qlx__seg--train { fill: var(--accent); }
+.qlx__seg--w4 { fill: var(--accent); fill-opacity: 0.4; }
+.qlx__seg--const { fill: var(--viz-latent); }
+.qlx__seg--bf16 { fill: var(--viz-muted); fill-opacity: 0.55; }
+.qlx__hist { fill: var(--viz-muted); fill-opacity: 0.45; }
+.qlx__lv { stroke-width: 1.5; }
+.qlx__levels--nf4 .qlx__lv { stroke: var(--accent); }
+.qlx__levels--int4 .qlx__lv { stroke: var(--text-2); }
+/* 格点的竖线只有 1.5px，外面套一个透明的矩形接指针 */
+.viz-svg .qlx__hit, .viz-svg [data-hl-on] .qlx__hit { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg .qlx__dead, .viz-svg .qlx__gpu, .viz-svg .qlx__hist, .viz-svg .qlx__axis, .viz-svg .qlx__tick, .viz-svg .qlx__name, .viz-svg .qlx__label, .viz-svg .qlx__val, .viz-svg .qlx__lv { pointer-events: none; }
+.qlx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.qlx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.qlx__read b { color: var(--accent); white-space: nowrap; }
+.qlx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.qlx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 「模型」的取值是模型名，比默认的 4.5em 宽；名字那一列定宽，四条滑轨对齐 */
+.viz-explorable:has(.qlx) .viz-slider { grid-template-columns: 4.5em minmax(100px, 1fr) 7em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.qlx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
