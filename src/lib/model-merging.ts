@@ -16,7 +16,7 @@ export const MG_DELTAS: readonly (readonly number[])[] = [
 export const MG_LAMBDA_TA = 1 / 3;
 /** TIES 在不相交的平均上乘的 λ（论文不用验证集时的默认） */
 export const MG_LAMBDA_TIES = 1;
-/** TIES 每个向量保留的比例（论文默认 20%；8 维时留 4 个才看得出修剪） */
+/** TIES 每个向量保留的比例（论文不用验证集时取 20%；8 维时留 4 个才看得出修剪） */
 export const MG_K = 0.5;
 /** DARE 的丢弃概率 */
 export const MG_P = 0.5;

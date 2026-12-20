@@ -244,7 +244,7 @@ describe('the stepper', () => {
     expect(count(h, 'data-hl="tv"')).toBe(1 + 1);
     expect(count(h, 'data-hl=')).toBe(2);
     expect(merged(h)).toEqual([]);
-    expect(v(h, 'conflict')).toBe('6 维（第 2、3、5、6、7、8 维）');
+    expect(v(h, 'conflict')).toBe('6\u00a0维（第 2、3、5、6、7、8\u00a0维）');
   });
 
   it('step 2 adds the average (task arithmetic with lambda = 1/3) as the merged row', () => {
@@ -270,7 +270,7 @@ describe('the stepper', () => {
     expect(kept.reduce((a, b) => a + b, 0)).toBe(12);
     expect([...h.matchAll(/class="mgx__col mgx__col--x"[^>]*>(\d)</g)].map((m) => m[1])).toEqual(['2', '5']);
     expect(merged(h)).toEqual([]);
-    expect(v(h, 'kept')).toBe('4 / 8 个');
+    expect(v(h, 'kept')).toBe('4 / 8\u00a0个');
     expect(h).toContain('，修剪以后符号不一致的 2\u00a0维（第 2、5 维）');
   });
 
@@ -319,7 +319,7 @@ describe('the stepper', () => {
     expect(caps[0]).toContain('有 6 维三个向量的符号不全一样');
     expect(caps[1]).toContain('这里 λ = 1/3，就是三个模型权重的平均。');
     expect(caps[1]).toContain('只剩 0.10；第 4 维只有 Δ₂ 动得多（0.70），平均以后只剩 0.25；第 5 维只剩 −0.05。');
-    expect(caps[2]).toContain('k = 50%（这里 4 个，论文默认 20%）');
+    expect(caps[2]).toContain('k = 50%（这里 4 个，论文不用验证集时取 20%）');
     expect(caps[2]).toContain('丢掉的值绝对值都不超过 0.10；修剪以后，符号不一致的只剩第 2、第 5 维。');
     expect(caps[3]).toContain('第 5 维两个是正的（0.30、0.25），一个是 −0.70，和是 −0.15，选负号');
     expect(caps[4]).toContain('结果是 0.70；第 5 维是 −0.70；第 2 维是 0.60 和 0.20 的平均 0.40。');

@@ -29,6 +29,8 @@ def test_task_arithmetic_with_lambda_one_third_is_the_average_of_the_three_model
     np.testing.assert_allclose(task_arithmetic(THETA0, DELTAS, 0.0), THETA0, rtol=0, atol=0)
     with pytest.raises(ValueError, match='expected a non-empty list of task vectors of the same length'):
         task_arithmetic(THETA0, [], 1.0)
+    with pytest.raises(ValueError, match='expected a non-empty list of task vectors of the same length'):
+        task_arithmetic(THETA0, DELTAS[0], 1.0)
 
 
 def test_trim_keeps_the_largest_magnitudes_of_each_vector_and_the_lower_index_on_a_tie():
@@ -47,6 +49,10 @@ def test_trim_keeps_the_largest_magnitudes_of_each_vector_and_the_lower_index_on
             trim([1.0, 2.0], k)
     with pytest.raises(ValueError, match='k = 0.05 keeps no value of 8'):
         trim(DELTAS[0], 0.05)
+    # 守卫的接受一侧：3 个的 1/3 正好留 1 个
+    np.testing.assert_array_equal(trim([1.0, 2.0, 3.0], 1 / 3), [0, 0, 3.0])
+    # 并列时留下标小的：20 个相等的值留前 10 个（默认排序在 16 个以上不稳定）
+    np.testing.assert_array_equal(np.flatnonzero(trim([1.0] * 20, 0.5)), range(10))
 
 
 def test_trim_ranks_each_task_vector_on_its_own():

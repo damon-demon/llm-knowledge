@@ -35,7 +35,7 @@ export const MG_STEPS: StepDef[] = [
   },
   {
     title: 'TIES 修剪',
-    caption: `TIES 的第一步：每个向量只留绝对值最大的 k = ${100 * MG_K}%（这里 ${kept} 个，论文默认 20%），其余置 0（虚线框）。丢掉的值绝对值都不超过 ${mgFmt(maxCut)}；修剪以后，符号不一致的只剩${dims(F.conflictsTrim)} 维。`,
+    caption: `TIES 的第一步：每个向量只留绝对值最大的 k = ${100 * MG_K}%（这里 ${kept} 个，论文不用验证集时取 20%），其余置 0（虚线框）。丢掉的值绝对值都不超过 ${mgFmt(maxCut)}；修剪以后，符号不一致的只剩${dims(F.conflictsTrim)} 维。`,
   },
   {
     title: 'TIES 选符号',
@@ -176,7 +176,7 @@ export function MergeFigure({ step }: { step: number }) {
       <div className="mgx__read">
         {step === 0 && (
           <p className="mgx__row-read" data-hl="tv">
-            符号不一致：<b data-v="conflict">{`${F.conflictsRaw.length} 维（第 ${colList(F.conflictsRaw)} 维）`}</b>
+            符号不一致：<b data-v="conflict">{`${F.conflictsRaw.length}\u00a0维（第 ${colList(F.conflictsRaw)}\u00a0维）`}</b>
           </p>
         )}
         {step === 1 && (
@@ -186,7 +186,7 @@ export function MergeFigure({ step }: { step: number }) {
         )}
         {step === 2 && (
           <p className="mgx__row-read" data-hl="trim">
-            每个向量留下：<b data-v="kept">{`${kept} / ${N} 个`}</b>
+            每个向量留下：<b data-v="kept">{`${kept} / ${N}\u00a0个`}</b>
             {`，修剪以后符号不一致的 ${F.conflictsTrim.length}\u00a0维（第 ${colList(F.conflictsTrim)} 维）`}
           </p>
         )}
