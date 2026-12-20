@@ -187,7 +187,7 @@ export function MergeFigure({ step }: { step: number }) {
         {step === 2 && (
           <p className="mgx__row-read" data-hl="trim">
             每个向量留下：<b data-v="kept">{`${kept} / ${N}\u00a0个`}</b>
-            {`，修剪以后符号不一致的 ${F.conflictsTrim.length}\u00a0维（第 ${colList(F.conflictsTrim)} 维）`}
+            {`，修剪以后符号不一致的 ${F.conflictsTrim.length}\u00a0维（第 ${colList(F.conflictsTrim)}\u00a0维）`}
           </p>
         )}
         {step === 3 && (

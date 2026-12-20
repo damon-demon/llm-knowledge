@@ -89,7 +89,7 @@ def test_reverse_kl_sums_over_the_whole_vocabulary_with_the_student_first():
     want = (ps * (ps.log() - pt.log())).sum(-1).mean()
     assert reverse_kl(S, T).item() == pytest.approx(want.item(), **approx)
     assert reverse_kl(S, S).item() == pytest.approx(0, abs=1e-15)
-    # 批 × 位置 × 词表：每个损失在 (B, T, V) 上等于各批的平均，换错了维度会和逐批算的对不上
+    # 批 × 位置 × 词表：每个损失在 (B, N, V) 上等于各批的平均，换错了维度会和逐批算的对不上
     S3, T3 = torch.stack([S, S.flip(0)]), torch.stack([T, T.flip(-1)])
     tok3 = torch.tensor([[4, 3], [1, 0]])
     mean = lambda f: sum(f(b) for b in range(2)) / 2

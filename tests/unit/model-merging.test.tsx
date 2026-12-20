@@ -271,7 +271,7 @@ describe('the stepper', () => {
     expect([...h.matchAll(/class="mgx__col mgx__col--x"[^>]*>(\d)</g)].map((m) => m[1])).toEqual(['2', '5']);
     expect(merged(h)).toEqual([]);
     expect(v(h, 'kept')).toBe('4 / 8\u00a0个');
-    expect(h).toContain('，修剪以后符号不一致的 2\u00a0维（第 2、5 维）');
+    expect(h).toContain('，修剪以后符号不一致的 2\u00a0维（第 2、5\u00a0维）');
   });
 
   it('step 4 elects the signs and marks the three values against them (Δ₂ in column 2, Δ₁ and Δ₂ in column 5)', () => {

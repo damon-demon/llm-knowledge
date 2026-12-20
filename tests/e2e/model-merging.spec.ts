@@ -203,6 +203,7 @@ test('the code is the hand-written solution of the page, the page has six questi
 });
 
 test('positive cells take the accent, negative ones the purple, cut cells a dashed --text-2 edge and the cells against the sign a dashed --warn edge that dims while another part is lit, in dark mode and again in light mode', async ({ page }, info) => {
+  test.slow();
   const mobile = info.project.name === 'mobile';
   const style = (loc: Locator, prop: 'fill' | 'stroke' | 'color' | 'strokeDasharray' | 'opacity') => loc.evaluate((el, p) => getComputedStyle(el)[p], prop);
   for (const scheme of ['dark', 'light'] as const) {
@@ -224,12 +225,18 @@ test('positive cells take the accent, negative ones the purple, cut cells a dash
     expect(await style(against, 'stroke'), scheme).toBe(await tokenColor(page, '--warn'));
     expect(await style(against, 'strokeDasharray'), scheme).toBe('3px, 2px');
     expect(await style(fig.locator('rect.mgx__sign--zero').first(), 'stroke'), scheme).toBe(await tokenColor(page, '--border'));
-    // 点亮符号一行时，和联动色一样的警示色虚线框跟着变淡
+    // 点亮符号一行时，和选出的符号相反的格子是这一步要说明的东西，不变淡
     const sign = fig.locator('rect.mgx__sign').first();
     await sign.scrollIntoViewIfNeeded();
     await point(sign, mobile);
+    await expect.poll(() => style(sign, 'stroke'), scheme).toBe(await tokenColor(page, '--link-hl'));
+    expect(await style(fig.locator('.mgx__c--against').first(), 'opacity'), scheme).toBe('1');
+    // 点亮合并的一行时，和联动色一样的警示色虚线框跟着变淡
+    fig = await stepTo(page, 4);
+    const cell = fig.locator('.mgx__merged rect.mgx__cell').first();
+    await cell.scrollIntoViewIfNeeded();
+    await point(cell, mobile);
     await expect.poll(() => style(fig.locator('.mgx__c--against').first(), 'opacity'), scheme).toBe('0.25');
-    expect(await style(sign, 'stroke'), scheme).toBe(await tokenColor(page, '--link-hl'));
   }
 });
 

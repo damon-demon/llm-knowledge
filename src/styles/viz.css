@@ -2229,8 +2229,8 @@ html[data-hl-active]:not(:has(.qlx__bar[data-hl-on])) .viz-svg .qlx__dead { opac
 .mgx__cell--zero, .mgx__sign--zero { fill: var(--surface-2); stroke: var(--border); }
 .mgx__cell--cut { fill: none; stroke: var(--text-2); stroke-dasharray: 3 2; }
 .mgx__cell--against { fill: none; stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 3 2; }
-/* 和选出的符号相反的格子是警示色虚线框，和点亮的联动色一样：点亮别的东西时把它们一起变淡 */
-html[data-hl-active] .viz-svg .mgx__c--against { opacity: 0.25; }
+/* 和选出的符号相反的格子是警示色虚线框，和点亮的联动色一样：点亮符号一行以外的东西时把它们一起变淡 */
+html[data-hl-active]:not(:has(.mgx__signs[data-hl-on])) .viz-svg .mgx__c--against { opacity: 0.25; }
 /* 这一步没有联动的格子不接指针；挂了 key 的组里的格子整个接（虚线框没有填充） */
 .viz-svg .mgx__cell, .viz-svg .mgx__sign { pointer-events: none; }
 .viz-svg [data-hl] .mgx__cell, .viz-svg [data-hl] .mgx__sign { pointer-events: visible; }
