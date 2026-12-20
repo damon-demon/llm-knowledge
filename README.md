@@ -43,6 +43,7 @@ E2E 里的站点级数字（题目总数、各题型的题数、可点开的模�
   - `<Compare label legend? legendNote? corner? columns? rows?>` 里直接放若干个 `<ComparePanel name note? from?>…</ComparePanel>`（必须是直接子元素）。电脑上面板排成一行，面板之间的箭头上写 `from`（从上一个变体怎么演变过来）；手机上默认排成两列网格（4 个面板就是 2×2），箭头隐藏；面板内容宽时写 `mobile="stack"`，改成上下堆叠、箭头朝下。
   - `columns` 是维度表的列 `{ label, key?, hl? }`：`key: true` 的列整列高亮（关键差异），`hl` 是联动高亮的 key。`rows` 是 `{ name, cells }`，`cells` 每列一格，支持行内 Markdown 和 `$公式$`；格数不对构建会失败。
   - 图注写在 `<Fragment slot="caption">…</Fragment>` 里，前后各空一行，才会按 Markdown 解析。
+  - 不放 `ComparePanel`、也不写 `legend` 和 `legendNote` 时，只剩维度表和图注，上面的点阵框不显示（`viz.css` 末尾的 `.cmp__board:not(:has(.cmp__panel, .cmp__legend))`），例子是 `sft-peft/instruction-tuning.mdx`。
   - 面板里可以放任意组件，例如 `HeadShare`（`import HeadShare from '@/components/viz/HeadShare';`，写 `<HeadShare name heads kv cache max ratio? />`：`kv` 是 KV head 个数或 `"latent"`，`cache` 是每个 token、每层缓存的数（单位 d_h），`max` 是同一张图里最大的 `cache`，四根条因此用同一比例尺；`kv` 必须整除 `heads`，否则构建失败）。
 - **各知识点的图**：每张图一个组件，几何和数据放在 `src/lib/` 里、有单元测试。
   - `RopeExplorer`（rope）：Explorable，拖动 query 位置 m 和 key 位置 n；画图的是 `RopeClocks`（`m`、`n`），4 对维度各一个钟面，数据在 `src/lib/rope.ts`。

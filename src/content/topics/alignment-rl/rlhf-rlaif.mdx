@@ -20,7 +20,7 @@ questions:
     a: |
       三个阶段都从 prompt 出发，区别在于人要做什么（数字都是 InstructGPT 论文的设置）：
 
-      1. **SFT**：标注员为约 13k 个 prompt 写示范回答，在上面做监督微调，得到 SFT 模型。
+      1. **SFT**：标注员为约 13k 个 prompt 写示范回答，在上面做监督微调，得到 SFT 模型。SFT 学到什么、数据还能从哪来，见「指令微调：SFT 在学什么」那一页。
       2. **训练 reward model**：在 33k 个 prompt 上，每个 prompt 采样 $K$ 个回答（$K$ = 4 到 9），标注员把它们排序，一组排序拆成 $\binom{K}{2}$ 对比较。reward model 去掉最后的 unembedding 层，输出一个标量。正文说它从 SFT 模型初始化；附录说最终用的 6B reward model 其实从一个在多个公开数据集上微调过的 6B GPT-3 初始化，主要是历史原因，从 GPT-3 或 SFT 模型初始化结果相近。loss 是每对比较 $-\log\sigma\big(r_\theta(x, y_w) - r_\theta(x, y_l)\big)$ 的平均，$y_w$ 是排在前面的回答。
       3. **PPO**：在 31k 个 prompt 上（全部来自 OpenAI 接口上的用户请求，这一步不需要人工标签）采样回答，reward model 打分，PPO 优化 policy，每个 token 扣掉对 SFT 模型的 KL 惩罚。
 

@@ -2096,3 +2096,6 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .epg__read b { color: var(--accent); white-space: nowrap; }
 .epg__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .epg__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- 只有维度表的 Compare（例如 instruction-tuning）：没有面板、也没有图例时不画上面的点阵框 ---------- */
+.cmp__board:not(:has(.cmp__panel, .cmp__legend)) { display: none; }

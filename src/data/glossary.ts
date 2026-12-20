@@ -213,7 +213,8 @@ export const GLOSSARY: GlossaryData = {
       term: 'SFT',
       full: 'Supervised Fine-Tuning',
       zh: '监督微调',
-      desc: '在人工写好的「指令 → 回答」数据上继续用下一个 token 的交叉熵训练；RLHF 一般从 SFT 模型出发。',
+      desc: '在人写或模型生成的「指令 → 回答」数据上继续用下一个 token 的交叉熵训练；RLHF 一般从 SFT 模型出发。',
+      topic: 'instruction-tuning',
     },
     { term: 'RL', full: 'Reinforcement Learning', zh: '强化学习', desc: '策略和环境交互、根据 reward 更新策略。LLM 里一个回答就是一条轨迹，每个 token 是一步动作。', topic: 'mdp-bellman' },
     {

@@ -1,0 +1,157 @@
+---
+title: 指令微调：SFT 在学什么
+module: sft-peft
+order: 1
+summary: SFT（监督微调）在指令和回答组成的样本上接着训，通常只在回答的 token 上算交叉熵。对数据分布取期望，它就是最小化数据到模型的前向 KL；数据是人或别的模型写的，RL 的说法是行为克隆，训练时只见过示范的前缀。多任务指令微调把几十个现成的数据集改写成指令，看没见过的任务类型能不能零样本做；对话式 SFT 用人写或模型生成的回答，按人或模型的偏好评测。表面对齐假说是作者提出的看法，知识几乎都在预训练里学到，SFT 主要教格式和风格，作者用 1,000 条精选数据训 65B 的底座来检验它；模仿闭源模型能学到风格，学不到事实性。有示范时用 SFT，有验证器或偏好、要在模型自己的分布上改进时用 RL，SFT 常常是 RL 的起点。
+keyPoints:
+  - 'SFT 在指令–回答对 $(x, y)$ 上最大化 $\log\pi_\theta(y\mid x)=\sum_t\log\pi_\theta(y_t\mid x, y_{<t})$，通常只在回答的 token 上算。对数据分布取期望，损失等于数据的熵加上 $\mathrm{KL}(p_\text{data}\,\|\,\pi_\theta)$，所以是在最小化前向 KL，偏向覆盖示范里出现过的回答；数据不是模型自己采的，这是行为克隆，生成时却要接着自己写的前缀'
+  - '`FLAN`（2109.01652 v5）把 62 个公开的数据集用每个 10 个指令模板改写，微调 137B 的 `LaMDA-PT`，按任务类型留出评测：25 个数据集里有 20 个超过零样本的 175B GPT-3（按开发集上最好的模板，§3）；422M 到 8B 的模型上，指令微调反而让留出的任务变差（§4.2）'
+  - 'InstructGPT（2203.02155）的 SFT 用约 13k 个 prompt（§3.2）上标注员写的示范，训 16 个 epoch。验证集的 loss 在 1 个 epoch 以后就过拟合，多训却让 reward model 的分数和人的偏好都更好，最后按 reward model 的分数挑模型（§3.5）'
+  - '`LIMA`（2305.11206）在 `LLaMa 65B` 上只用 1,000 条精选的提示和回答做 SFT，人工评测里和 `GPT-4` 打平或更好的比例是 43%（明确更好的是 18%，图 1）。这是为了检验作者先提出的表面对齐假说，知识和能力几乎都在预训练里学到，对齐只教模型和用户交互时用哪一种格式（§2）；摘要说结果「强烈表明」知识几乎都来自预训练'
+  - 'SFT 和 RL 的分工：有示范、要学新的格式或行为时用 SFT；只有验证器或偏好、要在模型自己的分布上改进时用 RL。2501.17161 在 `Llama-3.2-Vision-11B` 上、用 `GeneralPoints` 和 `V-IRL` 两个任务看到，结果奖励的 RL 能泛化到没见过的规则，SFT 倾向于记住训练数据，但底座不遵循指令时 RL 之前要先做 SFT（§5.4）'
+stats:
+  - { value: "20 / 25", label: "多任务指令微调的 137B 模型超过零样本 175B GPT-3 的评测数据集个数（2109.01652 v5 §3，按开发集上最好的模板；v1 是 19 个）" }
+  - { value: "1,000", label: "表面对齐假说那篇论文的 SFT 数据条数，65B 的 LLaMa，约 75 万个 token（2305.11206 表 1）" }
+  - { value: "43%", label: "这 1,000 条数据训出的模型在人工评测里和 GPT-4 打平或更好的比例，明确更好的是 18%（2305.11206 图 1）" }
+questions:
+  - id: ift-loss
+    type: 概念
+    q: SFT 的损失是什么？为什么说它在最小化前向 KL？为什么叫行为克隆，exposure bias 指的是什么？
+    a: |
+      - **损失。** $\mathcal L(\theta) = -\mathbb E_{(x, y)\sim p_\text{data}}\sum_{t=1}^{T}\log\pi_\theta(y_t\mid x, y_{<t})$，$x$ 是指令，$y = (y_1, \dots, y_T)$ 是回答。和预训练一样是下一个 token 的交叉熵，区别只在求和的范围，最常见的做法里指令的 token 只当条件、不算损失（也有把指令也算进损失的做法）。
+      - **前向 KL。** 按链式法则，$\sum_t\log\pi_\theta(y_t\mid x, y_{<t}) = \log\pi_\theta(y\mid x)$，对固定的 $x$ 有 $\mathbb E_{y\sim p_\text{data}}[-\log\pi_\theta(y\mid x)] = \mathrm{KL}(p_\text{data}\,\|\,\pi_\theta) + H(p_\text{data})$，熵 $H$ 不含 $\theta$。所以最小化 SFT 的损失就是最小化数据到模型的 KL，期望对数据取，这是前向 KL。示范里有的回答，模型给的概率一小，$-\log\pi_\theta$ 就很大，所以它偏向覆盖示范里出现过的所有回答；示范里没有的回答，损失既不奖励也不惩罚。
+      - **行为克隆。** 把生成看成 RL，状态是 $(x, y_{<t})$，动作是 $y_t$。示范是人或另一个模型写的，SFT 只在这些状态上模仿这些动作，不和环境交互、也不看 reward，在 RL 里就叫行为克隆，是 offline 的（「on-policy、off-policy 与 offline RL」那一页）。
+      - **exposure bias。** 训练时条件里的前缀总是示范的 $y_{<t}$，生成时是模型自己写的。早一步写得和示范不一样，后面的状态就是训练时没见过的。RL 在模型自己的样本上训，没有这个错位。
+      - **追问：SFT 的梯度能写成策略梯度吗？** `DFT`（2508.05629 v3 §3.2 的式 5、6）把对示范 $y^{*}$ 的 SFT 梯度改写成对模型自己的样本取期望：reward 是「和示范一样」的指示函数 $\mathbb 1[y = y^{*}]$，再乘重要性权重 $1/\pi_\theta(y\mid x)$。示范的概率越小，这个权重越大，作者认为这是 SFT 泛化差的一个原因，于是把每个 token 的损失乘上这个 token 的概率（取停止梯度，式 9）。v3 给这个改写加了「在一定假设下」「只作为理论视角」的限定。在 `NuminaMath-CoT` 的 10 万条上训 `Qwen2.5-Math-1.5B`，五个数学基准的平均是底座 15.92、SFT 18.01、`DFT` 31.58（表 1）。
+  - id: ift-compare
+    type: 对比
+    q: 对照本页「图示」一节，预训练、多任务指令微调和对话式 SFT 在数据、输入的格式、算损失的 token、学到的东西和评测上各有什么不同？
+    a: |
+      - **预训练。** 数据是网页、代码、对话这类原始文本，`FLAN` 用的 137B 的 `LaMDA-PT`，预训练语料切成 2.49T 个 token（2109.01652 v5 §2.4），论文没写实际训了多少个 token。每个 token 都算损失，学到的是知识和语言本身；评测看困惑度和少样本的任务。
+      - **多任务指令微调。** `FLAN` 把 62 个公开的数据集（12 类任务）用每个 10 个人写的指令模板改写，其中最多 3 个模板把任务反过来问（例如情感分类反过来写影评，§2.1）。每条样本分成输入和目标两段，训练时把几条样本打包进一条序列，输入和目标的序列长度是 1024 和 256 个 token（§2.4）。评测按任务类型留出，一类任务的所有数据集都没在训练里出现过，才算没见过（§2.2），问的是模型能不能按指令零样本做新任务。v5 的消融说明任务数和指令都要紧。留出自然语言推理、闭卷问答、常识推理三类，训练用的任务类从 1 类加到 7 类（11 到 39 个数据集），除了加情感分析那一类，三类留出任务的平均都在涨，到 7 类看起来还没有饱和（§4.1 图 6）。训练时去掉指令、只给输入和输出，四类留出任务的平均是 37.3，用指令训的 `FLAN` 是 55.2（§4.3 图 8，v1 没有这个消融）。
+      - **对话式 SFT。** 数据是人写的示范（InstructGPT 约 13k 个 prompt，2203.02155 §3.2）、精选的社区问答加作者写的示范（`LIMA` 的 1,000 条里 750 条来自社区，其余是作者写的，或从 Super-Natural Instructions 里选的、有的稍作修改，2305.11206 表 1、§2.2）或人写和模型生成的回答混在一起（Tulu 3 的 SFT 用了约 94 万个 prompt，2411.15124 v5 表 7；原有的回答是人或 `GPT-4o` 这类模型写的就保留，否则用 `GPT-4o` 重新生成，§4.1.1）。输入套上多轮对话的模板，损失一般只算在助手的回答上；学到的是对话的格式、风格和遵循指令。评测看人或模型的偏好，也看各项能力的基准，Tulu 3 按知识、推理、数学、代码、指令遵循、安全分开测（v5 表 3）。
+      - **两种指令数据的差别。** InstructGPT 在 175B 的 GPT-3 上分别用 `FLAN` 和 `T0` 的数据微调，在用户请求的分布上比 GPT-3 好、和写好提示词的 GPT-3 差不多、比自己的 SFT 差；175B 的 InstructGPT 对这两个模型的胜率是 78% 和 79%（§4.1；`T0` 用的是 T0++ 那一版的数据，§1）。论文的解释是公开数据集偏向容易自动评测的分类和问答，这两类只占用户请求的约 18%，开放式生成和头脑风暴约占 57%（表 1）。
+      - **在图上看。** 维度表里底色突出的一列是算损失的 token：全部 token、目标那一段、助手的回答。三者的损失都是下一个 token 的交叉熵，差别在算哪些 token；数据和评测两列说明了同样的损失为什么学到不一样的东西。
+  - id: ift-lima
+    type: 概念
+    q: 表面对齐假说（`LIMA`）说了什么？证据是什么，有哪些反例和限定？
+    a: |
+      - **假说。** `LIMA`（2305.11206 §2）的定义是，模型的知识和能力几乎都在预训练里学到，对齐只教它和用户交互时该用哪一种格式；推论是很少的样本就够把底座调好。这是作者提出的假说，摘要说结果「强烈表明」知识几乎都来自预训练，没有证明。
+      - **证据。** `LLaMa 65B`，1,000 条训练数据约 75 万个 token：Stack Exchange 400 条、wikiHow 200 条、Reddit 的 r/WritingPrompts 150 条、Super-Natural Instructions 50 条、作者写的 200 条（表 1），训 15 个 epoch，没有 RL 和偏好建模（摘要、§3）。300 个测试 prompt 的人工评测里，打平或更好的比例对 `GPT-4` 是 43%、对 Bard 是 58%、对 `DaVinci003` 是 65%，其中明确更好的是 18%、33%、44%（图 1）。
+      - **消融。** 在 `LLaMa 7B` 上、用 `ChatGPT` 打分（§5）：数据更多样（Stack Exchange 对 wikiHow）、质量更高（筛过对没筛过）都明显有用；只加数量没用，从 2K 条到 32K 条都持平。回到 65B 的 `LIMA`，多轮对话只加 30 条示范（一共 1,030 条），10 段对话里优秀回答的比例从 45.2% 提到 76.1%（§6，作者人工标成失败、及格、优秀三档）。
+      - **旁证。** `URIAL`（2312.01552）逐 token 比较 `Llama-2-7b` 和它的 chat 版：77.7% 的位置上 chat 版选的 token 就是底座排第一的 token，变化多在语气、过渡词和安全拒答这类 token 上（§2.2）。只用 3 个固定的上下文示例和一段系统提示，在 `Mistral-7B` 上得分 4.63，高于 `Mistral-7B-Instruct` 的 4.44；在 `Llama-2-7b` 上是 4.33，低于 SFT 的 `Vicuna-7b`（4.46）和 RLHF 的 chat 版（4.47，表 1）；这些是六个方面各打 1 到 5 分的平均，五个方面由 `GPT-4` 在 800 条普通指令上打，安全一项由 `ChatGPT` 在 200 条红队和恶意指令上打（§4.2）。论文的结论是底座预训练得好时，SFT 和 RLHF 对对齐未必像以前认为的那样关键（§4.3）。知识这一侧，2405.05904 v3 在 `PaLM 2-S` 的底座上用 EntityQuestions 改成的闭卷问答做 SFT，按底座知不知道答案给样本分类：底座不知道答案的样本比知道的学得慢得多，这类样本被拟合得越多，模型产生幻觉的倾向线性上升（摘要、§4）。作者说这支持事实知识主要在预训练里学到、微调教模型更有效地用它的看法，早停或去掉这类样本能减轻（§1）。
+      - **反例和限定。** 模仿闭源模型（2305.15717）在众包评审里看起来和 `ChatGPT` 差不多，用宽覆盖的模仿数据时，换成针对性的基准，事实性几乎没有改善（本页「面试追问」一节里讲 Self-Instruct 和 Alpaca 的那道题）。这和「SFT 主要教风格」一致，但也说明只看人的偏好容易被风格带过去，而 `LIMA` 的主要证据正是人工的偏好评测。`LIMA` 的消融说明数据的质量和多样性要紧，「1,000 条就够」是 65B 的底座、精选数据、对话评测这个设定下的结论。SFT 也能教会新的推理方式，长 CoT 的推理 SFT 能跨领域泛化，只是有条件（2604.06628，见本页「面试追问」一节里讲什么时候用 SFT、什么时候用 RL 的那道题）。
+      - **追问：SFT 学的只是格式吗？** 2026 年的 2608.26661（单作者，只看了摘要）：摘要说，它研究常规的、针对具体任务的 SFT，把指令敏感度定义为同一任务在几种改写过的指令下表现的标准差，在 `MS MARCO` 上用 Qwen3 的 1.7B、4B、8B 做规模的对照。摘要说，1.7B 和 4B 上 SFT 把敏感度降了约 54% 到 71%；8B 上单个的变化和 0 在统计上分不开，但训练指令之间的成对对比在统计上可靠，三个随机种子的方向一致。摘要说，SFT 不会一律降低指令敏感度，效果取决于适配的设置，测出来的敏感度还可能取决于预测和打分的方式。
+  - id: ift-imitation
+    type: 概念
+    q: Self-Instruct 和 Alpaca 怎样造出指令数据？模仿闭源模型为什么在人工评测里看起来好，问题在哪？
+    a: |
+      - **Self-Instruct（2212.10560 v2 §2.2）。** 从 175 条人写的种子任务出发，每一步从任务池里抽 8 条指令当上下文示例（6 条人写、2 条之前生成的），让 GPT-3（`davinci`）写新的指令，判断它是不是分类任务，再生成输入和输出（分类任务先生成输出）。和已有指令的 `ROUGE-L` 相似度不低于 0.7 的新指令丢掉，一共留下 52,445 条指令、82,439 个实例（§3.1 表 1）。在原来的 GPT-3 上微调以后，`Super-NaturalInstructions` 上的 `ROUGE-L` 从 6.8 到 39.9（论文写成绝对提升 33%），接近 `InstructGPT-001` 的 40.8（§4.3 表 3）；人工评测里把「有小瑕疵但可以接受」也算进去，和 `InstructGPT-001` 差 5 个百分点（§4.4）。
+      - **Alpaca（斯坦福的博客，2023 年 3 月）。** 用 Self-Instruct 的 175 条种子、简化过的流程，让 `text-davinci-003` 生成 52K 条指令和回答，数据花了不到 500 美元；在 `LLaMA 7B` 上微调 3 小时（8 张 80GB 的 A100，不到 100 美元）。5 位学生作者在 Self-Instruct 的评测输入上，把 Alpaca 和 `text-davinci-003` 的输出两两盲评，Alpaca 90 次胜、89 次负；博客也说幻觉是它常见的失败方式。
+      - **Vicuna（Vicuna 团队的博客，2023 年 3 月）。** 约 7 万条 ShareGPT 上用户分享的对话，微调 `LLaMA-13B`，损失只算在聊天机器人的输出上。标题里的「90%」是 80 道题上 `GPT-4` 打分的总和之比（对 `ChatGPT` 是 92%），作者自己说这是「有趣但不科学」的评测；逐题比，`GPT-4` 只在 45% 的题上认为它不差于 `ChatGPT`。
+      - **为什么看起来好。** 2305.15717 在 1.5B 到 13B 的底座上用 0.3M 到 150M 个 token 的数据模仿 `ChatGPT`。众包评审给约 70% 的输出打平或更好（图 1，13B），但在 MMLU、Natural Questions、`HumanEval` 上，宽覆盖的模仿数据几乎没有补上底座和 `ChatGPT` 之间的差距，加数据也不涨，有的还往下掉（§4.3）。作者的结论是模仿模型学到了 `ChatGPT` 的风格，流畅、自信、结构清楚，没有学到它的事实性，人工评审容易被风格带过去（§4.4）。
+      - **问题在哪、怎样用。** 换更大的底座，准确率才明显上去（§4.3）。只模仿一类具体的任务是可行的：6,000 条 `ChatGPT` 生成的问答把 `LLaMA 13B` 的 Natural Questions 从 20 提到 27（`ChatGPT` 是 31，表 1）。评测指令模型时，人工或模型评审之外要有针对能力的基准。
+  - id: ift-sft-vs-rl
+    type: 开放
+    q: 什么时候用 SFT、什么时候用 RL？为什么 SFT 常常是 RL 的起点？
+    a: |
+      - **按手里的信号分。** 有示范、要学新的格式或行为时用 SFT，它直接告诉模型这里该写什么，便宜也稳定。没有现成的好回答，只有验证器、reward model 或偏好，或者要在模型自己的分布上改进时用 RL。RL 的样本是模型自己采的，没有 exposure bias；加了 baseline 以后错的回答也会被往下压，只在对的回答上做 SFT 做不到（「策略梯度定理与 REINFORCE」那一页）。
+      - **两者的联系。** 从当前模型采样、只留下判对的再做 SFT（拒绝采样微调），在同一道题上和策略梯度同向，样本多时长短是它的 $1/J$ 倍，$J$ 是这道题的通过率（「策略梯度定理与 REINFORCE」那一页「推导」一节讲和 SFT 的关系的那一段）。
+      - **SFT 记忆、RL 泛化？** 2501.17161 用 `Llama-3.2-Vision-11B`，在算 24 点的纸牌游戏 `GeneralPoints` 和街景导航 `V-IRL` 上比较，两边都从同一个先做过 SFT 的检查点出发，按训练的算力画曲线（§5）。没见过的规则（J、Q、K 当 11、12、13，训练时都当 10）下，纯文字版的 `GeneralPoints` 上 RL 把成功率从 11.5% 提到 15.0%，SFT 降到 3.4%（§5.1）。但底座不遵循指令时 SFT 对 RL 是必要的，直接在底座上做端到端 RL（纯文字版的 `GeneralPoints`）都没有涨（§5.4）；作者说这和 DeepSeek-R1 不用 SFT 的结果不矛盾，因为底座不同（「R1 式 RL：推理模型是怎么训出来的」那一页）。
+      - **有条件的泛化。** 2604.06628（11 位作者）指出 2501.17161 训练时没有长 CoT 的监督（§1），它自己在 `Qwen3-14B-Base` 等底座上，用 20,480 条 `Qwen3-32B` 生成的数学长 CoT 做推理 SFT（§2.1）。跨领域的表现先降后升，训练短的 checkpoint 可能低估泛化（§3.1）；低质量的解答普遍伤泛化，验证过的长 CoT 稳定地有收益（§4）；能力强的底座更容易学到可迁移的做法，例如回溯，弱的倾向于只模仿表面的冗长（§5）；推理变好的同时安全变差（§6）。
+      - **实际的流程。** InstructGPT 是 SFT、训练 reward model、PPO 三步（「RLHF 流程、RLAIF 与 Constitutional AI」那一页）；Tulu 3（2411.15124 v5 §2.3）公开了 SFT、DPO、RLVR 的完整流程，SFT 先把各项技能拉起来，后面两步在它的基础上调。2603.13985（6 位作者）梳理了 2023 到 2025 年的应用研究，说后训练正在快速转向两者结合的做法（摘要）。
+      - **追问：SFT 泛化差，是方法的问题还是数据的问题？** 2026 年的 2611.14912（6 位作者，只看了摘要）：摘要说，它在 Qwen2.5 和 Qwen3 系列上从 SFT 数据的角度重看「SFT 记忆、RL 泛化」，精心混合的 SFT 数据明显好于只由一个更大的模型生成的数据。摘要说，让 SFT 和 RL 的正确 rollout 数相同时 SFT 的泛化大大改善，让总的 rollout 预算相同时 SFT 泛化得和 RL 一样好。摘要说，更大的数据集覆盖更多尾部的解法，这些解法带来能泛化的推理信号。同年的 2611.38365（2 位作者，只看了摘要）：摘要说，它在一个有 119 个原语的类型化领域专用语言上做程序合成，底座在微调前完全不会。摘要说，在 `Qwen3-8B` 上（4B、32B 和 `Llama-3.1-8B` 上复现）组合能力是在 SFT 阶段建立的，取决于 SFT 数据在结构上和观测上是否不可约；之后用结果奖励的 GRPO 或 PPO 只维持、不扩展这种能力。
+related: [mid-training-annealing]
+papers:
+  - { title: "Finetuned Language Models Are Zero-Shot Learners", arxiv: "2109.01652", year: 2021 }
+  - { title: "Multitask Prompted Training Enables Zero-Shot Task Generalization", arxiv: "2110.08207", year: 2021 }
+  - { title: "Training language models to follow instructions with human feedback", arxiv: "2203.02155", year: 2022 }
+  - { title: "Scaling Instruction-Finetuned Language Models", arxiv: "2210.11416", year: 2022 }
+  - { title: "Self-Instruct: Aligning Language Models with Self-Generated Instructions", arxiv: "2212.10560", year: 2022 }
+  - { title: "LIMA: Less Is More for Alignment", arxiv: "2305.11206", year: 2023 }
+  - { title: "The False Promise of Imitating Proprietary LLMs", arxiv: "2305.15717", year: 2023 }
+  - { title: "Instruction Tuning for Large Language Models: A Survey", arxiv: "2308.10792", year: 2023 }
+  - { title: "The Unlocking Spell on Base LLMs: Rethinking Alignment via In-Context Learning", arxiv: "2312.01552", year: 2023 }
+  - { title: "Alpaca: A Strong, Replicable Instruction-Following Model", url: "https://crfm.stanford.edu/2023/03/13/alpaca.html", year: 2023 }
+  - { title: "Vicuna: An Open-Source Chatbot Impressing GPT-4 with 90%* ChatGPT Quality", url: "https://lmsys.org/blog/2023-03-30-vicuna/", year: 2023 }
+  - { title: "Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?", arxiv: "2405.05904", year: 2024 }
+  - { title: "Tulu 3: Pushing Frontiers in Open Language Model Post-Training", arxiv: "2411.15124", year: 2024 }
+  - { title: "SFT Memorizes, RL Generalizes: A Comparative Study of Foundation Model Post-training", arxiv: "2501.17161", year: 2025 }
+  - { title: "On the Generalization of SFT: A Reinforcement Learning Perspective with Reward Rectification", arxiv: "2508.05629", year: 2025 }
+  - { title: "Supervised Fine-Tuning versus Reinforcement Learning: A Study of Post-Training Methods for Large Language Models", arxiv: "2603.13985", year: 2026 }
+  - { title: "Rethinking Generalization in Reasoning SFT: A Conditional Analysis on Optimization, Data, and Model Capability", arxiv: "2604.06628", year: 2026 }
+  - { title: "When Does Supervised Fine-Tuning Reduce Instruction Sensitivity?", arxiv: "2608.26661", year: 2026 }
+  - { title: "Rethinking \"RL Generalizes, SFT Memorizes\": The Role of SFT Data", arxiv: "2611.14912", year: 2026 }
+  - { title: "Irreducible Supervision Enables Compositional Generalization in Post-Training", arxiv: "2611.38365", year: 2026 }
+reviewed: false
+updated: 2026-12-19
+---
+import Callout from '@/components/content/Callout.astro';
+import Compare from '@/components/compare/Compare.astro';
+
+## 直觉
+
+预训练完的底座会接着写文本，却不一定会回答问题：给它一个问题，它可能接着出几道类似的题。SFT（Supervised Fine-Tuning，监督微调）拿一批「指令 → 回答」的样本接着训，损失还是下一个 token 的交叉熵，只是通常只算在回答的 token 上，模型学的是看到这类指令时该怎样接下去。2308.10792 的综述把指令微调和 SFT 当成一回事，在（指令，输出）对上有监督地接着训，补上「预测下一个词」和「照人的指令做事」之间的差距。
+
+数据从哪来，决定了 SFT 的几种样子。`FLAN`（2109.01652）把 62 个现成的自然语言处理数据集用指令模板改写，问的是没见过的任务类型能不能零样本做；InstructGPT（2203.02155）的第一步用标注员写的约 13k 个 prompt 的示范；Self-Instruct（2212.10560）让模型自己写指令和回答；Alpaca、Vicuna 用更强的闭源模型生成的回答或用户分享的对话；Tulu 3（2411.15124）公开了从 SFT 到 DPO 再到 RLVR 的完整流程。
+
+<mark>SFT 在示范的回答上做最大似然，等于最小化数据到模型的前向 KL；示范是人或别的模型写的，所以在 RL 的语言里它是行为克隆。它很擅长教格式和风格，`LIMA` 的作者先提出表面对齐假说，再用 1,000 条精选数据让 65B 的底座能对话来检验它；但模仿得像不等于学到了能力，要在模型自己的分布上改进，靠的是 RL。</mark>
+
+SFT 作为 RLHF 的第一步、后面两步怎样做，见「RLHF 流程、RLAIF 与 Constitutional AI」那一页。只在对的回答上做 SFT 和策略梯度是什么关系，见「策略梯度定理与 REINFORCE」那一页。指令和问答格式的数据混进预训练的最后阶段，见「Mid-training 与退火：最后阶段喂什么数据」那一页。指令遵循的评测和数据污染留给以后讲评测的模块，SFT 的学习率和调度留给以后讲优化的模块。
+
+## 图示
+
+<Compare
+  label="三种训练的维度表：预训练、多任务指令微调和对话式 SFT 的数据、输入格式、算损失的 token、学到什么和评测"
+  corner="做法"
+  columns={[
+    { label: '数据和规模' },
+    { label: '输入的格式' },
+    { label: '算损失的 token', key: true },
+    { label: '学到什么' },
+    { label: '评测' },
+  ]}
+  rows={[
+    { name: '预训练', cells: ['原始文本，万亿 token', '纯文本', '全部', '知识和语言', '困惑度、少样本'] },
+    { name: '多任务指令微调', cells: ['62 个数据集改写', '指令模板', '目标那一段', '照指令做新任务', '留出的任务类型'] },
+    { name: '对话式 SFT', cells: ['千到百万条回答', '多轮对话模板', '助手的回答', '格式和风格', '人或模型的偏好'] },
+  ]}
+>
+  <Fragment slot="caption">
+
+三行用的是同一个损失，下一个 token 的交叉熵，差别在算哪些 token（底色突出的一列）和数据从哪来。「原始文本，万亿 token」以 `FLAN` 用的 137B 的 `LaMDA-PT` 为例，它的预训练语料切成 2.49T 个 token（2109.01652 v5 §2.4），论文没写实际训了多少个 token；「62 个数据集改写」是 `FLAN` 的做法，12 类任务、每个数据集 10 个指令模板，样本分成输入和目标两段（§2.1、§2.4）；「千到百万条回答」从 `LIMA` 的 1,000 条（2305.11206）、InstructGPT 约 13k 个 prompt 的示范（2203.02155 §3.2）到 Tulu 3 约 94 万个 prompt（2411.15124 v5 表 7）。「格式和风格」是表面对齐假说的说法，SFT 能不能教会新能力见本页「面试追问」一节里讲表面对齐假说的那道题。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**记号。** $x$ 是指令，多轮对话时是这一轮回答之前的全部内容；$y = (y_1, \dots, y_T)$ 是回答，$T$ 是它的 token 数，$y_{<t}$ 是它的前 $t - 1$ 个 token；$p_\text{data}$ 是 SFT 数据的分布；$\pi_\theta$ 是正在训的模型，$\theta$ 是它的参数，$\pi_0$ 是 SFT 开始时的底座；$\mathcal L$ 是损失，$H$ 是熵。
+
+**损失。** 最常见的做法是对回答的每个 token 取负的对数概率，指令的 token 只当条件（也有把指令也算进损失的做法，本页按前一种推导）：
+
+$$
+\mathcal L(\theta) = -\mathbb E_{(x, y)\sim p_\text{data}} \sum_{t=1}^{T} \log \pi_\theta(y_t \mid x, y_{<t})
+$$
+
+训练从 $\pi_\theta = \pi_0$ 开始。预训练对整段文本的每个 token 求和，SFT 只对 $y$ 的 token 求和，梯度的形式完全一样。
+
+**前向 KL。** 按链式法则，$\sum_t \log\pi_\theta(y_t\mid x, y_{<t}) = \log\pi_\theta(y\mid x)$。对固定的 $x$，把 $-\log\pi_\theta$ 拆成两项：
+
+$$
+\begin{aligned}
+&\mathbb E_{y\sim p_\text{data}}\bigl[-\log\pi_\theta(y\mid x)\bigr] \\
+&= \mathbb E_{y\sim p_\text{data}}\Bigl[\log\frac{p_\text{data}(y\mid x)}{\pi_\theta(y\mid x)}\Bigr] \\
+&\quad - \mathbb E_{y\sim p_\text{data}}\bigl[\log p_\text{data}(y\mid x)\bigr]
+\end{aligned}
+$$
+
+第一项是 $\mathrm{KL}(p_\text{data}\,\|\,\pi_\theta)$，第二项是数据的熵 $H(p_\text{data})$，不含 $\theta$。所以最小化 SFT 的损失就是最小化数据到模型的 KL，期望对数据取，这是前向 KL。它在 $\pi_\theta = p_\text{data}$ 时最小，损失降到数据的熵为止。反过来的 $\mathrm{KL}(\pi_\theta\,\|\,p_\text{data})$ 要对模型自己的样本取期望、还要知道 $p_\text{data}$ 的概率，SFT 的数据里没有这些。
+
+**为什么偏向覆盖。** 示范里出现过的回答 $y$，只要 $\pi_\theta(y\mid x)$ 很小，$-\log\pi_\theta(y\mid x)$ 就很大，所以模型要给每一个示范过的回答留概率；示范里没有的回答，损失里不出现。同一个指令有几种不同的好回答时，前向 KL 把概率分给它们全部，而不是挑一个。
+
+**行为克隆。** 把生成看成一个 RL 问题：状态是 $(x, y_{<t})$，动作是下一个 token $y_t$。上面的损失在示范的状态上最大化示范动作的对数概率，这就是行为克隆；数据是事先采好的，不是 $\pi_\theta$ 自己采的，所以是 offline 的（「on-policy、off-policy 与 offline RL」那一页）。
+
+<Callout type="warn">
+指令微调对小模型不一定有用，要看设定。`FLAN` 在 422M、2B、8B 的模型上，指令微调让 13 个留出任务的平均零样本准确率变差，68B 和 137B 才明显变好；作者猜测小模型的容量被训练的那四十来个任务占满了（2109.01652 v5 §4.2）。同期的 `T0`（2110.08207 v3 §7）在 3B 和 11B 的编码器–解码器模型上看到多任务的提示训练有帮助，作者认为差别可能来自模型结构和预训练目标（先用掩码语言模型预训练），以及更多样的提示。2210.11416 v5 把训练任务加到 1,836 个，从 80M 的 `Flan-T5-Small` 到 540B 的 PaLM，留出的四组基准上少样本的归一化平均分都变好（表 5）。InstructGPT 摘要里「1.3B 的模型比 175B 的 GPT-3 更受偏好」说的是做完 RLHF 的模型，不是只做了 SFT 的（2203.02155 图 1）。
+</Callout>
