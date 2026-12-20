@@ -133,6 +133,8 @@ def test_the_numbers_of_the_calculation_question():
     j4 = p0(-4)
     assert (f"{100 * j4:.2f}", steps_to_threshold(-4, 1.0)) == ("0.26", 348)
     assert f"{100 * (1 - (1 - j4) ** 8):.1f}" == "2.1"
+    # 第二行的近似 46.1 步；J₀ 约是 x = −2 时的 1/7.3，步数约 6.4 倍
+    assert (f"{(K - 1) / (K * j0):.1f}", f"{j0 / j4:.1f}", f"{steps_to_threshold(-4, 1.0) / steps_to_threshold(-2, 1.0):.1f}") == ("46.1", "7.3", "6.4")
     # x = 0：12.5%，10 步
     assert steps_to_threshold(0, 1.0) == 10
 

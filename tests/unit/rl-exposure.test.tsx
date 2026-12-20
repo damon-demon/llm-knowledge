@@ -112,6 +112,7 @@ describe('the toy policy', () => {
     expect(epStepsTo(-8, 1)! * p0(-8)).toBeCloseTo(7 / 8, 2);
     for (const x of [-8, -6, -4, -2]) expect(Math.abs(epStepsTo(x, 1)! / approx(x, 1) - 1)).toBeLessThan(0.05);
     expect(approx(-2, 1).toFixed(1)).toBe('52.1');
+    expect([((EP_K - 1) / (EP_K * p0(-2))).toFixed(1), (p0(-2) / p0(-4)).toFixed(1), (epStepsTo(-4, 1)! / epStepsTo(-2, 1)!).toFixed(1)]).toEqual(['46.1', '7.3', '6.4']);
     // 初始成功率正好等于阈值时是第 0 步（不低于阈值就算到了）
     expect(epStepsTo(0, 1, 0.125)).toBe(0);
     expect(epStepsTo(2, 1)).toBe(0);
@@ -256,7 +257,7 @@ describe('the plot', () => {
     expect(EP_STEPS[EP_STEPS_INIT]).toBe(100);
     const html = renderToStaticMarkup(<RlExposureExplorer />);
     expect(html).toContain('data-x="-2" data-lr="1" data-steps="100"');
-    for (const t of ['mid-training 接触度（正确解法的初始 logit）', '学习率 η', '步数（横轴画到第几步）']) expect(html).toContain(t);
+    for (const t of ['mid-training 接触度', '学习率 η', '步数（横轴画到第几步）']) expect(html).toContain(t);
     expect(html).toContain('aria-valuetext="−2"');
     expect(html).toContain('还没升起来的贴着横轴。示意：');
   });

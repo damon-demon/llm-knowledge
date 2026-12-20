@@ -318,7 +318,7 @@ describe('InferenceCostPlot', () => {
     expect([...IA_DINF]).toEqual([0, 1e10, 1e11, 1e12, 1e13]);
     expect([...IA_DINF_LABEL]).toEqual(['0', '10¹⁰', '10¹¹', '10¹²', '10¹³']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['2.7', '10¹²']);
-    expect([...html.matchAll(/<span>([^<]*)<\/span><input type="range" min="(\d)" max="(\d)"/g)].map((m) => m.slice(1).join(' '))).toEqual(['ℓ（目标 loss） 0 5', 'D_inf（部署期间推理的 token 总数） 0 4']);
+    expect([...html.matchAll(/<span>([^<]*)<\/span><input type="range" min="(\d)" max="(\d)"/g)].map((m) => m.slice(1).join(' '))).toEqual(['ℓ（目标 loss） 0 5', 'D_inf（推理 token 总数） 0 4']);
     expect(html).toContain('训练每个 token 算 6N FLOPs，推理每个 token 算 2N');
     expect(html).toContain('目标 loss 和推理需求：拖动 ℓ 和 D_inf');
   });

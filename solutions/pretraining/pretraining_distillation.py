@@ -18,7 +18,7 @@ def kd_loss(student_logits, teacher_logits, tau=1.0, lam=1.0, targets=None):
     soft = tau**2 * kl
     if lam == 1.0:
         return soft
-    # @step:2 和数据里下一个 token 的交叉熵混合：(1 − λ)·CE + λ·τ²·KL，交叉熵用 τ = 1 的学生分布
+    # @step:2 和数据里下一个 token 的交叉熵混合：(1 − λ)·交叉熵 + λ·τ²·KL，交叉熵用 τ = 1 的学生分布
     v = student_logits.shape[-1]
     ce = F.cross_entropy(student_logits.reshape(-1, v), targets.reshape(-1))  # @hl:hard
     return (1 - lam) * ce + lam * soft

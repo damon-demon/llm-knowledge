@@ -13,7 +13,7 @@ const LINES = {
 } as const;
 /** 每个 key 在图里挂了几个元素：init 是起点和一行读数；grad 是图例和主色的线；half 是虚线、到 50% 的点和一行读数；end 是终点和一行读数 */
 const IN_FIG = { init: 2, grad: 2, half: 3, end: 2 } as const;
-const S = { x: 'mid-training 接触度（正确解法的初始 logit）', l: '学习率 η', s: '步数（横轴画到第几步）' } as const;
+const S = { x: 'mid-training 接触度', l: '学习率 η', s: '步数（横轴画到第几步）' } as const;
 
 async function open(page: Page) {
   await page.goto(URL);
@@ -44,6 +44,7 @@ test('exposure −2, η = 1 and 100 steps: 1.9% at the start, 54 steps to 50% an
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const fig = await open(page);
+  for (const k of ['x', 'l', 's'] as const) expect((await slider(fig, k).boundingBox())!.width, k).toBeGreaterThan(100);
   const box = fig.locator('.epg');
   const at = async (x: string, l: string, s: string) => {
     await expect(box).toHaveAttribute('data-x', x.replace('−', '-'));

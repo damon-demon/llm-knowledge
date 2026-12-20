@@ -13,7 +13,7 @@ const LINES = {
 } as const;
 /** 每个 key 在图里挂了几个元素（D_inf > 0 时）：train 是训练的曲线和图例；total 是推理和合计的曲线、两个图例和一行读数；chin、opt 各是圆点、图例和一行读数 */
 const IN_FIG = { train: 2, total: 5, chin: 3, opt: 3 } as const;
-const S = { l: 'ℓ（目标 loss）', dinf: 'D_inf（部署期间推理的 token 总数）' } as const;
+const S = { l: 'ℓ（目标 loss）', dinf: 'D_inf（推理 token 总数）' } as const;
 
 async function open(page: Page) {
   await page.goto(URL);
@@ -28,6 +28,7 @@ test('ℓ = 2.7 and D_inf = 10¹² start at 3.28×10⁹ against 9.89×10⁸ and 
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const fig = await open(page);
+  for (const k of ['l', 'dinf'] as const) expect((await slider(fig, k).boundingBox())!.width, k).toBeGreaterThan(100);
   const box = fig.locator('.icx');
   const at = async (l: string, dinf: string, label: string) => {
     await expect(box).toHaveAttribute('data-l', l);

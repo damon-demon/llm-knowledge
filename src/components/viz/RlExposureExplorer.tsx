@@ -96,7 +96,7 @@ export default function RlExposureExplorer() {
     <Explorable
       label="底座给正确解法的概率决定 RL 学得多快：拖动 mid-training 接触度、学习率 η 和步数，看精确的期望策略梯度把成功率推到 50% 要多少步"
       params={[
-        { key: 'x', label: 'mid-training 接触度（正确解法的初始 logit）', min: EP_X_MIN, max: EP_X_MAX, initial: EP_X_INIT, format: epFmtX },
+        { key: 'x', label: 'mid-training 接触度', min: EP_X_MIN, max: EP_X_MAX, initial: EP_X_INIT, format: epFmtX },
         { key: 'l', label: '学习率 η', min: 0, max: EP_LRS.length - 1, initial: EP_LR_INIT, format: (v) => String(EP_LRS[v]) },
         { key: 's', label: '步数（横轴画到第几步）', min: 0, max: EP_STEPS.length - 1, initial: EP_STEPS_INIT, format: (v) => String(EP_STEPS[v]) },
       ]}

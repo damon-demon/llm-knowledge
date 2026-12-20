@@ -145,7 +145,7 @@ export default function InferenceCostExplorer() {
       label="目标 loss 和推理需求：拖动 ℓ 和 D_inf，看训练、推理和合计的算力随参数量怎样变，以及算上推理以后最省的 N 比只算训练时小多少"
       params={[
         { key: 'l', label: 'ℓ（目标 loss）', min: 0, max: IA_LOSSES.length - 1, initial: IA_LOSS_INIT, format: (v) => IA_LOSSES[v].toFixed(1) },
-        { key: 'dinf', label: 'D_inf（部署期间推理的 token 总数）', min: 0, max: IA_DINF.length - 1, initial: IA_DINF_INIT, format: (v) => IA_DINF_LABEL[v] },
+        { key: 'dinf', label: 'D_inf（推理 token 总数）', min: 0, max: IA_DINF.length - 1, initial: IA_DINF_INIT, format: (v) => IA_DINF_LABEL[v] },
       ]}
     >
       {({ l, dinf }) => (

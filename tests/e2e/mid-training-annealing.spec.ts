@@ -238,7 +238,7 @@ test('data-mixing and pretraining-distillation point here and list it as related
   await expect(page.locator('#interview .qi[data-qid="datamix-why"]')).toContainText(`退火阶段换配比、上采样高质量数据，见${TITLE}。`);
   await expect(page.locator('#related a[href$="pretraining/mid-training-annealing/"]')).toHaveCount(1);
   await page.goto('pretraining/pretraining-distillation/');
-  await expect(page.locator('#interview .qi[data-qid="ptdistill-loss"]')).toContainText(`mid-training 是什么、退火时喂什么数据，见${TITLE}。`);
+  await expect(page.locator('#interview .qi[data-qid="ptdistill-loss"]')).toContainText(`mid-training 是什么、退火（把学习率从峰值降下来）时喂什么数据，见${TITLE}。`);
   await expect(page.locator('#related a[href$="pretraining/mid-training-annealing/"]')).toHaveCount(1);
   await page.goto('pretraining/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
