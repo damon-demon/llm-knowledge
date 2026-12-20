@@ -93,6 +93,7 @@ questions:
       - **只更新零成功的题**（2606.15455）：这是作者的干预实验，不在已经饱和的题上继续集中概率，pass@256 在难的 benchmark 上超过底座。作者据此提出 `BBG`（Bayesian Boundary Gating）：估计每道题对推理边界的边际贡献，把优化从过度训练上引开；摘要说它在多个推理 benchmark 上提高了很宽一段 $k$ 上的平均 pass@k。
       - **课程加教师引导**（2606.22317）：先用 pass@k 采样定位当前的能力边界，对边界附近和之外的样本加教师引导，再用 RL 巩固。在 `Qwen`、`Llama`、`DeepSeek` 底座上 pass@1 和 pass@256 都提高，pass@256 平均比底座高 9.8 个百分点、比普通 RLVR 高 10.3 个百分点；增益里有教师引导的贡献，不是单纯的 RL。
       - **训练得更久、任务更多样**：ProRL 的做法，见「RL scaling：ProRL 与 ScaleRL」那一页。
+      - **在 RL 之前让底座先见过这类推理**：mid-training（预训练主体和后训练之间的一段）把正确路径的初始概率抬起来，RL 才有可挪的概率，见「面向推理和 RL 的 mid-training」那一页。
 
       本页「图示」的玩具模型也说明了一个限制：底座成功率为 0 的题，只靠挪概率挪不出来，要么有新的信息进来（老师、蒸馏），要么探索真的采到了新的路径。探索的经典做法见「探索与多臂老虎机：ε-greedy、UCB 与 Thompson sampling」那一页。玩具里每道题的 logit 各挪各的，成功率为 0 就一直是 0；真实模型的概率很少严格为 0，参数又在题目之间共享，在别的题上学到的东西可能让一道原来几乎采不到对的题变得能解。
   - id: passk-impl
@@ -113,7 +114,7 @@ questions:
       - **边界**：前提是 $k \le n$，否则 $c = 0$ 时也会走到「直接返回 1」；$k = 1$ 时等于 $c/n$；$c = 0$ 时乘积是空的，结果是 0；$n - c < k$ 时直接返回 1。
       - **测试无偏**：对 $c \sim \mathrm{Binomial}(n, p)$ 精确求期望，等于 $1-(1-p)^k$；先估 $\hat p$ 再代入的版本期望偏低。
       - **曲线和交叉点**：成功率已知时，题目集合上的 pass@k 是 $1-(1-p_i)^k$ 的平均，$k$ 可以取实数；从 $k = 1$ 起在对数轴上往右找第一个 RL 低于底座的点，再二分。
-related: [r1-style-rl, entropy-collapse, rl-scaling, exploration-bandits, difficulty-curriculum]
+related: [r1-style-rl, entropy-collapse, rl-scaling, exploration-bandits, difficulty-curriculum, mid-training-for-rl]
 papers:
   - { title: "Evaluating Large Language Models Trained on Code", arxiv: "2107.03374", year: 2021 }
   - { title: "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?", arxiv: "2504.13837", year: 2025 }

@@ -182,12 +182,12 @@ test('the figure fits, and every row label and column head fits its column at ev
   await expectFiguresFit(page);
 });
 
-test('reward-hacking, rlvr, cot-faithfulness and verifiers point here, four pages list it as related, and code-env-hacking is the fourth page of rl-gym', async ({ page }) => {
+test('reward-hacking, rlvr, cot-faithfulness, verifiers and mid-training-for-rl point here, four pages list it as related, and code-env-hacking is the fourth page of rl-gym', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
   expect(related.sort()).toEqual(['cot-faithfulness', 'env-scaling', 'reward-hacking', 'rl-env-interface', 'verifiers']);
-  for (const p of ['alignment-rl/reward-hacking/', 'alignment-rl/rlvr/', 'reasoning/cot-faithfulness/', 'rl-gym/verifiers/']) {
+  for (const p of ['alignment-rl/reward-hacking/', 'alignment-rl/rlvr/', 'reasoning/cot-faithfulness/', 'rl-gym/verifiers/', 'pretraining/mid-training-for-rl/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);
   }

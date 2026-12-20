@@ -229,10 +229,10 @@ test('the panels stack in one column with their axes lined up, with no arrows, a
   await expectFiguresFit(page);
 });
 
-test('data-mixing and pretraining-distillation point here and list it as related, and it is the tenth page of the module', async ({ page }) => {
+test('data-mixing and pretraining-distillation point here and list it as related, it lists mid-training-for-rl too, and it is the tenth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['data-mixing', 'pretraining-distillation']);
+  expect(related).toEqual(['data-mixing', 'pretraining-distillation', 'mid-training-for-rl']);
   await page.goto('pretraining/data-mixing/');
   await expect(page.locator('.prose')).toContainText(`退火阶段换配比、上采样高质量数据，见${TITLE}。`);
   await expect(page.locator('#interview .qi[data-qid="datamix-why"]')).toContainText(`退火阶段换配比、上采样高质量数据，见${TITLE}。`);

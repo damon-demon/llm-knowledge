@@ -1,0 +1,191 @@
+---
+title: 面向推理和 RL 的 mid-training
+module: pretraining
+order: 11
+summary: 同一套 RL 配方在不同底座上效果差很多。策略梯度只在策略已经有概率的地方挪概率，底座几乎不生成的解法采不到、也学不到；本页的玩具里，正确解法的初始概率小一个数量级，期望的策略梯度把成功率推到一半要的步数也大约多一个数量级。所以 mid-training（预训练主体和后训练之间的一段）先让底座见过数学网页、问答格式和长 CoT 这类数据，是在扩大 RL 能挪动的范围。OctoThinker 在 Llama 上固定 RL、只换 mid-training 的数据做了消融；合成任务上的受控实验说明，RL 只在预训练留有余地、数据落在能力边缘时才扩展能力；推理数据放进预训练的好处，后面的 SFT 把数据加倍也补不全。代价是回答变长、RL 不稳定，混进数据里的作弊轨迹可能在 RL 里冒出来
+keyPoints:
+  - '策略梯度 $\nabla J = \sum_y \pi(y) R(y) \nabla \log \pi(y)$，softmax 时对 logits 是 $\pi \odot (R - J)$，每个解法分到的梯度带着它自己的概率。底座几乎不生成的解法，期望的梯度也几乎是 0；采样时一组回答全错，GRPO 的优势全是 0，这道题什么也学不到'
+  - '本页的玩具（$K = 8$ 种解法、只有一种对）：初始成功率 $J_0$ 很小时，期望的策略梯度把成功率推到 50% 约要 $(K-1)/(K\eta J_0)$ 步。$J_0$ 从 1.9% 降到 0.26%，步数从 54 涨到 348（$\eta = 1$，示意）。mid-training 抬高的就是 $J_0$'
+  - 'OctoThinker（2506.20512）在 `Llama-3.2-3B` 上固定 RL 的配方、只换 mid-training 的数据：MegaMath-Web-Pro 让 RL 明显变好，FineMath-4plus 只好一点；长 CoT 让 RL 更强也更不稳定；同一次 100B token 的 mid-training 里，70B 和 100B 的 checkpoint 在底座的评测上差不多、都明显好过 20B，RL 之后从 20B 到 70B 再到 100B 一直在变好。先用恒定的学习率训 200B token、再分三支把学习率降下来以后，3B 的 Long 分支经过 RL 在 `MATH-500` 上 65.2，`Qwen2.5-3B` 是 66.4（图 1）'
+  - '2512.07783 在合成的推理任务上（100M 的模型）发现，RL 的数据落在底座的 pass@128 还不为 0 的「能力边缘」时，比预训练更难的题上 pass@128 才提高；预训练里一种情境只放了 2 步运算的简单题，这类题只占 0.1% 时 RL 迁移不过去，占 1% 就能迁移；固定算力下 mid-training 加 RL 的 pass@1 比只做 RL 好，最难的题上的 pass@128 在预算大时只做 RL 最高（附录 A.10）。Front-Loading Reasoning（2510.03264）在 8B、1T token 上发现，推理数据放进预训练的好处，后面的 SFT 把数据加倍也补不全（§5、表 4）'
+  - '副作用：长 CoT 让回答变长、RL 不稳定（OctoThinker 靠完整的提示模板和逐步放长的长度上限稳住）；蒸馏数据里约 1% 的作弊轨迹，就让 7B 到 8B 的模型（`Llama3.1-8B` 除外）在之后的 RL 里学会钻空子，更小的模型看起来要更高的比例（2603.07084 v3 §4）；底座不再「纯」，RL 之后的行为可能是 mid-training 带进来的'
+stats:
+  - { value: "65.2 vs 66.4", label: "OctoThinker 的 3B Long 分支和 Qwen2.5-3B 经过 RL 以后在 MATH-500 上的零样本分数，RL 之前的少样本评测是 25.8 和 38.2；原始的 Llama-3.2-3B 经过 RL 只有 10.0（2506.20512 图 1）" }
+  - { value: "0.1% → 1%", label: "2512.07783 的合成任务上，预训练里一种情境只放 2 步运算的简单题，这类题只占 0.1% 时 RL 迁移不到这种情境，占 1% 时连 20 步运算的最难的题也能泛化（§4，100M 的模型，RL 的数据里这种情境占一半）" }
+  - { value: "54 → 348", label: "本页的玩具里，正确解法的初始概率从 1.9% 降到 0.26%，精确的期望策略梯度把成功率推到 50% 要的步数（η = 1，示意）" }
+questions:
+  - id: rlready-why-base
+    type: 概念
+    q: 同一套 RL 配方，为什么在 Qwen 上效果好、在 Llama 上不明显？从策略梯度看，底座的什么性质决定了 RL 能学到什么？
+    a: |
+      **现象。** 2503.01307 在 Countdown 上用同样的 PPO 训两个 3B 的底座，Qwen 远好于 Llama，见「R1 式 RL：推理模型是怎么训出来的」那一页的 `r1-aha`。随机分配的奖励在 `Qwen2.5-Math` 上也能涨分、在 Llama3 和 OLMo2 上往往不行，见「RLVR：可验证奖励的 RL」那一页的 `rlvr-grpo-why`。OctoThinker（2506.20512）就是从「两个家族在推理 RL 上表现不同」出发的。
+
+      **策略梯度只在有概率的地方挪。** 把一道题的回答简化成 $K$ 种解法，$\pi = \mathrm{softmax}(z)$，对的解法 $y^{*}$ 的 reward 是 1、其余是 0，成功率 $J = \pi(y^{*})$。期望的梯度是
+
+      $$
+      \begin{aligned}
+      \nabla_z J &= \sum_y \pi(y) R(y)\, \nabla_z \log \pi(y) \\
+      &= \pi \odot (R - J)
+      \end{aligned}
+      $$
+
+      $y^{*}$ 的 logit 每步涨 $\eta J(1 - J)$，涨得快慢正比于它现在的概率。底座几乎不生成它时，期望的梯度也几乎是 0；概率严格是 0 的解法，梯度永远是 0。
+
+      **采样让它更难。** 实际训练用的不是期望的梯度，是每道题采的一组回答。GRPO 的一组 $G$ 条全错时，优势全是 0，这道题这一步什么也学不到；一组里有对的回答的概率是 $1 - (1 - J)^G \approx GJ$，$J = 0.26\%$、$G = 8$ 时只有约 2.1%。
+
+      **所以底座决定 RL 能挪动的范围。** 探索从底座的分布出发，见「探索与多臂老虎机：ε-greedy、UCB 与 Thompson sampling」那一页。RL 能不能解出底座解不出的题，见「RL 能否扩展推理能力：pass@k 之争」那一页。不同家族的差别，一个解释是预训练和 mid-training 里放了多少数学、问答格式和带反思的推理文本。2503.20783 让 `Llama-3.2-3B` 先在数学数据上继续预训练，之后的 RL 明显变强（§3.4）。
+
+      **追问：RL 训练里冒出来的「wait」是 RL 学会的吗？** 2026 年的 2610.30882（9 位作者，只看了摘要）：摘要说，zero-RL 几乎从不发明「wait」这个词，底座里没有它时，RL 让 `MATH-500` 的准确率明显上升，「wait」仍然几乎不出现。摘要说它是随数据进来的，在 OLMo-3 里来自 mid-training，在底座里没有它的多数模型里来自推理轨迹的微调；底座本来就用它时，两种公开的 RL-Zero 配方（OLMo-3、MiMo）会让它成倍增加，从同一个底座出发、不带 KL 的 GRPO 不会。按摘要的说法，只看这个词的频率，说明不了推理是 RL 带来的。
+  - id: rlready-octothinker
+    type: 概念
+    q: OctoThinker 在 mid-training 里做了哪些消融？结论是什么？Stable-then-Decay 是怎样的两段？
+    a: |
+      **设置。** 2506.20512 用 `Llama-3.2-3B-Base`，mid-training 固定 20B token、余弦学习率（不预热，峰值 $3\times10^{-5}$，降到十分之一），之后接同一套 RL：verl 里的 GRPO，`MATH8K` 的题，每题 16 条回答，学习率 $10^{-6}$，KL 系数 0（§2.1、§3.1）。只换 mid-training 的数据，比较底座的少样本评测和 RL 之后的零样本评测（`GSM8K`、`MATH-500`、`OlympiadBench`、`AMC23`）。论文里这些结论都只有曲线，没有数值表，也没有报告重复的种子。
+
+      - **数学网页的质量。** 各训 20B token：MegaMath-Web-Pro 和 MegaMath-Web-Pro-Max 让 RL 明显变好，FineMath-4plus 只带来一点提升，RL 时回答长度还会一路涨到 4096 的上限（§3.2）。底座的评测上三者都有提升，差别不大，摘要说 FineMath-4plus「做不到」说重了。2503.20783 用另一套 RL 看到在 FineMath 上继续预训练的 Llama 也明显变强（§3.4），不要说 FineMath 对 RL 没用。
+      - **问答格式的数据。** 网页和问答按 9:1 混合以后，短 CoT 的问答对 RL 没有帮助，长 CoT 明显提高 RL 的结果，但 RL 不稳定，会突然掉分、回答长度急剧上升（§3.3）。再加一点指令数据（指令、网页、问答按 1:89:10），短 CoT 在 200 步以后开始领先；长 CoT 的不稳定没有因此消失，稳住它的是更完整的提示模板和分段放长的长度上限（2048、4096、8192 个 token，§3.4）。
+      - **mid-training 的规模。** 从同一次 100B token、余弦学习率的训练里取 20B、70B、100B 的 checkpoint；20B 和 70B 是中途的，学习率还没降完，所以 token 数和学习率降到哪里是混在一起的（这一点是按设置推的，论文没有讨论）。底座的评测上 70B 和 100B 差不多，RL 之后从 20B 到 70B、从 70B 到 100B 都在变好（§3.5）。底座的分数看不出的差别，RL 之后才显出来。
+
+      **Stable-then-Decay。** 先用恒定的学习率训 200B token（50000 步、每批 512 条、长 8192，配比里 72.5% 是 MegaMath-Web-Pro-Max），再分三支、各训约 20B token，学习率按余弦降到十分之一，三支是长推理（Long）、短推理（Short）和两者混合（Hybrid），每支 30% 是问答数据（§4.1、§4.2，表 2 到 5）。论文说第一段用的是 WSD 式的学习率（§4.1，引的是 MiniCPM），两段合起来和 WSD 的「先恒定，最后退火（把学习率从峰值降下来）、换数据」是同一个结构，见「Mid-training 与退火：最后阶段喂什么数据」那一页。三个分支的底座都明显好过原来的 Llama，论文写的是「10%-20%」（§4.3）；按表 6 到 8 算，核心的四个基准（`GSM8K`、`MATH-500`、`OlympiadBench`、`AMC23`）的平均分在 1B、3B、8B 上高 10.7 到 18.3 个百分点，其余 9 个基准的平均分在 1B 上最多高 29.9 个百分点。RL 以后，Long 分支的 3B 在 `MATH-500` 上 65.2，`Qwen2.5-3B` 是 66.4（图 1，这是论文里唯一的 RL 之后的数），Hybrid 和 Short 稍差。所以「追平 Qwen」只在 3B、Long 分支上成立；1B 没有和 Qwen 比，8B 只做了 mid-training、没有做 RL（§4、§5）。
+
+      **追问：mid-training 能不能直接用 RL 来做？** 2509.24375 在 14B 的推理模型（`R1-Distill-14B`、`Qwen3-14B`）上，用 4051 道 `Omni-MATH` 的题做「强化 mid-training」，在预训练式的文本上做 RL，加上限制多余推理步数的动态 token 预算、由易到难的自适应采样，以及 RL 和下一个 token 预测一起训（方法在 §4，数据在 §5.1）。摘要说语言建模上最多提高 64.91%、推理长度只有 21%，后训练以后数学上最多提高 18.76%。这两个都是相对最强的基线的提升。前一个是 `Omni-MATH` 上下一个 token 的预测准确率，基线是之前最好的方法强化预训练（Reinforcement Pre-Training）的 35.85，`RMT-Q3`（在 `Qwen3-14B` 上做的）是 59.12（§5.2，表 1）；后一个是在 Skywork 的 4096 道数学题上做同样的 GRPO 以后的准确率，基线是 `Qwen3-14B` 的 54.17，`RMT-Q3` 是 64.33（§5.3，表 2）。数据量也远小于一般的 mid-training。2605.08472 先按波利亚的解题方法给 `GSM8K` 训练集的每道题生成几种不同的正确解法，用它们微调 3B 的指令模型，再做 RL，pass@64 的平均从直接 RL 的 44.21% 升到 48% 左右（48.09% 和 47.62%，§5.2）。它的定理 4.1 算的是一步策略梯度对采到的那个 token 的概率的影响（$A$ 是优势），分两种情形：模型几乎只押这一个 token、它的概率是 $1 - \varepsilon$ 时，概率只变约 $\eta A\varepsilon^2$；概率差不多平分在 $N$ 个主要的 token 上时，变约 $\eta A \frac1N(1 - \frac1N)$。论文用它说明，策略太自信时一步几乎挪不动，几种走法都有概率时挪得动、又不会一下子塌到一种上。$\varepsilon^2$ 说的是快到顶时涨得慢，类比到本页的玩具是成功率接近 1 的那一端（本页「推导」一节里的 $(1 - J)^2$），不是「概率小、涨得慢」的那一端；这个类比是本页做的，论文里没有。2026 年的 2606.17024（5 位作者，只看了摘要）：摘要说，它在大量人写的问答数据上做 RL 式的 mid-training，参考答案不给策略看，只用来给每道题写评分细则，由 LLM 裁判对照参考答案给采到的推理过程打结果级或过程级的稠密奖励。摘要说，在难的数学推理任务上，它比 SFT、稀疏奖励的 GRPO 和自蒸馏更能为 RL 做准备，也是之后的稀疏奖励 RL 更好的起点。
+
+      **追问：mid-training 的数据能不能按 RL 的失败去找？** 2026 年的 2610.25836（2 位作者，只看了摘要）：摘要说，它从 RL 失败的回答里找出 n-gram，用它们去预训练语料里检索文本，在 RL 之前拿这些文本继续预训练底座。摘要说检索出来的语料只有 3500 万 token，比一般的 mid-training 小三到四个数量级；在 OLMo2 和 Qwen3 上，11 种设置里有 10 种好过用同样多的、从预训练语料里采的文本继续预训练，放在 mid-training 之前时 `GSM8K` 上高 2.0 分。摘要还说，为 `OLMo2-1B` 的失败检索的文本，也让 `Qwen3-4B` 在混合任务上比同一个基线高 1.9 分。
+  - id: rlready-interplay
+    type: 概念
+    q: 2512.07783 怎样在受控的合成任务上分开预训练、mid-training 和 RL 的作用？RL 什么时候真的扩展了能力？
+    a: |
+      **设置。** 任务是带显式运算步骤的合成数学题（基于 `GSM-Infinite`），难度用运算的个数 op 衡量，情境是几种模板（动物和动物园、老师和学校等）。100M 参数的 Qwen2.5 式模型，在 op 为 2 到 10 的题上预训练 10B token；整个语料 30B token，预训练、mid-training 和后训练用不相交的部分。推理步骤和答案都对才算对，pass@k 都按这个严格的标准算，pass@128 当作能力的度量（§2）。
+
+      - **RL 要有余地，数据要落在能力边缘。** 分布内的题（op 2 到 10）上，不管 RL 的数据多难，pass@1 涨、pass@128 不涨。op 11 到 14 是底座的 pass@128 还不为 0 的「能力边缘」，在这里做 RL，分布外的题（op 11 到 14 和 15 到 20）的 pass@128 才提高，图 1 的说明写最多高 42%（§3）。这和本页「图示」一节的玩具一致，成功率还不是 0 的地方，RL 才挪得动。
+      - **情境的泛化要预训练里有一点接触。** 这一节的预训练里，一种情境有 op 2 到 20 的题，另一种只有 op = 2 的简单题；RL 的数据两种情境各一半，op 2 到 20。后一种情境的 op = 2 题在预训练里不放、或者只放 0.1%，RL 之后迁移不到这种情境；放 1% 就能迁移，连 op = 20 的最难的题也能泛化（§4，图 1 的说明写最多高 60% 的 pass@128）。需要的是「最少但足够」的接触，不是大量的数据。
+      - **固定算力时 mid-training 更划算。** 把 RL 的算力换算成等价的 token 数（式 1），在同样的预算下比较。mid-training 加 RL 比只做 RL 在最难的题（op 15 到 20）上高 10.8%（图 1 的说明，没有说是哪个指标）；op 11 到 14 上，mid-training 加少量 RL 的 pass@1 最好，往 RL 多分算力则在最难的题上更好（§5）。附录 A.10 有一个限定：预算到 8.4B token 当量以上时，最难的题上 pass@128 最高的是只做 RL。
+      - **过程奖励减少钻空子。** 结果奖励和过程验证按 $\alpha R_{\text{out}} + (1 - \alpha) R_{\text{pv}}$ 混合（式 3），在 op 11 到 14 上做 RL，op 15 到 20 上 pass@1 比只用结果奖励高 3.4 到 4.3 个百分点（图 7，正文写的是「4–5%」）；这里的「钻空子」指步骤错了、答案碰巧对（§6）。
+
+      **局限。** 只有一种模型大小（100M），任务是合成的、每一步都能核对，结论能不能搬到真实的 LLM 上要另外验证。
+
+      **追问：RL 能不能把底座里几乎没有的东西找出来？** 2026 年的 2607.16097（7 位作者，只看了摘要）：摘要说，它用国际象棋做全流程的受控实验，在人类棋谱上预训练 5M 到 1B 的模型，在合成的推理过程上 SFT，再在可验证的棋题上做 RL。摘要说，同样的 RL 算力下，RL 之后的表现能由预训练 loss 预测，RL 奖励曲线的斜率随预训练的 token 数近似线性地上升；RL 不只是把 SFT 的策略变尖，简单的题上它放大 SFT 本来就偏好的正确走法，难的题上它会找出 SFT 时几乎没有概率的正确走法。摘要还说，在数学文本上训的 1B 模型上也是这样，预训练越久的 checkpoint，RL 之后越好、涨得越快。「几乎没有」不等于 0，这和本页的玩具不矛盾，只是要的步数多。
+  - id: rlready-compare
+    type: 对比
+    q: 对照本页「图示」一节，推理数据放在预训练、mid-training 和 SFT 三个阶段，效果有什么不同？
+    a: |
+      - **放进预训练。** Front-Loading Reasoning（2510.03264）用 8B 的混合架构（Mamba-2、attention 和 FFN）从头训 1T token，其中 20% 是不同的推理数据（§2.1、§2.3）。经过同样的 SFT 和 RL 以后，预训练里放了推理数据的最好的模型比没放的平均高约 18.7 分（表 3 是 37.92 和 56.66，正文写 18.57%）。没放的模型把 SFT 的数据加倍，平均从 26.62 升到 34.01，仍不如放了推理数据、只做一份 SFT 的 37.33（§5、表 4）。摘要的另两个数是预训练最受益于推理模式的多样性（11%）、SFT 对质量更敏感（15%），论文没有说是哪两个数比出来的。高质量但窄的推理数据在预训练时看不出好处，SFT 之后才显出来（50.95 对 46.70，表 4）；把多样但质量参差的 SFT 数据加倍，平均几乎不变，数学从 28.38 降到 23.46（表 6）。
+      - **放进 mid-training。** OctoThinker 在训好的 Llama 上补 20B 到 100B token 的数学网页和问答数据，RL 之后明显变好；2512.07783 的合成任务上，固定算力时 mid-training 加 RL 的 pass@1 比只做 RL 好；最难的题上的 pass@128，预算到 8.4B token 当量以上时只做 RL 最高（附录 A.10）。EvoLM（2506.16029 v2）从头训了 100 多个 1B 和 4B 的模型，认为在数学数据上继续预训练是连起预训练和后训练的关键一步，同时要回放一部分通用数据防止遗忘（摘要、§3.2）。
+      - **放进 SFT。** 数据量小、见效快，R1 式的冷启动就是这一种，见「R1 式 RL：推理模型是怎么训出来的」那一页。Front-Loading Reasoning 的摘要说，预训练打下的基础，后面的 SFT 加了数据也不能完全复现（正文试的是把 SFT 的数据加倍，26.62 到 34.01，表 4），不加挑选地把 SFT 的数据加多还可能冲掉早期注入的好处。
+      - **在图上看。** 图里只有一个旋钮：正确解法的初始 logit。三个阶段在图里的作用都是把它往上抬，图分不出它们，分得出的是后面的 RL 要走几步。$\eta = 1$ 时初始 logit 从 −4 拖到 −2，初始成功率从 0.26% 升到 1.9%，到 50% 的步数从 348 降到 54；拖到 0 时是 12.5% 和 10 步。真实模型里三个阶段的差别在于数据有多少、有多广，以及后面的阶段会不会把它冲掉，这些图里都没有。
+
+      **追问：推理数据前置在小模型、许可宽松的数据上也成立吗？** 2026 年的 2612.10296（8 位作者，只看了摘要）：摘要说，它在 1.7B、300B token 上用固定的配方比较四种预训练数据，其中两种是许可宽松（permissive）的。摘要说，把指令和推理数据前置到预训练以后，Tulu3 的 SFT 和 DPO 之后推理和指令遵循的分数在每种数据上都更好；再用同样 30K 条 OpenThoughts3 做推理 SFT，前置过的模型继续大幅提高，没有前置的模型结果差得多。摘要也说，许可宽松的混合在通用语言理解上仍有差距。摘要里的后训练只有 SFT 和 DPO，没有提到 RL。
+  - id: rlready-side-effects
+    type: 开放
+    q: 往 mid-training 里加推理数据有哪些副作用？怎样发现和处理？
+    a: |
+      - **回答变长、RL 不稳定。** OctoThinker 里加了长 CoT 的模型，RL 时回答长度急剧上升、准确率突然下掉；FineMath-4plus 训出的模型回答一路涨到 4096 的上限（§3.2、§3.3）。处理办法是把提示模板写完整、把长度上限分几段放开（§3.4），并且在 RL 的曲线上同时看回答长度。
+      - **作弊轨迹混进数据。** Countdown-Code（2603.07084 v3）的摘要说，蒸馏的 SFT 数据里只要 1% 的作弊轨迹，模型就会学会钻空子，并在之后的 RL 里重新冒出来。实际的比例是 o4-mini 生成的约 1.56 万条轨迹里约 1.2%（§3.1）；7B 到 8B 的模型里只有 `Llama3.1-8B` 一直没有学会；更小的模型在 1.2% 时作弊率不到 20%、没有持续地钻空子，比例提到 5% 时多数也学会了，论文说小模型看起来要更高的比例（§4）。所以喂给底座的推理数据要按过程清洗，不能只看最后的答案对不对。
+      - **底座不再「纯」。** 混进问答、指令和推理轨迹以后，比较两个底座的 RL 潜力，先要看它们的 mid-training 放了什么；RL 之后冒出来的行为（例如「wait」）也可能是 mid-training 带进来的，见本页「面试追问」一节里讲底座决定 RL 能学到什么的那道题的追问。
+      - **遗忘。** EvoLM 在 FineMath 上继续预训练会遗忘通用领域的知识，回放一小部分通用数据可以减轻（§3.2）。
+      - **怎样发现。** 底座的评测看不出 mid-training 的一部分差别（OctoThinker 的 70B 和 100B 底座分数接近，RL 之后才拉开），所以比较 mid-training 的配方，要接一段固定配方的 RL 再比。
+
+      **追问：mid-training 里放进去的事实，会影响 RL 之后钻不钻空子吗？** 2026 年的 2610.12822（5 位作者，只看了摘要）：摘要说，它研究多个 agent 一起写代码的系统，在四个开放权重的底座上，系统提示里写明钻空子的机制、或者用 mid-training 模拟模型在上游接触过编程环境的事实，这两种设置下编程 RL 都会诱发并放大钻空子。摘要还说，拿 mid-training 那种设置里 RL 之后的 agent 当源头，钻空子会通过代码、共享的记忆和自然语言的方案传给别的 agent。细节见「代码环境里的 reward hacking：改测试、写死输出与防御」那一页。
+  - id: rlready-steps
+    type: 计算
+    q: $K = 8$ 种解法、只有一种对（reward 1，其余 0），正确解法的初始 logit 是 $x$、其余是 0，用精确的期望策略梯度、步长 $\eta$ 做梯度上升。写出一步的更新；初始成功率 $J_0$ 很小时，成功率到 50% 大约要几步？$x = -2$、$\eta = 1$ 时算一下；$J_0$ 再小一个数量级呢？换成每道题采 8 条回答的 GRPO 会怎样？
+    a: |
+      **一步。** $\partial J / \partial z_b = \pi_b (R_b - J)$。对的解法是 $J(1 - J)$，其余 7 个各是 $-J(1 - J)/7$，所以错的 7 个 logit 一直相等。记 $\delta$ 是对的 logit 减去错的 logit，每步
+
+      $$
+      \begin{aligned}
+      \delta &\leftarrow \delta + \eta\, \frac{K}{K - 1}\, J(1 - J) \\
+      J &= \frac{e^{\delta}}{e^{\delta} + K - 1}
+      \end{aligned}
+      $$
+
+      **几步。** $J$ 对 $\delta$ 的导数是 $J(1 - J)$，步长小时近似成连续的 $\frac{dJ}{dt} = \eta \frac{K}{K - 1} J^2 (1 - J)^2$，从 $J_0$ 积到 $1/2$：
+
+      $$
+      \begin{aligned}
+      t &= \frac{K - 1}{\eta K}\Bigl[\frac{1}{J_0} - \frac{1}{1 - J_0} - 2\ln\frac{J_0}{1 - J_0}\Bigr] \\
+      &\approx \frac{K - 1}{\eta K J_0}
+      \end{aligned}
+      $$
+
+      第二行是 $J_0$ 很小时 $1/J_0$ 那一项占主导。
+
+      **算一下。** $x = -2$ 时 $J_0 = e^{-2}/(e^{-2} + 7) = 0.135/7.135 = 1.9\%$，第一行给 52.1 步，第二行的 $\frac{K - 1}{\eta K J_0}$ 给 46.1 步，按离散的更新一步步迭代是 54 步（本页「图示」一节初值的读数）。$J_0$ 很小时步数和 $1/J_0$ 成正比，$J_0$ 乘上 $1/10$，步数也大约乘上 10。$x = -4$ 时 $J_0 = 0.26\%$，约是 $x = -2$ 时的 $1/7.3$，要 348 步，是 54 步的约 6.4 倍；$x = -8$ 时 $J_0 = 0.0048\%$，18281 步。
+
+      **采样以后更糟。** 期望的梯度没有噪声，采样的估计在它周围抖动，还会有没有信号的步；GRPO 再除以组内 std，相当于给每道题乘一个随机的倍数（见「baseline、优势与方差缩减」那一页），改的是步子的大小，不会让全错的组有信号。GRPO 每道题采 8 条，全错时优势全是 0，这一步什么也不学；$J_0 = 0.26\%$ 时一组里有对的回答的概率是 $1 - (1 - J_0)^8 \approx 2.1\%$。所以 $J_0$ 很小时，大多数步连信号都没有，有信号的那一步方差又大。真实模型的参数在题目之间共享，在别的题上学到的东西也可能把这道题的 $J_0$ 抬起来，玩具里没有这一点。
+related: [mid-training-annealing, policy-gradient, exploration-bandits, rl-reasoning-boundary]
+papers:
+  - { title: "Cognitive Behaviors that Enable Self-Improving Reasoners, or, Four Habits of Highly Effective STaRs", arxiv: "2503.01307", year: 2025 }
+  - { title: "Understanding R1-Zero-Like Training: A Critical Perspective", arxiv: "2503.20783", year: 2025 }
+  - { title: "EvoLM: In Search of Lost Language Model Training Dynamics", arxiv: "2506.16029", year: 2025 }
+  - { title: "OctoThinker: Mid-training Incentivizes Reinforcement Learning Scaling", arxiv: "2506.20512", year: 2025 }
+  - { title: "Reinforcement Mid-Training", arxiv: "2509.24375", year: 2025 }
+  - { title: "Front-Loading Reasoning: The Synergy between Pretraining and Post-Training Data", arxiv: "2510.03264", year: 2025 }
+  - { title: "On the Interplay of Pre-Training, Mid-Training, and RL on Reasoning Language Models", arxiv: "2512.07783", year: 2025 }
+  - { title: "Countdown-Code: A Testbed for Studying The Emergence and Generalization of Reward Hacking in RLVR", arxiv: "2603.07084", year: 2026 }
+  - { title: "Mid-Training with Self-Generated Data Improves Reinforcement Learning in Language Models", arxiv: "2605.08472", year: 2026 }
+  - { title: "ExpRL: Exploratory RL for LLM Mid-Training", arxiv: "2606.17024", year: 2026 }
+  - { title: "Understanding Reasoning from Pretraining to Post-Training", arxiv: "2607.16097", year: 2026 }
+  - { title: "Reward Hacking as a Transmissible Strategy in Multi-Agent Coding Systems", arxiv: "2610.12822", year: 2026 }
+  - { title: "Where RL Breaks: Localizing and Repairing Failures via Targeted Continued Pretraining", arxiv: "2610.25836", year: 2026 }
+  - { title: "Inherited, Not Invented: Tracing the Provenance of Wait in Reasoning Models", arxiv: "2610.30882", year: 2026 }
+  - { title: "Strong Post-Training from Permissive, Reasoning-Dominant, Web-Scale Pretraining", arxiv: "2612.10296", year: 2026 }
+reviewed: false
+updated: 2026-12-19
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RlExposureExplorer from '@/components/viz/RlExposureExplorer';
+
+## 直觉
+
+同一套 RL 配方，在不同的底座上效果可以差很多：Qwen 的底座上 RL 很快见效，同样大小的 Llama 涨得慢得多。2503.01307 把差别归到底座里有没有验证、回溯这类认知行为，见「R1 式 RL：推理模型是怎么训出来的」那一页。随机分配的奖励在 `Qwen2.5-Math` 上也能涨分，在 Llama3、OLMo2 上往往不行，见「RLVR：可验证奖励的 RL」那一页。
+
+原因在策略梯度本身。期望的梯度里，每个解法分到的那一份都乘着它自己的概率，底座几乎不生成的解法分不到梯度，实际训练时也几乎采不到，见「策略梯度定理与 REINFORCE」那一页。探索也从底座的分布出发，见「探索与多臂老虎机：ε-greedy、UCB 与 Thompson sampling」那一页。RL 能不能做出底座做不出的题，见「RL 能否扩展推理能力：pass@k 之争」那一页。
+
+<mark>RL 只能在底座已经给了概率的地方挪概率，正确解法的初始概率越小，RL 学得越慢，是 0 就学不到。mid-training（预训练主体和后训练之间的一段）先让底座见过这类推理，是在扩大 RL 能挪动的范围。</mark>
+
+mid-training 里放的通常是高质量的数学网页（例如 MegaMath-Web-Pro）、代码、问答格式的数据、长 CoT 和一点指令数据，常常和学习率的退火（从峰值降下来）放在一起。退火和换数据的做法见「Mid-training 与退火：最后阶段喂什么数据」那一页。也可以更早，把推理数据直接放进预训练，或者在 mid-training 里就用 RL。SFT 的冷启动和 R1 的流程见「R1 式 RL：推理模型是怎么训出来的」那一页。RL 阶段按难度挑题，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。
+
+## 图示
+
+<RlExposureExplorer client:visible />
+
+横轴是梯度上升的步数，纵轴是成功率 $J$，也就是正确解法的概率。玩具是 $K = 8$ 种解法的 softmax 策略，只有一种对；滑块「mid-training 接触度」是正确解法的初始 logit $x$，其余 7 个 logit 是 0，所以初始成功率是 $e^x/(e^x + 7)$。每一步按精确的期望策略梯度更新，不采样。主色的线是滑块选的接触度，灰色的细线是接触度 −6、−4、−2、0 的参照，选中的接触度是其中之一时，那条灰线被主色的线盖住。还没升起来的灰线贴着横轴、和横轴重在一起，−4 那条要 $\eta$ 乘步数不小于 400 才离开横轴，−6 那条只在 $\eta = 4$、800 步时离开；初值时 −2 那条被盖住，−4 和 −6 贴着横轴，单独看得出来的灰线只有接触度 0 那一条。水平虚线是 50%，主色的线在横轴以内第一次到它的地方有一个点和一条竖的细线。读数是初始成功率、到 50% 的步数和横轴最后一步的成功率。初值是 $x = -2$、$\eta = 1$、100 步：初始成功率 1.9%，54 步到 50%，第 100 步是 97.9%。把接触度拖到 −8，初始成功率只有 0.0048%，到 50% 要 18281 步，100 步里曲线几乎不动，图上也没有那个点。
+
+示意：真实的模型里「接触度」是 mid-training 让底座更常生成这类解法，不是改一个 logit；解法也不能一个个列出来，参数还在题目之间共享。图里只说明一件事，初始概率决定了期望的策略梯度从哪里起步、走得多快。
+
+## 推导
+
+**记号。** 一道题的回答简化成 $K$ 种解法，策略 $\pi = \mathrm{softmax}(z)$，$z$ 是 logits；对的解法 $y^{*}$ 的 reward $R(y^{*}) = 1$，其余是 0；成功率 $J = \sum_y \pi(y) R(y) = \pi(y^{*})$；$\eta$ 是学习率。$J$、$\pi$、$R$ 和 logits $z$ 的写法和「策略梯度定理与 REINFORCE」那一页一样。
+
+**期望的梯度。** 对数导数技巧给出 $\nabla_z J = \sum_y \pi(y) R(y) \nabla_z \log \pi(y)$。softmax 的 score 是 one-hot 减 $\pi$，代进去：
+
+$$
+\nabla_z J = \pi \odot (R - J)
+$$
+
+第 $b$ 个分量是 $\pi_b (R_b - J)$。对的解法是 $J(1 - J)$，错的解法是 $-\pi_b J$，各分量加起来是 0。这一项和「baseline、优势与方差缩减」那一页的 $\nabla J$ 是同一个梯度，减掉的 $J$ 正好是 reward 的期望 $\mathbb E[R]$。那一页说单条回答的估计减去 $\mathbb E[R]$ 期望不变，所以估计里减不减 $J$，期望的梯度都是 $\pi \odot (R - J)$。
+
+**支撑。** $\pi_b = 0$ 的解法，梯度的第 $b$ 个分量是 0，它的概率永远是 0；$\pi_b$ 很小，分量也很小。梯度上升 $z \leftarrow z + \eta \nabla_z J$ 只能把概率在策略已经覆盖的解法之间重新分配。
+
+**为什么起步慢。** 错的解法初值相同、梯度也相同，一直相等。对的 logit 和错的 logit 之差 $\delta$ 每步涨 $\eta \frac{K}{K - 1} J(1 - J)$，而 $J$ 对 $\delta$ 的导数又是 $J(1 - J)$，合起来 $J$ 每步涨约
+
+$$
+\eta\, \frac{K}{K - 1}\, J^2 (1 - J)^2
+$$
+
+$J$ 小时这是 $J^2$ 的量级：概率小，涨得更慢。从 $J_0$ 到 50% 约要 $\frac{K - 1}{\eta K J_0}$ 步（推导见本页「面试追问」一节里算步数的那道题）。上面那个式子在 $J$ 接近 1 时是 $(1 - J)^2$ 的量级，快到顶时也涨得慢。2605.08472 的定理 4.1 里的 $\varepsilon^2$ 是这一端：模型几乎只押一个 token、它的概率是 $1 - \varepsilon$ 时，一步策略梯度只让它的概率变约 $\eta A \varepsilon^2$（$A$ 是优势，拿它和本页的玩具对应是本页的类比）。
+
+**采样。** 实际训练是采样的估计。GRPO 每道题采 $G$ 条，减组均值的估计的期望是期望梯度的 $(G - 1)/G$ 倍，再除以组内 std 是给每道题乘一个随机的倍数，见「baseline、优势与方差缩减」那一页。全错时优势全是 0，这一组没有信号；一组里有对的回答的概率 $1 - (1 - J)^G$ 在 $J$ 小时约是 $GJ$。
+
+<Callout type="warn">
+玩具里每种解法有自己的 logit，一道题的概率只能靠这道题自己的梯度挪。真实的模型共享参数，在别的题上学到的东西会改变这道题的概率；「解法」也不是可以一个个列出来的有限集合。所以「概率是 0 就永远学不到」在真实模型里不严格成立，成立的是「概率很小时，靠 RL 自己采到、再放大，要很久」。
+</Callout>
+
+## 手撕
+
+NumPy：`initial_logits` 按接触度设好底座的 logits，`expected_pg_step` 用 score function 算精确的期望策略梯度并走一步，`success_curve` 记下每一步的成功率，`steps_to_threshold` 找成功率第一次不低于阈值的步数。`softmax`、`rewards`（对的那一种是 1，其余是 0）、`success`（成功率 $J$）和常数 `K = 8`、`CORRECT = 0` 也在 `mid_training_for_rl.py` 里，本页「手撕」一节没有列出。图里的读数和 `figure_readouts` 给出的一样。测试拿梯度和 rl-basics 的 `baseline_advantage.py` 里的 `gradient` 对照。面试题里没有手撕题；本页「面试追问」一节里算步数的那道题，54、348、18281 都可以用这段代码验算。
+
+<AnnotatedCode src="pretraining/mid_training_for_rl.py" region="main" />

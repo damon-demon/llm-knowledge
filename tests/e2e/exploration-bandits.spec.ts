@@ -189,11 +189,11 @@ test('the explorer, its legend and its labels fit on desktop and mobile', async 
   await expectFiguresFit(page);
 });
 
-test('the glossary sends UCB here; mdp-bellman, bon-beam-mcts, rl-reasoning-boundary and maxent-rl point here and are related both ways', async ({ page }) => {
+test('the glossary sends UCB here; mdp-bellman, bon-beam-mcts, rl-reasoning-boundary, maxent-rl and mid-training-for-rl point here and are related both ways', async ({ page }) => {
   await page.goto(URL);
   await expect(page.locator('#gl-ucb')).toHaveCount(1);
   await expect(page.locator('#gl-ucb .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['rl-basics/mdp-bellman', 'reasoning/bon-beam-mcts', 'reasoning/rl-reasoning-boundary', 'rl-basics/maxent-rl'];
+  const others = ['rl-basics/mdp-bellman', 'reasoning/bon-beam-mcts', 'reasoning/rl-reasoning-boundary', 'rl-basics/maxent-rl', 'pretraining/mid-training-for-rl'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
   for (const other of others) {
