@@ -208,6 +208,24 @@ describe('the plot', () => {
     expect([...bar.matchAll(/qlx__seg--(\w+)/g)].map((x) => x[1])).toEqual(['w4', 'const', 'bf16', 'train']);
     const lora = /data-row="LoRA">(.*?)<\/g>/.exec(html)?.[1] ?? '';
     expect([...lora.matchAll(/qlx__seg--(\w+)/g)].map((x) => x[1])).toEqual(['bf16', 'train']);
+    // 哪一段是哪一段：每段的 x 和宽度由 qlMemory 和 qlxX 算出，对调两段或把 LoRA 的 BF16 段写错时宽度对不上；图例的色块和名字成对
+    const mem = qlMemory(LLAMA3_8B, 64, 32, false);
+    const pieces = (row: number, segs: [string, number][]) => {
+      let at = 0;
+      return segs
+        .map(([k, bytes]) => {
+          const x0 = qlxX(at, QL_MODELS[1].axis);
+          at += bytes;
+          const w = Number((qlxX(at, QL_MODELS[1].axis) - x0).toFixed(2));
+          return `<rect class="qlx__seg qlx__seg--${k}" x="${x0}" y="${qlxRowY(row) - QLX.BAR / 2}" width="${w}" height="${QLX.BAR}"></rect>`;
+        })
+        .join('');
+    };
+    expect(lora).toContain(pieces(1, [['bf16', mem.lora - mem.train], ['train', mem.train]]));
+    expect(bar).toContain(pieces(2, [['w4', mem.w4], ['const', mem.consts], ['bf16', mem.rest], ['train', mem.train]]));
+    for (const [k, name] of [['bf16', 'BF16 的参数'], ['w4', '4 bit 的权重'], ['const', '量化常数'], ['train', '训练的参数、梯度和 Adam 状态']]) {
+      expect(html).toMatch(new RegExp(`class="qlx__seg qlx__seg--${k} qlx__dead"[^>]*></rect><text class="qlx__name"[^>]*>${name}</text>`));
+    }
   });
 
   it('16 NF4 ticks and 15 INT4 ticks on the -1 to 1 axis, 32 histogram bars, and the keys', () => {

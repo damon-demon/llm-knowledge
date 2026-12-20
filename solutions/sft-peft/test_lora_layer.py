@@ -116,7 +116,8 @@ def test_merge_gives_one_linear_with_the_same_output(bias):
 def test_training_changes_a_and_b_and_never_the_frozen_weight():
     m = make()
     w0, b0, a0 = m.base.weight.clone(), m.base.bias.clone(), m.A.detach().clone()
-    opt = torch.optim.AdamW([m.A, m.B], lr=1e-2)
+    # 优化器拿到全部参数：底座没冻结时它也会被更新，这个测试就会失败
+    opt = torch.optim.AdamW(m.parameters(), lr=1e-2)
     target = torch.randn(5, D_OUT, dtype=F64, generator=torch.Generator().manual_seed(3))
     for _ in range(5):
         opt.zero_grad()
@@ -152,6 +153,7 @@ def test_llama3_8b_shapes_and_counts():
     # 小一号的层上数出来的和公式一样：k_proj 的形状（d_out 是 d_in 的 1/4）
     k = LoRALinear(nn.Linear(64, 16, bias=False, dtype=F64), 8, 8)
     assert sum(p.numel() for p in k.parameters() if p.requires_grad) == lora_params(64, 16, 8) == 640
+    assert k.scaling == 1  # α = r = 8；别的测试里 α = 16、r = 4，缩放是 4
 
 
 def test_memory_and_flops():
