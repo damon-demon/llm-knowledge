@@ -2063,6 +2063,8 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .viz-svg .anp__main { pointer-events: none; }
 .anp__anneal { fill: var(--ok); }
 .anp__cand { fill: var(--warn); }
+/* 点亮时联动色和 --warn 一样，三条会连成一块：改成细的正文色边 */
+.viz-svg .anp__cands[data-hl-on] .anp__cand { stroke: var(--text); stroke-width: 0.6px; }
 .anp__read { margin: 2px 0 0; font-size: 0.75rem; line-height: 1.7; }
 .anp__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .anp__read b { color: var(--accent); }

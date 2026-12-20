@@ -28,7 +28,7 @@ export function RlExposurePlot({ x, lr, steps }: Props) {
   const main = epgPath(curve);
   return (
     <div className="epg" data-x={x} data-lr={lr} data-steps={steps}>
-      <Board width={EPG.W} height={EPG.H} label={`接触度 ${epFmtX(x)}、η = ${lr}，初始成功率 ${rd.init}：成功率到 50% 要 ${rd.half} 步，第 ${steps} 步是 ${rd.end}`}>
+      <Board width={EPG.W} height={EPG.H} label={`接触度 ${epFmtX(x)}、η = ${lr}，初始成功率 ${rd.init}：成功率到 50% 要 ${rd.half} 步${shown ? '' : '，在横轴以外'}，第 ${steps} 步是 ${rd.end}`}>
         <g className="epg__key" data-hl="grad">
           <line className="epg__line" x1={4} y1={ROW - 3} x2={18} y2={ROW - 3} />
           <text className="epg__name" x={22} y={ROW}>

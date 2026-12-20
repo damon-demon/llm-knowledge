@@ -157,7 +157,8 @@ test('the code is the hand-written solution of the page, and the page has five q
   await expect(page.locator('#gl-wsd .gl-pop__link')).toHaveCount(0); // 当前页就是详解
 });
 
-test('the learning rate takes the accent, the anneal mixture --ok, the candidates --warn, the main mixture --viz-muted and the guides --text-2, in dark mode and again in light mode', async ({ page }) => {
+test('the learning rate takes the accent, the anneal mixture --ok, the candidates --warn, the main mixture --viz-muted and the guides --text-2, in dark mode and again in light mode', async ({ page }, info) => {
+  const mobile = info.project.name === 'mobile';
   for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto(URL);
@@ -177,6 +178,16 @@ test('the learning rate takes the accent, the anneal mixture --ok, the candidate
     expect(await style(panel(page, 'branch').locator('.anp__cand').first(), 'fill'), scheme).toBe(await tokenColor(page, '--warn'));
     expect(await style(panel(page, 'branch').locator('.anp__ramp'), 'stroke'), scheme).toBe(accent);
     expect(await panel(page, 'branch').locator('.anp__ramp').evaluate((el) => getComputedStyle(el).strokeDasharray), scheme).not.toBe('none');
+    // 点亮以后：命中路径还是透明的，学习率线换成联动色；候选数据的三条有细的正文色边，分得开
+    await pointAtMiddle(page, panel(page, 'wsd').locator('.anp__seg .anp__lr').last(), mobile);
+    await expect(page.locator('.anp__seg[data-hl-on]'), scheme).toHaveCount(2);
+    expect(await style(panel(page, 'wsd').locator('.anp__seg[data-hl-on] .anp__hit').first(), 'stroke'), scheme).toBe('rgba(0, 0, 0, 0)');
+    expect(await style(panel(page, 'wsd').locator('.anp__seg[data-hl-on] .anp__lr').first(), 'stroke'), scheme).toBe(await tokenColor(page, '--link-hl'));
+    const cand = panel(page, 'branch').locator('.anp__cand').first();
+    await cand.scrollIntoViewIfNeeded();
+    await point(cand, mobile);
+    await expect(page.locator('.anp__cands[data-hl-on]'), scheme).toHaveCount(1);
+    expect(await style(cand, 'stroke'), scheme).toBe(await tokenColor(page, '--text'));
   }
 });
 

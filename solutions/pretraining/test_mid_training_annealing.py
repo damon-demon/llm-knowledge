@@ -73,6 +73,8 @@ def test_cosine_falls_from_the_peak_to_the_floor():
     assert all(b < a for a, b in zip(vals, vals[1:]))  # 预热以后一路往下
     with pytest.raises(ValueError, match="step = 1001"):
         lr(1001)
+    with pytest.raises(ValueError, match="step = -1"):
+        lr(-1)
 
 
 def test_the_mixture_switches_at_the_boundary_step_itself():
@@ -100,6 +102,10 @@ def test_tokens_per_source_add_up_and_follow_both_phases():
     assert math.isclose(tokens_per_source(500, 400, MAIN, ANNEAL, 1000)["math"], 40_000, rel_tol=0, abs_tol=1e-6)  # total_steps
     with pytest.raises(ValueError, match="boundary = 1001"):
         tokens_per_source(1000, 1001, MAIN, ANNEAL, 1000)
+    with pytest.raises(ValueError, match="boundary = -1"):
+        tokens_per_source(1000, -1, MAIN, ANNEAL, 1000)
+    # boundary 等于总步数也可以：一直不换数据，math 没有 token
+    assert math.isclose(tokens_per_source(1000, 1000, MAIN, ANNEAL, 1000)["math"], 0, rel_tol=0, abs_tol=1e-9)
 
 
 def docs(n_web=100, n_code=40, n_math=30):

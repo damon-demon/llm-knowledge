@@ -206,6 +206,7 @@ describe('the plot', () => {
     expect(far).not.toContain('epg__dot--half');
     expect(far).not.toContain('epg__guide');
     expect(far).toContain('成功率到 50% 要 <b data-v="half">348</b> 步，在横轴以外</p>');
+    expect(far).toContain('aria-label="接触度 −4、η = 1，初始成功率 0.26%：成功率到 50% 要 348 步，在横轴以外，第 100 步是');
   });
 
   it('the legends, the ticks and the label say what is drawn', () => {
