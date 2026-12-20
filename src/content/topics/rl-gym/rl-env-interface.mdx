@@ -43,7 +43,7 @@ questions:
       - **不是策略写的。** 策略梯度是优势乘 $\nabla \log \pi$，只对策略自己采样的 token 才是在估计策略的梯度。对观测求梯度，等于拿优势当权重，让策略学着自己写出工具和环境的输出，优势为正时就是在学着编造工具的结果。
       - **概率比。** PPO、GRPO 的 $\pi_\theta / \pi_\text{old}$ 要用行为策略采到这个 token 的概率；观测不是采的，这个比值没有意义，clip 也就无从谈起。
       - **论文里。** Search-R1（2503.09516）§3.1 只在模型生成的 token 上算策略梯度的目标：检索结果的 token 在式 2 的指示函数 $I(\cdot)$ 里记 0，按 token 平均的分母也只数模型生成的 token。§3.1 讲 GRPO 的那一段说，算 KL 散度的 loss 时也用同一个掩码；默认的 PPO 怎样掩 KL，论文没单独写。v5 §5.4 的表 4（`Qwen2.5-7B` 的 base 模型、PPO）里，掩掉的版本在七个问答数据集上都更好，平均精确匹配 0.431 对 0.343；v5 附录 D 的表 6（也是 PPO）里 `Qwen2.5-3B` 的 base 模型平均也是掩掉的高（0.303 对 0.262），不过有两个数据集上不掩的略高。摘要说这样做是为了 RL 训练稳定。
-      - **容易错的地方。** 把 loss mask 和 attention mask 混为一谈：观测的 token 照样留在上下文里，后面的 token 要看着它们算概率，只是它们自己的 $\log \pi$ 不进 loss；只掩 padding、不掩观测，观测就进了 loss。最后一轮回答的 mask 漏掉（本页「手撕」一节的测试查这个）；按 token 平均 loss 时，分母只该数 mask 为 1 的 token（见「token 级与序列级 loss 聚合」那一页）；模板里由策略写的部分（比如助手一轮结束的标记）要进 loss，模型才学得会自己结束一轮，模板替环境写的部分不进。
+      - **容易错的地方。** 把 loss mask 和 attention mask 混为一谈：观测的 token 照样留在上下文里，后面的 token 要看着它们算概率，只是它们自己的 $\log \pi$ 不进 loss；只掩 padding、不掩观测，观测就进了 loss。最后一轮回答的 mask 漏掉（本页「手撕」一节的测试查这个）；按 token 平均 loss 时，分母只该数 mask 为 1 的 token（见「token 级与序列级 loss 聚合」那一页）；模板里由策略写的部分（比如助手一轮结束的标记）要进 loss，模型才学得会自己结束一轮，模板替环境写的部分不进。SFT 的样本怎样按角色打标签，见「对话模板、loss mask 与 packing」那一页。
   - id: gymenv-retok
     type: 开放
     q: 多轮 rollout 要做到「token 进、token 出」，为什么不能把每轮的文字拼起来再分词？工程上怎样做、怎样检查？
@@ -65,7 +65,7 @@ questions:
       - rollout 直接把采样的 id 接上去，不解码再分词；策略写的 token 记 mask 1 和 logprob，观测单独分词、mask 0。截断时最后的观测也留着，价值目标要用它。
       - `replay_logprobs` 按记下的 id 重算，等于采样时记下的；`value_target` 终止时只用 $r_t$，否则接上 $\gamma V(s_{t+1})$。
       - 测试查观测的 mask 全是 0、最后一轮的 mask 是 1、上限 2 轮时 `truncated` 为真而 `terminated` 为假、单轮提交就终止、按 id 重放的 logprob 不变而重新分词的会变，以及图里的读数（14 个、$-3.9$，截断时 10 个、$-2.2$，单轮 $-3.0$）。
-related: [mdp-bellman, code-env-hacking, tool-use-rl, multi-turn-credit]
+related: [mdp-bellman, code-env-hacking, tool-use-rl, multi-turn-credit, chat-template]
 papers:
   - { title: "OpenAI Gym", arxiv: "1606.01540", year: 2016 }
   - { title: "Gymnasium: A Standard Interface for Reinforcement Learning Environments", arxiv: "2407.17032", year: 2024 }

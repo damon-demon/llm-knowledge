@@ -739,6 +739,20 @@ export const GLOSSARY: GlossaryData = {
       desc: '一种学习率调度，先线性预热，再长时间用恒定的峰值，最后一小段降到很低或 0。恒定段的 checkpoint 可以接着训，也可以另做一段衰减；mid-training 常把换数据放在衰减段。',
       topic: 'mid-training-annealing',
     },
+    {
+      term: 'BOS',
+      full: 'Beginning of Sequence',
+      zh: '序列开始',
+      desc: '放在一段输入最前面的特殊 token。对话模板常自带它，模板渲染成文字以后再分词，分词器可能再加一个。',
+      topic: 'chat-template',
+    },
+    {
+      term: 'EOS',
+      full: 'End of Sequence',
+      zh: '序列结束',
+      desc: '标出一段文本结束的特殊 token，推理时模型写出它就停止生成。对话模型常另用一个结束一轮的 token。',
+      topic: 'chat-template',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

@@ -86,7 +86,7 @@ questions:
       3. **Dr. GRPO 的常数要固定**（比如最大生成长度），不能用这个 batch 里实际的最大长度。
       4. **Balanced Aggregation 里一组可能只有一种符号**：那一侧没有 token，分母要防 0。
       5. **梯度累积**：每个 micro-batch 各自平均再相加，和整个 batch 一起平均不一样；要让整个 batch 按 token 平均，得先数出整个 batch 的有效 token 数再除。
-related: [grpo-variants, rl-scaling, overthinking, policy-gradient]
+related: [grpo-variants, rl-scaling, overthinking, policy-gradient, chat-template]
 papers:
   - { title: "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models", arxiv: "2402.03300", year: 2024 }
   - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
@@ -112,6 +112,8 @@ GRPO 这一族方法的 loss，是很多 token 的 loss 汇总成的一个数（
 <mark>同一组回答、同样的优势，换一种聚合方式，梯度就会把长回答和短回答、正确和错误的回答放在不同的分量上。</mark>
 
 还有一种「序列级」容易混淆：GSPO 的序列级说的是概率比，不是聚合方式，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
+
+SFT 的损失也有按 token 和按样本两种平均，梯度累积时分母怎样数，见「对话模板、loss mask 与 packing」那一页。
 
 ## 图示
 

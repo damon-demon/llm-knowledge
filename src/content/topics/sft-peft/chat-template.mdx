@@ -1,0 +1,218 @@
+---
+title: 对话模板、loss mask 与 packing
+module: sft-peft
+order: 2
+summary: 对话模型的训练样本是一组带角色的消息，对话模板把它渲染成 token，用特殊 token 标出角色和每条消息的结束，训练和推理要用同一个模板。SFT（监督微调）一般只在助手的回答上算损失，其余位置的标签写 -100，也就是 PyTorch 的 cross_entropy 默认跳过的值；助手的结束 token 要算，角色头不算。打包把几条样本装进一行、省掉 padding，但要用块对角的因果掩码，每条样本的位置编号从 0 重来，第一个 token 也不当作上一条样本的预测目标。按 token 平均和按样本平均给长短样本的分量不同；按 token 平均时，梯度累积要除以整个 step 里有标签的 token 总数。
+keyPoints:
+  - '对话模板把消息列表渲染成 token，用特殊 token 标出角色和每条消息的结束，例如 Llama 3 的 `<|start_header_id|>`、`<|end_header_id|>` 和 `<|eot_id|>`。推理时模板在末尾补上助手的头，训练时不补；模板自带 BOS 时，渲染成文字以后再分词不能再加一个（transformers 的文档）'
+  - '只在回答上算损失的做法是标签和 token 对齐，助手的内容和它的结束 token 是 token 自己，其余是 -100，PyTorch 的 `cross_entropy` 默认跳过它。`TRL` v1.20.0 对 `messages` 形式的对话数据默认整段都算，`assistant_only_loss=True` 才只算助手的部分；只有提示和回答两个字段的数据默认只算回答'
+  - '打包按顺序把样本装进定长的行，省掉 padding。要用块对角的因果掩码，每条样本的位置编号从 0 重来，每条样本的第一个 token 不当作上一条的预测目标；Krell 等（2107.02027 v2）在 `BERT` 预训练上两项调整都不做时，loss 和准确率明显变差'
+  - '按 token 平均时每个 token 分量相同，按样本平均时每条样本分量相同。按 token 平均时，梯度累积要把每个 micro-batch 的负对数概率之和除以整个 step 里有标签的 token 总数，各自平均再平均就不等于整批一起算；transformers 在 v4.46.0（2024 年 10 月）修了 Trainer 里的这个问题'
+  - '提示要不要算损失没有定论。2405.14394 在 `Llama-2-7B` 等模型上把指令也算进损失（模板的 token 仍然不算），21 个基准上很多情况下更好，尤其是指令长、回答短或样本少的时候；Llama 3 的 SFT 掩掉提示 token 上的损失（2407.21783 §4.1.3）'
+stats:
+  - { value: "-100", label: "PyTorch 的 cross_entropy 默认跳过的标签值（ignore_index），SFT 用它标出不算损失的位置" }
+  - { value: "50%", label: "Krell 等统计的维基百科预训练数据在长度 512 时 padding 占全部 token 的比例（2107.02027 v2 §1）" }
+  - { value: "1.75 / 2.5", label: "本页计算题里的两条样本按 token 平均和按样本平均的损失" }
+questions:
+  - id: chattpl-template
+    type: 概念
+    q: 对话模板是什么？训练和推理为什么要用同一个模板，常见的对不上的地方有哪些？
+    a: |
+      - **模板。** 模板把（角色，内容）组成的消息列表变成一串 token，用控制 token 标出对话的结构。transformers 的文档（v5.27.1）说不同的模型可能用不同的格式和控制 token，即使是从同一个底座微调出来的，举的例子是同样来自 `Mistral-7B` 的 `Mistral-7B-Instruct-v0.1` 和 `Zephyr-7b-beta`，并说用错了控制 token，这两个模型的表现会差很多。在 transformers 里模板是一段 Jinja 模板，存在分词器里。
+      - **Llama 3 的例子。** Meta 的说明里，`<|begin_of_text|>` 相当于 BOS，`<|start_header_id|>` 和 `<|end_header_id|>` 夹着角色名，`<|eot_id|>` 是一条消息的结束。Llama 3.1 的说明说 `<|end_of_text|>` 只有基座模型会生成；系统提示里写了 `Environment: ipython`、或者调用内置的工具时，模型用 `<|eom_id|>` 结束这条消息，不写这一句时，自定义工具的调用也以 `<|eot_id|>` 结束。论文（2407.21783 §4.1.1）说头 token 标出每条消息从哪来、到哪去，结束 token 标出什么时候该换人说话。`LIMA`（2305.11206 §3）在每段话末尾加了一个专门的回合结束 token，作用和 EOS 一样是停止生成，又不和底座可能赋予 EOS 的其他含义混在一起。
+      - **推理时补上助手的头。** `add_generation_prompt=True` 在末尾加上表示助手开始说话的 token，训练时设成 False（transformers 的文档）。Meta 的说明说模型要在提示末尾看到助手的头才开始写回答；transformers 的文档说不加的话，模型可能接着写用户的话，而不是回答它。
+      - **常见的对不上。** 一是重复的特殊 token。模板已经带了 BOS，用 `tokenize=False` 渲染成文字以后再分词，有的分词器会再加一个，文档要求这时设 `add_special_tokens=False`，或者直接用 `tokenize=True`。二是空白，文档说训练时没有的空白可能伤性能。三是边界上的合并，提示和回答分开分词再拼，可能和整段一起分词不同；`TRL` v1.20.0 用两者的公共前缀找回答的起点，并警告这时训练用的上下文和推理时不一样。RL 的多轮 rollout 为什么不能拼成文字再分词，见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页。
+      - **历史里的思考。** `Qwen3-8B` 的模型卡（2025 年 5 月）建议多轮对话的历史里只放最终输出、不放思考内容，随模型发布的模板就是这样渲染的；用这个模板渲染多轮的推理样本，最后一个用户问题之前各轮的思考就不在训练样本里。`TRL` v1.20.0 在 `assistant_only_loss=True` 时给 Qwen3 换上的训练模板却每一轮都放思考（为了追加工具消息时前面各轮的渲染不变），用它训练时历史里有思考，推理时用随模型发布的模板却没有（这一步是对照两个模板推的）。DeepSeek 接口文档的规则变过。2025 年 2 月的文档说前几轮的思考不拼进上下文，传回去会报错；2026 年 12 月的文档说请求带 `tools` 参数时要把以前各轮的思考都传回、拼进上下文，不带时传回也会被忽略。两种模式怎样训，见「思考 / 不思考混合模式与推理强度」那一页。
+      - **追问：加了新的特殊 token，嵌入怎样初始化？** transformers 从 v4.46.0（2024 年 10 月）起，`resize_token_embeddings` 默认 `mean_resizing=True`，新加的行从旧嵌入的均值和协方差的正态分布里采，文档的理由是这样加 token 前后下一个 token 的分布之间的 KL 小。代码里协方差乘了 $10^{-9}$，新的行实际上就是旧嵌入的均值。v4.46.0 之前用模型的正态初始化，均值 0、标准差是配置里的 `initializer_range`。
+  - id: chattpl-mask
+    type: 概念
+    q: 只在助手的回答上算损失是怎样实现的？哪些 token 要进标签？提示也算损失会怎样？
+    a: |
+      - **标签写 -100。** 标签和输入的 token 一样长，要训的位置是 token 自己，不算的位置写 -100。PyTorch 的 `cross_entropy` 的 `ignore_index` 默认就是 -100，这些位置不贡献梯度，`reduction='mean'` 时只对其余位置平均（PyTorch 2.16 的文档）。-100 是库的默认值，不是损失本身的规定。
+      - **哪些进标签。** 助手的内容和它的结束 token 进，角色头不进，推理时它由模板补上。`TRL` v1.20.0 给 Llama 3.1 写的训练模板就是这样分的，助手的头留在 `{% generation %}` 块外面，内容和 `<|eot_id|>` 在里面。结束 token 不进标签，训练就从来没要求模型在回答末尾写出它；`TRL` v1.20.0 在 `assistant_only_loss=True` 而模板没把助手的结束 token 放进掩码时会警告，说模型可能学不会停，训练 loss 看起来正常，通常到推理时才看出来。
+      - **padding 的标签。** padding 的位置也写 -100。transformers 的 `DataCollatorForLanguageModeling`（v5.27.1）在 `mlm=False` 时把 `input_ids` 等于 `pad_token_id` 的位置都换成 -100；把 pad 设成和结束 token 同一个 token 时，回答末尾的结束 token 也跟着成了 -100（这一步是按源码推的）。Llama 3.1 另有 `<|finetune_right_pad_id|>` 专门用来补齐；`TRL` v1.20.0 的 collator 按长度给补齐的位置写 -100，不看那里是什么 token。
+      - **框架的默认值。** `TRL` v1.20.0 的 `assistant_only_loss` 默认是 False，`messages` 形式的对话数据默认整段都算损失；设成 True 要求模板里有 `{% generation %}` 和 `{% endgeneration %}`，`TRL` 的文档说大多数随模型发布的模板没有，它给 Qwen、Llama 等常见的家族带了加上这个标记的训练模板，认出这些模型时自动换上。transformers 的 `return_assistant_tokens_mask`（v4.43.0 起）也靠这个标记，模板里没有时只给一个警告，掩码全是 0。只有提示和回答两个字段的数据（对话形式的也一样），`TRL` 的 `completion_only_loss` 默认只算回答。
+      - **论文里。** Llama 3（2407.21783 §4.1.3）的 SFT 用标准的交叉熵、掩掉提示 token 上的损失，没有说角色头和结束 token 算不算。§4.1.4 在 DPO 里把头和结束 token 也掩掉，说这些 token 进损失可能让模型在结尾重复，或者突然写出结束 token；这是 DPO 的做法，不是 SFT 的。`LIMA` 只说用标准的监督损失，没有说提示掩不掩。
+      - **提示也算会怎样。** 2405.14394（6 位作者）在 `Llama-2-7B`、`Llama-2-13B` 和 `OPT-6.7B` 上把指令也算进损失，模板的 token 仍然不算，作者叫它 instruction modelling。21 个基准上「很多情况下」更好，尤其是指令长、回答短，或者样本少的时候；最好的情况是 `Llama-2-7B` 在 `Less MMLU Chat` 上训练，`AlpacaEval` 1.0 的胜率从 4.42 到 9.78（表 1），绝对值都是个位数。在 `LIMA` 的 1,030 条上收益很小，`AlpacaEval` 1.0 从 33.06 降到 32.94。作者的假设是收益来自减少了对指令数据的过拟合，并用训练集上的损失更高、新数据上的损失更低等分析支持它（§4.3）；v2 还说不是要取代现在的做法。
+      - **只算一部分。** 2401.13586 v4（2 位作者）研究提示 token 的损失权重，0 是掩掉，1 是不掩。作者照 Alpaca 的做法在 `LLaMA-7B` 和 `Llama-2-7B` 上训练，回答短的数据是把 Alpaca 清洗过的数据里回答长的样本反过来改写、得到的提示长回答短的版本（§4）。在这份回答短的数据上，0.01 到 0.5 的小权重在选择题和短生成的基准上更好，接近 1 的权重在长生成的基准上更好；回答长的数据上，作者说这个权重可以不管。
+      - **追问：RL 里怎样掩？** 多轮 rollout 里工具和环境返回的 token 不是策略写的，也要从 loss 里掩掉，见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页。检索结果和解释器输出的例子，见「工具调用 RL：Search-R1、ReTool 与检索结果的掩码」那一页。
+  - id: chattpl-packing
+    type: 概念
+    q: 为什么要打包？打包以后为什么要换掩码、重置位置编号？
+    a: |
+      - **省掉 padding。** 一个 batch 里的样本补到同样长，短的样本后面全是 padding。Krell 等（2107.02027 v2，4 位作者）统计，常见的自然语言处理数据集里 padding 最多可以占到全部 token 的 50%，`BERT` 预训练用的维基百科数据在长度 512 时就是 50%（§1）。本页图里 4 条样本各补到 8 是 32 格里 16 格 padding，打包成 2 行就没有了。
+      - **块对角的掩码。** 几条样本拼进一行，用普通的因果掩码时后面的样本能看到前面的样本。Krell 等直接在 softmax 之前用块对角的掩码，并说只加分隔 token 不够（v2 §1、§3.2.2）。Llama 3（2407.21783 §3.2）预训练时也用掩码挡住同一条序列里不同文档之间的注意力，说在标准的预训练里影响有限，在很长序列的继续预训练里重要。
+      - **位置编号。** Krell 等（v2 §3.2.1，v1 没有这一节）让位置编号每条样本从 0 重来，长 2 和长 3 的两条是 [0, 1, 0, 1, 2]。v2 的消融（图 4）里两项调整都不做时，loss 和准确率明显变差；只是不调位置编号时，loss 和准确率几乎一样，但准确率停在 71.8%，到不了目标的 72.1%。这是 `BERT` 预训练、Graphcore 的 `IPU` 上的结果。
+      - **边界上的标签。** 每条样本的第一个 token 不当作上一条样本的预测目标。transformers 的 `DataCollatorWithFlattening` 把每条样本的第一个标签换成 `separator_id`（默认 -100），`TRL` v1.20.0 的 collator 把位置编号为 0 处的标签设成 -100。
+      - **实现。** FlashAttention 2 的 `flash_attn_varlen_func`（v2.8.3）接受拼平的张量，形状是（token 总数，head 数，head 维度），再用长 batch_size + 1 的 `cu_seqlens` 标出每条样本的起止。Hugging Face 的博客（2024 年 8 月）用 `DataCollatorWithFlattening` 和它做 SFT，说吞吐最多是原来的 2 倍。它在 8 张 A100-80GB 上、`FLAN` 和 OrcaMath 各随机取 2 万条样本训一个 epoch，`FLAN` 上 `llama2-7B`、`mistral-7B`、`granite-8B-code` 三个模型是 2 倍，样本长度更整齐的 OrcaMath 上是 1.4 倍，博客也说实际的提升取决于模型和样本长度的分布。它把同一个 mini-batch 拼平，优化的步数不变，验证 loss 和补齐时一样。`TRL` v1.20.0 打包默认用 `bfd`（best-fit decreasing，超长的截掉）；`wrapped` 把所有 token 接起来再切成定长的块，会切断样本、可能混进无关的样本，文档说切断样本会伤性能。
+  - id: chattpl-compare
+    type: 对比
+    q: 对照本页「图示」一节，一段两轮的对话从消息列表变成打包好的训练样本，五步各决定了什么？哪一步做错了，训练样本会怎样不同？
+    a: |
+      - **消息列表。** 决定有哪些角色和内容，图里是 5 条消息。系统提示被丢掉或者角色写错，训练时看到的对话就和推理时不一样。
+      - **套上模板。** 决定 token 序列的样子，开头的 `<bos>`、每条消息的角色头和 `<eot>`，图里一共 23 个 token。模板和推理时用的不一样，或者特殊 token 多一个、少一个，推理时的输入就是训练时没见过的。训练样本的末尾不补助手的头。
+      - **token 和角色。** 决定每个 token 属于哪条消息的哪个角色，图里 system 4 个、user 10 个、assistant 8 个。后面的标签全按这一列来，角色记错，标签就跟着错。
+      - **标签。** 决定哪些位置算损失，图里 23 个位置里 6 个有标签（26%），其余 17 个是 -100。提示也算了，模型也在学写用户的话；`<eot>` 没进标签，训练就没要求模型在回答末尾写出它；角色头进了标签，模型在学写推理时由模板补上的 token。
+      - **打包。** 决定几条样本怎样共用一行。各补到 8 是 32 格里 16 格 padding，打包成 2 行就没有 padding；块对角掩码让第 1 行只留 21 格，普通的因果掩码多放 15 格跨样本的；位置编号是 0 1 2 3 4 0 1 2。掩码和位置编号只做对一个，打包以后每个位置的输出就可能和单独算时不同。
+      - **在图上看。** 第 4 步主色的小框是有标签的位置，两轮助手的回答各 3 个，角色头下面是 -100。第 5 步上面 4 行是各补到 8，虚线框是 padding，下面 2 行是打包以后的行；右边主色的格子是块对角掩码留下的，警示色虚线的格子是普通的因果掩码会多放进来的，最下面一行是重置以后的位置编号。
+  - id: chattpl-average
+    type: 计算
+    q: 一个 batch 有两条样本，A 有 3 个有标签的 token，负对数概率都是 1；B 有 1 个，负对数概率是 4。按 token 平均和按样本平均的损失各是多少？两条放进两个 micro-batch 做梯度累积，怎样算才和整批一起算一样？
+    a: |
+      - **按 token。** $(1 + 1 + 1 + 4) / 4 = 1.75$，每个 token 的权重都是 $1/4$。
+      - **按样本。** A 的平均是 1，B 的是 4，$(1 + 4) / 2 = 2.5$。A 的每个 token 权重是 $1/6$，B 的那个是 $1/2$，短样本里的 token 分得多。
+      - **梯度累积。** A、B 各一个 micro-batch，各自平均得 1 和 4，再平均是 2.5，不等于整批按 token 的 1.75。要在 step 开始前数好有标签的 token 总数 4，每个 micro-batch 的和除以它，$3/4 + 4/4 = 1.75$。
+      - **2024 年的问题。** Unsloth 的博客（2024 年 10 月 15 日）说这是梯度累积里普遍的问题，它试的设定里累积的步数越多，训练 loss 越高；Hugging Face 的博客（10 月 16 日）说 transformers 的 Trainer 打开和关掉梯度累积时 loss 对不上。Hugging Face 的博客说，正确的做法是整个 step 的损失之和除以这些 batch 里不是 padding 的 token 总数，和各个 batch 的平均再平均不同。修复随 v4.46.0（2024 年 10 月 24 日）发布，Trainer 先数出整个 step 的 `num_items_in_batch`；v5.27.1 的 Trainer 只在模型的 forward 接受这个参数、或者传了 `compute_loss_func` 时才用它，两者都没有时仍然是每个 micro-batch 各自平均。
+      - **多卡。** 数据并行时各卡的梯度要取平均，分母也要是所有卡上有标签的 token 总数。transformers 在 v4.46.2（2024 年 11 月）加了 `average_tokens_across_devices`；v5.27.1 里它默认打开，把各卡数出的 token 数加起来，再把损失乘上进程数，抵掉 DDP 对梯度的平均。v4.46.3 又修了 FSDP 加梯度累积时 loss 的一处问题。
+      - **哪种平均。** SFT 用哪种平均没有统一的规定，按 token 平均时长样本整体分得多，按样本平均时每条样本一样重；按样本平均时，梯度累积的分母是整个 step 的样本数。打包以后一行里有几条样本，按样本平均要先按长度把一行拆回各条样本（本页手撕的测试用 `per_sample`），直接对每一行求平均就成了按行加权；Krell 等（2107.02027 v2 §3.2.3）在按序列算损失的任务上也是先拆开再算。RL 里同样的问题见「token 级与序列级 loss 聚合」那一页，按样本平均就是那一页的「按回答平均」。
+  - id: chattpl-code
+    type: 手撕
+    q: 用 PyTorch 写对话模板的渲染 `render`、只给助手打标签的 `build_labels`、按顺序打包并重置位置编号的 `pack`、块对角的因果掩码 `block_causal_mask`，以及按 token 和按样本平均的 `sft_loss` 和梯度累积的 `accumulate`。
+    a: |
+      ```python
+      IGNORE = -100
+
+      def render(messages, add_generation_prompt=False):
+          tokens, roles, parts = [BOS], [None], ['bos']
+          for m in messages:
+              body = m['content'].split()
+              tokens += [HEADER[m['role']], *body, EOT]
+              roles += [m['role']] * (len(body) + 2)
+              parts += ['header'] + ['content'] * len(body) + ['eot']
+          if add_generation_prompt:
+              tokens, roles = tokens + [HEADER['assistant']], roles + ['assistant']
+              parts = parts + ['header']
+          return tokens, roles, parts
+
+      def build_labels(ids, roles, parts, train_roles=('assistant',)):
+          return [i if r in train_roles and p != 'header' else IGNORE
+                  for i, r, p in zip(ids, roles, parts)]
+
+      def pack(samples, max_len):
+          rows, cur, used = [], [], 0
+          for ids, labels in samples:
+              if used + len(ids) > max_len:
+                  rows.append(cur)
+                  cur, used = [], 0
+              cur.append((ids, labels))
+              used += len(ids)
+          rows.append(cur)
+          return [dict(input_ids=[t for s, _ in row for t in s],
+                       labels=[y for _, lab in row for y in [IGNORE] + lab[1:]],
+                       position_ids=[p for s, _ in row for p in range(len(s))],
+                       lengths=[len(s) for s, _ in row]) for row in rows]
+
+      def block_causal_mask(lengths):
+          doc = torch.cat([torch.full((n,), d) for d, n in enumerate(lengths)])
+          i = torch.arange(len(doc))
+          return (doc[:, None] == doc[None, :]) & (i[None, :] <= i[:, None])
+
+      def token_nll(logits, labels):
+          y = labels[1:]
+          keep = y != IGNORE
+          logp = logits[:-1].log_softmax(-1)
+          return -logp.gather(-1, y.clamp_min(0)[:, None])[:, 0] * keep, keep
+
+      def sft_loss(parts, reduction='token'):
+          if reduction == 'token':
+              return sum(n.sum() for n, _ in parts) / sum(k.sum() for _, k in parts)
+          return sum(n.sum() / k.sum() for n, k in parts) / len(parts)
+
+      def accumulate(micro_batches):
+          total = sum(k.sum() for mb in micro_batches for _, k in mb)
+          return [sum(n.sum() for n, _ in mb) / total for mb in micro_batches]
+      ```
+
+      - **标签。** 角色头不进标签，`<eot>` 进；`train_roles` 加上 `'user'`，用户的内容也进标签。
+      - **打包。** 放不下就开新的一行，样本不拆；每条样本的第一个标签换成 `IGNORE`，位置编号从 0 重来。
+      - **错一位。** 第 $t$ 个位置的输出预测第 $t + 1$ 个标签，所以 `token_nll` 去掉 logits 的最后一个位置和标签的第一个位置。`clamp_min(0)` 只是让 `gather` 不越界，被跳过的位置再乘上 `keep` 清零。
+      - **分母。** 梯度累积时每个 micro-batch 除以整个 step 的 token 总数，几个损失加起来、梯度累加起来都和整批一起算一样。
+      - **怎么测。** 用一个学到位置嵌入的单层注意力小模型（float64），打包的一行和两条样本单独算，每个位置的 logits 一样，换成普通的因果掩码或者不重置位置编号就不一样；打包以后损失之和等于各条单独算的和；按 token 平均和 `cross_entropy(ignore_index=-100)` 一样；计算题的 1.75 和 2.5；两个 micro-batch 累加的梯度和整批一起反传的一样。
+related: [instruction-tuning, rl-env-interface, loss-aggregation, tool-use-rl, hybrid-thinking]
+papers:
+  - { title: "Efficient Sequence Packing without Cross-contamination: Accelerating Large Language Models without Impacting Performance", arxiv: "2107.02027", year: 2021 }
+  - { title: "LIMA: Less Is More for Alignment", arxiv: "2305.11206", year: 2023 }
+  - { title: "Instruction Fine-Tuning: Does Prompt Loss Matter?", arxiv: "2401.13586", year: 2024 }
+  - { title: "Instruction Tuning With Loss Over Instructions", arxiv: "2405.14394", year: 2024 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+  - { title: "Meta Llama 3: model card and prompt formats", url: "https://www.llama.com/docs/model-cards-and-prompt-formats/meta-llama-3/", year: 2024 }
+  - { title: "Llama 3.1: model card and prompt formats", url: "https://www.llama.com/docs/model-cards-and-prompt-formats/llama3_1/", year: 2024 }
+  - { title: "Improving Hugging Face Training Efficiency Through Packing with Flash Attention 2", url: "https://huggingface.co/blog/packing-with-FA2", year: 2024 }
+  - { title: "Bugs in LLM Training - Gradient Accumulation Fix (Unsloth)", url: "https://unsloth.ai/blog/gradient", year: 2024 }
+  - { title: "Fixing Gradient Accumulation", url: "https://huggingface.co/blog/gradient_accumulation", year: 2024 }
+  - { title: "FlashAttention v2.8.3: flash_attn_interface.py", url: "https://github.com/Dao-AILab/flash-attention/blob/v2.8.3/flash_attn/flash_attn_interface.py", year: 2025 }
+  - { title: "Qwen3-8B model card", url: "https://huggingface.co/Qwen/Qwen3-8B", year: 2025 }
+  - { title: "CrossEntropyLoss (PyTorch 2.16 documentation)", url: "https://docs.pytorch.org/docs/2.16/generated/torch.nn.CrossEntropyLoss.html", year: 2026 }
+  - { title: "Chat templates (Transformers v5.27 documentation)", url: "https://huggingface.co/docs/transformers/v5.27.0/en/chat_templating", year: 2026 }
+  - { title: "SFT Trainer (TRL v1.20.0 documentation)", url: "https://huggingface.co/docs/trl/v1.20.0/en/sft_trainer", year: 2026 }
+  - { title: "Thinking Mode (DeepSeek API documentation)", url: "https://api-docs.deepseek.com/guides/thinking_mode/", year: 2026 }
+reviewed: false
+updated: 2026-12-19
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import ChatTemplateStepper from '@/components/viz/ChatTemplateStepper';
+
+## 直觉
+
+对话模型的一条训练样本是一组带角色的消息，系统提示、用户和助手轮流说话。训练之前，对话模板（chat template）把它渲染成一串 token：开头一般是一个 BOS（Beginning of Sequence，序列开始）token，每条消息前面加一个角色头，后面加一个结束 token。预训练用 EOS（End of Sequence，序列结束）标出一段文本的结尾，对话模型常另用一个结束一轮的 token。不同的模型模板不同，同一个模型训练和推理要用同一个模板。
+
+SFT（Supervised Fine-Tuning，监督微调）一般只在助手的回答上算损失。做法是给每个位置一个标签，助手写的 token 的标签是它自己，其余位置写 -100，这是 PyTorch 的 `cross_entropy` 默认跳过的值。样本长短不一，补到同样长会浪费很多 padding；打包（packing）把几条样本装进一行，这时要用块对角的掩码，每条样本的位置编号从 0 重来，样本之间才互不干扰。损失按 token 平均还是按样本平均，长短样本的分量不一样；按 token 平均时，梯度累积的分母要用整个 step 里有标签的 token 数。
+
+<mark>模板决定模型看到什么，标签决定模型学什么，掩码和位置编号决定打包以后每条样本是不是还和单独算一样。三者任何一处和推理时对不上，模型训练时看到的就不是推理时的输入。</mark>
+
+SFT 的目标和数据见「指令微调：SFT 在学什么」那一页，本页讲一条样本怎样变成 token、标签和掩码。RL 的多轮 rollout 里，工具和环境返回的 token 也要从 loss 里掩掉，见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页；RL 里按 token 还是按回答聚合 loss，见「token 级与序列级 loss 聚合」那一页。
+
+## 图示
+
+<ChatTemplateStepper client:visible />
+
+图里是一段两轮的对话，系统提示是「简短 回答」，用户先问法国的首都，再问德国的。第 1 步是消息列表；第 2 步套上模板，开头一个 `<bos>`，每条消息是角色头、内容和 `<eot>`；第 3 步按角色给 token 上色；第 4 步是标签，只有助手的内容和它的 `<eot>` 有标签，其余是 -100；第 5 步把 4 条长度不同的样本打包，画出第 1 行的块对角掩码和位置编号。
+
+示意：模板是本页编的，不是哪个模型的；内容按空格切成 token，不是真的分词器；第 5 步的 4 条样本只有长度，也是编的。
+
+## 推导
+
+**记号。** 一条样本渲染成 token $s_1, \dots, s_n$。$x$ 是助手这一轮回答之前的全部内容，$y$ 是要训的回答（助手的内容和它的结束 token）。$m_t = 1$ 表示 $s_t$ 有标签、属于 $y$，否则 $m_t = 0$，标签写 -100。$\pi_\theta$ 是正在训的模型，$s_{<t}$ 是 $s_t$ 前面的 token，$\ell_t = -\log\pi_\theta(s_t \mid s_{<t})$ 是第 $t$ 个 token 的负对数概率，$\mathcal L$ 是损失。一个 batch 有 $N$ 条样本，第 $i$ 条的 $m_t$、$\ell_t$ 写作 $m_{i,t}$、$\ell_{i,t}$，它有 $M_i = \sum_t m_{i,t}$ 个有标签的 token，负对数概率之和是 $S_i = \sum_t m_{i,t}\,\ell_{i,t}$。梯度累积时一个 step 分成 $K$ 个 micro-batch，第 $k$ 个的负对数概率之和与有标签的 token 数记作 $S^{(k)}$、$M^{(k)}$。
+
+**只在回答上算。** 一条样本的损失是
+
+$$
+\mathcal L = \frac{\sum_t m_t\,\ell_t}{\sum_t m_t}
+$$
+
+多轮对话里每一轮助手的回答都可以有标签，图里两轮各有 3 个。第 $t$ 个位置的输出预测第 $t + 1$ 个 token，所以实现时 logits 去掉最后一个位置，标签去掉第一个位置。
+
+**两种平均。** 一个 batch 的损失按 token 平均是
+
+$$
+\mathcal L_\text{token} = \frac{\sum_i S_i}{\sum_i M_i}
+$$
+
+按样本平均是
+
+$$
+\mathcal L_\text{sample} = \frac{1}{N}\sum_i \frac{S_i}{M_i}
+$$
+
+按 token 平均时每个 token 的权重都是 $1/\sum_i M_i$，长样本整体分得多；按样本平均时第 $i$ 条的每个 token 权重是 $1/(N M_i)$，短样本里的每个 token 分得多。PyTorch 的 `cross_entropy` 在 `reduction='mean'` 时对没被跳过的位置平均，把整个 batch 放进一次调用，就是按 token 平均。
+
+**梯度累积。** 按 token 平均时，一个 step 分成 $K$ 个 micro-batch，和整批一起算一样的损失是
+
+$$
+\mathcal L = \sum_{k=1}^{K} \frac{S^{(k)}}{\sum_j M^{(j)}}
+$$
+
+每个 micro-batch 先各自平均再平均，得到的是 $\frac1K\sum_k S^{(k)}/M^{(k)}$，只有各个 $M^{(k)}$ 相同时才和上式相等。所以分母要在 step 开始前数好。
+
+**打包为什么和单独算一样。** 第 $t$ 个位置的输出只取决于它能看到的 token 和它们的位置编号。块对角的掩码让每个位置只看自己这条样本里不在它后面的 token，位置编号每条样本从 0 重来，于是每个位置看到的内容和位置都和这条样本单独算时一样，输出也一样（本页「手撕」一节的测试在一个小模型上逐个位置对比）。普通的因果掩码让后面的样本看到前面的样本。位置编号不重置时，用学到的绝对位置嵌入的模型（Krell 等的 `BERT`，测试里的小模型）看到的位置就和单独算时不同；RoPE 的注意力分数只取决于两个位置之差，块对角掩码下整条样本的位置一起平移不改变结果。Hugging Face 的拼平做法（2024 年 8 月的博客）要模型接受 `position_ids`，再把它传给 FlashAttention 2；`TRL` v1.20.0 的源码注释说，collator 不给每条样本自己的位置编号，样本之间就会互相看到：拼平以后没有注意力掩码，collator 从位置编号回到 0 的地方找出每条样本的起点、算出给 FlashAttention 的 `cu_seq_lens`，注释说不先算好的话，模型也会从 `position_ids` 推。所以在这条路上，用 RoPE 的模型也要重置位置编号（这一步是按源码推的）。
+
+<Callout type="warn">
+`TRL` v1.20.0 的 `assistant_only_loss` 默认是 False，`messages` 形式的对话数据默认整段都算损失，用之前要确认模板支持只算助手的部分。Hugging Face 博客里最多 2 倍吞吐的「打包」是把同一个 mini-batch 拼平，优化的步数不变，和把样本装进更少的行不是一回事。
+</Callout>
+
+## 手撕
+
+CPU 上的 PyTorch：`render` 把消息渲染成 token，`build_labels` 只给要训的角色打标签，`pack` 按顺序装行、重置位置编号，`block_causal_mask` 是块对角的因果掩码，`token_nll` 算每个位置的负对数概率，`sft_loss` 按 token 或按样本平均，`accumulate` 给出梯度累积时每个 micro-batch 的损失。`IGNORE`（-100）、`BOS`、`EOT` 和三个角色头 `HEADER` 是文件开头定义的常量，测试里把打包的一行拆回各条样本的 `per_sample` 也在同一个文件里，不在下面显示的部分。测试在一个用学到的位置嵌入的单层注意力小模型上检查，打包以后每个位置的输出和单独算时一样。
+
+<AnnotatedCode src="sft-peft/chat_template.py" region="main" />

@@ -39,7 +39,7 @@ questions:
     type: 概念
     q: 工具返回的 token 为什么要掩掉？检索结果和代码解释器的输出各有什么特别的地方？
     a: |
-      - **一般的道理。** 它们不是策略采样的：对它们算 $\nabla \log \pi$，等于让策略学着自己写出工具的输出，概率比 $\pi_\theta / \pi_\text{old}$（$\pi_\text{old}$ 是采样这批 rollout 时的策略）对它们也没有意义。掩的是 loss，不是 attention，它们照样留在上下文里。细节、容易错的地方和 Search-R1 掩与不掩的对比，见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页。
+      - **一般的道理。** 它们不是策略采样的：对它们算 $\nabla \log \pi$，等于让策略学着自己写出工具的输出，概率比 $\pi_\theta / \pi_\text{old}$（$\pi_\text{old}$ 是采样这批 rollout 时的策略）对它们也没有意义。掩的是 loss，不是 attention，它们照样留在上下文里。细节、容易错的地方和 Search-R1 掩与不掩的对比，见「从 Gym 到 LLM 环境：reset / step、多轮交互与观测掩码」那一页。SFT 里只在助手写的 token 上算损失的做法（标签写 -100），见「对话模板、loss mask 与 packing」那一页。
       - **检索结果长。** 一次检索取前 3 段文档（Search-R1 v5 附录 B 给检索内容的上限是 500 个 token），往往比策略自己写的还长；v5 §5.3 在 `Qwen2.5-7B` 的基座模型上看到，100 步以后模型越来越频繁地调用搜索，回答因为检索到的段落变长。本页图里 Search-R1 那条 rollout 有 23 个 token 来自检索器，策略写的是 21 个。检索结果的 token 比策略写的多、按 token 平均 loss 时又不掩，过半的权重就落在不是策略写的文字上。
       - **不在策略的分布里。** 文档来自外部语料，策略自己写出它的概率很低，$\log \pi$ 很负，对它们求梯度就是在学着模仿语料，和怎样查、怎样用无关。优势为正时还在教模型自己编检索结果：不调检索器也能写出像样的 `<information>`。
       - **解释器的输出。** 输出由代码决定，策略要学的是写对代码、读懂输出，不是预测输出。ReTool §2.3.2 把 `<interpreter>` 里的内容掩掉；不掩就是在教模型不经执行、直接写出一个结果。
@@ -65,7 +65,7 @@ questions:
       - **合成和真实环境一起用。** Kimi K2（2507.20534）的摘要说，后训练里有一个大规模的 agentic 数据合成流水线和一个联合的 RL 阶段，模型在真实和合成的环境里交互来提升能力；§1 说它的 RL 把可验证奖励和让模型自己按评分清单打分的奖励结合起来。
 
       **追问：工具环境能不能自动造出来？** 2026 年的 2607.15660（8 位作者，只看了摘要）提出 `ToolVerse`。摘要说，它从将近 400 个真实的 `MCP`（Model Context Protocol）服务、约 4500 个工具自动搭出可执行的训练环境，按工具之间的依赖图生成长程任务，还提出了一个按轮算相对优势的算法；摘要没有给数字。训练环境从哪来、怎样批量造和筛，见「环境规模化：真实仓库、合成环境与自动出题」那一页。
-related: [rl-env-interface, multi-turn-credit, env-scaling]
+related: [rl-env-interface, multi-turn-credit, env-scaling, chat-template]
 papers:
   - { title: "Search-R1: Training LLMs to Reason and Leverage Search Engines with Reinforcement Learning", arxiv: "2503.09516", year: 2025 }
   - { title: "ReTool: Reinforcement Learning for Strategic Tool Use in LLMs", arxiv: "2504.11536", year: 2025 }
