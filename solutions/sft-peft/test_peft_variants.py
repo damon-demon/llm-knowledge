@@ -107,12 +107,12 @@ def test_merge_gives_the_same_outputs(bias):
     assert torch.equal(layer.base.weight, w0) and not torch.equal(merged.weight, w0)
 
 
-def test_the_norm_carries_no_gradient_and_m_gets_the_same_gradient():
+def test_the_norm_carries_no_gradient_and_a_b_m_get_the_same_gradients():
     layer = trained()
     x = inputs()
     target = torch.randn(5, D_OUT, dtype=F64, generator=torch.Generator().manual_seed(7))
     loss = ((layer(x) - target) ** 2).sum()
-    gm, gb = torch.autograd.grad(loss, [layer.m, layer.B])
+    gm, gb, ga = torch.autograd.grad(loss, [layer.m, layer.B, layer.A])
     # 不 detach 范数时的梯度
     v = layer.base.weight + layer.scaling * (layer.B @ layer.A)
     w = layer.m[:, None] * v / v.norm(dim=1, keepdim=True)
@@ -120,6 +120,14 @@ def test_the_norm_carries_no_gradient_and_m_gets_the_same_gradient():
     gm_full, gb_full = torch.autograd.grad(full, [layer.m, layer.B])
     torch.testing.assert_close(gm, gm_full, rtol=0, atol=1e-10)
     assert (gb - gb_full).abs().max() > 1e-3
+    # 把范数当常数手算一遍：B 和 A 的梯度都要和它一样，A 也在训
+    v = layer.base.weight + layer.scaling * (layer.B @ layer.A)
+    w = layer.m[:, None] * v / v.detach().norm(dim=1, keepdim=True)
+    const = ((nn.functional.linear(x, w, layer.base.bias) - target) ** 2).sum()
+    gb_c, ga_c = torch.autograd.grad(const, [layer.B, layer.A])
+    torch.testing.assert_close(gb, gb_c, rtol=0, atol=1e-10)
+    torch.testing.assert_close(ga, ga_c, rtol=0, atol=1e-10)
+    assert ga.abs().max() > 1e-3
 
 
 def test_dora_extra_on_llama3_8b():
@@ -144,6 +152,16 @@ def test_the_other_counts_on_llama3_8b():
     assert prefix_params(LLAMA3_8B, 10) == 10 * 32 * 2 * 1024 == 655_360
     assert prompt_params(LLAMA3_8B, 100) == 100 * 4096 == 409_600
     assert ia3_params(LLAMA3_8B) == 32 * (1024 + 1024 + 14336) == 524_288
+
+
+def test_the_scale_and_the_counts_follow_their_arguments():
+    assert lora_scale(8, 4) == 2.0 and lora_scale(8, 4, rank_stabilized=True) == 4.0
+    assert DoRALinear(nn.Linear(D_IN, D_OUT, dtype=F64), R, 8).scaling == 2.0
+    assert DoRALinear(nn.Linear(D_IN, D_OUT, dtype=F64), R, 8, rank_stabilized=True).scaling == 4.0
+    assert adapter_params(LLAMA3_8B, 1) == 32 * 2 * (2 * 4096 + 4096 + 1) == 786_496
+    assert adapter_params(LLAMA3_8B, 32) == 32 * 2 * (2 * 32 * 4096 + 4096 + 32) == 17_041_408
+    assert prefix_params(LLAMA3_8B, 1) == 32 * 2 * 1024 == 65_536
+    assert prompt_params(LLAMA3_8B, 1) == 4096
 
 
 @pytest.mark.parametrize('bad', [0, 1.5, True])

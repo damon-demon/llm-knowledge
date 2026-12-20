@@ -46,11 +46,11 @@ class DoRALinear(nn.Module):
         return self.m[:, None] * v / norm
 
     def forward(self, x):
-        # @step:4 前向：用合成的权重乘，bias 照旧；开始时 B = 0，m 正好是 W0 每行的范数，输出和原模型一样
+        # @step:4 前向，用合成的权重乘，bias 照旧；开始时 B = 0，m 正好是 W0 每行的范数，输出和原模型一样
         return nn.functional.linear(x, self.weight(), self.base.bias)
 
     def merge(self):
-        # @step:5 合并：把合成的权重写回一个普通的 nn.Linear，推理时和原模型一样大、一样快
+        # @step:5 合并，把合成的权重写回一个普通的 nn.Linear，推理时和原模型一样大、一样快
         out = copy.deepcopy(self.base)
         with torch.no_grad():
             out.weight.copy_(self.weight())
@@ -58,7 +58,7 @@ class DoRALinear(nn.Module):
 
 
 def dora_extra(cfg, on):
-    # @step:6 DoRA 比同样的 LoRA 多的参数：每个加了 DoRA 的矩阵多 d_out 个幅度
+    # @step:6 DoRA 比同样的 LoRA 多的参数，每个加了 DoRA 的矩阵多 d_out 个幅度
     return cfg['layers'] * sum(d_out for (_, _, d_out), o in zip(shapes(cfg), on) if o)
 # @endregion
 
