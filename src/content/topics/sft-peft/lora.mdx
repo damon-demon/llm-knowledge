@@ -94,7 +94,7 @@ questions:
 
       - **常见的错。** 缩放写成 $\alpha$ 或 $r/\alpha$；$A$、$B$ 都初始化成 0（梯度永远是 0）；合并时写成 $A^\top B^\top$（是 $BA$ 的转置）；把 $A$ 写成 $r \times d_\text{out}$；忘了冻结原来的 weight 和 bias。数参数时忘了 GQA 让 `k_proj`、`v_proj` 变窄；算显存时给冻结的权重也算上优化器状态。
       - **追问：合并以后怎样换回原模型？** 减掉 $\frac{\alpha}{r} BA$ 就是 $W_0$（浮点误差以内），这也是 `peft` 里 `unmerge` 的做法。完整的实现和测试见本页「手撕」一节，测试核对开始时输出逐位不变、第一步只有 $B$ 的梯度不是 0、合并前后输出一样，以及 `Llama 3 8B` 的参数和图的读数。
-related: [zero-fsdp]
+related: [qlora, zero-fsdp]
 papers:
   - { title: "Intrinsic Dimensionality Explains the Effectiveness of Language Model Fine-Tuning", arxiv: "2012.13255", year: 2020 }
   - { title: "LoRA: Low-Rank Adaptation of Large Language Models", arxiv: "2106.09685", year: 2021 }
@@ -170,7 +170,7 @@ M_\text{LoRA} &= 2N + 16N_L
 \end{aligned}
 $$
 
-$N_L \ll N$ 时 LoRA 约是全量微调的 $1/8$，大头是冻结的 $2N$；再省就要把冻结的权重也压小，这就是 QLoRA。
+$N_L \ll N$ 时 LoRA 约是全量微调的 $1/8$，大头是冻结的 $2N$；再省就要把冻结的权重也压小，这就是 QLoRA，见「QLoRA：NF4、双重量化与微调的显存账」那一页。
 
 **训练 FLOPs。** 一个 token 的前向是 $2N_\text{mm}$。反向对输入求梯度又是 $2N_\text{mm}$，传给前面的层，冻结的层也要做；对权重求梯度的 $2N_\text{mm}$ 只有训练的参数才做。所以
 

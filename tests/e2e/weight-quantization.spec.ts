@@ -168,7 +168,7 @@ test('the figure fits, the labels fit their slots, and the sliders line up', asy
 
 test('prefill-decode points here in its derivation; activation-fp8-fp4 is related both ways', async ({ page }) => {
   await page.goto(URL);
-  await expect(page.locator('#related a')).toHaveCount(1);
+  await expect(page.locator('#related a')).toHaveCount(2);
   await expect(page.locator('#related a[href$="inference/activation-fp8-fp4/"]')).toHaveCount(1);
   await page.goto('inference/prefill-decode/');
   await expect(page.locator('.article')).toContainText(`「${TITLE}」那一页`);

@@ -1,0 +1,185 @@
+---
+title: QLoRA：NF4、双重量化与微调的显存账
+module: sft-peft
+order: 6
+summary: QLoRA 把冻结的底座量化成 4 bit，再在上面训练 16 位的 LoRA。线性层的权重存成 NF4，每次用到时临时反量化成 BF16 再乘，梯度只给 LoRA 的参数。NF4 的 16 个值取标准正态的分位数，每 64 个权重一块，按块里绝对值最大的数归一化；双重量化把每块的常数再存成 8 bit，常数从平均每个权重 0.5 bit 降到约 0.127 bit。只算模型状态，Llama 3 8B 的 7 个线性层都加 r = 64 的 LoRA 时，全量微调约 128.5 GB，LoRA 约 18.7 GB，QLoRA 约 8.4 GB。论文在 LLaMA 7B 到 65B 上比的是 16 位的 LoRA，MMLU 平均分差不多；和 16 位全量微调直接比的是 RoBERTa-large、T5 和 Alpaca 上的 LLaMA 7B，作者自己说没有在 33B、65B 上确认能追平全量微调。QLoRA 不是量化感知训练，底座量化一次就不再变。
+keyPoints:
+  - 'QLoRA（2305.14314）通过冻结的 4 bit 底座把梯度反传进 LoRA：前向和反向时把 NF4 的权重反量化成 BF16 再乘，只算 LoRA 参数的梯度。论文说这样能在一张 48 GB 的 GPU 上微调 65B 的模型，三个做法是 NF4、双重量化和分页优化器'
+  - '2305.14314 的 NF4（4-bit NormalFloat，4 bit 正态分位数格式）假设预训练的权重近似零均值的正态分布：每 64 个权重一块，除以块里绝对值最大的数落进 $[-1, 1]$，再存 16 个格点里最近的一个的下标。16 个值取标准正态的分位数，负的 7 个、正的 8 个，加上一个精确的 0；格点在 0 附近密、两头稀'
+  - '每块一个 FP32 的常数，平均每个权重 $32/64 = 0.5$ bit；双重量化把这些常数每 256 个一块再存成 8 bit，变成 $8/64 + 32/(64 \times 256) \approx 0.127$ bit，每个权重省约 0.373 bit，65B 的模型约 3 GB（2305.14314 §1、§3）'
+  - '只算模型状态（不含激活），`Llama 3 8B` 的 7 个线性层都加 $r = 64$：全量微调 128.5 GB；LoRA 冻结的参数每个 2 字节，18.7 GB；QLoRA 的线性层约 4.127 bit，嵌入、输出矩阵和 norm 留在 BF16，8.4 GB，其中 LoRA 自己的参数、梯度和 Adam 状态占 2.68 GB'
+  - '2305.14314 在 `LLaMA` 7B 到 65B 上用 `Alpaca`、`FLAN v2` 微调，5-shot MMLU 的平均分 NF4 加双重量化 53.1、16 位的 LoRA 53.0、FP4 52.2；和 16 位全量微调直接比的是 `RoBERTa-large`（`GLUE`）、`T5`（`Super-NaturalInstructions`）和 `LLaMA` 7B（`Alpaca`，图 2 只画了点），作者说没有在 33B、65B 上确认能追平全量微调'
+stats:
+  - { value: "8.4 GB", label: "Llama 3 8B 的 7 个线性层都加 r = 64 的 LoRA、每 64 个一块、开双重量化，QLoRA 只算模型状态的显存（全量微调 128.5 GB，LoRA 18.7 GB）" }
+  - { value: "0.5 → 0.127 bit", label: "每 64 个权重一个 FP32 常数时平均每个权重摊到的比特数，和双重量化以后的" }
+  - { value: "53.1 / 53.0", label: "LLaMA 7B 到 65B 在两个指令数据集上微调后的 5-shot MMLU 平均分，NF4 加双重量化对 16 位的 LoRA（2305.14314 v1 表 4）" }
+questions:
+  - id: qlora-compare
+    type: 对比
+    q: 对照本页「图示」一节，`Llama 3 8B` 的 7 个线性层都加 $r = 64$ 的 LoRA，全量微调、LoRA、QLoRA 的模型状态各要多少显存，省下的分别是哪一部分？块大小和双重量化动的是哪一段？效果上有什么证据？
+    a: |
+      - **全量微调。** 每个参数 16 字节（BF16 的权重和梯度各 2 字节，FP32 的主参数和 Adam 的两个矩各 4 字节），$16 \times 8030261248 \approx 128.5$ GB，都没算激活。
+      - **LoRA。** 冻结的参数只存一份 BF16，16.06 GB；LoRA 有 167,772,160 个参数，每个 16 字节，2.68 GB；合计 18.7 GB。省下的是冻结参数的梯度、主参数和 Adam 状态。
+      - **QLoRA。** 线性层的 6,979,321,856 个权重存成 4 bit，3.49 GB，加上量化常数 0.11 GB；嵌入、输出矩阵和 norm 的 1,050,939,392 个参数留在 BF16，2.10 GB；LoRA 照样 2.68 GB；合计 8.4 GB。比 LoRA 又省的是线性层的权重，从每个 2 字节降到约 0.52 字节。这时 LoRA 自己占了三成，$r$ 拖到 8 时 QLoRA 是 6.0 GB。
+      - **块大小和双重量化。** 只动量化常数那一段。每 64 个一块、关掉双重量化，常数是每个权重 0.5 bit，QLoRA 变成 8.7 GB；每 32 个一块、不做双重量化是 1 bit，9.1 GB。块越小，误差越小（图里每 32 个一块时 NF4 的均方误差 $7.67 \times 10^{-3}$，每 256 个一块时 $9.72 \times 10^{-3}$），常数越多，双重量化让小的块变得便宜。
+      - **在图上看。** 全量微调那一根总是超出横轴，画到头加一个箭头。LoRA 和 QLoRA 两根最右边的一段一样长，都是 LoRA 的参数、梯度和 Adam 状态，拖 $r$ 时一起变长变短；两根差在左边，LoRA 是一整段 BF16 的冻结参数，QLoRA 换成 4 bit 的权重、一小段量化常数和留在 BF16 的嵌入、输出矩阵和 norm。拖块大小、开关双重量化，横条里只有 QLoRA 的量化常数那一段变；块大小还会改下面的直方图和两种格式的均方误差，双重量化不改均方误差（按没有量化的 absmax 算）。切到 `Llama 3 70B`（每 64 个一块、开双重量化），QLoRA 一根在 $r = 64$ 时越过 48 GB 那条竖线，$r$ 降到 32 才回到线的左边。两排格点里 NF4 在 0 附近密、两头稀，INT4 等间隔，每种块大小下 NF4 的均方误差都比 INT4 小。
+      - **效果。** 2305.14314（v1 表 4）在 `LLaMA` 7B、13B、33B、65B 上用 `Alpaca` 和 `FLAN v2` 微调，5-shot MMLU 的平均分 NF4 加双重量化 53.1、16 位的 LoRA 53.0、FP4 52.2；这里的基线是 16 位的 LoRA，单个格子里 NF4 最多低 1.3 分（33B、`FLAN v2`，59.2 对 60.5）。和 16 位全量微调直接比的有三处，`RoBERTa-large` 的 `GLUE`（这一列只有 Int8 和 FP4 的 QLoRA）、80M 到 11B 的 `T5` 在 `Super-NaturalInstructions` 上的 RougeL（表 3，11B 上 NF4 加双重量化 60.9、16 位全量微调 62.0），以及 `LLaMA` 7B 在 `Alpaca` 上的 RougeL（图 2，LoRA 加在所有线性层上时 4 bit 的 QLoRA 追得上调过超参的 16 位全量微调，图里只画了点，没有给数）。作者在局限一节说没有在 33B、65B 上确认能追平 16 位的全量微调。
+      - **追问：论文说一张 48 GB 的卡能微调 65B，和图上的 70B 对得上吗？** 按本页的公式，`Llama 3 70B` 在 $r = 64$ 时是 52.8 GB，$r = 32$ 时 46.1 GB。论文用的 `LLaMA` 65B 词表只有 32000、没有 GQA，按同一个公式 $r = 64$ 时约 47.3 GB；Llama 3 的词表按配置文件是 128256（2407.21783 表 3 写作 128,000），嵌入和输出矩阵在 70B 上就有 4.2 GB。论文还靠分页优化器在显存不够时把优化器状态换到 CPU 内存，并且本页的这些数都没算激活。论文附录 G 的图 6 估计 `LLaMA` 65B 训练时一共约 45.0 GB（batch 为 1、序列长 512、开梯度检查点，输入的梯度只估了 adapter 和底座的权重、不算 attention），和本页的 47.3 GB 不是同一笔账，论文没有写 LoRA 的参数每个按几个字节算。
+  - id: qlora-nf4
+    type: 概念
+    q: NF4 是什么？16 个值为什么按标准正态的分位数取，和均匀的 INT4 格点比好在哪？
+    a: |
+      - **假设。** 2305.14314（§3）说预训练的权重通常近似零均值的正态分布；每块除以绝对值最大的数（absmax）以后都落进 $[-1, 1]$，可以用同一张表。附录 F 在 `LLaMA` 7B 上按隐藏单元做正态检验，5% 的显著性水平下 7.5% 的神经元不像正态，比预期的误报率高约 2.5 个百分点，作者说几乎都像正态，但有例外。
+      - **构造。** 分位数格点让每个区间里落进的值一样多，论文说这对零均值的正态分布是信息论最优的。为了有一个精确的 0（填充和本来就是 0 的值量化以后没有误差），又用满 16 个码，负的一边取 7 个、正的一边取 8 个，再加上 0，整体除以最大的那个，两端正好是 $-1$ 和 1。`bitsandbytes`（0.51.0）写死的表和论文附录 E 的一样，由 `create_normal_map(offset=0.9677083)` 生成：在 0.5 到 0.9677083 之间等间隔地取概率，再求标准正态的分位数。论文正文的式 (4) 写的是相邻分位数的平均，和这张表不完全一样。这样取出来的 16 个格点，每个区间在标准正态下的概率只是近似相等（`create_normal_map` 的注释也这样写）。
+      - **和 INT4 比。** 对称的 INT4 是 $-7$ 到 7 乘上 absmax/7，格点均匀，大部分值挤在中间几格，两头的格点很少用上。图里 4096 个近似正态的数、每 64 个一块：NF4 的均方误差 $8.60 \times 10^{-3}$，INT4 $11.76 \times 10^{-3}$，低约 27%（这里的 INT4 只用 15 个值）。论文表 2 在 125M 到 13B 的 `OPT`、`BLOOM`、`LLaMA`、`Pythia` 上比训练后直接量化的平均困惑度（`Pile` 的 Common Crawl）：Int4 34.34、FP4（`E2M1`）31.07、FP4（`E3M0`）29.48、NF4 加双重量化 27.41。
+      - **不是浮点格式。** 4 bit 的码只是表里的下标，没有符号、指数和尾数（`bitsandbytes` 的注释这样说）；反量化是查表再乘这一块的 absmax，量化是找最近的格点。
+      - **默认值。** `bitsandbytes` 的 `Linear4bit` 和 `transformers`（v5.27.1）的 `BitsAndBytesConfig` 默认的 4 bit 类型都是 FP4，`BitsAndBytesConfig` 默认不做双重量化、计算类型是 FP32；QLoRA 的做法要写明 `bnb_4bit_quant_type="nf4"`、`bnb_4bit_use_double_quant=True` 和 BF16 的计算类型。
+      - **追问：块大小怎么取？** 块里一个很大的值会撑大整块的 absmax，其他值都挤到 0 附近；块越小，这种影响越小，常数越多。论文用 64。分组、有效比特数和离群值的影响，见「权重量化：GPTQ、AWQ 与 4 bit 权重」那一页。
+  - id: qlora-dq
+    type: 计算
+    q: 每 64 个权重一块、absmax 存成 FP32 时，量化常数平均每个权重占多少 bit？双重量化以后呢？`Llama 3 8B` 的线性层（6,979,321,856 个权重）存成 NF4 加双重量化要多少字节，整个模型的权重呢？
+    a: |
+      - **不做双重量化。** 每 64 个权重一个 32 bit 的常数，$32/64 = 0.5$ bit，平均每个权重 4.5 bit。
+      - **双重量化。** 把这些常数当成输入再量化一次：每 256 个常数一块，存成 8 bit，每块再有一个 FP32 的常数。每个权重摊到 $8/64 + 32/(64 \times 256) = 0.125 + 0.00195 \approx 0.127$ bit，省了 $0.5 - 0.127 \approx 0.373$ bit（2305.14314 §3 的数）。常数都是正的，量化前先减掉均值，用对称的量化；`bitsandbytes`（0.51.0）里这个均值每个张量只有一个，论文的账没算它。
+      - **8B 的线性层。** $6979321856 \times 4.127 / 8 \approx 3.60 \times 10^9$ 字节，约 3.60 GB；不做双重量化是 3.93 GB，BF16 是 13.96 GB。
+      - **整个模型。** 嵌入和输出矩阵各 $128256 \times 4096$，加上 norm，一共 1,050,939,392 个参数留在 BF16，2.10 GB；权重合计约 5.70 GB。用 `peft`（v0.22.0）的 `prepare_model_for_kbit_training` 时，所有不是 4 bit 的 FP16、BF16 参数都转成 FP32，这一段变成 4.20 GB。
+      - **65B 的模型。** 每个权重省 0.373 bit，$65 \times 10^9 \times 0.373 / 8 \approx 3.0 \times 10^9$ 字节，论文（§1）说约 3 GB。
+      - **追问：第二层的 8 bit 是 FP8 吗？** 论文写的是 8 bit 的浮点；`bitsandbytes` 里第二层用的是它自己的 8 bit 动态映射表（`create_dynamic_map`），不是 `E4M3` 或 `E5M2`。
+  - id: qlora-train
+    type: 概念
+    q: QLoRA 训练时前向和反向怎么走？分页优化器解决什么问题？为什么要给所有线性层加 LoRA？训完怎样合并？
+    a: |
+      - **前向。** 存储的类型是 NF4，计算的类型是 BF16：每次用到一个线性层，先把它的权重反量化成 BF16，再做 16 位的矩阵乘，加上 LoRA 那一支（2305.14314 式 5、式 6）。
+      - **反向。** 只要 LoRA 参数的梯度，不要 4 bit 权重的梯度；但梯度要穿过每一个冻结的线性层传到前面，所以反向时同样反量化成 BF16 再乘。权重本身一直是 NF4，不更新。
+      - **速度。** 每次矩阵乘前多一步反量化。论文（v1 §1）说和 16 位的全量微调比不降低运行时间，但没有给出测量，也没有 QLoRA 和 16 位 LoRA 的训练速度对比；`QA-LoRA`（2309.14717）在一张 V100 上测了 `LLaMA-7B` 在 `Alpaca` 上训 1 万步，QLoRA 40.0 小时，它自己的 INT4 做法 21.5 小时，作者把差别主要归到 INT4 的 kernel 比 NF4 快（它的可训练参数也少，89M 对 160M）。
+      - **分页优化器。** 用 CUDA 的统一内存（unified memory）给优化器状态分配显存：显存不够时自动换到 CPU 内存，做更新时再换回来。论文说它是为了避开长序列的 mini-batch 用梯度检查点时的显存峰值，在一张 24 GB 或 48 GB 的卡上训 33B、65B 时少不了；65B、batch 16 时和普通的优化器一样快，论文没有给更多的测量。
+      - **显存花在哪里。** 论文（v1 §2）说微调的显存大多来自激活的梯度，不是学到的 LoRA 参数。它的例子：`LLaMA` 7B 在 `FLAN v2` 上 batch 为 1，LoRA 的参数（约原模型的 0.2%）只占 26 MB，LoRA 的输入梯度占 567 MB；开梯度检查点以后输入梯度降到每个序列平均 18 MB，4 bit 的底座是 5,048 MB。所以再减 LoRA 的参数省不了多少。
+      - **所有线性层。** 论文（v1 §4）在 `LLaMA` 7B、`Alpaca` 上用 RougeL 比较：照常只加在 query 和 value 上追不上全量微调，要加在每个线性层上才行；论文说都加时 $r$ 和最终结果无关（附录 A）。聊天模型的设置是 $r = 64$、$\alpha = 16$、所有线性层。
+      - **合并。** QLoRA 不是量化感知训练：底座量化一次就冻结，不用直通估计去更新量化后的权重。训完把 $\frac{\alpha}{r} BA$ 加到反量化以后的权重上，要么留着 16 位的合并模型（显存是 BF16 的），要么再量化一次，这会改变输出。`QA-LoRA`（2309.14717 v2 §3.3）先把输入在每个量化组里加起来再进 LoRA，相当于 $A$ 在同一组里的列都一样，于是 $\frac{\alpha}{r} BA$ 的每一行在同一组里是常数，合并时并进那一组的零点，合并以后仍然是 INT4（论文用 GPTQ 做非对称的分组量化，每 32 个一组）。
+      - **追问：量化误差能不能在初始化时就补上？** `LoftQ`（2310.08659 v4）同时找量化后的权重 $Q$ 和 LoRA 的初值，让 $W - Q - BA$ 尽量小（$W$ 是量化前的权重）：交替做两步，把 $W - BA$ 量化成 $Q$，再对 $W - Q$ 取秩 $r$ 的奇异值分解得到新的 $B$、$A$（开始时 $BA = 0$），只做一轮时 $Q$ 就是 QLoRA 量化出来的权重。它在 2 bit 时帮助最大（`LLAMA-2-7b` 在 2 bit 时 QLoRA 训不收敛，`LoftQ` 在 `GSM8K` 上 20.9）；4 bit 的 `LLAMA-2-13b` 在 `GSM8K` 上 QLoRA 39.9、`LoftQ` 45.0（16 位的 LoRA 43.1），7b 上 35.1 对 35.0，差不多。
+  - id: qlora-code
+    type: 手撕
+    q: 用 NumPy 写 NF4 的分块量化和反量化，算出双重量化以后每个权重的比特数，再写出全量微调、LoRA、QLoRA 只算模型状态的显存。
+    a: |
+      - **思路。** 权重每 `block` 个排成一行（一行是一块），每行除以自己的 absmax，和 16 个格点逐个比距离，存最近的下标；反量化是查表再乘回 absmax。比特数是 $4$ 加常数摊到的那部分，显存按三种做法各自的字节数加起来。
+      - **代码。**
+
+        ```python
+        def quantize_blockwise(w, levels, block=64):
+            blocks = w.reshape(-1, block)
+            absmax = np.abs(blocks).max(axis=1)
+            v = blocks / absmax[:, None]
+            codes = np.abs(v[:, :, None] - levels).argmin(axis=2)
+            return codes.astype(np.uint8), absmax
+
+        def dequantize_blockwise(codes, absmax, levels):
+            return (levels[codes] * absmax[:, None]).ravel()
+
+        def const_bits(block, dq):
+            if not dq:
+                return 32 / block
+            return 8 / block + 32 / (block * 256)
+
+        def memory(total, lin, n_lora, block, dq):
+            full = 16 * total
+            lora = 2 * total + 16 * n_lora
+            bits = 4 + const_bits(block, dq)
+            qlora = bits * lin / 8 + 2 * (total - lin) + 16 * n_lora
+            return full, lora, qlora
+        ```
+
+      - **常见的错。** 用整个张量的 absmax 而不是每块的；argmin 写在错的轴上；忘了 NF4 有 16 个值而对称的 INT4 只有 15 个；比特数忘了加常数；把嵌入和输出矩阵也算成 4 bit（v5.27.1 的 `transformers` 只把 `nn.Linear` 换成 4 bit 的层，输出矩阵默认跳过，嵌入不是 `nn.Linear`）；给 LoRA 的参数只算 2 字节。
+      - **追问：NF4 的 16 个值自己怎么算？** 在 0.5 到 0.9677083 之间等间隔取 9 个概率（去掉 0.5 剩 8 个）求分位数作为正的一边，取 8 个（剩 7 个）取负号作为负的一边，加上 0，除以最大的那个。完整的实现和测试见本页「手撕」一节，测试核对算出来的值和 `bitsandbytes` 的表只差 float32 的舍入、每块的 absmax 反量化以后一点不差、NF4 的误差在每种块大小下都比 INT4 小，以及图的读数。
+related: [lora, weight-quantization]
+papers:
+  - { title: "LoRA: Low-Rank Adaptation of Large Language Models", arxiv: "2106.09685", year: 2021 }
+  - { title: "QLoRA: Efficient Finetuning of Quantized LLMs", arxiv: "2305.14314", year: 2023 }
+  - { title: "QA-LoRA: Quantization-Aware Low-Rank Adaptation of Large Language Models", arxiv: "2309.14717", year: 2023 }
+  - { title: "LoftQ: LoRA-Fine-Tuning-Aware Quantization for Large Language Models", arxiv: "2310.08659", year: 2023 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+reviewed: false
+updated: 2026-12-20
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import QloraExplorer from '@/components/viz/QloraExplorer';
+
+## 直觉
+
+LoRA（Low-Rank Adaptation，2106.09685）只训练很少的参数，模型状态的显存还剩一大块，因为冻结的权重每个 2 字节，8B 的模型就是 16 GB。这笔账见「LoRA：低秩更新、α/r 与合并回去」那一页。QLoRA（2305.14314）把这块也压小，冻结的底座存成 4 bit，LoRA 照旧是 16 位。
+
+线性层的权重用 NF4（4-bit NormalFloat）存：每 64 个一块，除以块里绝对值最大的数，再存 16 个格点里最近的一个。格点按标准正态的分位数取，因为预训练的权重大致就是零均值的正态分布。每块的那个常数本来要 32 bit，双重量化把它们再量化一次，平均到每个权重只剩约 0.127 bit。
+
+<mark>QLoRA 省的是冻结权重的存储，算还是用 BF16 算：每次用到一个线性层，先把它反量化成 BF16 再乘，反向时也一样；只有 LoRA 的参数有梯度。底座量化一次就不再变，量化的误差留在底座里，由 LoRA 在训练里去适应。</mark>
+
+RTN、分组和有效比特数，见「权重量化：GPTQ、AWQ 与 4 bit 权重」那一页；16 字节一个参数的来历，见「ZeRO-1/2/3 与 FSDP」那一页。
+
+## 图示
+
+<QloraExplorer client:visible />
+
+上面三根横条是同一个模型三种做法的模型状态，7 个线性层都加秩 $r$ 的 LoRA。初值是 `Llama 3 8B`、$r = 64$、每 64 个一块、开双重量化：全量微调 128.5 GB，画不下；LoRA 18.7 GB，大头是冻结的 16.06 GB；QLoRA 8.4 GB，4 bit 的权重 3.49 GB、量化常数 0.11 GB、留在 BF16 的嵌入、输出矩阵和 norm 2.10 GB、LoRA 的参数、梯度和 Adam 状态 2.68 GB。关掉双重量化，常数从 0.127 bit 变成 0.5 bit，QLoRA 是 8.7 GB。换成 `Llama 3 70B`：LoRA 154.4 GB，QLoRA 52.8 GB，$r$ 降到 32 才到 46.1 GB，竖线是 24、48、80 GB 的卡。
+
+下面是 4096 个近似正态的数分块除以 absmax 以后的直方图，和 NF4、INT4 两排格点。数大多挤在 0 附近，NF4 的格点也密在那里；对称的 INT4 格点均匀，两头的格点很少用上。每 64 个一块时 NF4 的均方误差 $8.60 \times 10^{-3}$，INT4 $11.76 \times 10^{-3}$。块越大，absmax 越大，数越往中间挤，两种的误差都变大，INT4 涨得更快：每 256 个一块时是 $9.72 \times 10^{-3}$ 对 $16.09 \times 10^{-3}$。
+
+<Callout type="warn">
+
+示意，不含激活：显存只算模型状态，1 GB 按 $10^9$ 字节，激活、梯度检查点和反量化时的临时缓冲都没算。LoRA 的参数每个按 16 字节算。下面那张图用的是随机生成的近似正态的数，不是真实模型的权重；均方误差按没有量化的 absmax 算。
+
+</Callout>
+
+## 推导
+
+**记号。** $N$ 是模型的参数总数，$N_\text{lin}$ 是各层线性层的权重（嵌入、输出矩阵和 norm 不算），$N_L$ 是 LoRA 的参数；$g$ 是第一层量化的块大小，256 是双重量化的块大小。一块权重是 $w_1, \dots, w_g$，absmax 是 $c = \max_i |w_i|$；$q_0 < q_1 < \dots < q_{15}$ 是 NF4 的 16 个值，$\Phi^{-1}$ 是标准正态的分位数函数。LoRA 的 $B$、$A$、$r$、$\alpha$ 和「LoRA：低秩更新、α/r 与合并回去」那一页一样。$x$、$h$ 是线性层的输入和输出，$W^\text{NF4}$ 是存成 NF4 的权重。
+
+**NF4 的 16 个值。** 取 $\delta = 0.9677083$，正的一边是
+
+$$
+q^{+}_j = \frac{\Phi^{-1}\big(\tfrac12 + \tfrac{j}{8}(\delta - \tfrac12)\big)}{\Phi^{-1}(\delta)}
+$$
+
+$j = 1, \dots, 8$；负的一边把 8 换成 7、$j = 1, \dots, 7$，再取负号；加上 0，一共 16 个。$\Phi^{-1}(\delta) \approx 1.848$，所以两端正好是 $\pm 1$。
+
+**分块量化。** 每块存 absmax 和 $g$ 个 4 bit 的下标：
+
+$$
+k_i = \arg\min_j \left| \frac{w_i}{c} - q_j \right|, \quad \hat w_i = c \, q_{k_i}
+$$
+
+absmax 本身落在 $\pm 1$ 上，absmax 存成 FP32 时反量化以后一点不差（双重量化以后 absmax 本身有误差）；0 落在 $q_7 = 0$ 上，开不开双重量化都没有误差。
+
+**每个权重的比特数。** absmax 存成 FP32 时
+
+$$
+b = 4 + \frac{32}{g}
+$$
+
+双重量化把 absmax 每 256 个一块存成 8 bit，每块再有一个 FP32：
+
+$$
+b = 4 + \frac{8}{g} + \frac{32}{256\,g}
+$$
+
+$g = 64$ 时是 4.5 和约 4.127。
+
+**显存。** 只算模型状态，全量微调和 LoRA 是 $16N$ 和 $2N + 16N_L$。QLoRA 只把线性层量化：
+
+$$
+M_\text{QLoRA} = \frac{b}{8} N_\text{lin} + 2 (N - N_\text{lin}) + 16 N_L
+$$
+
+`Llama 3 8B` 的 $N_\text{lin}$ 是 $N$ 的 86.9%，`Llama 3 70B`（80 层、宽 8192，形状见 2407.21783 的表 3）是 97.0%；模型越大，嵌入和输出矩阵占得越少，式子的前两项（冻结的部分）越接近 $\frac{b}{8} N$。
+
+**前向和反向。** 线性层的输出是
+
+$$
+h = \operatorname{dequant}(W^\text{NF4}) \, x + \frac{\alpha}{r} B A x
+$$
+
+$\operatorname{dequant}$ 把权重还原成 BF16，乘法在 BF16 里做。反向时对输入的梯度同样乘反量化以后的权重，只有 $B$、$A$ 有梯度。
+
+## 手撕
+
+NumPy：`nf4_levels` 用标准库的 `statistics.NormalDist` 算出 NF4 的 16 个值，`int4_levels` 是对照的对称 INT4，`quantize_blockwise` 和 `dequantize_blockwise` 做分块量化和反量化，`const_bits` 算量化常数摊到每个权重的比特数，`memory` 算三种做法的模型状态。检查块大小的 `_check_block`（不是正整数就报错）、`DQ_BLOCK`（双重量化的块大小 256）、图的三个模型、样本和 `figure_readouts` 在同一个文件里，不在下面显示的部分。`BYTES_TRAIN`（每个训练的参数 16 字节）、`BYTES_FROZEN`（每个冻结的参数 2 字节）、`MODULES`（7 个线性层的名字）、`linear_params`（各层线性层的权重个数）和 `trainable`（LoRA 的参数个数）从同一个目录的 `lora_layer.py` 导入，`count_params`（参数总数）从 `transformer/params_flops.py` 导入。测试核对算出来的 16 个值和 `bitsandbytes` 的表只差 float32 的舍入、每块的 absmax 反量化以后一点不差、NF4 在每种块大小下误差都比 INT4 小、双重量化的 0.127 bit，以及显存和图的读数。
+
+<AnnotatedCode src="sft-peft/qlora_nf4.py" region="main" />

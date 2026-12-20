@@ -753,6 +753,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '标出一段文本结束的特殊 token，推理时模型写出它就停止生成。对话模型常另用一个结束一轮的 token。',
       topic: 'chat-template',
     },
+    {
+      term: 'NF4',
+      full: '4-bit NormalFloat',
+      zh: '4 bit 正态分位数格式',
+      desc: 'QLoRA 存冻结权重用的 4 bit 格式：每块权重除以块里绝对值最大的数，再存 16 个格点里最近的一个的下标；格点取标准正态的分位数，含一个精确的 0。',
+      topic: 'qlora',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
