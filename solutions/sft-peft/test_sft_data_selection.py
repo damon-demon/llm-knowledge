@@ -95,6 +95,12 @@ def test_kcenter_takes_the_farthest_point_each_time():
             kcenter_greedy(THREE, 2, first=bad)
 
 
+def test_kcenter_never_picks_a_point_twice():
+    # 重复的样本离已选的点距离是 0，也不能再选一次
+    assert kcenter_greedy([[0.0], [0.0]], 2) == [0, 1]
+    assert sorted(kcenter_greedy([[0.0], [0.0], [1.0], [1.0]], 4)) == [0, 1, 2, 3]
+
+
 def test_kcenter_breaks_ties_by_index():
     # 正方形的四个角，从 0 出发先选对角的 2；之后 1 和 3 离已选的点都正好是 1，选下标小的 1
     square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]

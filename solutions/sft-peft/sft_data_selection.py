@@ -44,13 +44,13 @@ def select_by_ifd(scores, k):
     # @step:4 去掉 IFD 大于 1 的样本，其余按 IFD 从大到小取 k 条，IFD 相同时下标小的在前
     if isinstance(k, bool) or not isinstance(k, int) or k < 0:
         raise ValueError(f'k {k} must be a non-negative integer')
-    kept = [i for i, s in enumerate(scores) if s <= 1]
     # ⚠️ IFD 大于 1 是指令和回答对不上，论文把这些样本先去掉
+    kept = [i for i, s in enumerate(scores) if s <= 1]
     return sorted(kept, key=lambda i: (-scores[i], i))[:k]
 
 
 def kcenter_greedy(emb, k, first=0):
-    # @step:5 先放 first，之后每次挑离已选的点最近距离最大的那个点，距离相同时下标小的在前
+    # @step:5 先放 first，之后每次在没选过的点里挑离已选的点最近距离最大的那个，距离相同时下标小的在前
     emb = np.asarray(emb, dtype=np.float64)
     if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= len(emb):
         raise ValueError(f'k {k} must be an integer between 1 and {len(emb)}')
@@ -58,11 +58,13 @@ def kcenter_greedy(emb, k, first=0):
         raise ValueError(f'first {first} must be an index between 0 and {len(emb) - 1}')
     chosen = [first]
     dist = np.linalg.norm(emb - emb[first], axis=1)
+    dist[first] = -np.inf
     while len(chosen) < k:
         # 💡 np.argmax 在最大值相同时返回第一个，也就是下标小的
         nxt = int(np.argmax(dist))
         chosen.append(nxt)
         dist = np.minimum(dist, np.linalg.norm(emb - emb[nxt], axis=1))
+        dist[nxt] = -np.inf
     return chosen
 # @endregion
 
