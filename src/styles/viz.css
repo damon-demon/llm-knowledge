@@ -2024,3 +2024,21 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 @media (max-width: 600px) {
   .cmp:has(.kdp) .cmp__panels { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- MtpStepper（mtp-objective）：输入的 token、各个头的目标、顺序模块拼上的嵌入、损失的权重和反传时同时放着的 logits ---------- */
+.mtx .viz-svg { max-width: 480px; margin-inline: auto; }
+.viz-svg .mtx__head { font-size: 9px; fill: var(--text-2); }
+.viz-svg .mtx__name { font-size: 10px; fill: var(--text); }
+.viz-svg .mtx__v { font-size: 9px; fill: var(--text); }
+.viz-svg .mtx__head, .viz-svg .mtx__name, .viz-svg .mtx__v { font-family: var(--font-sans); pointer-events: none; }
+.mtx__in { fill: var(--surface-2); stroke: var(--border); stroke-width: 1; }
+.mtx__cell, .mtx__logits { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: var(--accent); stroke-width: 1; }
+.mtx__emb, .mtx__trunk { fill: color-mix(in srgb, var(--ok) 16%, transparent); stroke: var(--ok); stroke-width: 1; }
+.mtx__shared { fill: var(--surface-2); stroke: var(--accent); stroke-width: 1; }
+.viz-svg .mtx__none { fill: none; stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 2; pointer-events: none; }
+.viz-svg .mtx__in { pointer-events: none; }
+.mtx__bar { fill: var(--accent); }
+.mtx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.mtx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.mtx__read b { color: var(--accent); white-space: nowrap; }
+.mtx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
