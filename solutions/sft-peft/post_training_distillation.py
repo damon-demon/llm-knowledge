@@ -1,4 +1,4 @@
-"""后训练蒸馏（post-training-distillation 的手撕题）：序列级 KD、logit 蒸馏、on-policy 蒸馏的逐 token 奖励和损失（CPU 上的 PyTorch）。
+"""后训练蒸馏（post-training-distillation 的手撕题）：序列级蒸馏、logit 蒸馏、on-policy 蒸馏的逐 token 奖励和损失（CPU 上的 PyTorch）。
 
 图的 TypeScript 孪生是 src/lib/post-distill.ts，figure 和它的 ptdReadouts 逐个对上（那部分只用 math）。
 """

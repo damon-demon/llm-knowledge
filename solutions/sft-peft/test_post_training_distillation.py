@@ -34,6 +34,8 @@ def test_logit_kd_is_forward_kl_over_the_whole_vocabulary_with_both_sides_temper
     assert abs(logit_kd_loss(S, T).item() - reverse_kl(S, T).item()) > 1e-2
     with pytest.raises(ValueError, match='temperature 0 must be positive'):
         logit_kd_loss(S, T, 0)
+    with pytest.raises(ValueError, match='temperature -1 must be positive'):
+        logit_kd_loss(S, T, -1)
 
 
 def test_the_logit_kd_gradient_is_tau_times_p_s_minus_p_t_per_position():
@@ -87,6 +89,14 @@ def test_reverse_kl_sums_over_the_whole_vocabulary_with_the_student_first():
     want = (ps * (ps.log() - pt.log())).sum(-1).mean()
     assert reverse_kl(S, T).item() == pytest.approx(want.item(), **approx)
     assert reverse_kl(S, S).item() == pytest.approx(0, abs=1e-15)
+    # 批 × 位置 × 词表：每个损失在 (B, T, V) 上等于各批的平均，换错了维度会和逐批算的对不上
+    S3, T3 = torch.stack([S, S.flip(0)]), torch.stack([T, T.flip(-1)])
+    tok3 = torch.tensor([[4, 3], [1, 0]])
+    mean = lambda f: sum(f(b) for b in range(2)) / 2
+    assert seq_kd_loss(S3, tok3).item() == pytest.approx(mean(lambda b: seq_kd_loss(S3[b], tok3[b]).item()), **approx)
+    assert logit_kd_loss(S3, T3, 2.0).item() == pytest.approx(mean(lambda b: logit_kd_loss(S3[b], T3[b], 2.0).item()), **approx)
+    assert opd_loss(S3, tok3, T3).item() == pytest.approx(mean(lambda b: opd_loss(S3[b], tok3[b], T3[b]).item()), **approx)
+    assert reverse_kl(S3, T3).item() == pytest.approx(mean(lambda b: reverse_kl(S3[b], T3[b]).item()), **approx)
 
 
 def test_the_grid_covers_both_ends_and_finds_a_student_on_its_corners():
@@ -108,6 +118,15 @@ def test_the_grid_covers_both_ends_and_finds_a_student_on_its_corners():
         teacher(5, 1)
     with pytest.raises(ValueError, match='sigma 0 must be positive'):
         student(3, 0)
+    assert len(teacher(11, 0.7)) == 12
+    with pytest.raises(ValueError, match='peak distance 12 out of range'):
+        teacher(12, 0.7)
+    with pytest.raises(ValueError, match=r'weight 0 must be in \(0, 1\)'):
+        teacher(5, 0)
+    with pytest.raises(ValueError, match='sigma -1 must be positive'):
+        student(3, -1)
+    with pytest.raises(ValueError, match='distributions over 12 and 1 tokens, not 12'):
+        kl(t, [1.0])
 
 
 def test_far_apart_peaks_spread_the_forward_student_over_the_low_tokens_and_keep_the_reverse_one_narrower():

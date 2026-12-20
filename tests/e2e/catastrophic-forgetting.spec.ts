@@ -267,7 +267,7 @@ test('the figure fits, and the labels stay on the board for every target at lamb
   await expectFiguresFit(page);
 });
 
-test('six pages point here, three list it as related both ways, and it is the ninth page of the module', async ({ page }) => {
+test('six pages point here, four list it as related both ways, and it is the ninth page of the module', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));

@@ -97,6 +97,9 @@ test('each linked line lights its student, and pointing at a student lights its 
     await expect(page.locator('[data-hl-on]'), key).toHaveCount(3);
     // 图例没有 key，点亮任何一个学生时变淡；老师那一行读数没有 key，不亮
     await expect(fig.locator('.ptd__key'), key).toHaveCSS('opacity', '0.25');
+    // 亮起的读数行有底色，老师那一行没有
+    await expect(fig.locator(`.ptd__row-read[data-hl="${key}"]`), key).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(fig.locator('.ptd__row-read--t'), key).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(fig.locator('.ptd__row-read--t[data-hl-on]'), key).toHaveCount(0);
   }
   const fig = await open(page);
@@ -123,6 +126,7 @@ test('each linked line lights its student, and pointing at a student lights its 
   for (const sel of ['rect.ptd__bar', 'circle.ptd__dot', 'path.ptd__line', 'line.ptd__axis', 'rect.ptd__swatch', 'line.ptd__swatch-line', 'text.ptd__name', 'text.ptd__col', 'text.ptd__tick'])
     expect(await pe(fig.locator(sel).first()), sel).toBe('none');
   expect(await pe(fig.locator('path.ptd__hit').first())).toBe('stroke');
+  await expect(fig.locator('path.ptd__hit').first()).toHaveCSS('stroke-width', '12px');
 });
 
 test('the code is the hand-written solution of the page, the page has six questions with one 手撕, and the glossary sends GKD here', async ({ page }) => {

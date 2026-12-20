@@ -319,7 +319,7 @@ describe('the figure', () => {
     expect(html).toContain('<input type="range" min="2" max="6" step="1" aria-valuetext="5" value="5"/>');
     expect(html).toContain('<input type="range" min="0" max="3" step="1" aria-valuetext="70%" value="1"/>');
     expect(html).toContain('<figure class="viz-explorable" aria-label="同一个老师、两个方向的 KL：拖动老师两个峰的距离和主峰占比，看前向 KL 和反向 KL 各自挑出的单峰学生">');
-    expect(html).toContain('<p class="ptd__note">示意：12 个 token 上编的老师分布，两个高斯形的峰（σ = 0.7）；学生只能是一个高斯形的峰，峰的位置每 0.25 一格、σ 从 0.5 到 6 每 0.25 一格，在网格上逐个试。前向 KL 要学生在老师有概率的每个地方都给概率，峰离得远时它变宽、跨过两个峰，在老师几乎不给的 token 上放了不少概率；反向 KL 只在学生自己给概率的地方算，峰距 4 以上时它贴着主峰。列号是警示色的是老师给的概率不到 1% 的 token。学生表达力够时，两个方向的最优解都是老师本身，这里的差别来自学生太简单。</p>');
+    expect(html).toContain('<p class="ptd__note">示意：12 个 token 上编的老师分布，两个高斯形的峰（σ = 0.7）；学生只能是一个高斯形的峰，峰的位置每 0.25 一格、σ 从 0.5 到 6 每 0.25 一格，在网格上逐个试。前向 KL 要学生在老师有概率的每个地方都给概率，峰离得远时它变宽，在老师几乎不给的 token 上放了不少概率；反向 KL 只在学生自己给概率的地方算，峰距 4 以上时它贴着主峰。列号是警示色的是老师给的概率不到 1% 的 token。学生表达力够时，两个方向的最优解都是老师本身，这里的差别来自学生太简单。</p>');
     expect(html).not.toContain('这时它贴着主峰');
   });
 });

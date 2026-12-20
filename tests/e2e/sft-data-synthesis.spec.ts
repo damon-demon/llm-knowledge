@@ -254,7 +254,7 @@ test('the figure fits, and the labels stay on the board at the corners of the sl
   await expectFiguresFit(page);
 });
 
-test('seven pages point here, three list it as related both ways, and it is the fourth page of the module', async ({ page }) => {
+test('seven pages point here, four list it as related both ways, and it is the fourth page of the module', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));

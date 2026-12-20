@@ -184,7 +184,7 @@ test('the panels sit two by two on desktop and stack on mobile, with no arrows, 
   await expectFiguresFit(page);
 });
 
-test('synthetic-data points here and lists it as related both ways, and it is the eighth page of the module', async ({ page }) => {
+test('synthetic-data and post-training-distillation point here and list it as related both ways, and it is the eighth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
   expect(related).toEqual(['synthetic-data', 'mtp-objective', 'mid-training-annealing', 'post-training-distillation']);
