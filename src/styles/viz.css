@@ -2258,3 +2258,26 @@ html[data-hl-active] .viz-svg .cfx__key { opacity: 0.25; }
 .cfx__read b { color: var(--accent); white-space: nowrap; }
 .cfx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .cfx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- DistillExplorer（post-training-distillation 的 Explorable；数据和几何在 src/lib/post-distill.ts） ---------- */
+.viz-svg .ptd__name { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .ptd__col, .viz-svg .ptd__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .ptd__col--low { fill: var(--warn-text); font-weight: 600; }
+.ptd__axis { stroke: var(--border); stroke-width: 1; }
+.ptd__bar, .ptd__swatch { fill: color-mix(in srgb, var(--text-2) 35%, transparent); stroke: none; }
+.ptd__line { fill: none; stroke-width: 2; }
+.ptd__swatch-line { stroke-width: 2; }
+.ptd__fit--fwd .ptd__line, .ptd__swatch-line--fwd { stroke: var(--accent); }
+.ptd__fit--rev .ptd__line, .ptd__swatch-line--rev { stroke: var(--viz-latent); }
+.ptd__fit--fwd .ptd__dot { fill: var(--accent); stroke: none; }
+.ptd__fit--rev .ptd__dot { fill: var(--viz-latent); stroke: none; }
+/* 线很细也好指：每条折线下面垫一条透明的宽线接指针；柱子、点、轴线、字和图例不接 */
+.viz-svg .ptd__bar, .viz-svg .ptd__line, .viz-svg .ptd__dot, .viz-svg .ptd__axis, .viz-svg .ptd__key, .viz-svg .ptd__name, .viz-svg .ptd__col, .viz-svg .ptd__tick { pointer-events: none; }
+.viz-svg .ptd__hit, .viz-svg [data-hl-on] .ptd__hit { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
+/* 图例没有 key：点亮任何一个学生时跟着变淡 */
+html[data-hl-active] .viz-svg .ptd__key { opacity: 0.25; }
+.ptd__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.ptd__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.ptd__read b { color: var(--accent); white-space: nowrap; }
+.ptd__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.ptd__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
