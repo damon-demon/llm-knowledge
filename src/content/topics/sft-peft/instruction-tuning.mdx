@@ -57,11 +57,11 @@ questions:
     a: |
       - **按手里的信号分。** 有示范、要学新的格式或行为时用 SFT，它直接告诉模型这里该写什么，便宜也稳定。没有现成的好回答，只有验证器、reward model 或偏好，或者要在模型自己的分布上改进时用 RL。RL 的样本是模型自己采的，没有 exposure bias。加了 baseline 以后，采到的错的回答自己会得到往下压的梯度；只在对的回答上做 SFT 时这些回答被丢掉，只因为概率要归一化才间接变小（「策略梯度定理与 REINFORCE」那一页）。
       - **两者的联系。** 从当前模型采样、只留下判对的再做 SFT（拒绝采样微调），在同一道题上和策略梯度同向，样本多时长短是它的 $1/J$ 倍，$J$ 是这道题的通过率（「策略梯度定理与 REINFORCE」那一页「推导」一节讲和 SFT 的关系的那一段）。
-      - **SFT 记忆、RL 泛化？** 2501.17161 用 `Llama-3.2-Vision-11B`，在算 24 点的纸牌游戏 `GeneralPoints` 和街景导航 `V-IRL` 上比较，两边都从同一个先做过 SFT 的检查点出发，按训练的算力画曲线（§5）。没见过的规则（J、Q、K 当 11、12、13，训练时都当 10）下，纯文字版的 `GeneralPoints` 上 RL 把成功率从 11.5% 提到 15.0%，SFT 降到 3.4%（§5.1）。但底座不遵循指令时 SFT 对 RL 是必要的，直接在底座上做端到端 RL（纯文字版的 `GeneralPoints`）都没有涨（§5.4）；作者说这和 DeepSeek-R1 不用 SFT 的结果不矛盾，因为底座不同（「R1 式 RL：推理模型是怎么训出来的」那一页）。
+      - **SFT 记忆、RL 泛化？** 2501.17161 用 `Llama-3.2-Vision-11B`，在算 24 点的纸牌游戏 `GeneralPoints` 和街景导航 `V-IRL` 上比较，两边都从同一个先做过 SFT 的检查点出发，按训练的算力画曲线（§5）。没见过的规则（J、Q、K 当 11、12、13，训练时都当 10）下，纯文字版的 `GeneralPoints` 上 RL 把成功率从 11.5% 提到 15.0%，SFT 降到 3.4%（§5.1）。但底座不遵循指令时 SFT 对 RL 是必要的，直接在底座上做端到端 RL（纯文字版的 `GeneralPoints`）都没有涨（§5.4）；作者说这和 DeepSeek-R1 不用 SFT 的结果不矛盾，因为底座不同（「R1 式 RL：推理模型是怎么训出来的」那一页）。这一篇看的是没见过的规则上的泛化；新任务学得一样好时 RL 往往比 SFT 少忘原有的能力，是另一件事，见「灾难性遗忘：怎样测、为什么 SFT 忘得多、怎样缓解」那一页。
       - **有条件的泛化。** 2604.06628（11 位作者）指出 2501.17161 训练时没有长 CoT 的监督（§1），它自己在 `Qwen3-14B-Base` 等底座上，用 20,480 条 `Qwen3-32B` 生成的数学长 CoT 做推理 SFT（§2.1）。跨领域的表现先降后升，训练短的 checkpoint 可能低估泛化（§3.1）；低质量的解答普遍伤泛化，验证过的长 CoT 稳定地有收益（§4）；能力强的底座更容易学到可迁移的做法，例如回溯，弱的倾向于只模仿表面的冗长（§5）；推理变好的同时安全变差（§6）。
       - **实际的流程。** InstructGPT 是 SFT、训练 reward model、PPO 三步（「RLHF 流程、RLAIF 与 Constitutional AI」那一页）；Tulu 3（2411.15124 v5 §2.3）公开了 SFT、DPO、RLVR 的完整流程，SFT 先把各项技能拉起来，后面两步在它的基础上调。2603.13985（6 位作者）梳理了 2023 到 2025 年的应用研究，说后训练正在快速转向两者结合的做法（摘要）。
       - **追问：SFT 泛化差，是方法的问题还是数据的问题？** 2026 年的 2611.14912（6 位作者，只看了摘要）：摘要说，它在 Qwen2.5 和 Qwen3 系列上从 SFT 数据的角度重看「SFT 记忆、RL 泛化」，精心混合的 SFT 数据明显好于只由一个更大的模型生成的数据。摘要说，让 SFT 和 RL 的正确 rollout 数相同时 SFT 的泛化大大改善，让总的 rollout 预算相同时 SFT 泛化得和 RL 一样好。摘要说，更大的数据集覆盖更多尾部的解法，这些解法带来能泛化的推理信号。同年的 2611.38365（2 位作者，只看了摘要）：摘要说，它在一个有 119 个原语的类型化领域专用语言上做程序合成，底座在微调前完全不会。摘要说，在 `Qwen3-8B` 上（4B、32B 和 `Llama-3.1-8B` 上复现）组合能力是在 SFT 阶段建立的，取决于 SFT 数据在结构上和观测上是否不可约；之后用结果奖励的 GRPO 或 PPO 只维持、不扩展这种能力。
-related: [chat-template, sft-data-selection, sft-data-synthesis, mid-training-annealing]
+related: [chat-template, sft-data-selection, sft-data-synthesis, catastrophic-forgetting, mid-training-annealing]
 papers:
   - { title: "Finetuned Language Models Are Zero-Shot Learners", arxiv: "2109.01652", year: 2021 }
   - { title: "Multitask Prompted Training Enables Zero-Shot Task Generalization", arxiv: "2110.08207", year: 2021 }

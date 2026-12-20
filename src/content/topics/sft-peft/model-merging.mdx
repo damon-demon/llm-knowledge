@@ -70,7 +70,7 @@ questions:
       - **把几个能力专家合成一个。** 数学、代码、对话的专家从同一个底座微调出来，用任务算术、TIES 或先 DARE 再合并。DARE 论文用 DARE 加任务算术把两个基于 `Mistral-7B-v0.1` 的模型合起来，到 2024 年 1 月 28 日为止在 Open LLM Leaderboard 的 7B 模型里排第一（2311.03099 v3 §4.3、附录 A.5）。社区常用的 `mergekit`（v0.1.5）还有 `SLERP`，只合并两个模型，沿球面插值。进化式的合并（2403.13187）用进化算法搜合并的配方，把日语模型和两个数学模型合成 7B 的日语数学模型，`MGSM-JA` 上是 52.0%，最好的源模型是 30.0%（表 1）。
       - **规模和底座。** 2410.03617 在 1B 到 64B 的 `PaLM-2` 和指令微调过的 `PaLM-2-IT` 上比了平均、任务算术、`DARE-TIES` 和 TIES：专家从零样本好的强底座（指令微调过的 `PaLM-2-IT`）微调出来时比从只预训练的 `PaLM-2` 出来好合并，模型越大越好合并、能合并的专家越多；合并 8 个大的专家时，在留出的任务上常常比多任务训练的模型泛化得好；规模大时几种合并做法差别不大。
       - **同一次训练的 checkpoint。** 退火以后平均几次退火的结果，见「Mid-training 与退火：最后阶段喂什么数据」那一页。
-      - **合并回底座，减少遗忘。** `WiSE-FT` 把微调后的模型往零样本的底座拉回一部分，换回分布外的鲁棒性。微调为什么会遗忘、还有哪些办法，留给本模块后面讲灾难性遗忘的那一页。
+      - **合并回底座，减少遗忘。** `WiSE-FT` 把微调后的模型往零样本的底座拉回一部分，换回分布外的鲁棒性。微调为什么会遗忘、还有哪些办法，见「灾难性遗忘：怎样测、为什么 SFT 忘得多、怎样缓解」那一页。
       - **什么时候会崩。** 底座不同、学习率太大走得远（model soups 的 barrier）、增量太大（持续预训练，DARE 不能用）、任务之间冲突大、合并的模型太多而模型太小（2410.03617）。合并前后都要在每个源任务上测一遍，留一个验证集挑 $\lambda$ 和 $k$。综述见 2603.09938（2 位作者）。
       - **追问：合并会不会崩，能不能事先知道？** 2026 年的 2610.03199（6 位作者，只看了摘要）：摘要说，平均时去掉的能量等于各个专家的任务向量之间的方差，作者把它当作干扰的度量，在一个噪声模型下得到合并前就能算的分数；四个模型家族的二十二种合并配置里，只有破坏性的超过阈值。摘要说，专家之间符号冲突的统计量（TIES 这类做法针对的东西）反而是反向的预测指标（anti-predictive）；十四个合并在评测前做了预测，对了十二个。
       - **追问：RL 训出的专家、MoE 合并起来有什么不同？** 2026 年的 2606.02252（9 位作者，只看了摘要）：摘要说，把 RL 得到的任务向量分成主导的奇异方向和其余的残差以后，两部分各自都能恢复相当多的行为，主导部分更集中、专家之间更容易冲突，残差更分散，是更稳的合并基础。同年的 2606.03391（6 位作者，只看了摘要）：摘要说，合并 MoE 以后 router 可能把 token 派给不合适的 expert（作者叫它 routing breakdown），softmax 和 top-k 对参数的扰动敏感，预训练时的负载均衡约束又放大了这种敏感。摘要说，它用二阶的曲率信息、不训练就重新校准 router（`HARC`），在数学推理和代码生成上缓解了这个问题。MoE 的路由见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页。
@@ -131,7 +131,7 @@ papers:
   - { title: "When Model Merging Breaks Routing: Training-Free Calibration for MoE", arxiv: "2606.03391", year: 2026 }
   - { title: "Asymmetric Collapse in Model Merging: When Refusal Overwrites Recognition", arxiv: "2607.27240", year: 2026 }
   - { title: "Predicting and Repairing Merge Collapse in Large Language Models", arxiv: "2610.03199", year: 2026 }
-related: [lora, peft-variants, mid-training-annealing]
+related: [lora, peft-variants, catastrophic-forgetting, mid-training-annealing]
 reviewed: false
 updated: 2026-12-20
 ---

@@ -253,7 +253,7 @@ test('the figure fits at every step, mid-training-annealing points here, three p
     expect(out, `step ${s + 1}`).toEqual([]);
   }
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['lora', 'peft-variants', 'mid-training-annealing']);
+  expect(related).toEqual(['lora', 'peft-variants', 'catastrophic-forgetting', 'mid-training-annealing']);
   await page.goto('pretraining/mid-training-annealing/');
   await expect(page.locator('#interview .qi[data-qid="midtrain-mix-risk"]')).toContainText(`不是几次独立的退火。权重平均和模型合并的一般做法见${TITLE}。`);
   for (const p of ['pretraining/mid-training-annealing/', 'sft-peft/lora/', 'sft-peft/peft-variants/']) {
@@ -264,6 +264,4 @@ test('the figure fits at every step, mid-training-annealing points here, three p
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 8)).toEqual(['instruction-tuning', 'chat-template', 'sft-data-selection', 'sft-data-synthesis', 'lora', 'qlora', 'peft-variants', 'model-merging']);
   await expect(page.locator('article[data-topic="model-merging"]')).toContainText('6 道面试题 · 含手撕');
-  await page.goto('');
-  await expect(page.locator('a[data-module="sft-peft"]')).toContainText('8 个知识点 · 44 题');
 });

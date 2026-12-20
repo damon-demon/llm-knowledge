@@ -781,6 +781,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '合并前处理任务向量的一种做法：每个增量以概率 p 置 0，留下的乘上 1/(1 − p)，期望不变；常接在任务算术或 TIES 前面。',
       topic: 'model-merging',
     },
+    {
+      term: 'EWC',
+      full: 'Elastic Weight Consolidation',
+      zh: '弹性权重巩固',
+      desc: '持续学习里防遗忘的一种正则：按 Fisher 信息给每个参数加权，罚它离旧任务的解的平方距离，前面乘 γ/2。',
+      topic: 'catastrophic-forgetting',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
