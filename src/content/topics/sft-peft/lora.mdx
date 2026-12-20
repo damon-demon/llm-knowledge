@@ -60,7 +60,7 @@ questions:
       - **差不多的情形。** LoRA Without Regret 说，在小到中等规模的指令微调和推理数据（`Tulu3`、`OpenThoughts3`，比的是对数损失）上，LoRA 加在所有层、学习率取约 10 倍时和全量微调一样；RL 里秩 1 也和全量微调一样，博客说是在 RL 的噪声允许的精度内（`Llama-3.1-8B` 上的 MATH 等数学题，`Qwen3-8B-Base` 上的 `DeepMath`）。它的解释是 RL 每条回答带的信息很少：约 1 万道题、每道 32 个回答，按每个回答 1 比特算只有约 32 万比特，而秩 1、7 个矩阵都加的 LoRA 也有 2,621,440 个参数（按本页的形状算）。
       - **不够的情形。** 2405.09673（v2）在 `Llama-2-7B` 上做代码和数学：持续预训练（最多 200 亿 token）里 LoRA 每种配置都不如全量微调；指令微调（代码约 11 万对、数学约 40 万对）要较高的秩才追得上，代码上尤其如此，$r = 256$ 训 4 个 epoch 的 `HumanEval` 0.498 才和全量微调 8 个 epoch 的 0.497 持平；数学上 $r = 64$ 训 4 个 epoch 已经到 0.624，$r = 256$ 的 GSM8K 最好 0.634，全量微调 0.642。它还发现，代码的持续预训练里从最早的 2.5 亿个 token 起，全量微调的权重改动要解释 90% 的方差所需的秩就是常见 LoRA 的 10 到 100 倍，训得越多越高。LoRA Without Regret 也说数据量超出 LoRA 的容量时学得更慢；有些情形下 batch 很大时 LoRA 比全量微调吃亏，调高秩也补不回来。
       - **忘得少。** 同一篇（2405.09673）用 `HellaSwag`、`ARC-Challenge`、`WinoGrande` 的平均分衡量遗忘：LoRA 忘得比全量微调少，忘多少随秩变，比权重衰减和 dropout 更能防遗忘；数学上 $r = 256$ 时几乎和全量微调忘得一样多。灾难性遗忘本身留给本模块后面的一页。
-      - **怎么用。** 2405.09673（v2 §4.7；v1 推荐的秩是 16）建议用 LoRA 做指令微调、不做持续预训练，显存够时 7 个矩阵都加、$r = 256$，$\alpha = 2r$，学习率在 $10^{-5}$ 到 $5 \times 10^{-4}$ 之间取能稳定训练的最大值。各种 LoRA 变体在调好学习率以后差别不大，2602.04998（v2）比较了 9 种变体，峰值都在 1 到 2 个百分点以内（9 种一起比的只有 `Qwen3-0.6B` 的数学和 `Gemma-3-1B` 的常识推理）。
+      - **怎么用。** 2405.09673（v2 §4.7；v1 推荐的秩是 16）建议用 LoRA 做指令微调、不做持续预训练，显存够时 7 个矩阵都加、$r = 256$，$\alpha = 2r$，学习率在 $10^{-5}$ 到 $5 \times 10^{-4}$ 之间取能稳定训练的最大值。各种 LoRA 变体在调好学习率以后差别不大，2602.04998（v2）比较了 9 种变体，峰值都在 1 到 2 个百分点以内（9 种一起比的只有 `Qwen3-0.6B` 的数学和 `Gemma-3-1B` 的常识推理）。这些变体各改了 LoRA 的哪一处，见「LoRA 的变体与其他 PEFT 做法」那一页。
   - id: lora-code
     type: 手撕
     q: 用 PyTorch 写一个 `LoRALinear`：冻结一个 `nn.Linear`，加上 $B$ 和 $A$，写出前向和合并回权重；再写出一个矩阵加 LoRA 时的参数个数。
@@ -94,7 +94,7 @@ questions:
 
       - **常见的错。** 缩放写成 $\alpha$ 或 $r/\alpha$；$A$、$B$ 都初始化成 0（梯度永远是 0）；合并时写成 $A^\top B^\top$（是 $BA$ 的转置）；把 $A$ 写成 $r \times d_\text{out}$；忘了冻结原来的 weight 和 bias。数参数时忘了 GQA 让 `k_proj`、`v_proj` 变窄；算显存时给冻结的权重也算上优化器状态。
       - **追问：合并以后怎样换回原模型？** 减掉 $\frac{\alpha}{r} BA$ 就是 $W_0$（浮点误差以内），这也是 `peft` 里 `unmerge` 的做法。完整的实现和测试见本页「手撕」一节，测试核对开始时输出逐位不变、第一步只有 $B$ 的梯度不是 0、合并前后输出一样，以及 `Llama 3 8B` 的参数和图的读数。
-related: [qlora, zero-fsdp]
+related: [qlora, peft-variants, zero-fsdp]
 papers:
   - { title: "Intrinsic Dimensionality Explains the Effectiveness of Language Model Fine-Tuning", arxiv: "2012.13255", year: 2020 }
   - { title: "LoRA: Low-Rank Adaptation of Large Language Models", arxiv: "2106.09685", year: 2021 }

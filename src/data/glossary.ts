@@ -760,6 +760,13 @@ export const GLOSSARY: GlossaryData = {
       desc: 'QLoRA 存冻结权重用的 4 bit 格式：每块权重除以块里绝对值最大的数，再存 16 个格点里最近的一个的下标；格点取标准正态的分位数，含一个精确的 0。',
       topic: 'qlora',
     },
+    {
+      term: 'PEFT',
+      full: 'Parameter-Efficient Fine-Tuning',
+      zh: '参数高效微调',
+      desc: '冻结预训练模型的大部分参数，只训练新加的或选出来的一小部分，省下其余参数的梯度和优化器状态，每个任务也只存这一小部分；LoRA、adapter、prompt tuning 都属于这一类。',
+      topic: 'peft-variants',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

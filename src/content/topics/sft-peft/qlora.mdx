@@ -56,7 +56,7 @@ questions:
       - **显存花在哪里。** 论文（v1 §2）说微调的显存大多来自激活的梯度，不是学到的 LoRA 参数。它的例子：`LLaMA` 7B 在 `FLAN v2` 上 batch 为 1，LoRA 的参数（约原模型的 0.2%）只占 26 MB，LoRA 的输入梯度占 567 MB；开梯度检查点以后输入梯度降到每个序列平均 18 MB，4 bit 的底座是 5,048 MB。所以再减 LoRA 的参数省不了多少。
       - **所有线性层。** 论文（v1 §4）在 `LLaMA` 7B、`Alpaca` 上用 RougeL 比较：照常只加在 query 和 value 上追不上全量微调，要加在每个线性层上才行；论文说都加时 $r$ 和最终结果无关（附录 A）。聊天模型的设置是 $r = 64$、$\alpha = 16$、所有线性层。
       - **合并。** QLoRA 不是量化感知训练：底座量化一次就冻结，不用直通估计去更新量化后的权重。训完把 $\frac{\alpha}{r} BA$ 加到反量化以后的权重上，要么留着 16 位的合并模型（显存是 BF16 的），要么再量化一次，这会改变输出。`QA-LoRA`（2309.14717 v2 §3.3）先把输入在每个量化组里加起来再进 LoRA，相当于 $A$ 在同一组里的列都一样，于是 $\frac{\alpha}{r} BA$ 的每一行在同一组里是常数，合并时并进那一组的零点，合并以后仍然是 INT4（论文用 GPTQ 做非对称的分组量化，每 32 个一组）。
-      - **追问：量化误差能不能在初始化时就补上？** `LoftQ`（2310.08659 v4）同时找量化后的权重 $Q$ 和 LoRA 的初值，让 $W - Q - BA$ 尽量小（$W$ 是量化前的权重）：交替做两步，把 $W - BA$ 量化成 $Q$，再对 $W - Q$ 取秩 $r$ 的奇异值分解得到新的 $B$、$A$（开始时 $BA = 0$），只做一轮时 $Q$ 就是 QLoRA 量化出来的权重。它在 2 bit 时帮助最大（`LLAMA-2-7b` 在 2 bit 时 QLoRA 训不收敛，`LoftQ` 在 `GSM8K` 上 20.9）；4 bit 的 `LLAMA-2-13b` 在 `GSM8K` 上 QLoRA 39.9、`LoftQ` 45.0（16 位的 LoRA 43.1），7b 上 35.1 对 35.0，差不多。
+      - **追问：量化误差能不能在初始化时就补上？** `LoftQ`（2310.08659 v4）同时找量化后的权重 $Q$ 和 LoRA 的初值，让 $W - Q - BA$ 尽量小（$W$ 是量化前的权重）：交替做两步，把 $W - BA$ 量化成 $Q$，再对 $W - Q$ 取秩 $r$ 的奇异值分解得到新的 $B$、$A$（开始时 $BA = 0$），只做一轮时 $Q$ 就是 QLoRA 量化出来的权重。它在 2 bit 时帮助最大（`LLAMA-2-7b` 在 2 bit 时 QLoRA 训不收敛，`LoftQ` 在 `GSM8K` 上 20.9）；4 bit 的 `LLAMA-2-13b` 在 `GSM8K` 上 QLoRA 39.9、`LoftQ` 45.0（16 位的 LoRA 43.1），7b 上 35.1 对 35.0，差不多。用权重的主成分初始化、只量化残差的 QPiSSA，见「LoRA 的变体与其他 PEFT 做法」那一页「面试追问」一节里讲 LoRA+ 和 PiSSA 的那道题。
   - id: qlora-code
     type: 手撕
     q: 用 NumPy 写 NF4 的分块量化和反量化，算出双重量化以后每个权重的比特数，再写出全量微调、LoRA、QLoRA 只算模型状态的显存。
@@ -90,7 +90,7 @@ questions:
 
       - **常见的错。** 用整个张量的 absmax 而不是每块的；argmin 写在错的轴上；忘了 NF4 有 16 个值而对称的 INT4 只有 15 个；比特数忘了加常数；把嵌入和输出矩阵也算成 4 bit（v5.27.1 的 `transformers` 只把 `nn.Linear` 换成 4 bit 的层，输出矩阵默认跳过，嵌入不是 `nn.Linear`）；给 LoRA 的参数只算 2 字节。
       - **追问：NF4 的 16 个值自己怎么算？** 在 0.5 到 0.9677083 之间等间隔取 9 个概率（去掉 0.5 剩 8 个）求分位数作为正的一边，取 8 个（剩 7 个）取负号作为负的一边，加上 0，除以最大的那个。完整的实现和测试见本页「手撕」一节，测试核对算出来的值和 `bitsandbytes` 的表只差 float32 的舍入、每块的 absmax 反量化以后一点不差、NF4 的误差在每种块大小下都比 INT4 小，以及图的读数。
-related: [lora, weight-quantization]
+related: [lora, peft-variants, weight-quantization]
 papers:
   - { title: "LoRA: Low-Rank Adaptation of Large Language Models", arxiv: "2106.09685", year: 2021 }
   - { title: "QLoRA: Efficient Finetuning of Quantized LLMs", arxiv: "2305.14314", year: 2023 }

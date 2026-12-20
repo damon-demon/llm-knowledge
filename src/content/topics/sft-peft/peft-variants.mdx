@@ -1,0 +1,194 @@
+---
+title: LoRA 的变体与其他 PEFT 做法
+module: sft-peft
+order: 7
+summary: LoRA 的变体各改它的一处。DoRA 把权重拆成幅度和方向，幅度直接训，方向用 LoRA 训；rsLoRA 把缩放从 α/r 改成 α/√r，秩变大时更新不再跟着变小；LoRA+ 给 B 更大的学习率；PiSSA 用权重最大的几个奇异值和奇异向量初始化；VeRA 让各层共享一对冻结的随机矩阵，每层只训两个向量。LoRA 以外的做法改的位置不同：adapter 在每层里串两个瓶颈 MLP，推理多出这两段计算；prefix tuning 在每层的注意力里加可训练的键和值，prompt tuning 只在输入前面加向量；还有用学到的向量缩放键、值和 FFN 激活的做法。能合并回权重的，推理没有额外开销。有比较发现，各自调好学习率以后，几种 LoRA 变体和 LoRA 的峰值相差都在 1 到 2 个百分点以内。
+keyPoints:
+  - 'DoRA（2402.09353）把权重写成幅度乘方向：$\hat W = W_0 + \frac{\alpha}{r} BA$ 每一行除以自己的范数，再乘这一行的幅度 $m_i$。$m$ 直接训、初始化成 $W_0$ 每行的范数，方向用 LoRA 训，开始时和原模型一样；训完合并回权重，推理没有额外开销。v6 表 1 里 `LLaMA-7B` 在 8 个常识推理任务上平均 78.4，同样秩（32）的 LoRA 74.7'
+  - 'rsLoRA（2312.03732，1 位作者）把缩放从 $\alpha/r$ 改成 $\alpha/\sqrt r$。这篇论文在 $r \to \infty$ 的极限下、对初始化取期望、用 SGD 证明，缩放是 $\Theta(1/\sqrt r)$ 时 adapter 的输出和回传的梯度才保持 $\Theta(1)$，否则秩足够大时学习会塌下去或不稳；`Llama 2` 在 2 万条 `OpenOrca` 上，$\alpha/r$ 下各个秩的训练困惑度差不多，$\alpha/\sqrt r$ 下秩大的更低'
+  - '2602.04998（v2）在 0.6B 到 13B 的模型上对学习率、batch、秩和训练时长做网格搜索（学习率每个组合都调，其余的只在选定的组合上调）：不同的变体偏好不同的学习率，各自调好以后，9 种变体和 LoRA 的峰值都在 1 到 2 个百分点以内（9 种一起比的只有 `Qwen3-0.6B` 的数学和 `Gemma-3-1B` 的常识推理）。LoRA+（2402.12354）改的是学习率，$\eta_B = \lambda \eta_A$；PiSSA（2404.02948）改的是初始化'
+  - 'VeRA（2310.11454）让所有层共享一对冻结的随机矩阵 $\tilde B$、$\tilde A$，每个矩阵只训两个向量，$d_\text{out} + r$ 个参数。v2 表 4 里 `Llama 2 7B` 在 `Alpaca` 上指令微调，`MT-Bench` 5.08 用 160 万个参数，$r = 64$ 的 LoRA 5.19 用 1.599 亿个'
+  - 'adapter（1902.00751）在每层串两个瓶颈 MLP，合并不了；2106.09685 v2 表 1 在 `GPT-2 medium` 上测，batch 为 1、序列长 128 时一次前向慢 20.7% 到 30.3%。prefix tuning（2101.00190）给每层加可训练的键和值，prompt tuning（2104.08691）只在输入前面加，在 `T5` 上到 11B 才追上全量微调；`(IA)³`（2205.05638）的向量初始化成 1，只服务一个任务时可以乘进权重'
+stats:
+  - { value: "0.52% / 0.54%", label: "Llama 3 8B 的 7 个线性层都加 r = 16，LoRA 和 DoRA 的可训练参数占全部参数的比例" }
+  - { value: "78.4 / 74.7", label: "LLaMA-7B 在 8 个常识推理任务上的平均准确率，DoRA 对同样秩的 LoRA（2402.09353 v6 表 1）" }
+  - { value: "1 到 2 个百分点", label: "各自调好学习率以后，9 种 LoRA 变体和 LoRA 的峰值之差都在这个范围以内（2602.04998 v2，9 种一起比的只有 Qwen3-0.6B 的数学和 Gemma-3-1B 的常识推理）" }
+questions:
+  - id: peftvar-compare
+    type: 对比
+    q: 对照本页「图示」一节，LoRA、DoRA、VeRA、adapter、prefix tuning 和 prompt tuning、`(IA)³` 各改了模型的哪里？训练多少参数，训完能不能合并回权重？
+    a: |
+      - **改哪里。** LoRA、DoRA、VeRA 都改线性层的权重：DoRA 多一个每行的幅度，VeRA 的低秩矩阵是各层共享、冻结的随机矩阵，只训两个向量。adapter 在注意力和 FFN 的输出后面各串一个瓶颈 MLP。prefix tuning 在每层的注意力里多放几个可训练的键和值，prompt tuning 只在输入的嵌入前面加几个向量。`(IA)³` 把键、值和 FFN 中间的激活各乘一个向量。
+      - **训练多少参数。** 按本页「图示」一节的设置、`Llama 3 8B` 算：LoRA 41,943,040（0.52%）；DoRA 多 1,376,256 个幅度，共 43,319,296（0.54%）；adapter 33,820,672（0.42%）；VeRA 180,224、prompt tuning 409,600、`(IA)³` 524,288、prefix tuning 655,360，只有 LoRA 的 0.43% 到 1.6%。
+      - **能不能合并。** LoRA、DoRA、VeRA 训完都能把改动写回 $W_0$，推理和原模型一样。`(IA)³` 只服务一个任务时，可以把向量乘进 `k_proj`、`v_proj` 的输出和 `down_proj` 的输入。adapter 带非线性、串在层里，合并不了；2106.09685 v2 表 1 在一张 GPU 上测 `GPT-2 medium`，batch 为 1、序列长 128 时一次前向慢 20.7%（每层一个 adapter）和 30.3%（每层两个），batch 32、序列长 512 时只慢 2.2% 和 3.0%，不过这时量的 adapter 只有 0.5M 个可训练参数，batch 为 1 时是 11M。prefix 和 prompt tuning 多出来的位置要和输入一起进注意力，推理时每条序列都多算这几个位置：prompt tuning 的这几个位置和输入一样走完每一层，prefix tuning 只在每层的注意力里多几个键和值。
+      - **不合并的好处。** 一个底座同时服务很多任务。LoRA 可以一个底座挂很多个，见「LoRA：低秩更新、α/r 与合并回去」那一页；`(IA)³` 的论文说一个 batch 里的每条序列可以乘各自任务的向量；prompt tuning 每个任务只存几十万个数。
+      - **怎样初始化。** 都让开始时的输出和原模型一样或接近：LoRA 和 DoRA 的 $B = 0$，DoRA 的幅度取 $W_0$ 每行的范数，VeRA 的 $\beta = 0$，adapter 的投影接近 0、整个模块近似恒等，`(IA)³` 的向量全是 1。prefix 和 prompt tuning 例外，`peft` 库默认随机初始化；prompt tuning 的论文默认用类别标签那几个词的嵌入，标签不够填满时，其余的位置用从词表里抽的词的嵌入；多出来的位置开始时就改变了输出。
+      - **在图上看。** 底色突出的「能否合并」一列把七行分成能合并和不能合并的：LoRA、DoRA、VeRA 改的是线性层的权重，能合并，`(IA)³` 只服务一个任务时能；adapter、prefix tuning、prompt tuning 不能。「可训练参数占比」一列里 LoRA、DoRA、adapter 在 0.4% 到 0.6% 之间，其余四种都不到 0.01%，这些都按图注里各自的设置算，换了秩、瓶颈的维数或位置的个数就会变。「代表结果」一列的基线、模型和任务各不相同，不能横着比。
+  - id: peftvar-dora
+    type: 概念
+    q: DoRA 把权重拆成什么？为什么这样拆？训练和推理各多了什么代价？
+    a: |
+      - **拆法。** $\hat W = W_0 + \frac{\alpha}{r} BA$，第 $i$ 行除以自己的范数是方向，乘上幅度 $m_i$ 得到新的权重。$m$ 有 $d_\text{out}$ 个，初始化成 $W_0$ 每行的范数，直接训；方向用 LoRA 训。$B = 0$ 时新的权重就是 $W_0$。论文写的是「逐列」的范数，幅度写成一个行向量；官方代码和 `peft` 库（v0.22.0）都对 `weight` 按 `dim=1` 求，每个输出一个，就是本页的按行。
+      - **为什么。** 论文 §3.2 在 `VL-BART` 上看全量微调和 LoRA 训练中每个检查点的幅度变化和方向变化：LoRA 的两者正相关（§4.1 末尾的相关系数 0.83），全量微调是负相关（−0.62），DoRA 也是负的（−0.31）。作者猜测 LoRA 难以同时学好幅度和方向，拆开以后方向的梯度被缩放、投影到和当前权重正交的方向上，论文说这让优化更稳定（§4.2 式 6）。
+      - **结果。** v6 表 1，8 个常识推理任务的平均准确率：`LLaMA-7B` 78.4 对同样秩（32）的 LoRA 74.7（v1 是 78.1），`LLaMA-13B` 81.5 对 80.5，`LLaMA2-7B` 79.7 对 77.6，`LLaMA3-8B` 85.2 对 80.8；秩减半（16）的 DoRA 在四个模型上也都好于 LoRA。摘要说在 `LLaMA`、`LLaVA`、`VL-BART` 的常识推理、视觉指令微调和图像、视频文本理解上都好于 LoRA。
+      - **训练的代价。** 每一步要对 $\hat W$ 的每一行求范数，反向还要穿过这个除法。论文 §4.3 把范数当常数、不让梯度流过它，`LLaMA-7B` 上训练显存少 24.4%，平均准确率只差 0.2（表 7，比的是 DoRA 改前改后）。论文没有给 DoRA 和 LoRA 的训练速度、显存对比；`peft` 的文档说 DoRA 的开销比 LoRA 大，推理前最好合并。参数只多 $d_\text{out}$ 个一个矩阵，`Llama 3 8B` 的 7 个线性层都加时多 1,376,256 个。
+      - **推理。** 合并以后就是一个普通的矩阵，没有额外开销；不合并时每次前向都要算一遍范数。
+      - **追问：DoRA 什么时候帮得多？** 2602.04998（v2）在 `Gemma-3-1B` 上各自调好学习率以后，DoRA 只在低秩时好于 LoRA，$r = 8$ 时最多高 1.1（数学）和 0.95（代码）个百分点。调学习率的影响见本页「面试追问」一节里讲 LoRA+ 和 PiSSA 的那道题。
+  - id: peftvar-rslora
+    type: 计算
+    q: $\alpha = 16$ 不变，$r$ 从 4 加到 64。LoRA 的缩放 $\alpha/r$ 和 rsLoRA 的 $\alpha/\sqrt r$ 各等于几？按 rsLoRA 论文的推导，训练开始时 adapter 输出的变化正比于 $\gamma_r^2 r$（$\gamma_r$ 是缩放），两种缩放下 $r = 64$ 时是 $r = 4$ 时的几倍？
+    a: |
+      - **缩放。** LoRA 是 $16/4 = 4$ 和 $16/64 = 0.25$；rsLoRA 是 $16/2 = 8$ 和 $16/8 = 2$。两者之比是 $\sqrt r$，$r = 4$ 时 2 倍，$r = 64$ 时 8 倍。
+      - **输出的变化。** LoRA：$4^2 \times 4 = 64$，$0.25^2 \times 64 = 4$，$r = 64$ 时只有原来的 $1/16$。rsLoRA：$8^2 \times 4 = 256$，$2^2 \times 64 = 256$，不变。一般地，$\alpha/r$ 给出 $\alpha^2/r$，秩越大更新越小；$\alpha/\sqrt r$ 给出 $\alpha^2$，和秩无关。
+      - **为什么是 $\gamma_r^2 r$。** $B_0 = 0$ 时第一步只有 $B$ 动，$B_1$ 里带一个 $\gamma_r$；adapter 的输出再乘一个 $\gamma_r$ 和 $A_0^\top A_0$，后者的期望是 $r \sigma_A^2 I$，推导见本页「推导」一节。$\gamma_r$ 取 $\alpha/r$ 时，秩越大，同样的学习率下学得越慢，论文说这让高秩的 LoRA 学得慢、表现受限，实践里只用很低的秩。
+      - **论文的证明和实验。** 定理 3.2 在 $r \to \infty$ 的极限下、对初始化取期望（$B$ 初始化成 0，$A$ 的方差和 $r$ 无关），证明只有 $\gamma_r \in \Theta(1/\sqrt r)$ 时 adapter 的输出和传回输入的梯度每个分量都保持 $\Theta(1)$，证明用的是 SGD。实验用 AdamW：`Llama 2` 在 2 万条 `OpenOrca` 上，$r$ 从 4 到 2048，按 $\alpha/r$ 时各个秩的训练困惑度差不多、梯度的范数随秩变大而塌下去，按 $\alpha/\sqrt r$ 时秩大的更低。量的是训练集上的困惑度，没有留出的评测；论文也说定理只管学习稳不稳，不管学到的东西好不好。
+      - **实现。** `peft`（v0.22.0）的 `use_rslora=True` 把缩放设成 `lora_alpha / math.sqrt(r)`。改了缩放，原来调好的学习率和 $\alpha$ 也要跟着调，$\alpha$ 的经验取法见「LoRA：低秩更新、α/r 与合并回去」那一页「面试追问」一节里讲 $\alpha/r$ 的那道题。
+  - id: peftvar-lr-init
+    type: 概念
+    q: LoRA+ 和 PiSSA 分别改了 LoRA 的哪一处？为什么说各自调好学习率以后，和 LoRA 的峰值相差都在 1 到 2 个百分点以内？
+    a: |
+      - **LoRA+ 改学习率。** 2402.12354 在宽度 $n$ 很大的极限下论证，用 Adam、$A$ 和 $B$ 同一个学习率时做不到有效的特征学习，要 $\eta_B / \eta_A = \Theta(n)$。实际做法是 $\eta_B = \lambda \eta_A$，$\lambda > 1$ 固定，只调 $\eta_A$。v1 说一般取 $\lambda = 2^4$；v2 把它限定在 `RoBERTa`、$B$ 随机 $A$ 为 0 的初始化上，标准的 $B = 0$ 初始化下最优的比值是 $2^2$ 到 $2^3$，`Llama` 上是 $2^1$ 到 $2^2$。摘要说表现提高 1% 到 2%，微调的速度最多约是 LoRA 的 2 倍，算力和 LoRA 一样。
+      - **PiSSA 改初始化。** 对 $W_0$ 做奇异值分解，用最大的 $r$ 个奇异值和奇异向量初始化 $B$、$A$，开始时 $BA$ 就是 $W_0$ 的主成分，残差冻结（v4 §3）。论文写 $Y = XW$，它的 $A$、$B$ 分别是本页的 $A^\top$、$B^\top$。arXiv 摘要页（即 v3）说在 184M 到 70B 的 12 个模型上、同样的设置下都好于 LoRA，`Mistral-7B` 在 `GSM8K` 上 72.86% 对 67.7%；v4 改成 11 个模型，例子换成 `Gemma-7B` 的 77.7% 对 74.53%。QPiSSA 只把残差量化成 NF4，主成分的 $B$、$A$ 不量化，开始时的量化误差比 QLoRA 小，摘要里 `LLaMA-3-70B` 在 `GSM8K` 上 86.05% 对 QLoRA 的 81.73%。MiLoRA（2406.09044）反过来，用最小的 $r$ 个奇异成分初始化，主成分冻结。
+      - **为什么差距不大。** 2602.04998（v2）在 0.6B 到 13B 的模型上，在数学、常识推理、代码和指令跟随上调学习率（每个组合都调）和 batch、秩、训练时长（只在选定的组合上调），发现不同的变体偏好不同的学习率区间：PiSSA 在所有组合上要的学习率都比 LoRA 低，`Qwen3-0.6B` 的数学上它的最优学习率约是 LoRA 的 $1/10$。各自调好以后，峰值都在 1 到 2 个百分点以内。9 种变体一起比的只有 `Qwen3-0.6B` 的数学（$r = 128$）和 `Gemma-3-1B` 的常识推理（$r = 4$，附录图 6），其余的设置只比了 PiSSA、MiLoRA、`Init[AB]` 和 DoRA 四种（指令跟随只比了 DoRA）；所有实验都取 $\alpha = r$。所以论文报告的「好于 LoRA」要看 LoRA 的学习率调过没有、是不是在同一个网格上调的。
+      - **AdaLoRA。** 2303.10512 改的是秩在矩阵之间怎么分：把更新写成奇异值分解的形式 $P \Lambda Q$（$P$、$Q$ 是左、右奇异向量，靠一个正则项保持正交；$\Lambda$ 是对角的，放奇异值），训练中按重要性裁掉不重要的奇异值，把秩的预算留给重要的矩阵。
+      - **追问：在 RL 里这些初始化还好用吗？** 2026 年的 2606.31813（4 位作者，只看了摘要）：摘要说，PiSSA 和 MiLoRA 在 SFT 下好于标准的 LoRA，在可验证奖励的 RL（RLVR）下却可能不如标准的 LoRA，甚至可能训练不稳。摘要说，它从理论上分析 RLVR 里的 LoRA，得出正交初始化让 LoRA 的结果和全量微调的差距最小，据此提出 `RLPO`、`RLMO` 两个变体，在数学推理的基准上让 RLVR 的训练更稳、好于标准的 LoRA；摘要里没有给模型大小和数字。
+      - **追问：LoRA+ 的比值为什么难调？** 2026 年的 2610.32142（2 位作者，只看了摘要）：摘要说，比值 $\eta_B / \eta_A$ 本身成了一个要调的超参数，比值大可能适配得更好，但在标准的初始化下也可能训练不稳、随比值崩掉。摘要说，它把原因归到初始化带来的一个噪声项，提出把 $A$ 的初始方差取成正比于 $n^{-2}$、$B_0 = 0$ 不变，在相同的秩和训练时间下把这一项的能量再乘上一个 $1/n$。摘要说，这让稳定的学习率区间在不同的初始化尺度、秩和缩放系数下都宽了很多，$\eta_B \approx n \eta_A$ 在有限大小的预训练模型上成了一个有用的起点；摘要里没有给模型、任务和数字。
+  - id: peftvar-moe
+    type: 开放
+    q: 在 MoE 模型上做 PEFT 或者后训练，要注意什么？
+    a: |
+      - **加在哪里。** MoE 层里每个 token 只经过被路由到的几个 expert，expert 的 FFN 占了参数的大头。LoRA 加在注意力的投影上，每个 token 都会经过；加在每个 expert 上，参数随 expert 的个数成倍增加，每个 expert 的 LoRA 只从分给它的 token 上学，分到的少就学得少。MoE 层本身见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页。
+      - **router 训不训。** router 决定每个 token 去哪个 expert。微调时更新 router，可能改变各 expert 的负载和底座学到的分工。冻结 router 只是让它的权重不变：注意力或前面几层加了 LoRA 以后，进到 router 的隐状态也变了，路由照样可能变；新任务的 token 也可能都挤到少数几个 expert 上。
+      - **负载均衡损失。** 预训练时靠辅助损失让负载均匀；后训练的数据分布窄，要不要再加、加了会不会抹掉底座的路由结构，见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页「面试追问」一节里讲按 micro-batch 还是整个 batch 统计的那道题末尾讲后训练的追问。
+      - **合并和服务。** 加在 expert 上的 LoRA 训完照样能合并进各个 expert 的权重；不合并时，每个 expert 多一支低秩的乘法，一个 batch 里不同的 token 走不同的 expert，多 LoRA 的批处理更难排。
+      - **追问：能不能只改 expert 里的一部分？** 2026 年的 2609.25655（5 位作者，只看了摘要）：摘要说，被激活的 expert 内部也是稀疏的，只有一小部分中间通道对下游任务响应强，按整个 expert 更新还是太粗。摘要说，它提出 `NSFT`（Neural Sub-expert Fine-Tuning），把每个 expert 沿中间维度分成结构化的通道组，结合路由的重要性和 expert 内部激活的显著性挑出和任务有关的组，只更新这些，并用学习率缩放和动态的梯度缩放补偿变小了的更新量。摘要说，在 `OLMoE` 和 `Ling-mini-2.0` 的领域任务和通用基准上，它一直好于有代表性的 PEFT 和 expert 级稀疏微调的基线，可训练参数少得多，通用能力也保持得不错；摘要里没有给数字和模型大小，也没有和全量微调比。
+related: [lora, qlora]
+papers:
+  - { title: "Parameter-Efficient Transfer Learning for NLP", arxiv: "1902.00751", year: 2019 }
+  - { title: "Prefix-Tuning: Optimizing Continuous Prompts for Generation", arxiv: "2101.00190", year: 2021 }
+  - { title: "The Power of Scale for Parameter-Efficient Prompt Tuning", arxiv: "2104.08691", year: 2021 }
+  - { title: "LoRA: Low-Rank Adaptation of Large Language Models", arxiv: "2106.09685", year: 2021 }
+  - { title: "Few-Shot Parameter-Efficient Fine-Tuning is Better and Cheaper than In-Context Learning", arxiv: "2205.05638", year: 2022 }
+  - { title: "AdaLoRA: Adaptive Budget Allocation for Parameter-Efficient Fine-Tuning", arxiv: "2303.10512", year: 2023 }
+  - { title: "VeRA: Vector-based Random Matrix Adaptation", arxiv: "2310.11454", year: 2023 }
+  - { title: "A Rank Stabilization Scaling Factor for Fine-Tuning with LoRA", arxiv: "2312.03732", year: 2023 }
+  - { title: "DoRA: Weight-Decomposed Low-Rank Adaptation", arxiv: "2402.09353", year: 2024 }
+  - { title: "LoRA+: Efficient Low Rank Adaptation of Large Models", arxiv: "2402.12354", year: 2024 }
+  - { title: "PiSSA: Principal Singular Values and Singular Vectors Adaptation of Large Language Models", arxiv: "2404.02948", year: 2024 }
+  - { title: "LoRA Learns Less and Forgets Less", arxiv: "2405.09673", year: 2024 }
+  - { title: "MiLoRA: Harnessing Minor Singular Components for Parameter-Efficient LLM Finetuning", arxiv: "2406.09044", year: 2024 }
+  - { title: "Learning Rate Matters: Vanilla LoRA May Suffice for LLM Fine-tuning", arxiv: "2602.04998", year: 2026 }
+  - { title: "Geometry-Preserving Orthonormal Initialization for Low-Rank Adaptation in RLVR", arxiv: "2606.31813", year: 2026 }
+  - { title: "From Experts to Sub-experts: Fine-grained Parameter-Efficient Fine-Tuning for MoE LLMs", arxiv: "2609.25655", year: 2026 }
+  - { title: "Rethinking LoRA Initialization for Robust Asymmetric Learning Rates", arxiv: "2610.32142", year: 2026 }
+reviewed: false
+updated: 2026-12-20
+---
+import Compare from '@/components/compare/Compare.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+
+## 直觉
+
+PEFT（Parameter-Efficient Fine-Tuning，参数高效微调）冻结预训练模型的大部分参数，只训练很少的一部分，省下这部分以外的梯度和优化器状态，每个任务也只要存这一小部分。最常用的是 LoRA（Low-Rank Adaptation），见「LoRA：低秩更新、α/r 与合并回去」那一页。把冻结的底座再量化成 4 bit，见「QLoRA：NF4、双重量化与微调的显存账」那一页。
+
+LoRA 的变体各改它的一处。DoRA（Weight-Decomposed Low-Rank Adaptation）把权重拆成幅度和方向，幅度直接训，方向用 LoRA 训；rsLoRA（rank-stabilized LoRA）把缩放从 $\alpha/r$ 改成 $\alpha/\sqrt r$；LoRA+ 给 $B$ 更大的学习率；PiSSA（Principal Singular Values and Singular Vectors Adaptation）用 $W_0$ 最大的几个奇异值和奇异向量初始化 $B$、$A$；VeRA（Vector-based Random Matrix Adaptation）让所有层共享一对冻结的随机矩阵，每层只训两个向量。
+
+LoRA 以外的做法改的位置不同。adapter 在每层里串两个小的瓶颈 MLP；prefix tuning 在每层的注意力里多放几个可训练的键和值，prompt tuning 只在输入的嵌入前面加几个可训练的向量；`(IA)³`（Infused Adapter by Inhibiting and Amplifying Inner Activations）用学到的向量逐元素缩放键、值和 FFN 中间的激活。
+
+<mark>比较 PEFT 的做法看三件事：改模型的哪里（决定训完能不能合并回权重、推理有没有额外开销），训练多少参数，怎样初始化（开始时输出是不是和原模型一样）。论文报告的「比 LoRA 好」，要看 LoRA 的学习率调过没有。</mark>
+
+## 图示
+
+<Compare
+  label="七种 PEFT 做法：LoRA、DoRA、VeRA、adapter、prefix tuning、prompt tuning、(IA)³，各改模型的哪里、训练多少参数、能不能合并回权重、怎样初始化、论文报告的代表结果"
+  corner="做法"
+  columns={[
+    { label: '改哪里' },
+    { label: '可训练参数占比' },
+    { label: '能否合并', key: true },
+    { label: '初始化' },
+    { label: '代表结果' },
+  ]}
+  rows={[
+    { name: 'LoRA', cells: ['线性层加低秩更新', '0.52%', '能', '一个为 0、一个随机', '常和全量微调相当'] },
+    { name: 'DoRA', cells: ['拆成幅度和方向', '0.54%', '能', '幅度取每行的范数', '常识推理高 3.7'] },
+    { name: 'VeRA', cells: ['共享的随机矩阵', '0.0022%', '能', '一个向量为 0', '接近 LoRA'] },
+    { name: 'adapter', cells: ['层里串瓶颈 MLP', '0.42%', '不能', '接近恒等', 'GLUE 差 0.4'] },
+    { name: 'prefix tuning', cells: ['每层加键和值', '0.0082%', '不能', '随机', '表格到文本相当'] },
+    { name: 'prompt tuning', cells: ['输入前加向量', '0.0051%', '不能', '随机或词的嵌入', '11B 才追上'] },
+    { name: '(IA)³', cells: ['缩放 K、V 和 FFN', '0.0065%', '单任务时能', '全是 1', 'RAFT 75.8%'] },
+  ]}
+>
+  <Fragment slot="caption">
+
+七行改的位置不同，可以组合，QLoRA 就是量化的底座加 LoRA。底色突出的一列「能否合并」决定推理时有没有额外开销。可训练参数占比按 `Llama 3 8B` 算（8,030,261,248 个参数，形状同「参数量与 FLOPs（6ND）」那一页）：LoRA 和 DoRA 是 7 个线性层都加 $r = 16$；VeRA 加在 `q_proj`、`v_proj` 上，$r = 256$（`peft` 库的默认秩）；adapter 每层两个、瓶颈 64 维，不算一起训的 LayerNorm；prefix tuning 每层 10 个位置的键和值，按 `peft` 库的做法，GQA 下键和值只有 KV head 那么宽；prompt tuning 是 100 个 token；`(IA)³` 按 `peft` 库对 llama 的默认，缩放 `k_proj`、`v_proj` 的输出和 `down_proj` 的输入。「初始化」一列里 prefix 和 prompt tuning 写的是 `peft` 库的默认，prompt tuning 的论文默认用类别标签那几个词的嵌入，标签不够填满时，其余的位置用从词表里抽的词的嵌入。
+
+代表结果是各篇论文自己报告的，基线和设置各不相同。LoRA 在 `RoBERTa`、`DeBERTa`、`GPT-2`、`GPT-3` 上和全量微调相当或更好（2106.09685 摘要），在 `Llama-2-7B` 的代码和数学上，常用的低秩设置下不如全量微调，持续预训练里每种配置都更差（2405.09673），见「LoRA：低秩更新、α/r 与合并回去」那一页。DoRA 是 `LLaMA-7B` 在 8 个常识推理任务上的平均准确率，78.4 对同样秩的 LoRA 的 74.7（2402.09353 v6 表 1，v1 是 78.1）。VeRA 是 `Llama 2 7B` 在 `Alpaca` 上指令微调以后的 `MT-Bench`，5.08 对 $r = 64$ 的 LoRA 的 5.19，两种都加在除最上面一层以外的所有线性层上（2310.11454 v2 表 4）。adapter 是 `BERT-Large` 在 `GLUE` 上的 80.0 对全量微调的 80.4，每个任务多 3.6% 的参数（1902.00751）。prompt tuning 在 `T5` 上到 `XXL`（11B）才追上全量微调（2104.08691，`SuperGLUE` 的开发集）；prefix tuning 在 `GPT-2` 的表格到文本上只训 0.1% 的参数、和全量微调相当，在 `BART` 的摘要上同样 0.1% 时低于全量微调（2101.00190）。`(IA)³` 是 `T0`（11B）上的 T-Few 配方在 `RAFT` 上的 75.8%，人类基线 73.5%（2205.05638）。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**记号。** $W_0 \in \mathbb R^{d_\text{out} \times d_\text{in}}$ 是冻结的权重（`nn.Linear` 的 `weight` 就是这样存的），$x$ 是这一层的输入，$h$ 是输出，$\mathcal L$ 是损失。LoRA 的 $B \in \mathbb R^{d_\text{out} \times r}$、$A \in \mathbb R^{r \times d_\text{in}}$、秩 $r$ 和 $\alpha$ 和「LoRA：低秩更新、α/r 与合并回去」那一页一样，$\gamma_r$ 是乘在 $BA$ 上的缩放，LoRA 取 $\alpha/r$。$M_{i,:}$ 是矩阵 $M$ 的第 $i$ 行，$\lVert\cdot\rVert$ 是 L2 范数。模型宽 $d$、有 $L$ 层，FFN 的中间维度是 $d_\text{ff}$，一层的键或值一共 $d_\text{kv}$ 维（GQA 时是 KV head 的个数乘每个 head 的维数）。
+
+**DoRA。** 先照 LoRA 改出
+
+$$
+\hat W = W_0 + \frac{\alpha}{r} B A
+$$
+
+再把每一行换成幅度乘方向：
+
+$$
+W'_{i,:} = m_i \, \frac{\hat W_{i,:}}{\lVert \hat W_{i,:} \rVert}
+$$
+
+幅度 $m \in \mathbb R^{d_\text{out}}$ 每个输出一个，初始化成 $m_i = \lVert (W_0)_{i,:} \rVert$，和 $B$、$A$ 一起训。$B = 0$ 时 $\hat W = W_0$，$W' = W_0$。论文（2402.09353 §3.2、§4.1）沿用 LoRA 原文的记号，写的是逐列的范数，幅度写成一个行向量；官方代码和 `peft` 库（v0.22.0）对 `weight` 按 `dim=1` 求范数，每个输出一个，也就是这里的按行。训练时把分母当常数、不让梯度从它流过（§4.3），$m$ 的梯度不变。训完 $W'$ 是一个普通的矩阵，合并以后推理没有额外开销。DoRA 比同样的 LoRA 每个矩阵多 $d_\text{out}$ 个参数。
+
+**rsLoRA。** 设 $B_0 = 0$，$A_0$ 的元素独立、均值 0、方差 $\sigma_A^2$，学习率是 $\eta$，$g = \partial \mathcal L / \partial h$ 是损失对这一层输出的梯度。用 SGD 走一步，只有 $B$ 动了：
+
+$$
+B_1 = -\eta\, \gamma_r\, g\, x^\top A_0^\top
+$$
+
+再来一个输入 $x'$，adapter 的输出是
+
+$$
+\gamma_r B_1 A_0 x' = -\eta\, \gamma_r^2\, g\, x^\top A_0^\top A_0\, x'
+$$
+
+$\mathbb E[A_0^\top A_0] = r \sigma_A^2 I$，所以它的大小正比于 $\gamma_r^2 r$。$\gamma_r = \alpha/r$ 时是 $\alpha^2/r$，秩越大越小；$\gamma_r = \alpha/\sqrt r$ 时是 $\alpha^2$，和秩无关。2312.03732 的定理 3.2 在 $r \to \infty$ 的极限下、对初始化取期望，证明只有 $\gamma_r \in \Theta(1/\sqrt r)$ 时，adapter 的输出和传回输入的梯度都保持 $\Theta(1)$。
+
+**LoRA+ 和 PiSSA。** LoRA+ 只改学习率，$\eta_B = \lambda \eta_A$，$\lambda > 1$ 固定。PiSSA 只改初始化：对 $W_0$ 做奇异值分解 $W_0 = U \Sigma V^\top$，$U_r$、$V_r$ 是 $U$、$V$ 的前 $r$ 列，$\Sigma_r$ 是最大的 $r$ 个奇异值组成的对角矩阵，按缩放为 1 写，
+
+$$
+\begin{aligned}
+B &= U_r \Sigma_r^{1/2} \\
+A &= \Sigma_r^{1/2} V_r^\top
+\end{aligned}
+$$
+
+残差 $W^\text{res} = W_0 - BA$ 冻结，开始时 $W^\text{res} + BA = W_0$。训好的 $B'$、$A'$ 只能配这个残差用，直接分享它们，用的人要先对原模型做一遍奇异值分解、改掉底座；2404.02948 v4 附录 C 建议改存 $B'A' - BA$，它是一个秩 $2r$ 的 LoRA，可以直接加在没改过的 $W_0$ 上，同时用几个 adapter 也方便。
+
+**VeRA。** 每个矩阵是
+
+$$
+h = W_0 x + \operatorname{diag}(\beta)\, \tilde B\, \operatorname{diag}(\delta)\, \tilde A\, x
+$$
+
+$\tilde B \in \mathbb R^{d_\text{out} \times r}$、$\tilde A \in \mathbb R^{r \times d_\text{in}}$ 用 Kaiming 初始化以后冻结、所有层共享，可以只存随机数种子。每个矩阵只训 $\beta \in \mathbb R^{d_\text{out}}$ 和 $\delta \in \mathbb R^r$，$\beta$ 初始化成 0，$\delta$ 初始化成一个常数（`GLUE` 上是 0.1），所以一个矩阵有 $d_\text{out} + r$ 个参数，$r$ 每加 1 只多 1 个。
+
+**其他做法。** adapter 把子层的输出 $z$ 换成
+
+$$
+z + W_\text{up}\, \phi(W_\text{down} z)
+$$
+
+$W_\text{down} \in \mathbb R^{k \times d}$ 降到瓶颈的 $k$ 维，$\phi$ 是非线性，$W_\text{up} \in \mathbb R^{d \times k}$ 升回来，带偏置一共 $2kd + d + k$ 个参数；每层两个，在注意力和 FFN 的输出投影之后、加回残差之前。投影初始化在 0 附近，整个模块近似恒等。prefix tuning 在每层放 $p$ 个位置的键和值，$2pLd_\text{kv}$ 个参数；prompt tuning 只在输入前面放 $p$ 个 $d$ 维的向量，$pd$ 个。`(IA)³` 用 $l_k, l_v \in \mathbb R^{d_\text{kv}}$ 逐元素乘键和值，用 $l_\text{ff} \in \mathbb R^{d_\text{ff}}$ 乘 FFN 中间的激活，每层 $2d_\text{kv} + d_\text{ff}$ 个参数，都初始化成 1。缩放键、值时乘在 `k_proj`、`v_proj` 的输出上，$l \odot (W x) = (\operatorname{diag}(l)\, W)\, x$；缩放 FFN 时乘在 `down_proj` 的输入上，$W (l \odot u) = (W \operatorname{diag}(l))\, u$。这里 $W$ 是那个投影的权重，$u$ 是 `down_proj` 的输入，所以只服务一个任务时可以把向量乘进权重。
+
+## 手撕
+
+CPU 上的 PyTorch，本页可选：`lora_scale` 是 LoRA 和 rsLoRA 的缩放，`DoRALinear` 冻结一个 `nn.Linear`，加上 $B$、$A$ 和幅度 $m$，写出合成的权重、前向和合并，`dora_extra` 数 DoRA 比同样的 LoRA 多的参数。下面的代码用到的 `_check_rank`（秩不是正整数时报错）和 `shapes`（一层 7 个线性层的形状）来自同目录的 `lora_layer.py`；本页「图示」一节表里的参数由 `peft_variants.py` 里的 `compare_counts` 算（用到 `lora_layer.py` 的 `trainable` 和 `Llama 3 8B` 的形状），不在下面显示的部分。测试核对 $r = 4$ 和 $r = 64$ 时 rsLoRA 和 LoRA 的缩放之比是 2 和 8、开始时输出和底座一样、$m$ 有 $d_\text{out}$ 个、训练以后每行的范数等于 $m$、合并前后输出一样、分母不传梯度时 $m$ 的梯度不变，以及表里的参数。本页的面试题里没有手撕题。
+
+<AnnotatedCode src="sft-peft/peft_variants.py" region="main" />
