@@ -28,7 +28,7 @@
 
 /* ---------- Slider / Explorable / Stepper ---------- */
 .viz-explorable, .viz-stepper { margin: 1rem 0 1.25rem; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--surface); }
-.viz-explorable__controls { display: grid; gap: 6px 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.viz-explorable__controls { display: grid; gap: 6px 18px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
 .viz-slider { display: grid; grid-template-columns: auto minmax(100px, 1fr) 4.5em; grid-template-areas: 'name range value'; align-items: center; gap: 4px 10px; font-size: 0.85rem; }
 .viz-slider__label { display: contents; }
 /* 标签放得下时一行；格子太窄时标签换行，轨道至少留 100px（D190） */
@@ -40,6 +40,10 @@
 .viz-stepper__text { flex-basis: 100%; color: var(--text-2); font-size: 0.85rem; }
 .viz-stepper__nav { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }
 .viz-stepper__nav .btn[aria-disabled='true'] { opacity: 0.45; cursor: default; }
+/* 601px 以上滑块和名字、数值在一行：格子至少 320px，放不下两列就排成一列，轨道不会被挤没（D190）；600px 以下照旧，名字在上、轨道占满一行 */
+@media (min-width: 601px) {
+  .viz-explorable__controls { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+}
 @media (max-width: 600px) {
   /* 手机：滑块占满整行，标签在上；按钮加大 */
   .viz-slider { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name value' 'range range'; }

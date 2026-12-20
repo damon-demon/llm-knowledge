@@ -3,15 +3,16 @@ import { TOPICS } from './content';
 
 // 滑块的标签不换行时，太长的标签会把滑块的轨道挤没（11c 终审 I1、D190）：
 // 在每个知识点页上、几个常见的宽度下，每个滑块的轨道都要至少 100 像素宽。
-// 390 宽时滑块单独占一行（viz.css 的 max-width: 600px），所以只在桌面项目里跑。
-const WIDTHS = [601, 640, 768, 1024, 1280];
+// 600 宽以下滑块单独占一行（viz.css 的 max-width: 600px），390 和 600 也量一遍；宽度在测试里设，所以只在桌面项目里跑。
+const WIDTHS = [390, 600, 601, 640, 768, 1024, 1280];
 const MIN_TRACK = 100;
 
-test('every slider on every topic page keeps a track at least 100 px wide from 601 to 1280 px', async ({ page }, info) => {
+test('every slider on every topic page keeps a track at least 100 px wide from 390 to 1280 px', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'viewport widths are set in the test');
   test.slow();
   const narrow: string[] = [];
   let sliders = 0;
+  let pages = 0;
   for (const t of TOPICS) {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${t.module}/${t.id}/`);
@@ -19,6 +20,7 @@ test('every slider on every topic page keeps a track at least 100 px wide from 6
     const n = await ranges.count();
     if (n === 0) continue;
     sliders += n;
+    pages += 1;
     for (const w of WIDTHS) {
       await page.setViewportSize({ width: w, height: 800 });
       const widths = await ranges.evaluateAll((els) =>
@@ -33,6 +35,7 @@ test('every slider on every topic page keeps a track at least 100 px wide from 6
     }
   }
   // 站内确实有滑块，循环没有空跑
+  expect(pages).toBeGreaterThanOrEqual(40);
   expect(sliders).toBeGreaterThan(100);
   expect(narrow).toEqual([]);
 });
