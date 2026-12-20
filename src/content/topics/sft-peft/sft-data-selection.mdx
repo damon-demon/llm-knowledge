@@ -62,7 +62,7 @@ questions:
       - **预训练里。** 算力固定、数据受限时，重复 4 个 epoch 以内和全用新数据相比 loss 几乎不变，但每多一遍的价值越来越低，见「数据受限的 scaling：重复的 token 值多少」那一页。那里固定的是算力，比的是同一个宽分布上的 loss，重复的 token 只是新 token 的打折替代。预训练里只让一小部分数据重复很多遍伤害很大：Hernandez 等（2205.10487）的摘要说，0.1% 的数据重复 100 遍、其余 90% 的 token 都不重复时，800M 的模型退化到一半大小的模型的水平，那一页也讲了这个结果。2602.11149 让 400 条重复 128 遍却更好，两边比的量和设定都不一样。2602.11149 比的是长 CoT 的 SFT 在基准上的准确率，不是 loss，而且论文说重复为什么更好还没弄清（§6）。它只给了推测：能正常结束的生成随 epoch 数变多，作者认为这提示重复让模型学会了推理的写法和结束长推理的习惯；也可能是多训几遍把预训练里已有的能力引了出来，而不是教会新的能力（§4）。
       - **别的设定。** Tulu 3（2411.15124 §4.3）的 SFT 训 2 个 epoch，作者在 Tulu 2 的混合上试过训更久，没有更好。它的配比消融（v5 表 10，v1 是表 9，`Llama 3.1 8B`）里，去掉 WildChat 的对话数据，`AlpacaEval` 2 从 12.4 降到 7.5；去掉数学数据，GSM8K 从 76.2 降到 64.1；去掉安全数据，主要是安全的平均分从 93.1 降到 74.7，其余能力变化不大。
       - **追问：挑推理过程时看什么？** 2026 年的 2609.33780（3 位作者，只看了摘要）：摘要说，它提出一个按规则算的推理路线指纹，在同一个池子、同样的预算和训练配方下，挑路线多样的样本比挑路线相似的样本，RL 之后覆盖的题更多。摘要说，RL 之前的诊断提示了原因，多样的 SFT 可能让更多的题上既有做对的、也有做错的尝试，组内比较的 RL 就有更多题能拿到学习信号，虽然平均准确率略低。
-related: [instruction-tuning, thinking-budget, data-curation, difficulty-curriculum]
+related: [instruction-tuning, sft-data-synthesis, thinking-budget, data-curation, difficulty-curriculum]
 papers:
   - { title: "Active Learning for Convolutional Neural Networks: A Core-Set Approach", arxiv: "1708.00489", year: 2017 }
   - { title: "Scaling Laws and Interpretability of Learning from Repeated Data", arxiv: "2205.10487", year: 2022 }
@@ -94,7 +94,7 @@ SFT（Supervised Fine-Tuning，监督微调）的数据可以从很多地方来�
 
 <mark>少而精的前提是底座已经有相应的知识、留下的样本质量高而且覆盖面广；挑选方法各有偏向，在几百万条的大池子里，很多方法不如随机。</mark>
 
-数据的配比也要定。Tulu 3 按能力分来源（对话、数学、代码、安全、多语言等），再逐个去掉其中几个来源看哪些能力变差，见本页「面试追问」一节里讲重复还是新数据的那道题。s1 的数据怎样配合解码时的预算强制，见「Thinking budget：预算控制与 budget forcing」那一页。预训练数据的去重和质量过滤，见「网页数据流水线：去重与质量过滤」那一页。RL 里按通过率挑题和排课程，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。SFT 数据怎样生成，留给讲 SFT 数据合成的一页，评测集的去污染留给以后讲评测的模块。
+数据的配比也要定。Tulu 3 按能力分来源（对话、数学、代码、安全、多语言等），再逐个去掉其中几个来源看哪些能力变差，见本页「面试追问」一节里讲重复还是新数据的那道题。s1 的数据怎样配合解码时的预算强制，见「Thinking budget：预算控制与 budget forcing」那一页。预训练数据的去重和质量过滤，见「网页数据流水线：去重与质量过滤」那一页。RL 里按通过率挑题和排课程，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。SFT 数据怎样生成，见「SFT 数据合成：Self-Instruct、Evol-Instruct、Magpie 与拒绝采样」那一页；评测集的去污染留给以后讲评测的模块。
 
 ## 图示
 

@@ -61,7 +61,7 @@ test('five pages point here, four list it as related both ways, and it is the th
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['instruction-tuning', 'thinking-budget', 'data-curation', 'difficulty-curriculum']);
+  expect(related).toEqual(['instruction-tuning', 'sft-data-synthesis', 'thinking-budget', 'data-curation', 'difficulty-curriculum']);
   for (const [p, where, t, both] of [
     ['sft-peft/instruction-tuning/', '.prose', `SFT 的数据怎样挑、挑多少、训几遍，见${TITLE}。`, true],
     ['reasoning/thinking-budget/', '#interview .qi[data-qid="budget-forcing"]', `这 1,000 道怎样挑、只用一个标准时差多少，见${TITLE}。`, true],

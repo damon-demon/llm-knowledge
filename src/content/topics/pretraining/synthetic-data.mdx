@@ -78,7 +78,7 @@ questions:
       - **类别分布。** `collapse_categorical(weights, n, generations, mode, seed)`：第 0 代按真实的权重采 $n$ 个，每代的模型是数据里各类的频率，按它采下一代。替换只用新采的 $n$ 个；保留用新采的 $n - \lfloor n/10\rfloor$ 个加上第 0 代的前 $\lfloor n/10\rfloor$ 个真实样本；累积把新采的加到之前所有的数据上。返回各代的频数。
       - **测试。** 替换时相邻两代方差之比的平均接近 $(n-1)/n$，200 个种子、每个 30 代，$n = 10$ 和 $n = 4$ 各测一次，容差约是标准误的 5 倍；$\log$ 方差之比的平均接近 −0.22。$n = 10$ 时替换 100 代以后，种子 0 到 19 的方差都小于 $10^{-5}$，累积时在 0.21 到 2.04 之间（固定种子）。类别分布里，替换时频数是 0 的类以后一直是 0，累积时没有类死掉，保留时保留下来的真实样本里的类一直活着；还活着的类和图里的读数逐个核对。
       - **为什么和图逐位相同。** 图在浏览器里算，测试用同一个 mulberry32 和同样的整数前缀和采样，频数逐位相同，图里的数就是测试钉住的数。
-related: [data-curation, data-constrained-scaling, env-scaling, pretraining-distillation]
+related: [data-curation, data-constrained-scaling, env-scaling, pretraining-distillation, sft-data-synthesis]
 papers:
   - { title: "Textbooks Are All You Need", arxiv: "2306.11644", year: 2023 }
   - { title: "Textbooks Are All You Need II: phi-1.5 technical report", arxiv: "2309.05463", year: 2023 }
@@ -109,7 +109,7 @@ import CollapseExplorer from '@/components/viz/CollapseExplorer';
 
 后一点叫模型崩溃（model collapse）。关键在新数据替换旧数据：有限的样本本来就容易漏掉罕见的类，下一代的模型又只从这份数据里学，漏掉的就再也回不来。把真实数据留着、各代的数据累积起来，Gerstgrasser 等（2404.01413）在语言模型和扩散模型上看到误差不再增长，在变分自编码器上看到误差增长变慢；线性回归里累积的误差随代数仍在增长，但有和代数无关的上界。
 
-改写之前先要过滤，低质量的网页怎样挑出来，见「网页数据流水线：去重与质量过滤」那一页。这里讲的是预训练的文本；RL 里合成的是任务和环境，见「环境规模化：真实仓库、合成环境与自动出题」那一页。SFT 数据的合成留给以后讲 SFT 的模块；用老师的 logits 而不是老师生成的文本训小模型，见「预训练蒸馏：用老师的 logits 训小模型」那一页。
+改写之前先要过滤，低质量的网页怎样挑出来，见「网页数据流水线：去重与质量过滤」那一页。这里讲的是预训练的文本；RL 里合成的是任务和环境，见「环境规模化：真实仓库、合成环境与自动出题」那一页。SFT 数据的合成见「SFT 数据合成：Self-Instruct、Evol-Instruct、Magpie 与拒绝采样」那一页。用老师的 logits 而不是老师生成的文本训小模型，见「预训练蒸馏：用老师的 logits 训小模型」那一页。
 
 ## 图示
 

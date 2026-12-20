@@ -61,7 +61,7 @@ questions:
       - **有条件的泛化。** 2604.06628（11 位作者）指出 2501.17161 训练时没有长 CoT 的监督（§1），它自己在 `Qwen3-14B-Base` 等底座上，用 20,480 条 `Qwen3-32B` 生成的数学长 CoT 做推理 SFT（§2.1）。跨领域的表现先降后升，训练短的 checkpoint 可能低估泛化（§3.1）；低质量的解答普遍伤泛化，验证过的长 CoT 稳定地有收益（§4）；能力强的底座更容易学到可迁移的做法，例如回溯，弱的倾向于只模仿表面的冗长（§5）；推理变好的同时安全变差（§6）。
       - **实际的流程。** InstructGPT 是 SFT、训练 reward model、PPO 三步（「RLHF 流程、RLAIF 与 Constitutional AI」那一页）；Tulu 3（2411.15124 v5 §2.3）公开了 SFT、DPO、RLVR 的完整流程，SFT 先把各项技能拉起来，后面两步在它的基础上调。2603.13985（6 位作者）梳理了 2023 到 2025 年的应用研究，说后训练正在快速转向两者结合的做法（摘要）。
       - **追问：SFT 泛化差，是方法的问题还是数据的问题？** 2026 年的 2611.14912（6 位作者，只看了摘要）：摘要说，它在 Qwen2.5 和 Qwen3 系列上从 SFT 数据的角度重看「SFT 记忆、RL 泛化」，精心混合的 SFT 数据明显好于只由一个更大的模型生成的数据。摘要说，让 SFT 和 RL 的正确 rollout 数相同时 SFT 的泛化大大改善，让总的 rollout 预算相同时 SFT 泛化得和 RL 一样好。摘要说，更大的数据集覆盖更多尾部的解法，这些解法带来能泛化的推理信号。同年的 2611.38365（2 位作者，只看了摘要）：摘要说，它在一个有 119 个原语的类型化领域专用语言上做程序合成，底座在微调前完全不会。摘要说，在 `Qwen3-8B` 上（4B、32B 和 `Llama-3.1-8B` 上复现）组合能力是在 SFT 阶段建立的，取决于 SFT 数据在结构上和观测上是否不可约；之后用结果奖励的 GRPO 或 PPO 只维持、不扩展这种能力。
-related: [chat-template, sft-data-selection, mid-training-annealing]
+related: [chat-template, sft-data-selection, sft-data-synthesis, mid-training-annealing]
 papers:
   - { title: "Finetuned Language Models Are Zero-Shot Learners", arxiv: "2109.01652", year: 2021 }
   - { title: "Multitask Prompted Training Enables Zero-Shot Task Generalization", arxiv: "2110.08207", year: 2021 }
@@ -97,7 +97,7 @@ import Compare from '@/components/compare/Compare.astro';
 
 <mark>SFT 在示范的回答上做最大似然，等于最小化数据到模型的前向 KL；示范是人或别的模型写的，所以在 RL 的语言里它是行为克隆。它很擅长教格式和风格，`LIMA` 的作者先提出表面对齐假说，再用 1,000 条精选数据让 65B 的底座能对话来检验它；但模仿得像不等于学到了能力，要在模型自己的分布上改进，靠的是 RL。</mark>
 
-SFT 作为 RLHF 的第一步、后面两步怎样做，见「RLHF 流程、RLAIF 与 Constitutional AI」那一页。只在对的回答上做 SFT 和策略梯度是什么关系，见「策略梯度定理与 REINFORCE」那一页。指令和问答格式的数据混进预训练的最后阶段，见「Mid-training 与退火：最后阶段喂什么数据」那一页。对话数据怎样套上模板、只在回答上算损失、打包成训练样本，见「对话模板、loss mask 与 packing」那一页。SFT 的数据怎样挑、挑多少、训几遍，见「SFT 数据：质量、数量与怎样挑」那一页。指令遵循的评测和数据污染留给以后讲评测的模块，SFT 的学习率和调度留给以后讲优化的模块。
+SFT 作为 RLHF 的第一步、后面两步怎样做，见「RLHF 流程、RLAIF 与 Constitutional AI」那一页。只在对的回答上做 SFT 和策略梯度是什么关系，见「策略梯度定理与 REINFORCE」那一页。指令和问答格式的数据混进预训练的最后阶段，见「Mid-training 与退火：最后阶段喂什么数据」那一页。对话数据怎样套上模板、只在回答上算损失、打包成训练样本，见「对话模板、loss mask 与 packing」那一页。SFT 的数据怎样挑、挑多少、训几遍，见「SFT 数据：质量、数量与怎样挑」那一页。数据怎样让模型自己造（Self-Instruct、拒绝采样），见「SFT 数据合成：Self-Instruct、Evol-Instruct、Magpie 与拒绝采样」那一页。指令遵循的评测和数据污染留给以后讲评测的模块，SFT 的学习率和调度留给以后讲优化的模块。
 
 ## 图示
 
