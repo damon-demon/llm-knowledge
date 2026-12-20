@@ -1,0 +1,188 @@
+---
+title: Mid-training 与退火：最后阶段喂什么数据
+module: pretraining
+order: 10
+summary: mid-training（预训练主体和后训练之间的一段）一边退火、把学习率从峰值降下来，一边把数据换成更高质量、更专门的配比。WSD 调度让学习率恒定很久、最后一小段才衰减，衰减时 loss 降得快，MiniCPM 据此推测这时加进高质量数据收益更大，它的对照实验也支持；恒定段的 checkpoint 还能分出几次短退火，各混一份候选数据来比较，比从头训便宜得多。Llama 3 的主训练是余弦，它从训到一半的 8B 分出一次 40B token 的退火，来估一份小数据集的价值；Blakeney 等在 7B、1T token 上发现最后 10% 到 20% 上采样领域数据折中最好；OLMo 2 在第二阶段换成 Dolmino Mix 1124，把几次退火做权重平均。风险是遗忘通用能力、评测虚高，以及混进指令数据的底座不再是纯粹的底座。
+keyPoints:
+  - 'mid-training（预训练主体和后训练之间的一段）：学习率在衰减，数据换成更高质量、更专门的配比，常常也扩展上下文。OLMo 2 的第二阶段就叫 mid-training，占 5% 到 10% 的训练算力，学习率线性降到 0，上采样最高质量的网页和精选的非网页来源，加上补数学的合成数据（2501.00656 v3 §2.3）。它不是换领域的继续预训练，也不是只在回答上算损失的 SFT'
+  - 'WSD（Warmup-Stable-Decay）分预热、长时间的恒定学习率和最后一小段衰减（2404.06395 §4.2）。MiniCPM 在 0.036B 的模型上看到衰减段 loss 迅速下降，降到同样长度的余弦调度的水平或更低，衰减占总 token 的 10% 就够、2.5% 不够（§4.3）；Hägele 等在 210M 的模型上，恒定学习率加最后 20% 线性降到 0 和最好的余弦几乎一样（2405.18392 v3 §3.2）'
+  - '恒定段的 checkpoint 可以复用：接着训，或者分出几次短退火，各混一份候选数据比较。余弦中途的 checkpoint 也能分出短退火，Llama 3 的主训练是余弦（405B，§3.4.1），它把训到一半的 8B 的学习率在 40B token 里线性降到 0，新数据占 30%、默认配比占 70%，用来估小数据集的价值，论文说比给每份数据做 scaling law 实验省（2407.21783 §3.1.3）'
+  - 'Blakeney 等（2406.03476）在 1T token 的 7B 模型的最后 20% 上采样领域数据，`MMLU`、`GSM8K`、`HumanEval` 比同样 1T token、不上采样的基础配比分别高 6.90、8.26、6.17 个百分点（表 5）；上采样的时长从 5% 到 30% 做了消融，10% 到 20% 在通用能力和目标基准之间最好。`OLMo 2 7B` 在 `Dolmino Mix 1124` 上退火三次（各 50B token，数据顺序不同），再把三个模型做权重平均（2501.00656 v3 §2.3）'
+  - '风险：配比太窄容易遗忘通用能力；退火数据贴近基准容易让评测虚高（OLMo 2 的退火数据里有 `GSM8K` 的训练集和仿 `GSM8K` 的合成题，在留出的 1119 题上测；Llama 3 正式的退火数据不含常用基准的训练集，为的是测出真正的少样本和分布外能力）；混进指令和 SFT 数据以后，比较不同底座要先看它们的 mid-training 放了什么'
+stats:
+  - { value: "40B", label: "Llama 3 估一份小数据集的价值：训到一半的 8B，学习率在 40B token 里线性降到 0，新数据占 30%（2407.21783 §3.1.3）" }
+  - { value: "6.90", label: "Blakeney 等在 1T token 的 7B 模型的最后 20% 上采样领域数据，MMLU 比不上采样高出的百分点（2406.03476 表 5；GSM8K 高 8.26）" }
+  - { value: "24.1 → 67.5", label: "OLMo 2 7B 的 GSM8K，只有预训练和加上 mid-training（2501.00656 v3 表 9；mid-training 的数据里有 GSM8K 的训练集，在留出的 1119 题上测）" }
+questions:
+  - id: midtrain-what
+    type: 概念
+    q: 什么是 mid-training？它和继续预训练、SFT 有什么区别？
+    a: |
+      - **是什么。** 预训练主体和后训练之间的一段：学习率在退火（从峰值降下来，常常降到 0），数据换成更高质量、更专门的配比（高质量网页、数学、代码、问答和指令格式、长文档、多语言），常常同时扩展上下文。Mo 等的综述（2510.06826）的摘要说，它是几个退火式的阶段，提升数据质量、调整优化调度、扩展上下文长度；摘要说它的作用可以用梯度噪声尺度、信息瓶颈和课程学习解释，这是综述的看法，不是实验。
+      - **一个具体的例子。** OLMo 2（2501.00656 v3 §2.3）分两段。第一段是预训练，占 90% 以上的训练算力，数据主要是网页，学习率按余弦降。第二段叫 mid-training，占 5% 到 10% 的训练算力，换成 `Dolmino Mix 1124`（上采样最高质量的网页和精选的非网页来源，加上补数学的合成数据），学习率从第一段停下的地方线性降到 0（§4、§4.1；7B 的余弦按 5T token 定长度，训到 4T 就截掉后面，换成这段线性的衰减）。Llama 3 的预训练分三段，初始的预训练、长上下文的预训练和最后的退火（2407.21783 §3.4）。
+      - **和继续预训练的区别。** 继续预训练一般指把训好的模型放到一个新领域上接着训。EvoLM（2506.16029 v2）在 `FineMath` 上接着训 2B 到 42B token（§2.1），在 1B 的模型上看到接着训的 token 越多、上游的通用能力越差，混进一小部分原来的数据（回放）能缓解（摘要、§3.2）。按 OLMo 2、Llama 3 的用法，mid-training 是同一次预训练的收尾，目标是让最终的底座更好，不是搬到别的领域。两者的界线并不清楚，EvoLM 把它在 `FineMath` 上的这一段叫继续预训练，摘要说这一段在衔接预训练和后训练里很关键，和别处说的 mid-training 很像。
+      - **和 SFT 的区别。** SFT（监督微调）在指令和回答上训，损失只算在回答上；mid-training 仍然在整段文本上预测下一个 token，只是数据里可以混进问答和指令格式的文本。MiniCPM 就把 SFT 数据混进了衰减段（2404.06395 §5），这样的「底座」已经不是纯粹的底座，比较不同的底座时要注意。
+      - **追问：大家都做专门的 mid-training 吗？** 2026 年的 2610.38095（557 位作者，只看了摘要）：摘要说，Nemotron 3.5 里大的 Super 另外做了面向 agent 的软件工程 mid-training，小的 Lightning 没有提；摘要只说这一段增强了软件工程能力和在不同 agent 框架下的稳健性，没有给出它单独的数。同年的 2611.03233（7 位作者，只看了摘要）：摘要说，Axion 1.0 在底座上只训三段，两段轻量的 SFT 之后是 RL（强化学习），没有专门的 mid-training。同年的 2607.13988（8 位作者，只看了摘要）：摘要说，`TRACE` 不用冷启动的 SFT、agentic 的 mid-training 和真实网页上的训练，只靠 RL 就把 `Qwen3-4B` 在 `BrowseComp-Plus` 上从 7.2 提到 35.6。三份摘要都只说了自己的做法，不能拿来比较做和不做 mid-training 哪个好。
+  - id: midtrain-why-decay
+    type: 概念
+    q: 为什么把高质量数据放在学习率衰减的阶段？WSD 和余弦调度有什么不同？
+    a: |
+      - **WSD（Warmup-Stable-Decay）。** MiniCPM（2404.06395 v3 §4.2 的式 1）把调度分成三段：预热、恒定（一直用峰值）、衰减（学习率按一个递减的函数降下来）。余弦从预热结束就开始降，总长度要事先定好；WSD 的恒定段可以一直训，想要一个训完的模型时再接一段衰减。
+      - **衰减段的 loss 降得快。** MiniCPM 在 0.036B 的模型上看到，学习率一开始降，loss 就迅速下降，降到和同样长度的余弦一样或更低（§4.3、图 5）；衰减占总 token 的 10% 就够，2.5% 不够（同一节，同样是 0.036B 的模型）。Hägele 等（2405.18392 v3 §3.2）在 210M 的模型上把余弦换成恒定学习率加最后 20% 线性降到 0，和最好的余弦几乎一样，恒定学习率的最优值低一些，图 3 的图注说约在余弦最优峰值的一半（§5 的实验也把它设成余弦峰值的一半）；衰减写成 $1 - \sqrt{\cdot}$ 的形状比线性一致地更好。
+      - **为什么换数据放在这里。** MiniCPM 的说法是，衰减段 loss 降得快，所以推测这时加进高质量数据好处更大（§5 写的是推测）。它用对照来检验：2.4B 恒定段的一个 checkpoint，衰减时只用预训练数据，或者混进高质量数据和 SFT 数据，之后都做同样 4B token 的 SFT，`MMLU` 从 44.6 到 50.9、`GSM8K` 从 27.7 到 42.3（表 1）。1.2B 上同样的对照多数基准变好，`GSM8K` 却从 34.2 降到 31.8。作者的结论是高质量数据从衰减段就开始加，比只在 SFT 里加收益大得多。
+      - **注意设定。** 上面这些都是 2.4B 以下的模型；Hägele 等 v3 另在 1B（`FineWeb` 上 100B 和 460B token）和一次短的 8B（12B token）上看到余弦和恒定加衰减的结果一致，1B 比的是下游基准，8B 比的是 loss（§3.3）。为什么衰减时 loss 降得快、什么形状最好，Dremov 等（2508.01483）的摘要说，不同的形状体现了偏差和方差的权衡，这些留给以后讲优化的模块。
+  - id: midtrain-eval-data
+    type: 计算
+    q: 怎样用一次退火来估一份候选数据的价值？按 Llama 3 的设定，一次评估要多少算力、候选数据训了多少 token？
+    a: |
+      - **做法。** Llama 3（2407.21783 §3.1.3）拿训到一半的 8B，把学习率在 40B token 里线性降到 0，新数据占 30%、默认配比占 70%，看基准的变化；论文说这比给每份小数据集做 scaling law 实验省。Blakeney 等（2406.03476）也用最后阶段来衡量数据：在最后 10% 的上采样里拿掉数学相关的几份数据，看各个基准怎样变，成本比完整的预训练低一个数量级（摘要、§3.4）。
+      - **算一下。** 按 $C \approx 6ND$，一次退火是 $6 \times 8\times10^{9} \times 40\times10^{9} \approx 1.9\times10^{21}$ FLOPs，候选数据训了 $0.3 \times 40\text{B} = 12\text{B}$ 个 token。完整的预训练如果是 $D$ 个 token，一次退火只是它的 $40\text{B}/D$，$D = 15\text{T}$（举例的数）时约 0.27%；几份候选数据可以从同一个 checkpoint 各分一次。候选数据不到 12B token 时会被重复，重复的 token 值多少，见「数据受限的 scaling：重复的 token 值多少」那一页。
+      - **小模型、半途的模型未必代表最终的模型。** Llama 3 在 8B 上退火时加进 `GSM8K` 和 `MATH` 的训练集，验证集上分别提高 24.0% 和 6.4%（论文的写法，没有说是百分点还是相对的），在 405B 上几乎没有提升（§3.1.3）。这个实验用的是基准的训练集；Llama 3 正式的退火数据不含常用基准的训练集。
+      - **OLMo 2 的微退火。** OLMo 2（2501.00656 v3 §4.4.2）把一份候选数学数据配上差不多一样多的 `DCLM` 网页数据，当作一次退火来训，学习率按这段数据的长度线性降下来，一共做了 19 次。7B 上 `GSM*`（从 `GSM8K` 里取的 200 题开发集）从 28.5 到 70.0（两遍 `TinyGSM-MIND`，12.6B token，表 12）。这里的 28.5 是退火以前的 checkpoint；同一个 7B 只在预训练的配比上退火 50B token，`MMLU` 从 59.8 到 61.8，`GSM*` 却从 28.5 到 27.0（v3 §4.3 的表 11），所以别的基准上的分数有一部分来自学习率降下来本身，比较候选数据时要和只换掉候选数据、其余一样的退火比。
+  - id: midtrain-compare
+    type: 对比
+    q: 对照本页「图示」一节，单阶段余弦、WSD 在衰减段换数据、从恒定段分出几次短退火，三者在换数据的时机、checkpoint 能否复用、评估一份数据的成本和主要风险上有什么不同？
+    a: |
+      - **单阶段余弦。** 学习率从预热结束一路降，总长度要事先定；中途的 checkpoint 学习率还高，不是训完的模型，Hägele 等说依赖余弦让同一个大小的模型没法跨训练长度复用（2405.18392 摘要）。按这种做法要比一份数据，就把它混进去重训一遍；也可以从中途的 checkpoint 另做一段降到 0 的短退火，Llama 3 的主训练就是余弦（2407.21783 §3.4.1 的 405B，8B、70B 类似），估数据的退火从训到一半的 8B 出发（§3.1.3）。
+      - **WSD 在衰减段换数据。** 恒定段的 checkpoint 可以接着训，也可以重做一次衰减，评估一份数据只要重做衰减。Hägele 等用每个大小一次足够长的训练、从中途的 checkpoint 做衰减来做 scaling law 实验，需要的训练次数降一个数量级，在他们 33M 到 360M 的模型、每个参数 10、20、30 个 token 的设定下省一半的算力和 GPU 时间（§5）。风险在衰减段的配比，太窄容易忘掉通用能力。
+      - **从恒定段分出几次短退火。** 同一个 checkpoint 分出几次，各混一份候选数据，评估只花一次短退火（Llama 3 是 40B token，2407.21783 §3.1.3）。风险是结论能不能外推：分叉点是半途的模型，小模型上的结论也未必适用于大模型，Llama 3 在 8B 上用 `GSM8K` 和 `MATH` 的训练集退火有提升，在 405B 上几乎没有（§3.1.3）。
+      - **在图上看。** 三条时间线对齐：余弦到 80% 处只剩峰值的 0.19，这时再换数据，学习率已经不高了；WSD 在 80% 处还是峰值，最后 20% 才降到 0，绿色的退火数据和衰减段对齐；分叉的 3 次短退火都从 50% 出发、各长 10%。读数是评估一份数据要多训 100%（余弦按单阶段的做法重训）、20%、10%。
+      - **怎么选。** 只训一个模型、长度早就定了，余弦也可以提前截断、再接一段（OLMo 2 的 7B 按 5T token 定余弦的长度，训到 4T 就截断，第二段换数据、学习率从截断处线性降到 0，2501.00656 v3 §4.1；按余弦的式子，截断处约是峰值的 0.19，和图里余弦在 80% 处的 0.19 差不多，这一步是按式子推的）；要比较很多份数据、训练长度还会变，WSD 和分叉短退火省得多。
+  - id: midtrain-mix-risk
+    type: 开放
+    q: 退火数据占多少、配比怎么定？有哪些风险？
+    a: |
+      - **占多少。** Blakeney 等（2406.03476）在 1T token 的 7B 模型上，从 0.8T token 的 checkpoint 起把配比换成小规模的网页 30%、领域数据 35%、代码 35%（大规模的网页 0%，表 4），训完剩下的 0.2T；`MMLU` 从 35.69 到 42.59、`GSM8K` 从 14.71 到 22.97、`HumanEval` 从 17.23 到 23.40（表 5）。上采样的时长从 5% 到 30% 做了消融：`GSM8K` 和 `HumanEval` 一直随时长变好，`MMLU` 在 10%、`Gauntlet` 的平均在 20% 时最好，作者说在这个设定下 10% 到 20% 折中最好，这份配比不该用满整个训练（§3.3）。它的学习率是逆平方根的调度（和 Zhai 等的类似，§2），本身一直在降，论文没说上采样那一段有没有另外降到 0。
+      - **配比的样子。** OLMo 2 的 `Dolmino Mix 1124`（2501.00656 v3 表 5）里，高质量的部分是筛得更严的 `DCLM` 网页 752B、`FLAN` 17.0B、`peS2o` 58.6B、维基百科 3.7B、`Stack Exchange` 的问答 1.26B，数学的部分 10.7B，大多是合成的。从里面抽 50B、100B、300B 的样本，`DCLM` 网页都占一半左右，数学占 20.8%、17.5%、10.8%（表 13）。
+      - **多次退火再平均。** `OLMo 2 7B` 退火三次，各 50B token、数据顺序不同，最后的模型是三者的权重平均；13B、32B 是三次 100B 加一次 300B 的平均（§2.3）。论文说三次的平均一致地不差于任何一次（§4.5），它自己的表 14 里却有一格反例，一种配比的 `GSM*` 最好的一次是 60.5，平均以后是 43.0。Llama 3 平均的是另一种 checkpoint，它在最后的退火里把学习率线性降到 0、上采样质量很高的来源，再把这一次退火期间的 checkpoint 做平均（Polyak 平均，2407.21783 §3.4.3），不是几次独立的退火。
+      - **风险。** 遗忘：配比太窄，通用能力容易掉，Blakeney 等的 `MMLU` 在上采样 10% 时最高，再加长就往下走（仍比不上采样高，表 6）；EvoLM 在 1B 的模型上用领域数据接着训时看到遗忘，回放一点原来的数据能缓解（2506.16029 v2 §3.2）。评测虚高：`Dolmino Mix 1124` 里有 `GSM8K` 的训练集，数学部分最大的一份 `TinyGSM-MIND` 是改写过的仿 `GSM8K` 合成题（2501.00656 v3 §4.4），`OLMo 2 7B` 的 `GSM8K` 从 24.1 到 67.5（表 9）虽然是在留出的 1119 题上测的，测的却是和训练数据同分布的题；Llama 3 正式的退火数据不含常用基准的训练集，论文说是为了测出真正的少样本和分布外的能力（2407.21783 §3.1.3）。底座不再纯粹：混进指令和 SFT 数据以后，比较不同底座的能力要先看它们的 mid-training 放了什么。
+      - **追问：能不能反过来，用后训练的模型改进 mid-training？** ReMiT（2602.03075）用 RL 调过的模型给 mid-training 的 token 重新加权，偏向对推理关键的 token；在 1B 到 3B 的模型、50B token 的 mid-training 上，10 个预训练基准平均提高 3%，后训练以后仍保持 2% 以上（摘要和 §5.1；摘要没说是百分点还是相对的、和哪个基线比，按表 1，和同样数据上不加权的下一个 token 预测比，三个模型的 10 项平均各高 5.21、1.84、1.78 个点，平均 2.94，和摘要的 3% 对得上，这一步是按表 1 的数推的）。
+      - **追问：退火数据还能怎么配？** 2026 年的 2607.28109（10 位作者，只看了摘要）：摘要说，它把检索来的材料聚成主题、规划目录，组装成整本的合成教科书，在 mid-training 的混合里替换自然书籍，下游平均提高 1.09，摘要没有说单位和基础模型。同年的 2610.32141（5 位作者，只看了摘要）：摘要说，多阶段训练里后面的阶段可能让模型忘掉前面学的，它的 `LARE` 按运行中的损失统计调各领域损失的权重，不改采样的配比，1.5B、240B token 的模型在五个基准上平均比同样暴露量的直接混合高 7.84 个百分点。蒸馏放进 mid-training 会怎样，见「预训练蒸馏：用老师的 logits 训小模型」那一页「面试追问」一节里讲预训练蒸馏的损失的那道题末尾的追问。
+related: [data-mixing, pretraining-distillation]
+papers:
+  - { title: "MiniCPM: Unveiling the Potential of Small Language Models with Scalable Training Strategies", arxiv: "2404.06395", year: 2024 }
+  - { title: "Scaling Laws and Compute-Optimal Training Beyond Fixed Training Durations", arxiv: "2405.18392", year: 2024 }
+  - { title: "Does your data spark joy? Performance gains from domain upsampling at the end of training", arxiv: "2406.03476", year: 2024 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+  - { title: "2 OLMo 2 Furious", arxiv: "2501.00656", year: 2025 }
+  - { title: "EvoLM: In Search of Lost Language Model Training Dynamics", arxiv: "2506.16029", year: 2025 }
+  - { title: "Training Dynamics of the Cooldown Stage in Warmup-Stable-Decay Learning Rate Scheduler", arxiv: "2508.01483", year: 2025 }
+  - { title: "Mid-Training of Large Language Models: A Survey", arxiv: "2510.06826", year: 2025 }
+  - { title: "ReMiT: RL-Guided Mid-Training for Iterative LLM Evolution", arxiv: "2602.03075", year: 2026 }
+  - { title: "TRACE: Turn-level Reward Assignment via Credit Estimation for Long-Horizon Agents", arxiv: "2607.13988", year: 2026 }
+  - { title: "Beyond Rephrasing: Book-Level Organization Improves Synthetic Textbook Data for Mid-Training", arxiv: "2607.28109", year: 2026 }
+  - { title: "Beyond Data Schedule: Fast LLM Pretraining on Data Mixtures by Loss-Reweighting", arxiv: "2610.32141", year: 2026 }
+  - { title: "Nemotron 3.5 Super and Lightning: Open, Efficient Mixture-of-Experts Hybrid Mamba-Transformer Models for Agentic AI", arxiv: "2610.38095", year: 2026 }
+  - { title: "Axion 1.0: Open Agent Foundation Models, Simplified", arxiv: "2611.03233", year: 2026 }
+reviewed: false
+updated: 2026-12-19
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import AnnealTimelinePanel from '@/components/viz/AnnealTimelinePanel';
+
+## 直觉
+
+预训练的主体用的是海量、质量参差的网页数据。到了最后一段，很多模型会换一份更小、更好的数据，高质量的网页、数学、代码、问答和指令格式的文本、长文档。这一段叫 mid-training（预训练主体和后训练之间的一段），它的标志是学习率在退火，也就是从峰值往下降、最后接近 0。它不是继续预训练（把训好的模型搬到新领域上接着训），也不是 SFT（Supervised Fine-Tuning，监督微调，只在回答上算损失）；mid-training 仍然在整段文本上预测下一个 token。
+
+为什么在衰减的时候换数据？在 WSD（Warmup-Stable-Decay，预热、恒定、衰减）这样的调度下，学习率恒定很久，最后一小段才降下来。MiniCPM 在 0.036B 的模型上看到，衰减一开始 loss 就迅速下降（2404.06395 §4.3），据此推测这时加进高质量数据收益更大，再用 2.4B 和 1.2B 的对照检验（§5，多数基准变好）。恒定段又没有终点，它的 checkpoint 随时可以接着训，或者另做一段衰减。
+
+<mark>学习率衰减的那一段 loss 降得快，mid-training 把高质量、更专门的数据放在这里（这时加收益更大是 MiniCPM 的推测，它的对照实验支持）。WSD 让恒定段的 checkpoint 可以复用，接着训，或者分出几次短退火、各混一份候选数据来比较，比从头训便宜得多。退火数据太窄容易遗忘通用能力，贴近基准容易让评测虚高。</mark>
+
+各来源的权重怎样定，见「数据配比：DoReMi、Data Mixing Laws 与 RegMix」那一页。用老师的 logits 而不是数据本身来训，见「预训练蒸馏：用老师的 logits 训小模型」那一页。学习率调度的形状、为什么衰减时 loss 降得快，留给以后讲优化的模块；mid-training 里的长上下文扩展留给以后讲长上下文的模块。推理和 RL（强化学习）之前的 mid-training 该放什么数据，留给本模块的下一页。
+
+## 图示
+
+<Compare
+  label="同一条训练时间线上的三种做法：单阶段余弦降到峰值的 10%、数据不换；WSD 恒定到 80%，最后 20% 降到 0 并换成退火的配比；同一条 WSD 主线从 50% 的 checkpoint 分出 3 次 10% 的短退火，各混一份候选数据"
+  legend={[
+    { tone: 'accent', label: '学习率' },
+    { tone: 'muted', label: '预训练主体的配比' },
+    { tone: 'ok', label: '退火的配比' },
+    { tone: 'warn', label: '候选数据' },
+  ]}
+  legendNote="横轴是训练进度（占总 token 的比例），学习率按峰值归一化"
+  corner="做法"
+  columns={[
+    { label: '换数据的时机', hl: 'switch' },
+    { label: '能否复用' },
+    { label: '评估一份数据', key: true, hl: 'eval' },
+    { label: '主要风险' },
+  ]}
+  rows={[
+    { name: '单阶段余弦', cells: ['不换', '不能跨训练长度复用', '重训一遍（100%）', '总长度要先定'] },
+    { name: 'WSD 退火换数据', cells: ['最后 10%–20%', '能，接着训或重做衰减', '重做衰减（20%）', '配比太窄易遗忘'] },
+    { name: '分叉短退火', cells: ['每次退火各换一份', '能，一个点分出几次', '一次短退火（10%）', '半途的结论未必外推'] },
+  ]}
+>
+  <ComparePanel name="单阶段余弦" note="预热以后降到峰值的 10%，数据不换">
+    <AnnealTimelinePanel kind="cosine" />
+  </ComparePanel>
+  <ComparePanel name="WSD 退火换数据" note="最后 20% 降到 0，同时换成退火的配比">
+    <AnnealTimelinePanel kind="wsd" />
+  </ComparePanel>
+  <ComparePanel name="分叉短退火" note="50% 的 checkpoint 上分出 3 次 10% 的短退火">
+    <AnnealTimelinePanel kind="branch" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到一条学习率上（手机上点一下），「手撕」里算它的一行一起高亮（余弦是 `cosine_lr` 的余弦一行，衰减段和短退火是 `wsd_lr` 的衰减一行）；移到绿色或警示色的条上，两个面板的这些条和 `phase_mixture` 换配比的一行一起高亮；移到「换数据」或「评估一份数据要多训」一行上，三个面板的这一行和维度表对应的一列一起高亮。
+
+示意：三条曲线是按公式画的形状，不是哪个模型的学习率。三种做法都预热 2%；余弦降到峰值的 10%（常见的取法，Hägele 等的余弦基线也是），到 80% 处只剩 0.19；WSD 在最后 20% 线性降到 0；3 次短退火都从 50% 的 checkpoint 出发，各长 10%。「评估一份数据要多训」按一次完整训练的比例算，只数训练的 token；余弦面板的读数按单阶段的做法算（每份数据重训一遍），从余弦中途的 checkpoint 也能分出短退火（Llama 3 就是这样），成本和分叉短退火一样。真实的长度各家不同，MiniCPM 的衰减约占 10%，Blakeney 等的上采样在最后 10% 到 20%，Llama 3 估数据的一次退火是 40B token。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**记号。** $s$ 是步数（从 0 数），$S$ 是总步数，$W$ 是预热的步数，$S_{\mathrm{d}}$ 是衰减段的步数；$\eta(s)$ 是第 $s$ 步的学习率，$\eta_{\max}$ 是峰值，$\eta_{\min}$ 是余弦的终点。$N$、$D$、$C \approx 6ND$ 的意思和「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页一样。本页的 $\eta$ 是学习率，和「数据配比：DoReMi、Data Mixing Laws 与 RegMix」那一页的 $\eta$（DoReMi 更新领域权重的步长）不是一个东西。
+
+**两种调度。** 余弦在预热以后从 $\eta_{\max}$ 沿半个余弦降到 $\eta_{\min}$：
+
+$$
+\begin{aligned}
+\eta(s) &= \eta_{\min} + \tfrac12(\eta_{\max} - \eta_{\min}) \\
+&\quad \times \Bigl(1 + \cos\frac{\pi(s - W)}{S - W}\Bigr)
+\end{aligned}
+$$
+
+$S$ 在开头就要定，中途的每一步都不是训完的状态。WSD 在预热以后一直用 $\eta_{\max}$，最后 $S_{\mathrm{d}}$ 步线性降到 0：
+
+$$
+\eta(s) =
+\begin{cases}
+\eta_{\max}\, s/W & s < W \\
+\eta_{\max} & s < S - S_{\mathrm{d}} \\
+\eta_{\max}(S - s)/S_{\mathrm{d}} & \text{其余}
+\end{cases}
+$$
+
+MiniCPM 的式 1 把第三段写成 $\eta_{\max}$ 乘一个递减的函数（2404.06395 §4.2）；Hägele 等的 $1 - \sqrt{\cdot}$ 形状比线性一致地更好（2405.18392 v3 §3.2）。本页的图里 $W = 0.02S$、$\eta_{\min} = 0.1\,\eta_{\max}$，余弦在 $s = 0.8S$ 处是
+
+$$
+0.1 + 0.45\Bigl(1 + \cos\frac{0.78\pi}{0.98}\Bigr) \approx 0.19
+$$
+
+个峰值，WSD 在这里才开始衰减。
+
+**token 怎样分到各来源。** 一共训 $D$ 个 token，退火占比例 $\rho = S_{\mathrm{d}}/S$；来源 $j$ 在主体的配比里占 $w_j$、在退火的配比里占 $w'_j$，它一共分到
+
+$$
+D_j = D\bigl[(1 - \rho)\,w_j + \rho\, w'_j\bigr]
+$$
+
+个 token。Blakeney 等的 1T token、最后 20% 上采样里，领域数据在原来的配比里占 7.17%（2406.03476 表 2），上采样时占 35%（表 4），一共是 $10^{12} \times (0.8 \times 0.0717 + 0.2 \times 0.35) \approx 127\text{B}$ 个 token，其中 70B 在最后 20% 里。来源 $j$ 只有 $U_j$ 个独有 token 时，它要被训 $D_j/U_j$ 遍。
+
+**一次评估的算力。** 在 $N$ 个参数的模型上退火 $D_{\mathrm{a}}$ 个 token，算力约 $6ND_{\mathrm{a}}$，和完整的预训练之比是 $D_{\mathrm{a}}/D$。Llama 3 的 8B、40B token 是 $1.9\times10^{21}$ FLOPs，候选数据占 30%，训了 12B 个 token（2407.21783 §3.1.3）。按单阶段余弦的做法，要比一份数据就把它混进去重训，比值是 1；WSD 重做衰减是 $\rho$；从恒定段分出的短退火是它自己的长度占 $S$ 的比例。余弦中途的 checkpoint 也能分出短退火，Llama 3 的 405B 是余弦调度（2407.21783 §3.4.1），8B、70B 的做法类似（§3.4），估数据的退火就从训到一半的 8B 出发（§3.1.3），比值同样是这段退火的长度占 $S$ 的比例。WSD 的好处在于恒定段的 checkpoint 做完衰减就是一个训完的模型，MiniCPM 在 0.036B 上看到它和同样长度的余弦一样好或更好（2404.06395 §4.3）。
+
+<Callout type="warn">
+退火的结论有前提。Llama 3 在 8B 上用 `GSM8K` 和 `MATH` 的训练集退火，验证集有提升，在 405B 上几乎没有（2407.21783 §3.1.3）；估数据用的又是训到一半的模型，和最终的模型不一样。MiniCPM 的 1.2B 在衰减段混进 SFT 数据以后，多数基准变好，`GSM8K` 反而降了（2404.06395 表 1）。Blakeney 等在最后 10% 的上采样里拿掉数学数据，`GSM8K` 降到比不上采样的基线还低（2406.03476 表 7），说明最后阶段的数据能把基准拉上去，也能拉下来。
+</Callout>
+
+## 手撕
+
+纯 Python：`wsd_lr` 是 WSD 的学习率，`cosine_lr` 是对照的余弦，`phase_mixture` 从退火开始的那一步起换成退火的配比，`tokens_per_source` 按两个阶段算每个来源分到的 token，`staged_sample` 每一步按这一步的配比挑一个来源，再从这个来源里不放回地取一篇文档，来源取完了就报错。图里的形状和这个文件里的 `FIG_*` 常数一样（那几行不在页面上显示）。本页的面试题里没有手撕题，这一节的代码可以当作本页「推导」一节里 $D_j$ 的验算。
+
+<AnnotatedCode src="pretraining/mid_training_annealing.py" region="main" />

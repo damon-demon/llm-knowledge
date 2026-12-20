@@ -25,7 +25,7 @@ questions:
       - **拟合出来的。** Data Mixing Laws（2403.16952）把每个领域的 loss 写成配比的指数函数；RegMix 在 512 个小模型上拟合回归模型；BiMix（2405.14908 v4）把每个领域的 loss 写成它自己的比例的幂函数乘上训练步数的函数，每个领域 5 个系数，在 280M 架构的模型上用前面的步数预测 200k 步（约 100B token）时的验证 loss，各领域平均的相对误差低于 0.2%（§5.1、表 1），摘要说没见过的配比上 $R^2$ 高于 0.97。
       - **领域从哪来。** 网页没有领域标签。`Nemotron-CLIMB`（2504.13161）把 `Nemotron-CC` 和 smollm-corpus 的文档嵌入、做 K-means 聚类，得到 21 个超簇、800B token（§3），再用 350M 的代理模型和一个预测器迭代地搜配比，配比按 `PIQA`、`ARC_E`、`HellaSwag` 的验证集打分，用的是下游任务的信号（§3）；1B 模型先在 10T token 上预训练，再按这个配比继续训 400B token，12 个基准的平均分比 `Llama-3.2-1B` 高 1.98（53.54 对 51.56，表 2，摘要写作 2.0%）。
       - **什么时候混进去。** 2603.16177 在 `OLMo-1B` 的 200B token 预训练里，把约 300M token 的领域数据（ChemPile、MusicPile、ProofPile）从一开始就按 0.1% 到 5% 的比例反复混入（5% 时约重复 33 遍，§2.1），再微调；和只在最后微调比，微调以后的领域 loss 更好，通用能力忘得更少。MusicPile 上，标准预训练在 200B token 时的最好结果（看微调以后的领域测试 loss），这样做用 1/1.75 的预训练 token 就达到了（§2.2）；1B 的这种模型超过 3B 的标准预训练模型，只在离网页文本最远的 ProofPile 上成立。它也说，领域数据更少时，晚一些再混入更好（§3.2）。
-      - **和别的页的分工。** 一个领域的权重高、token 少，要重复多少遍才不亏，见「数据受限的 scaling：重复的 token 值多少」那一页。退火阶段换配比、上采样高质量数据，留给以后讲中期训练的页面。RL 阶段按难度选题和排课程，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。
+      - **和别的页的分工。** 一个领域的权重高、token 少，要重复多少遍才不亏，见「数据受限的 scaling：重复的 token 值多少」那一页。退火阶段换配比、上采样高质量数据，见「Mid-training 与退火：最后阶段喂什么数据」那一页。RL 阶段按难度选题和排课程，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。
 
       **追问：配比要不要随训练变？** 2026 年的 2612.04319（9 位作者，只看了摘要）：摘要说，把数学题按 1 到 7 年级的难度改写，按年级的顺序训，比同样的数据均匀采样在 `GSM8K` 和 `MATH-500` 的 pass@8 上高 3 到 6 个点（0.6B 和 1.7B 两种大小），从数学到代码都成立；它也说，它复现的几种有代表性的课程方法里，有一种在一份语料上好 6 个点、在另一份上差同样多，只有均匀采样不挑语料。同年的 2610.32141（5 位作者，只看了摘要）：摘要说，它不改采样的配比，按各领域 loss 的滑动统计调每个领域的 loss 权重（归一化的平方根倒数），1.5B 的模型训 240B token，五个基准都比同配比的直接训练好，平均高 7.84 个点；在知识和数学的对照实验里，一个检查点就超过了分两个阶段训时两条轨迹上各自最好的知识和推理分数。
   - id: datamix-doremi
@@ -96,7 +96,7 @@ questions:
       - `doremi_average` 取各步的平均，不是最后一步；`doremi_figure` 给出图里的数，测试逐个核对。
       - `fit_mixing_law(w, loss)` 对 $a$ 在 $[0, \min \mathcal L)$ 上搜 200 格，每格对 $\log(\mathcal L - a)$ 做最小二乘，令最后一个领域的 $t = 0$。测试用三个领域、步长 0.125 的 45 个配比，真值 $a = 1.2$、$k = 0.9$、$t = (-0.8, -0.3, 0)$：$a$ 差 0.0033（一格约 0.008），在没参与拟合的 231 个配比上预测差 $1.9\times10^{-4}$；真值的最后一个 $t$ 不是 0 时，拟合给出的是 $t_j - t_K$ 和 $k e^{t_K}$。
       - `regmix_select(mixtures, losses, candidates)` 用最小二乘拟合线性模型（RegMix 的线性版本带 L2 正则，报告的配比用的是 LightGBM），选预测最低的候选。测试里真值是 $2 - 0.3w_1 + 0.1w_2$，选出的是只用第一个领域的 $(1, 0, 0)$，预测 1.7：线性的预测选的总是候选里的极端配比。
-related: [data-curation, data-constrained-scaling, difficulty-curriculum]
+related: [data-curation, data-constrained-scaling, mid-training-annealing, difficulty-curriculum]
 papers:
   - { title: "The Pile: An 800GB Dataset of Diverse Text for Language Modeling", arxiv: "2101.00027", year: 2021 }
   - { title: "LLaMA: Open and Efficient Foundation Language Models", arxiv: "2302.13971", year: 2023 }
@@ -130,7 +130,7 @@ import DoremiStepper from '@/components/viz/DoremiStepper';
 
 <mark>DoReMi 不看下游任务，只看代理模型在每个领域上比参考模型差多少（超额 loss），差得最多的领域权重上调；Data Mixing Laws 和 RegMix 能预测没试过的配比的 loss。它们都要把小规模上的结果用到大模型、长训练上：RegMix 假设配比的好坏排序不随规模变，Data Mixing Laws 用 scaling law 外推每个配比的 loss，DoReMi 直接用代理模型学的权重，这些都要在大规模上验证。</mark>
 
-数据先要去重和过滤，见「网页数据流水线：去重与质量过滤」那一页。一个领域的数据不够、权重又高时，重复的 token 还值多少，见「数据受限的 scaling：重复的 token 值多少」那一页。RL 阶段按难度选题和排课程，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。退火阶段换配比、上采样高质量数据，留给以后讲中期训练的页面。
+数据先要去重和过滤，见「网页数据流水线：去重与质量过滤」那一页。一个领域的数据不够、权重又高时，重复的 token 还值多少，见「数据受限的 scaling：重复的 token 值多少」那一页。RL 阶段按难度选题和排课程，见「难度筛选与课程：通过率、零优势组与 rollout 分配」那一页。退火阶段换配比、上采样高质量数据，见「Mid-training 与退火：最后阶段喂什么数据」那一页。
 
 ## 图示
 

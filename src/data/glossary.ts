@@ -731,6 +731,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '不最小化某一个固定分布上的平均 loss，而是最小化一族可能的分布里最坏的那个上的 loss。Group DRO 把训练数据分成若干组，可能的分布是各组的任意加权混合，组的权重取最大、模型参数取最小。DoReMi 用它在小的代理模型上按相对参考模型的超额 loss 调各领域的权重，训练时这些权重给 loss 加权，各步权重的平均再作为大模型的采样比例。',
       topic: 'data-mixing',
     },
+    {
+      term: 'WSD',
+      full: 'Warmup-Stable-Decay',
+      zh: '预热–恒定–衰减（学习率调度）',
+      desc: '一种学习率调度，先线性预热，再长时间用恒定的峰值，最后一小段降到很低或 0。恒定段的 checkpoint 可以接着训，也可以另做一段衰减；mid-training 常把换数据放在衰减段。',
+      topic: 'mid-training-annealing',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

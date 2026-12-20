@@ -189,7 +189,7 @@ test('the figure fits at every step, data-curation, data-constrained-scaling and
     expect(out, `step ${s + 1}`).toEqual([]);
   }
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['data-constrained-scaling', 'data-curation', 'difficulty-curriculum']);
+  expect(related.sort()).toEqual(['data-constrained-scaling', 'data-curation', 'difficulty-curriculum', 'mid-training-annealing']);
   await page.goto('pretraining/data-curation/');
   await expect(page.locator('#related a[href$="pretraining/data-mixing/"]')).toHaveCount(1);
   await expect(page.locator('.article')).toContainText(TITLE);
