@@ -55,6 +55,21 @@ test('every slider track is wider than 100px and every name is one line; at answ
   expect(await labels(fig)).toEqual([['20.0', '10.0', '6.0'], ['55.6', '27.8', '16.7'], ['100.0', '0.0', '0.0']]);
   await expect(fig.locator('.cfx__read')).toContainText('底座是 36.0%');
   await expect(fig.locator('.cfx__read')).toContainText('成功率到 100% 时是 −log π₀(S) = 1.022');
+  const NAMES = ['答案 2', '答案 5', '答案 7', '均匀', '按底座'];
+  for (let t = 0; t < 5; t++) {
+    await targetTo(fig, t);
+    await expect(slider(fig, 'SFT 目标')).toHaveAttribute('aria-valuetext', NAMES[t]);
+    await expect(box).toHaveAttribute('data-target', String(t));
+  }
+  await targetTo(fig, 1);
+  expect(await reads(fig)).toEqual(['100.0%', '1.022', '2.303']);
+  await targetTo(fig, 0);
+  await slider(fig, '进度 λ').press('Home');
+  for (let k = 0; k <= 10; k++) {
+    await expect(slider(fig, '进度 λ')).toHaveAttribute('aria-valuetext', (k / 10).toFixed(1));
+    await expect(box).toHaveAttribute('data-lam', String(k / 10));
+    if (k < 10) await slider(fig, '进度 λ').press('ArrowRight');
+  }
   // λ = 0.5：成功率一样是 68.0%，KL 0.211 对 0.382
   await lamTo(fig, 5);
   await expect(box).toHaveAttribute('data-lam', '0.5');
@@ -171,7 +186,8 @@ test('the code is the optional solution of the page, the page has five questions
   await expect(page.locator('#gl-ewc .gl-pop__desc')).toContainText('按 Fisher 信息给每个参数加权');
 });
 
-test('the correct answers take the accent and the others the grey of their legend swatch, and a lit row is outlined in --link-hl while its hit rectangle stays clear, in dark mode and again in light mode', async ({ page }) => {
+test('the correct answers take the accent and the others the grey of their legend swatch, and a lit row is outlined in --link-hl while its hit rectangle stays clear, in dark mode and again in light mode', async ({ page }, info) => {
+  const mobile = info.project.name === 'mobile';
   const style = (loc: Locator, prop: 'fill' | 'stroke' | 'color' | 'opacity') => loc.evaluate((el, p) => getComputedStyle(el)[p], prop);
   for (const scheme of ['dark', 'light'] as const) {
     // 主题在加载时定，所以换了配色要重新打开页面
@@ -194,10 +210,27 @@ test('the correct answers take the accent and the others the grey of their legen
     const hl = await tokenColor(page, '--link-hl');
     expect(hl).not.toBe(accent);
     const row = fig.locator('.cfx__bars[data-hl="proj"]');
-    await row.evaluate((el) => el.setAttribute('data-hl-on', ''));
-    expect(await style(row.locator('rect.cfx__bar--s').first(), 'stroke'), scheme).toBe(hl);
-    expect(await style(row.locator('rect.cfx__hit'), 'stroke'), scheme).toBe('none');
-    expect(await style(row.locator('rect.cfx__hit'), 'fill'), scheme).toBe('rgba(0, 0, 0, 0)');
+    const hit = row.locator('rect.cfx__hit');
+    const bar = row.locator('rect.cfx__bar--s').first();
+    // 没点亮时：图例不变淡，透明的矩形接指针、柱子不接
+    await expect(fig.locator('.cfx__key'), scheme).toHaveCSS('opacity', '1');
+    await expect(hit, scheme).toHaveCSS('pointer-events', 'all');
+    await expect(bar, scheme).toHaveCSS('pointer-events', 'none');
+    // 真的指着 KL 最小解那一行（html 上也有 data-hl-active）
+    await hit.scrollIntoViewIfNeeded();
+    await point(hit, mobile);
+    await expect(row, scheme).toHaveAttribute('data-hl-on', '');
+    await expect(page.locator('html'), scheme).toHaveAttribute('data-hl-active', '');
+    await expect(bar, scheme).toHaveCSS('stroke', hl);
+    await expect(bar, scheme).toHaveCSS('stroke-width', '2.5px');
+    await expect(bar, scheme).toHaveCSS('pointer-events', 'none');
+    await expect(hit, scheme).toHaveCSS('stroke', 'none');
+    await expect(hit, scheme).toHaveCSS('fill', 'rgba(0, 0, 0, 0)');
+    await expect(hit, scheme).toHaveCSS('pointer-events', 'all');
+    // 图例和没点亮的 SFT 一行变淡，底座一行不变
+    await expect(fig.locator('.cfx__key'), scheme).toHaveCSS('opacity', '0.25');
+    await expect(fig.locator('.cfx__bars[data-hl="sft"]'), scheme).toHaveCSS('opacity', '0.25');
+    await expect(fig.locator('.cfx__bars--base'), scheme).toHaveCSS('opacity', '1');
   }
 });
 
@@ -244,7 +277,7 @@ test('six pages point here, three list it as related both ways, and it is the ni
     ['sft-peft/model-merging/', '#interview .qi[data-qid="merge-practice"]', `微调为什么会遗忘、还有哪些办法，见${TITLE}。`, true],
     ['sft-peft/instruction-tuning/', '#interview .qi[data-qid="ift-sft-vs-rl"]', `这一篇看的是没见过的规则上的泛化；新任务学得一样好时 RL 往往比 SFT 少忘原有的能力，是另一件事，见${TITLE}。`, true],
     ['pretraining/mid-training-annealing/', '#interview .qi[data-qid="midtrain-mix-risk"]', `回放一点原来的数据能缓解（2506.16029 v2 §3.2）。微调和继续预训练里的遗忘怎样测、怎样缓解，见${TITLE}。`, false],
-    ['rl-basics/maxent-rl/', '.prose', `最小；微调时为什么因此忘得少，见${TITLE}。`, false],
+    ['rl-basics/maxent-rl/', '.prose', `和遗忘有什么关系，见${TITLE}。`, false],
     ['rl-basics/on-off-policy/', '.prose', `微调大模型时，新任务上学得一样好的话，on-policy 的 RL 往往比在别人写的示范上做 SFT 忘得少，见${TITLE}。`, false],
   ] as const) {
     await page.goto(p);

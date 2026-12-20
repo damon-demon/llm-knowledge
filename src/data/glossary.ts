@@ -785,7 +785,7 @@ export const GLOSSARY: GlossaryData = {
       term: 'EWC',
       full: 'Elastic Weight Consolidation',
       zh: '弹性权重巩固',
-      desc: '持续学习里防遗忘的一种正则：按 Fisher 信息给每个参数加权，罚它离旧任务的解的平方距离，前面乘 γ/2。',
+      desc: '持续学习里防遗忘的一种正则：按 Fisher 信息给每个参数加权，罚它离旧任务的解的平方距离，前面乘上 γ/2。',
       topic: 'catastrophic-forgetting',
     },
     {

@@ -48,6 +48,8 @@ describe('the toy answers', () => {
     expect(cfKL(a, CF_P0)).toBeCloseTo(-Math.log(0.2), 12);
     expect(cfKL(CF_P0, a)).toBe(Infinity);
     const u = cfTarget(3);
+    // q = 0 而 p 也是 0 的回答不算：答案 2 对 S 上的均匀分布是 log 3，不是无穷大
+    expect(cfKL(a, u)).toBeCloseTo(Math.log(3), 12);
     // 两个方向不一样
     expect(cfKL(cfMix(u, 0.5), CF_P0)).not.toBeCloseTo(cfKL(CF_P0, cfMix(u, 0.5)), 3);
     expect(() => cfKL(CF_P0, [1])).toThrow('a distribution over 1 answers, not 8');

@@ -19,6 +19,8 @@ def test_kl_is_the_expectation_under_the_first_argument_skips_zeros_and_is_infin
     one = target(0)
     assert kl(one, P0) == pytest.approx(-math.log(0.2), rel=0, abs=1e-12)
     assert kl(P0, one) == math.inf
+    # q 为 0、p 也为 0 的回答不算：示范是答案 2，对 S 上均匀的分布是 log 3，不是无穷大
+    assert kl(one, target(3)) == pytest.approx(math.log(3), rel=0, abs=1e-12)
     # 两个方向不一样
     m = mix(P0, target(3), 0.5)
     assert abs(kl(m, P0) - kl(P0, m)) > 1e-3
@@ -27,6 +29,9 @@ def test_kl_is_the_expectation_under_the_first_argument_skips_zeros_and_is_infin
     for bad in ([0.5, 0.6], [1.5, -0.5], [[0.5, 0.5]]):
         with pytest.raises(ValueError, match='expected a probability vector'):
             kl(bad, [0.5, 0.5])
+        # 第二个参数也一样
+        with pytest.raises(ValueError, match='expected a probability vector'):
+            kl([0.5, 0.5], bad)
 
 
 def test_success_is_the_probability_on_the_correct_answers():
@@ -34,6 +39,9 @@ def test_success_is_the_probability_on_the_correct_answers():
     assert success(target(1), CORRECT) == 1
     # 分布和正确集合都是参数：换一个底座、换一个 S
     assert success([0.5, 0.25, 0.25], [True, False, False]) == 0.5
+    for bad in ([0.5, 0.6], [1.5, -0.5], [[0.5, 0.5]]):
+        with pytest.raises(ValueError, match='expected a probability vector'):
+            success(bad, [True, False])
 
 
 def test_the_kl_minimal_solution_is_the_base_conditioned_on_s_and_its_kl_is_minus_log_pi0_of_s():
@@ -43,6 +51,9 @@ def test_the_kl_minimal_solution_is_the_base_conditioned_on_s_and_its_kl_is_minu
     # 底座和 S 都是参数：三个回答、S 是后两个时，KL 最小解是 (0, 0.5, 0.5)，和底座各一半是 (0.25, 0.375, 0.375)
     np.testing.assert_allclose(kl_minimal_solution([0.5, 0.25, 0.25], [False, True, True]), [0, 0.5, 0.5], **close)
     np.testing.assert_allclose(kl_minimal_solution([0.5, 0.25, 0.25], [False, True, True], 0.5), [0.25, 0.375, 0.375], **close)
+    for bad in ([0.5, 0.6], [1.5, -0.5], [[0.5, 0.5]]):
+        with pytest.raises(ValueError, match='expected a probability vector'):
+            kl_minimal_solution(bad, [True, False])
     # 只在 S 上有概率的分布（固定种子 3 的 mulberry32 随机生成 200 个）KL 都不更小
     r = mulberry32(3)
     for _ in range(200):
@@ -72,6 +83,14 @@ def test_mix_interpolates_probabilities_from_p_at_zero_to_q_at_one():
     for bad in (-0.1, 1.1):
         with pytest.raises(ValueError, match=f'lambda = {bad} must be in \\[0, 1\\]'):
             mix(P0, target(0), bad)
+    # NaN 也不在 [0, 1] 里
+    with pytest.raises(ValueError, match='lambda = nan must be in \\[0, 1\\]'):
+        mix(P0, target(0), math.nan)
+    # 两个分布参数都要是概率向量
+    with pytest.raises(ValueError, match='expected a probability vector'):
+        mix([0.5, 0.6], [0.5, 0.5], 0.5)
+    with pytest.raises(ValueError, match='expected a probability vector'):
+        mix([0.5, 0.5], [0.5, 0.6], 0.5)
 
 
 def test_sft_towards_one_answer_ends_at_minus_log_of_its_base_probability():
@@ -116,8 +135,9 @@ def test_the_figure_readouts_match_the_typescript_twin():
     assert figure(4, 0.4) == {'succ': '61.6%', 'klProj': '0.135', 'klSft': '0.135', 'floor': '1.022'}
     assert figure(0, 0.0) == {'succ': '36.0%', 'klProj': '0.000', 'klSft': '0.000', 'floor': '1.022'}
     assert pct(0.808) == '80.8%'
-    with pytest.raises(ValueError, match='target 5 out of range'):
-        target(5)
+    for bad in (5, -1, 1.5):
+        with pytest.raises(ValueError, match=f'target {bad} out of range'):
+            target(bad)
 
 
 def test_no_readout_or_bar_label_lies_near_a_rounding_midpoint():

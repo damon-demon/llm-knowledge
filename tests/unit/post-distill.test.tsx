@@ -55,6 +55,10 @@ describe('the toy teacher and students', () => {
     expect(t[3] / t[8]).toBeCloseTo(0.7 / 0.3, 3);
     expect(() => ptdTeacher(0, 0.7)).toThrow('peak distance 0 out of range');
     expect(() => ptdTeacher(5, 1)).toThrow('weight 1 must be in (0, 1)');
+    expect(() => ptdTeacher(12, 0.7)).toThrow('peak distance 12 out of range');
+    expect(() => ptdTeacher(5, 0)).toThrow('weight 0 must be in (0, 1)');
+    // 接受的一侧
+    expect(ptdTeacher(11, 0.7)).toHaveLength(PTD_N);
   });
 
   it('a student is one normalised Gaussian bump, and KL(p‖q) skips p = 0 and depends on the order', () => {
@@ -63,12 +67,14 @@ describe('the toy teacher and students', () => {
     expect(s.indexOf(Math.max(...s))).toBe(3);
     expect(s[2]).toBeCloseTo(s[4], 12);
     expect(() => ptdStudent(3, 0)).toThrow('sigma 0 must be positive');
+    expect(() => ptdStudent(3, -1)).toThrow('sigma -1 must be positive');
     expect(ptdKL(s, s)).toBe(0);
     const t = ptdTeacher(5, 0.7);
     expect(Math.abs(ptdKL(t, s) - ptdKL(s, t))).toBeGreaterThan(0.1);
     const one = Array.from({ length: PTD_N }, (_, i) => (i === 0 ? 1 : 0));
     expect(ptdKL(one, t)).toBeCloseTo(-Math.log(t[0]), 12);
     expect(() => ptdKL([1], t)).toThrow('distributions over 1 and 12 tokens, not 12');
+    expect(() => ptdKL(t, [1])).toThrow('distributions over 12 and 1 tokens, not 12');
   });
 
   it('the grid runs over mu = 0, 0.25, …, 11 and sigma = 0.5, 0.75, …, 6, both ends included', () => {
@@ -286,6 +292,8 @@ describe('the figure', () => {
     expect(PTDX.LEGEND_Y).toBeLessThan(PTDX.H);
     expect(() => ptdxX(12)).toThrow('token 12 out of range');
     expect(() => ptdxY(0.7)).toThrow('probability 0.7 outside the axis');
+    expect(() => ptdxY(0.61)).toThrow('probability 0.61 outside the axis');
+    expect(() => ptdxY(0.6)).not.toThrow();
     // D221：整个常量表、每个槽的中心和几个概率的 y
     expect(PTDX).toEqual({ W: 400, H: 196, X0: 40, SLOT: 29, BAR: 17, BASE: 150, PH: 130, PMAX: 0.6, COL_Y: 164, LEGEND_Y: 188 });
     expect(Array.from({ length: PTD_N }, (_, i) => ptdxX(i))).toEqual(Array.from({ length: PTD_N }, (_, i) => 54.5 + 29 * i));

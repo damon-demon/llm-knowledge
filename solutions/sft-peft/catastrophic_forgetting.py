@@ -56,7 +56,7 @@ def mix(p, q, lam):
 
 
 def ewc_penalty(theta, theta_star, fisher, gamma):
-    # @step:6 EWC 的罚项，每个参数按 Fisher 信息加权、离旧任务的解的平方，前面乘 γ/2
+    # @step:6 EWC 的罚项，每个参数按 Fisher 信息加权、离旧任务的解的平方，前面乘上 γ/2
     d = np.asarray(theta, dtype=float) - np.asarray(theta_star, dtype=float)
     return 0.5 * gamma * float(np.sum(np.asarray(fisher, dtype=float) * d * d))
 
@@ -70,7 +70,7 @@ def l2sp_penalty(theta, theta_0, alpha):
 
 def target(i):
     """「SFT 目标」的五档：只给一个答案（2、5、7）、S 里均匀、按底座的比例"""
-    if not 0 <= i < len(TARGET_NAMES):
+    if not (isinstance(i, (int, np.integer)) and 0 <= i < len(TARGET_NAMES)):
         raise ValueError(f'target {i} out of range')
     s = np.flatnonzero(CORRECT)
     if i < 3:
