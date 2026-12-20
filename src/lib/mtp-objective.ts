@@ -1,7 +1,7 @@
 // mtp-objective 的 Stepper：一条 6 个 token 的序列 x₁ … x₆ 上，下一个 token 预测、Gloeckle 等（2404.19737）的 n 个并行的头、
 // DeepSeek-V3（2412.19437 §2.2）深度 1 的顺序模块各有哪些目标，损失怎样加权，以及一个头一个头地反传时显存里同时放着几份 logits。
 // 本页的 n 是每个位置一共预测几个 token（含下一个）；DeepSeek-V3 的深度是额外预测几个，等于 n − 1。
-// 和 solutions/pretraining/mtp_objective.py 的 mtp_targets、sequential_targets 一样（那边从 0 数位置，这里从 1 数）。
+// 和 solutions/pretraining/mtp_objective.py 的 mtp_targets、sequential_loss 用的目标一样（那边从 0 数位置，这里从 1 数）。
 
 export const MTP_T = 6;
 export const MTP_N = 3;

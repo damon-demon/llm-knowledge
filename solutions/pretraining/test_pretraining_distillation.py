@@ -128,6 +128,7 @@ def test_an_unknown_mode_is_an_error():
 
 def test_storage_counts_the_indices_and_the_probabilities():
     assert topk_storage_bytes(1, 64) == 384
+    assert topk_storage_bytes(1, 100) == 600  # k 真的被用到（不是写死的 64）
     assert topk_storage_bytes(1, 64, idx_bytes=0) == 128
     assert topk_storage_bytes(1, 64, prob_bytes=4) == 512
     assert topk_storage_bytes(10**12, 64) == 384 * 10**12

@@ -52,6 +52,10 @@ describe('the toy teacher and the four targets', () => {
     expect(kdKept(KD_TEACHER, 3)).toBeCloseTo(0.77, 12);
     expect(() => kdTopK(KD_TEACHER, 0)).toThrow();
     expect(() => kdTopK(KD_TEACHER, 11)).toThrow();
+    expect(() => kdTopK(KD_TEACHER, 2.5)).toThrow();
+    // 概率相同时下标小的在前
+    expect(kdTopK([0.3, 0.4, 0.3], 2)).toEqual([1, 0]);
+    expect(kdTopK([0.3, 0.4, 0.3], 3)).toEqual([1, 0, 2]);
   });
 
   it('one-hot is the data token, the full target is the teacher, renormalising divides the top three by 0.77, the bucket keeps them and adds 0.23', () => {
@@ -114,10 +118,12 @@ describe('the toy teacher and the four targets', () => {
   it('the storage: 64 indices of 4 bytes and 64 probabilities of 2 bytes against a 250k vocabulary of 2-byte probabilities', () => {
     expect([KD_VOCAB, KD_TABLE_K]).toEqual([250_000, 64]);
     expect(kdStorageBytes(1, 64)).toBe(384);
+    expect(kdStorageBytes(1, 100)).toBe(600); // k 真的被用到（不是写死的 64）
     expect(kdStorageBytes(1e12, 64, 4, 2)).toBe(3.84e14);
     expect(kdStorageBytes(1, 64, 0, 2)).toBe(128);
     expect(kdFullBytes(1)).toBe(500_000);
     expect(kdFullBytes(1, 250_000, 4)).toBe(1_000_000);
+    expect(kdFullBytes(1, 1000)).toBe(2000); // vocab 真的被用到
     expect([kdFmtBytes(384), kdFmtBytes(500_000), kdFmtBytes(1_000_000)]).toEqual(['384 B', '500 KB', '1 MB']);
     expect(KD_KINDS.map(kdStorageCell)).toEqual(['0（就是数据）', '500 KB', '384 B', '384 B']);
     expect([kdFmt(1.5), kdFmt(0.46000000000000003), kdFmt(1e-17)]).toEqual(['1.5', '0.46', '0']);
@@ -134,6 +140,8 @@ describe('the toy teacher and the four targets', () => {
     expect(() => kdpBar(-0.1)).toThrow();
     expect(() => kdpBar(1.1)).toThrow();
     expect(() => kdpX(11)).toThrow();
+    expect(() => kdpX(-1)).toThrow();
+    expect(() => kdpX(1.5)).toThrow();
   });
 });
 
