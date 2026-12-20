@@ -99,14 +99,16 @@ export function ForgetPlot({ target, lam }: { target: number; lam: number }) {
   );
 }
 
+export const CF_PARAMS = [
+  { key: 't', label: 'SFT 目标', min: 0, max: CF_TARGET_NAMES.length - 1, initial: CF_TARGET_INIT, format: (v: number) => CF_TARGET_NAMES[v] },
+  { key: 'l', label: '进度 λ', min: 0, max: CF_LAM_STEPS, initial: CF_LAM_INIT, format: (v: number) => (v / CF_LAM_STEPS).toFixed(1) },
+];
+
 export default function ForgetExplorer() {
   return (
     <Explorable
       label="同样的成功率、不同的 KL：拖动 SFT 的示范和进度 λ，看底座、KL 最小解和 SFT 在 8 个回答上的概率，新任务的成功率和离底座的 KL(π‖π₀)"
-      params={[
-        { key: 't', label: 'SFT 目标', min: 0, max: CF_TARGET_NAMES.length - 1, initial: CF_TARGET_INIT, format: (v) => CF_TARGET_NAMES[v] },
-        { key: 'l', label: '进度 λ', min: 0, max: CF_LAM_STEPS, initial: CF_LAM_INIT, format: (v) => (v / CF_LAM_STEPS).toFixed(1) },
-      ]}
+      params={CF_PARAMS}
     >
       {({ t, l }) => (
         <>
