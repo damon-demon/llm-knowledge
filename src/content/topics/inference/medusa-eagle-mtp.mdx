@@ -52,7 +52,7 @@ questions:
     type: 开放
     q: MTP 的训练目标怎样变成推理时的草稿？Gloeckle 等的多 token 预测和 DeepSeek-V3 的 MTP 模块有什么不同？拿它当草稿，什么时候划算？
     a: |
-      **训练目标。** 普通的语言模型每个位置只预测下一个 token；多 token 预测让每个位置再预测后面几个，损失加在一起。它首先是个训练目标，推理时预测更远位置的那部分正好能当草稿，验证照投机解码的规则做。
+      **训练目标。** 普通的语言模型每个位置只预测下一个 token；多 token 预测让每个位置再预测后面几个，损失加在一起。它首先是个训练目标，推理时预测更远位置的那部分正好能当草稿，验证照投机解码的规则做。它作为训练目标的收益、代价和实现，见「多 token 预测作为训练目标」那一页。
 
       **Gloeckle 等（2404.19737）：并行的头。** 共享的主干后面接 $n$ 个独立的头（各是一层 Transformer），再共用一个输出矩阵；第 $k$ 个头预测位置 $t+k$（第 1 个头就是下一个 token 的头），只读主干的隐状态，头之间互不依赖，和 Medusa 一样是并行的。为了参数量可比，加 $n - 1$ 层头就从主干里去掉 $n - 1$ 层。推理默认只用下一个 token 的头，其余的头可以做 greedy 的自投机：7B、预测 4 个 token、在 1T 代码 token 上训练的模型，代码上相对逐个解码 3.0 倍（每次前向平均写出 3.5 个 token）；在 500B 个文本 token 上训练的 7B 模型，文本上约 2.7 倍；在 batch 42 下测（论文没写 GPU），论文说加速在不同 batch 下基本不变。另一个结论是小模型用这个目标反而变差，13B 上 HumanEval 和 `MBPP` 的 pass@1 相对提高 12% 和 17%。
 
@@ -109,6 +109,7 @@ questions:
 related:
   - speculative-decoding
   - diffusion-lm
+  - mtp-objective
 papers:
   - { title: "Fast Inference from Transformers via Speculative Decoding", arxiv: "2211.17192", year: 2022 }
   - { title: "Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads", arxiv: "2401.10774", year: 2024 }

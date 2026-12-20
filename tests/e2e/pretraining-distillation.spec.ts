@@ -187,7 +187,7 @@ test('the panels sit two by two on desktop and stack on mobile, with no arrows, 
 test('synthetic-data points here and lists it as related both ways, and it is the eighth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['synthetic-data']);
+  expect(related).toEqual(['synthetic-data', 'mtp-objective']);
   await page.goto('pretraining/synthetic-data/');
   await expect(page.locator('.prose')).toContainText(`用老师的 logits 而不是老师生成的文本训小模型，见${TITLE}。`);
   await expect(page.locator('#related a[href$="pretraining/pretraining-distillation/"]')).toHaveCount(1);

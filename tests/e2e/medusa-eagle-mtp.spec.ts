@@ -172,20 +172,21 @@ test('two by two on desktop and one column on mobile, with no arrows, and the la
   await expectFiguresFit(page);
 });
 
-test('the glossary sends EAGLE and MTP here; speculative-decoding and diffusion-lm point here and back', async ({ page }) => {
+test('the glossary sends EAGLE here and MTP to mtp-objective; speculative-decoding and diffusion-lm point here and back, and mtp-objective is related', async ({ page }) => {
   await page.goto(URL);
-  for (const id of ['#gl-eagle', '#gl-mtp']) {
-    await expect(page.locator(id), id).toHaveCount(1);
-    await expect(page.locator(`${id} .gl-pop__link`), id).toHaveCount(0); // 当前页就是详解
-  }
+  for (const id of ['#gl-eagle', '#gl-mtp']) await expect(page.locator(id), id).toHaveCount(1);
+  await expect(page.locator('#gl-eagle .gl-pop__link')).toHaveCount(0); // 当前页就是详解
+  await expect(page.locator('#gl-mtp .gl-pop__link')).toHaveAttribute('href', /pretraining\/mtp-objective\/$/);
   const others = ['inference/speculative-decoding', 'architectures/diffusion-lm'];
-  await expect(page.locator('#related a')).toHaveCount(others.length);
+  await expect(page.locator('#related a')).toHaveCount(others.length + 1);
+  await expect(page.locator('#related a[href$="pretraining/mtp-objective/"]')).toHaveCount(1);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
     await page.goto(`${other}/`);
     await expect(page.locator('#related a[href$="inference/medusa-eagle-mtp/"]'), other).toHaveCount(1);
     await expect(page.locator('.article'), other).toContainText(`「${TITLE}」那一页`);
-    for (const id of ['#gl-eagle', '#gl-mtp']) await expect(page.locator(`${id} .gl-pop__link`), `${other} ${id}`).toHaveAttribute('href', /inference\/medusa-eagle-mtp\/$/);
+    await expect(page.locator('#gl-eagle .gl-pop__link'), `${other} #gl-eagle`).toHaveAttribute('href', /inference\/medusa-eagle-mtp\/$/);
+    await expect(page.locator('#gl-mtp .gl-pop__link'), `${other} #gl-mtp`).toHaveAttribute('href', /pretraining\/mtp-objective\/$/);
     await page.goto(URL);
   }
 });

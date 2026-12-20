@@ -108,7 +108,7 @@ questions:
       - **方向。** `log_pt.exp() * (log_pt - log_ps)` 是 $p_T \log(p_T/p_S)$，对 $p_T$ 取期望；写成 $p_S \log(p_S/p_T)$ 就成了反向 KL，$\tau = 1$ 时梯度也不再是 $p_S - p_T$。
       - **桶的质量用老师的。** $r_T = 1 - \sum_{i \le k} p_T(i)$ 来自存下的老师的概率，$r_S$ 是学生在前 $k$ 个以外的概率之和，用 `logsumexp` 在 log 空间里算。$k$ 等于词表大小时没有尾部，两种写法都退化成完整的蒸馏，代码里跳过桶那一项，免得算 0 乘负无穷。
       - **怎么测。** 学生等于老师时 KL 是 0；$\tau = 1$ 时对学生 logits 的梯度等于 $(p_S - p_T)$ 除以位置数（和 autograd 对照）；$\lambda = 0$ 时等于交叉熵；$k$ 等于词表大小时两种 top-$k$ 都等于完整的蒸馏；学生等于老师时重新归一化的梯度不是 0、桶的梯度是 0。
-related: [synthetic-data]
+related: [synthetic-data, mtp-objective]
 papers:
   - { title: "Distilling the Knowledge in a Neural Network", arxiv: "1503.02531", year: 2015 }
   - { title: "Compact Language Models via Pruning and Knowledge Distillation", arxiv: "2407.14679", year: 2024 }

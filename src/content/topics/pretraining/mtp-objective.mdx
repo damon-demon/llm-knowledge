@@ -1,0 +1,207 @@
+---
+title: 多 token 预测作为训练目标
+module: pretraining
+order: 9
+summary: 普通的预训练每个位置只预测下一个 token；多 token 预测（MTP）让每个位置再预测后面几个 token，把损失加在一起，推理时多出来的部分可以扔掉，也可以当投机解码的草稿。Gloeckle 等在共享的主干上接 n 个并行的头，13B 的代码模型 n = 4 时在 HumanEval 上的 pass@1 从 14.1 升到 15.8，小模型反而变差，7B 在自然语言的选择题式基准上不涨。DeepSeek-V3 用一个顺序的模块、保留因果链，权重 λ 从 0.3 降到 0.1，消融里大多数基准变好、不是全部。一起反传时 n 份 logits 同时在显存里，一个头一个头地反传把峰值从 nV + d 降到 V + d。它为什么有用，作者自己说是猜测。
+keyPoints:
+  - 'Gloeckle 等（2404.19737 §2）：共享的主干后面接 $n$ 个独立的头（各一层 Transformer），共用一个 unembedding，第 $i$ 个头预测往后第 $i$ 个 token，损失是 $n$ 个交叉熵之和；加 $n - 1$ 层头就从主干去掉 $n - 1$ 层，参数量不变（§3）。7B 在 200B 个代码 token 上 $n = 4$ 在 `MBPP` 和 `HumanEval` 上最好（`APPS/Intro` 上是 $n = 6$，§3.4）；按字节训练的 7B（314B 个字节，每个头有自己的 unembedding）$n = 8$ 最好'
+  - 'Gloeckle 等（2404.19737）的 6 个规模（0.3B 到 13B，3B 及以下训 91B 个代码 token，7B、13B 训 209.7B 个）里小模型变差、大模型变好：13B、$n = 4$ 的 pass@1 在 `HumanEval` 上从 14.1 到 15.8、`MBPP` 上从 26.0 到 30.5，即摘要说的相对多解出 12%、17% 的题（表 S7）。7B 在 200B 个自然语言 token 上训练，选择题式的基准上 $n = 2$ 持平、$n = 4$ 略降（§3.7）'
+  - 'DeepSeek-V3（2412.19437 §2.2）：深度 1 的顺序模块（本页的 $n = 2$），把主模型在位置 $t$ 的表示和 $x_{t+1}$ 的嵌入各自归一化后拼起来，过一个投影和一个 Transformer 块，用共享的输出头预测 $x_{t+2}$；MTP 的交叉熵乘 $\lambda$ 加到主模型的交叉熵上，$\lambda$ 前 10T token 是 0.3、后 4.8T token 是 0.1（§4.2）。§4.5.1 的消融（15.7B 的 MoE 训 1.33T token，228.7B 的训 540B token）里大多数基准变好，也有变差的，大的那个 `MMLU` 从 67.5 降到 66.6，小的那个 `NaturalQuestions` 从 22.7 降到 22.3'
+  - '显存：一起反传时 $n$ 个头的 logits 和它们的梯度（每份是序列长度乘 $V$）同时在显存里；先算主干，再一个头一个头地前向、反传，把梯度累加在主干的输出上，峰值从 $O(nV + d)$ 降到 $O(V + d)$（2404.19737 §2）。论文说这不增加运行时间，它自己的表 S5 里训练时间是只预测下一个 token 的 1.02 到 1.22 倍（0.3B 到 13B，$n = 2$ 和 $n = 4$），作者归因于并行方式没有实现好'
+  - '为什么有用，Gloeckle 等（2404.19737）把 §5 叫作「Some speculation」：多 token 预测按一个 token 和后文的相关程度给它加权，在一个计数的玩具模型里，后文取决于它的选择点得到 $n(n+1)/2$ 的权重，其余得到 $n$；$n = 2$ 时损失里 $I(X;Y)$ 的权重是只预测下一个 token 时的 2 倍。1.3B、3B 的课程（2505.22757）在子词模型上没有超过只预测下一个 token'
+stats:
+  - { value: "14.1 → 15.8", label: "Gloeckle 等 13B 的代码模型在 HumanEval 上的 pass@1，只预测下一个 token 和 n = 4（209.7B 个代码 token，2404.19737 表 S7）；摘要写成相对多解出 12% 的题" }
+  - { value: "20.7 → 26.8", label: "DeepSeek-V3 的消融里 15.7B 的 MoE（1.33T token）加上深度 1 的 MTP 模块，HumanEval 的 pass@1（2412.19437 表 4）；推理时模块扔掉，两边的推理成本一样" }
+  - { value: "nV + d → V + d", label: "一个头一个头地反传以后，一个位置上峰值显存里的 logits、它们的梯度和主干的梯度（2404.19737 §2）" }
+questions:
+  - id: mtp-obj-loss
+    type: 概念
+    q: 多 token 预测的损失怎么写？Gloeckle 等的并行头和 DeepSeek-V3 的顺序模块各预测什么、哪些参数共享？推理时这些头和模块怎么处理？
+    a: |
+      - **损失。** 只预测下一个 token 时，位置 $t$ 的损失是 $-\log p_\theta(x_{t+1} \mid x_{\le t})$。多 token 预测让每个位置一共预测 $n$ 个 token，Gloeckle 等（2404.19737 §2）假设它们在给定主干的表示 $z_t$ 时独立，损失写成
+        $$
+        \mathcal L_n = -\sum_t \sum_{i=1}^{n} \log p_\theta(x_{t+i} \mid z_t)
+        $$
+        第 $i = 1$ 项就是下一个 token 的损失。
+      - **并行的头。** 共享的主干 $f_s$ 给出 $z_t$，$n$ 个独立的头 $f_{h_i}$ 各是一层 Transformer，再共用一个 unembedding $f_u$：$p_\theta(x_{t+i} \mid x_{\le t}) = \mathrm{softmax}(f_u(f_{h_i}(z_t)))$。头之间互不读取。为了和只预测下一个 token 的模型比，加 $n - 1$ 层头就从主干去掉 $n - 1$ 层（§3）。按字节训练的模型是例外，每个头有自己的 unembedding（表 S13 的说明）。
+      - **顺序的模块。** DeepSeek-V3（2412.19437 §2.2）说它和 Gloeckle 等不同，按顺序预测、在每个深度保留完整的因果链：第 $k$ 个模块把上一深度在位置 $t$ 的表示和 $x_{t+k}$ 的嵌入各自做 RMSNorm、拼起来，乘上 $d \times 2d$ 的投影 $M_k$，过一个 Transformer 块，再用共享的输出头预测 $x_{t+k+1}$。嵌入层和输出头都和主模型共享。DeepSeek-V3 的深度是 1，即本页的 $n = 2$。
+      - **RL 阶段。** 模块的输入是主模型的表示，预训练时 MTP 的交叉熵也反传到主模型里（这是按 DeepSeek-V3 式 21 的结构说的，报告没有单独写）。Wang 等（2605.28184）说现在的 RL 做法把 MTP 的梯度断开（按他们图 1 的说明，就是不让 MTP 的梯度流进主模型），因为一起训会让效果变差；他们把 MTP 每一步对 RL 目标的影响拆成一阶的相关项和二阶的惩罚项（这是一个下界的分解），按对数概率在线校准 MTP 的系数，在 `MiMo-7B-RL`（DAPO 和 GSPO）、`GLM-4.5-Air`（DAPO）上，6 个数学竞赛基准里和断开梯度的做法持平或更好。
+      - **推理时。** 两种都可以只留下一个 token 的那部分：DeepSeek-V3 说 MTP 主要是为了让主模型更好，推理时可以直接扔掉模块，主模型照常工作，也可以拿来做投机解码（§2.2），§5.4.3 说第二个 token 的接受率在 85% 到 90%，每秒生成的 token 数是原来的 1.8 倍（没写硬件和 batch）。Gloeckle 等预测 4 个 token 的 7B 模型用其余的头做自投机，在 1T 个代码 token 上训的那个在代码上快 3.0 倍，在 500B 个文本 token 上训的那个在文本上快 2.7 倍（§3.2、表 S2，greedy，batch 42）。草稿怎样验证、树怎样搭，见「Medusa、EAGLE 与 MTP：自带的草稿头」那一页。
+
+      **追问：留下来当草稿的 MTP 头，推理时有没有代价？** 2026 年的 2607.21535（单作者，只看了摘要）讲的是长上下文里的推理成本。v2 的摘要说，模型自带的全 attention 的 MTP 草稿头每一步草稿都对整个 KV cache 做 attention，而混合结构的目标模型只有 9% 到 25% 的层保留完整的 attention；在难的、接受率低的负载上，深的原生 MTP 草稿反而比不做投机还慢。摘要说，把草稿头的 attention 换成窗口的，不用训练，在两类混合结构的三个模型上、单卡、100 万的上下文里，每一步解码比原生 MTP 快 1.28 到 1.44 倍。
+  - id: mtp-obj-compare
+    type: 对比
+    q: 对照本页「图示」一节，只预测下一个 token、$n$ 个并行的头、深度 1 的顺序模块，三者每个位置的目标、多出来的参数、损失的权重和推理时的用法有什么不同？
+    a: |
+      - **只预测下一个 token。** 位置 $t$ 的目标是 $x_{t+1}$，一个输出头。$T$ 个 token 的序列有 $T - 1$ 个目标。
+      - **$n$ 个并行的头（Gloeckle 等）。** 位置 $t$ 上第 $i$ 个头预测 $x_{t+i}$，头 $i$ 有 $T - i$ 个目标。多出来的是 $n - 1$ 层头，从主干里去掉同样多的层，总参数不变；unembedding 只有一个。$n$ 个交叉熵直接相加。头只读主干在位置 $t$ 的表示，看不到 $x_{t+1}, \dots, x_{t+i-1}$，所以第 $i$ 个头预测的是 $x_{t+i}$ 把中间这几个 token 求和掉以后的边缘分布。推理时只用第 1 个头，其余的头可以做自投机的草稿。
+      - **深度 1 的顺序模块（DeepSeek-V3）。** 主模型照常预测 $x_{t+1}$；模块在位置 $t$ 上拼上 $x_{t+1}$ 的真实嵌入，预测 $x_{t+2}$，是条件在 $x_{t+1}$ 上的分布。多出来的是投影 $M_1$ 和一个 Transformer 块，嵌入和输出头共享；主干一层不少，参数比主模型多。MTP 的交叉熵乘 $\lambda$（0.3，后来 0.1）加到主模型上。推理时模块可以扔掉，也可以当猜第二个 token 的草稿。
+      - **在图上看。** 6 个 token 的序列：只预测下一个 token 是 5 个目标；3 个并行的头是 18 格里 12 格（头 1、2、3 各 5、4、3 个）；深度 1 的顺序模块是主模型 5 个加模块 4 个，共 9 个，模块的 4 格各拼上 $x_2$ 到 $x_5$ 的嵌入。第 4 步的条：并行的头各是 1，顺序模块是 1 和 0.3、0.1。第 5 步：一起反传时同时放着 3 份 logits，一个头一个头地反传时 1 份。
+      - **两种做法各自的说法。** Gloeckle 等的收益集中在大模型和代码上（见本页「面试追问」一节里讲规模和任务的那道题）；DeepSeek-V3 的消融在 15.7B 和 228.7B 两个 MoE（Mixture of Experts，混合专家）模型上，大多数基准变好（2412.19437 表 4）。两组实验的模型、数据和基线都不同，不能直接说哪种结构更好。
+
+      **追问：多出来的参数能不能再少？** 2026 年的 LightMTP（2610.06031，4 位作者，只看了摘要）：摘要说，现有的 MTP 方法常常引入大量新参数、下游的提升有限，它从模型自己的隐状态里自举出未来 token 的表示，最多多 1% 的参数，在一般的语言建模基准上保持得更好，在规划、代码和推理上「得到相近的收益」。摘要没写模型大小和 token 数，也没说和谁相近。
+  - id: mtp-obj-scale
+    type: 开放
+    q: 多 token 预测对什么规模、什么任务有用？作者怎样解释它为什么有用？哪些结果说明它不是总有用？
+    a: |
+      - **规模。** Gloeckle 等（2404.19737 §3.1）从头训 0.3B 到 13B 的 6 个规模（3B 及以下 91B 个代码 token，7B、13B 209.7B 个，表 S13），小模型上多 token 预测比只预测下一个 token 差，大模型上好。表 S7：0.3B 的 `MBPP` pass@1 是 1.8 对 1.0（$n = 4$），13B 是 26.0 对 30.5；`HumanEval` 13B 是 14.1 对 15.8。摘要的「多解出 12%、17%」是 13B 这两组数的相对提升（按表 S7 算，`HumanEval` 15.8 / 14.1、`MBPP` 30.5 / 26.0），换成绝对值是 1.7 和 4.5 个百分点。小模型为什么变差，Gloeckle 等没有解释，§3.1 只说「只在规模大时有用」很可能是这个目标以前没被重视的原因。
+      - **任务。** 代码上 7B、200B 个 token 时 $n = 4$ 在 `MBPP` 和 `HumanEval` 上最好，`APPS/Intro` 上 $n = 6$ 最好，作者说最优的窗口很可能取决于数据分布（§3.4）。训到 1T 个 token（4 个 epoch）收益变小，`MBPP` pass@1 仍高 2.4 个百分点（§3.5）。自然语言上 7B、200B 个 token，选择题和似然式的基准 $n = 2$ 持平、$n = 4$ 略降，图 5 的说明说更大的模型也许才看得出收益；作者也认为这类基准不适合用来看生成能力，所以另测了生成任务。8 个摘要任务上，200B 和 500B 个 token 的模型各自微调以后两种都更好，差距随 token 数变小；`GSM8K`（8-shot）在 200B 个 token 时 $n = 2$ 更好，500B 时反过来，$n = 4$ 一直更差（§3.7）。
+      - **作者的解释。** §5 的标题是「Why does it work? Some speculation」，作者的直觉是多 token 预测缓和了训练时 teacher forcing 和生成时自回归之间的差别，下面两个论证是为它找的支持。一是选择点：后文取决于它的 token，在多 token 预测里通过和它相关的后面几个 token 被多算几次，作者在一个计数的玩具模型里算出选择点的权重是 $n(n+1)/2$、其余是 $n$（§5.1、附录 L.3；§5 的开头把它叫作示意性的论证，附录 L.3 说语言模型没有明确的奖励，那里用奖励给「选择点」下的定义只是为了说明这个意思）。二是信息论的分解，$X$ 是下一个 token、$Y$ 是再下一个：
+        $$
+        \begin{aligned}
+        H(X) &= H(X \mid Y) + I(X;Y) \\
+        H(Y) &= H(Y \mid X) + I(X;Y)
+        \end{aligned}
+        $$
+        两式相加，$n = 2$ 的目标 $H(X) + H(Y)$ 里有 $2I(X;Y)$；$H(Y \mid X)$ 在下一个位置还会出现，去掉以后 $n = 2$ 把 $I(X;Y)$ 的权重加倍，作者说模型因此更看重对后文有用的 token（§5.2）。这个分解是恒等式，附录 L.2 对交叉熵证明了对应的式子；它和生成质量的关系是作者的解释。DeepSeek-V3 的说法是 MTP 让训练信号更密、可能提高数据效率，也可能让模型预先规划表示（2412.19437 §2.2），后两条写的是「may」，「更密」那一条没有。
+      - **小模型和别的设定。** 只在小模型上，Gloeckle 等的归纳头实验里 $n = 2$ 对 30M 非嵌入参数及以下的模型帮助很大，100M 及以上就没有优势了（§4.1）。Aynetdinov 和 Akbik（2505.22757）在 MiniPile 的约 1.7B 个子词 token 上训 1.3B、3B 的模型，从只预测下一个 token 逐渐过渡到多 token 的课程在多数配置里好于一直用多 token 预测（§3.2.2、§3.4.2），但子词模型上两种课程都没有超过只预测下一个 token；他们的解释是小模型受参数量限制，每一步能记住、用上的未来信息有限，而一次预测几个字节比预测几个子词容易（§3.2.2）。MuToR（2505.10518）往序列里插可学习的寄存器 token 去预测更远的目标，语言上的实验都是微调（`Gemma 2B` 和 `Llama 3 8B`），预训练的实验只有图像生成。Mahajan 等（2510.14751）在 3B、250B 个 token 和 8B、1T 个 token 上预训练，预测未来的一个摘要（词袋，或者一个从右往左训练的语言模型给出的嵌入），摘要说它在数学、推理和代码上好于只预测下一个 token 和多 token 预测；表 1 里 8B 的 `GSM8K`（pass@16）仍是只预测下一个 token 最好，一个辅助头的多 token 预测在 `GSM8K` 和 `MATH` 上低于只预测下一个 token。
+      - **玩具上的机制。** Huang 等（2604.11912）在星形图的找路任务上、对一个简化的两层 Transformer 证明，多 token 预测让模型先看终点、再倒着找出中间的节点；实验里的模型都不大，星形图上 0.4M 到 25M 参数，最大的是 `Countdown` 上的 85M（图 2、附录 E.1、E.3）。Noci 等（2603.20219）在隐空间里往前看几步、各自监督后面的几个 token，两层的模型在数独、迷宫上好于逐个预测的基线。这些主要的实验都是从头训的小模型；Noci 等在附录 C.1 另给 `OLMo-2-1B` 和 `Qwen2.5-0.5B` 做 SFT，收益比从头训时小（附录 A）。
+      - **怎么答。** 先说清是哪种多 token 预测（并行的头、顺序的模块、寄存器、未来的摘要），再说规模、数据和基准：大的代码模型和生成任务上有收益，小模型、选择题式的基准上没有，数学上随训练的 token 数变。最后说作者自己把原因写成猜测，DeepSeek-V3 的消融是在两个 MoE 上、大多数基准变好。
+  - id: mtp-obj-memory
+    type: 计算
+    q: 词表 $V = 32000$、一条序列 $T = 4096$ 个 token、$n = 4$ 个头，logits 和它们的梯度都用 2 字节存。一起反传时显存里同时放着多少字节的 logits 和梯度？一个头一个头地反传呢？主干输出的梯度（$d = 4096$）占多少？
+    a: |
+      - **一个头。** logits 是 $T \times V = 4096 \times 32000 = 1.31\times10^{8}$ 个数，加上同样大小的梯度，2 字节存是 $2 \times 1.31\times10^{8} \times 2 = 5.24\times10^{8}$ 字节，约 524 MB。
+      - **一起反传。** 4 个头的 logits 和梯度同时在显存里，是一个头的 4 倍，约 2.10 GB。
+      - **一个头一个头地反传。** 每个头前向、反传完就释放，同时只有一份，约 524 MB；另外要一直留着主干输出的梯度 $T \times d = 4096 \times 4096$ 个数，2 字节是 33.6 MB。合起来是 $O(nV + d)$ 降到 $O(V + d)$（每个位置），这里约 2.13 GB 降到 558 MB。
+      - **代价。** 主干的输出要从计算图上断开（`detach` 不复制数据），各个头对它的梯度累加在一份同样大小的缓冲里（上面的 33.6 MB），每个头的前向、反传串行地做。Gloeckle 等说这不增加运行时间（2404.19737 §2），他们的表 S5 里 0.3B 到 13B 的训练时间是只预测下一个 token 的 1.02 到 1.22 倍（$n = 2$ 和 $n = 4$），作者说这是并行方式没有用好，正确实现可以去掉。
+  - id: mtp-obj-code
+    type: 手撕
+    q: 用 PyTorch 写每个头的目标 `mtp_targets`、并行头的损失 `parallel_loss`、一个头一个头地反传（梯度累加在主干的输出上），以及 DeepSeek-V3 式的顺序模块的损失 `sequential_loss`。
+    a: |
+      ```python
+      IGNORE = -100
+
+      def mtp_targets(tokens, n):
+          b, t = tokens.shape
+          out = torch.full((n, b, t), IGNORE, dtype=torch.long)
+          for i in range(1, n + 1):
+              out[i - 1, :, : t - i] = tokens[:, i:]
+          return out
+
+      def head_loss(model, z, targets, i):
+          logits = model.unembed(model.heads[i](z))
+          return F.cross_entropy(logits.flatten(0, 1), targets[i].flatten(),
+                                 ignore_index=IGNORE)
+
+      def parallel_backward_one_head_at_a_time(model, tokens):
+          z = model.trunk(model.emb(tokens))
+          z_leaf = z.detach().requires_grad_(True)
+          tg = mtp_targets(tokens, len(model.heads))
+          total = 0.0
+          for i in range(len(model.heads)):
+              loss = head_loss(model, z_leaf, tg, i)
+              loss.backward()  # 这个头的 logits 用完就释放
+              total += loss.item()
+          z.backward(z_leaf.grad)  # 主干只反传一次
+          return total
+
+      def sequential_loss(model, tokens, lam):
+          t, depth = tokens.shape[1], len(model.blocks)
+          h = model.trunk(model.emb(tokens))
+          main = F.cross_entropy(model.out(h[:, :-1]).flatten(0, 1),
+                                 tokens[:, 1:].flatten())
+          mtp = 0.0
+          for k in range(1, depth + 1):
+              e = model.emb(tokens[:, k : t - 1])
+              hk = torch.cat([rms_norm(h[:, : t - 1 - k]), rms_norm(e)], -1)
+              h = model.blocks[k - 1](model.proj[k - 1](hk))
+              mtp = mtp + F.cross_entropy(model.out(h).flatten(0, 1),
+                                          tokens[:, k + 1 :].flatten())
+          return main + lam / depth * mtp
+      ```
+
+      - **目标往后错 $i$ 位。** 错成 $i - 1$ 位，第 1 个头就在抄输入里已经有的 token，损失很快降到 0。
+      - **unembedding 只有一个。** 每个头一个输出矩阵，参数多出 $(n - 1)Vd$，就不再是 Gloeckle 等按 token 训练时的做法；论文里只有按字节训练的模型这样做（表 S13 的说明），附录 B 说这要 $d \times nV$ 的矩阵，大规模训练时负担不起。
+      - **主干只反传一次。** `z.detach()` 以后各个头的梯度累加在 `z_leaf.grad`，最后 `z.backward(z_leaf.grad)`。忘了这一步，主干和嵌入收不到梯度；断开的位置放错（比如断在嵌入后面），嵌入收不到梯度。
+      - **拼进模块的是 $x_{t+k}$ 的嵌入。** 第 $k$ 个模块在位置 $t$ 上预测 $x_{t+k+1}$，拼上的是它前一个 token 的真实嵌入；拼成 $x_{t+k+1}$ 自己的嵌入，模块就看到了答案。
+      - **权重乘在 MTP 上。** $\lambda/(n - 1)$ 乘各深度之和，主模型的交叉熵权重是 1。
+      - **怎么测。** $n = 1$ 时等于下一个 token 的交叉熵；每个头的损失和用 `log_softmax`、`gather` 手算的一样；参数里只有一个 unembedding；一个头一个头地反传得到的损失和每个参数的梯度（一直到嵌入）都和一起反传的一样；顺序模块的损失和按位置列表手算的一样，$\lambda = 0$ 时模块收不到梯度。
+related: [medusa-eagle-mtp, pretraining-distillation]
+papers:
+  - { title: "Better & Faster Large Language Models via Multi-token Prediction", arxiv: "2404.19737", year: 2024 }
+  - { title: "DeepSeek-V3 Technical Report", arxiv: "2412.19437", year: 2024 }
+  - { title: "Multi-Token Prediction Needs Registers", arxiv: "2505.10518", year: 2025 }
+  - { title: "Pre-Training Curriculum for Multi-Token Prediction in Language Models", arxiv: "2505.22757", year: 2025 }
+  - { title: "Beyond Multi-Token Prediction: Pretraining LLMs with Future Summaries", arxiv: "2510.14751", year: 2025 }
+  - { title: "Thinking into the Future: Latent Lookahead Training for Transformers", arxiv: "2603.20219", year: 2026 }
+  - { title: "How Transformers Learn to Plan via Multi-Token Prediction", arxiv: "2604.11912", year: 2026 }
+  - { title: "Joint Training of Multi-Token Prediction in Reinforcement Learning via Optimal Coefficient Calibration", arxiv: "2605.28184", year: 2026 }
+  - { title: "Windowed-MTP: Removing the Full-Context Draft-KV Tax at Million-Token Context", arxiv: "2607.21535", year: 2026 }
+  - { title: "LightMTP: Lightweight Latent Multi-Token Prediction", arxiv: "2610.06031", year: 2026 }
+reviewed: false
+updated: 2026-12-19
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import MtpStepper from '@/components/viz/MtpStepper';
+
+## 直觉
+
+预训练的损失是每个位置上下一个 token 的交叉熵。训练时上文总是真实的（teacher forcing），模型只要把下一步猜对；生成时它要一个接一个地往下写，前面写错的会一直带下去。多 token 预测（Multi-Token Prediction，MTP）让每个位置除了下一个 token，还要预测再往后的几个，把这些交叉熵加在一起。主干的表示因此要对更远的后文有用。Gloeckle 等的直觉是，这能缓和训练时的 teacher forcing 和生成时逐个往下写之间的差别，他们把讲原因的那一节叫作猜测（2404.19737 §5）。
+
+<mark>多 token 预测是一个训练目标：每个位置预测后面 $n$ 个 token，主干共享。Gloeckle 等用 $n$ 个并行的头，DeepSeek-V3 用顺序的模块、保留因果链。收益随规模和任务变，大的代码模型上明显，小模型和选择题式的基准上没有；为什么有用，作者自己说是猜测。</mark>
+
+推理时多出来的头或模块可以扔掉，模型和只预测下一个 token 的一样跑；也可以拿来猜后面的 token、再由主模型验证，这是投机解码的事，见「Medusa、EAGLE 与 MTP：自带的草稿头」那一页。本页只讲它作为训练目标的那一面。
+
+用老师的整个分布当目标，是另一种让每个位置的训练信号更密的办法，见「预训练蒸馏：用老师的 logits 训小模型」那一页。
+
+## 图示
+
+<MtpStepper client:visible />
+
+图里是一条 6 个 token 的序列 $x_1, \dots, x_6$。第 1 步只预测下一个 token，主色的格子是有目标的位置，虚线框是后面没有 token 的位置。第 2 步是 Gloeckle 等的 3 个并行的头，头 $i$ 在位置 $t$ 上预测 $x_{t+i}$，下面一条是 3 个头共用的 unembedding。第 3 步是 DeepSeek-V3 深度 1 的顺序模块，中间一行是拼进模块的嵌入。第 4 步是两种做法的损失权重，第 5 步是一起反传和一个头一个头地反传时，显存里同时放着几份 logits。
+
+示意：序列和格子只表示每个头预测哪个位置，不是真的模型输出；第 5 步的块只表示份数，不按大小画。权重 0.3、0.1 是 DeepSeek-V3 §4.2 的设置。
+
+## 推导
+
+**记号。** 序列是 $x_1, \dots, x_T$，词表有 $V$ 个 token，隐状态是 $d$ 维。本页的 $n$ 是每个位置一共预测几个 token（含下一个），Gloeckle 等的 $n$ 也是这个意思；DeepSeek-V3 的深度是额外预测几个，等于 $n - 1$，它和「Medusa、EAGLE 与 MTP：自带的草稿头」那一页都写成 $D$，本模块的 $D$ 是训练的 token 数，所以本页不用。$\lambda$ 是 MTP 损失的权重，和「预训练蒸馏：用老师的 logits 训小模型」那一页的 $\lambda$（蒸馏项的权重）不是一个东西。$z_t$ 是主干在位置 $t$ 的输出，$h_t^{k}$ 是第 $k$ 个模块在位置 $t$ 的输出（$h_t^{0}$ 是主模型的）。
+
+**并行的头。** Gloeckle 等假设给定 $z_t$ 时后面 $n$ 个 token 独立（2404.19737 §2）：
+
+$$
+\begin{aligned}
+\mathcal L_n &= -\sum_t \sum_{i=1}^{n} \log p_\theta(x_{t+i} \mid z_t) \\
+p_\theta(x_{t+i} \mid z_t) &= \mathrm{softmax}\bigl(f_u(f_{h_i}(z_t))\bigr)_{x_{t+i}}
+\end{aligned}
+$$
+
+$t + i > T$ 的项不算，头 $i$ 有 $T - i$ 个目标。代码里每个头在自己有目标的位置上平均，再把 $n$ 个头相加。
+
+**顺序的模块。** DeepSeek-V3 的第 $k$ 个模块（2412.19437 式 21 到 23）：
+
+$$
+\begin{aligned}
+a_t^{k} &= \mathrm{RMSNorm}(h_t^{k-1}) \\
+e_{t+k} &= \mathrm{RMSNorm}(\mathrm{Emb}(x_{t+k})) \\
+h_t'^{\,k} &= M_k\,[\,a_t^{k};\ e_{t+k}\,] \\
+p^{k}_{t+k+1} &= \mathrm{OutHead}\bigl(\mathrm{TRM}_k(h'^{\,k})_t\bigr)
+\end{aligned}
+$$
+
+$a_t^{k}$、$e_{t+k}$ 是各自归一化以后要拼起来的两半，$M_k$ 是 $d \times 2d$ 的投影，$\mathrm{TRM}_k$ 是一个 Transformer 块，$\mathrm{Emb}$ 和 $\mathrm{OutHead}$ 和主模型共享。总的损失是主模型的交叉熵加上 $\lambda/(n-1)$ 乘各深度的交叉熵之和（式 25）。式 24 把第 $k$ 个深度的交叉熵除以 $T$，本页的代码按有目标的位置平均，两者差一个和 $k$ 有关的常数因子。
+
+**显存。** 一起反传时，$n$ 个头在每个位置上各有 $V$ 个 logits 和同样多的梯度，峰值是 $O(nV + d)$。先算完主干、把 $z$ 从图上断开，一个头一个头地前向、反传，每个头的 logits 用完就释放，梯度累加在 $\partial \mathcal L/\partial z$ 上，最后主干只反传一次，峰值是 $O(V + d)$（2404.19737 §2、图 2）。链式法则保证两种做法的梯度一样：$\partial \mathcal L/\partial z = \sum_i \partial \mathcal L_i/\partial z$。
+
+**为什么可能有用。** $X$ 是下一个 token、$Y$ 是再下一个，略去上文：
+
+$$
+\begin{aligned}
+H(X) &= H(X \mid Y) + I(X;Y) \\
+H(Y) &= H(Y \mid X) + I(X;Y)
+\end{aligned}
+$$
+
+只预测下一个 token 的目标是 $H(X)$，对应第一行；$n = 2$ 的目标是 $H(X) + H(Y)$，两行相加，等于 $H(X \mid Y) + 2I(X;Y) + H(Y \mid X)$。$H(Y \mid X)$ 在下一个位置的损失里还会出现，去掉以后，$I(X;Y)$ 的权重从 1 变成 2（§5.2）。这是 Gloeckle 等的解释，他们把这一节叫作猜测。
+
+<Callout type="warn">
+「多 token 预测提升了 12%、17%」是相对值：13B 的代码模型、$n = 4$ 对只预测下一个 token，pass@1 在 `HumanEval` 上是 15.8 对 14.1，`MBPP` 上是 30.5 对 26.0。0.6B 及以下，$n = 4$ 在 `MBPP` 上更差。
+</Callout>
+
+## 手撕
+
+CPU 上的 PyTorch：`mtp_targets` 给出每个头的目标，`ParallelMTP` 是共享主干、$n$ 个头、一个 unembedding 的并行版本，`parallel_loss` 把各个头的交叉熵相加，`parallel_backward_one_head_at_a_time` 一个头一个头地反传、梯度累加在主干的输出上；`SequentialMTP` 和 `sequential_loss` 是 DeepSeek-V3 式的顺序模块，嵌入和输出头共享，权重 $\lambda/(n-1)$。主干和头里的「Transformer 层」是 `Block`，用前缀平均加残差 MLP 代替；`IGNORE`（−100）标出越过序列末尾、不算损失的目标。这两个也在 `mtp_objective.py` 里，本页「手撕」一节没有列出。
+
+<AnnotatedCode src="pretraining/mtp_objective.py" region="main" />

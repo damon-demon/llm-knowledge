@@ -589,7 +589,7 @@ export const GLOSSARY: GlossaryData = {
       full: 'Multi-Token Prediction',
       zh: '多 token 预测',
       desc: '训练时每个位置除了下一个 token，再预测后面几个 token。DeepSeek-V3 用串行的 MTP 模块，推理时可以丢掉，也可以拿来当投机解码的草稿。',
-      topic: 'medusa-eagle-mtp',
+      topic: 'mtp-objective',
     },
     {
       term: 'EAGLE',
