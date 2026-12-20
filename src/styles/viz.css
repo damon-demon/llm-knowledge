@@ -2130,3 +2130,22 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .ctx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .ctx__read b { color: var(--accent); white-space: nowrap; }
 .ctx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+
+/* ---------- RejectionExplorer（sft-data-synthesis）：20 道示意题留下样本的概率，三档在题目和保留的样本里的占比 ---------- */
+.rsx__axis { stroke: var(--viz-muted); stroke-width: 1; }
+.viz-svg .rsx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .rsx__name { font-size: 10px; fill: var(--text); }
+.viz-svg .rsx__tick, .viz-svg .rsx__name { font-family: var(--font-sans); pointer-events: none; }
+/* 三档都是主色，不透明度依次是 0.3、0.6、1；高亮的描边是 --link-hl，和三种填充都分得开 */
+.rsx__bar--easy { fill: var(--accent); fill-opacity: 0.3; }
+.rsx__bar--mid { fill: var(--accent); fill-opacity: 0.6; }
+.rsx__bar--hard { fill: var(--accent); fill-opacity: 1; }
+.rsx__extra { fill: var(--accent); fill-opacity: 0.12; stroke: var(--text-2); stroke-width: 0.8; stroke-dasharray: 2 1.5; }
+.viz-svg [data-hl-on] .rsx__extra { stroke-dasharray: none; }
+/* 没有挂 key 的图例色块、堆叠柱里易和中的两段不接指针 */
+.viz-svg .rsx__swatch--dead, .viz-svg .rsx__seg--dead { pointer-events: none; }
+.rsx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.rsx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.rsx__read b { color: var(--accent); white-space: nowrap; }
+.rsx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.rsx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
