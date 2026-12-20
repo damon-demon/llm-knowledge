@@ -2001,3 +2001,26 @@ html[data-hl-active] .pfx__row[data-hl]:not([data-hl-on]) .pfx__fill { opacity: 
 .mcx__read b { color: var(--accent); white-space: nowrap; }
 .mcx__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .mcx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- KdTargetPanel（pretraining-distillation 的「图示」：同一个位置上的四种训练目标） ---------- */
+/* 四个面板排成 2 × 2，手机上一个一列；差别看维度表，不画箭头 */
+.cmp:has(.kdp) .cmp__panels { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-columns: auto; gap: 8px; }
+.cmp:has(.kdp) .cmp__arrow { display: none; }
+.kdp .viz-svg { max-width: 380px; margin: 4px auto 6px; }
+.viz-svg .kdp__tick { font-size: 8px; fill: var(--text-2); }
+.viz-svg .kdp__tok { font-size: 9px; fill: var(--text); }
+.viz-svg .kdp__tick, .viz-svg .kdp__tok { font-family: var(--font-sans); pointer-events: none; }
+.kdp__axis { stroke: var(--viz-muted); stroke-width: 0.8; }
+.kdp__grid { stroke: var(--border); stroke-width: 0.6; stroke-dasharray: 2 2; }
+/* 虚线框是老师的完整分布（四个面板一样），不接指针；主色的条是这一种目标，「其余」桶用警示色 */
+.kdp__teacher rect { fill: none; stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 1.5; }
+.viz-svg .kdp__teacher rect { pointer-events: none; }
+.kdp__target rect { fill: var(--accent); fill-opacity: 0.85; }
+.kdp__target .kdp__rest { fill: var(--warn); }
+.kdp__read { margin: 2px 0 0; font-size: 0.75rem; line-height: 1.7; }
+.kdp__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.kdp__read b { color: var(--accent); }
+.kdp__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+@media (max-width: 600px) {
+  .cmp:has(.kdp) .cmp__panels { grid-template-columns: minmax(0, 1fr); }
+}
