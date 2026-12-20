@@ -1,0 +1,195 @@
+---
+title: LoRA：低秩更新、α/r 与合并回去
+module: sft-peft
+order: 5
+summary: LoRA 冻结预训练的权重，只训练旁边一个秩不超过 r 的更新，也就是两个小矩阵 B 和 A 的乘积，乘上 α/r 加回去。B 初始化成 0、A 随机，所以训练开始时输出和原模型一样。每个矩阵只多 r(d_in + d_out) 个参数，Llama 3 8B 的 7 个线性层都加 r = 16 时约 4194 万个，占全部参数的 0.52%。省下的是梯度和优化器状态，冻结的权重照样要放在显存里；只算矩阵乘的话，每个 token 的训练 FLOPs 只少约三分之一。训完可以把这个乘积合并回权重，推理不多一次乘法；也可以不合并，一个底座挂多个 LoRA。和全量微调比，LoRA 在小到中等规模的指令微调、推理数据和 RL 上常常差不多；在 Llama-2-7B 的代码和数学上，常用的低秩设置下学得少，也忘得少，持续预训练里每种配置都更差。
+keyPoints:
+  - 'LoRA（2106.09685）冻结 $W_0 \in \mathbb R^{d_\text{out} \times d_\text{in}}$，前向是 $h = W_0 x + \frac{\alpha}{r} B A x$；$B \in \mathbb R^{d_\text{out} \times r}$ 初始化成 0，$A \in \mathbb R^{r \times d_\text{in}}$ 随机，开始时 $BA = 0$，只训练 $A$ 和 $B$。和用 Adam 全量微调的 `GPT-3 175B` 比，可训练参数降到约万分之一、显存降到约三分之一；在 `RoBERTa`、`DeBERTa`、`GPT-2`、`GPT-3` 上效果和全量微调相当或更好'
+  - '每个矩阵的 LoRA 有 $r(d_\text{in} + d_\text{out})$ 个参数。`Llama 3 8B` 的 `k_proj`、`v_proj` 因为 GQA 只有 1024 维输出，7 个线性层都加时每层 $81920r$ 个，其中 MLP 的三个矩阵占 67.5%；$r = 16$ 时一共 41,943,040 个，占 0.52%'
+  - '只算模型状态（不含激活），混合精度 Adam 的全量微调每个参数 16 字节，`Llama 3 8B` 要 128.5 GB；LoRA 冻结的权重每个 2 字节，加上 $A$、$B$ 每个 16 字节，$r = 16$、7 个矩阵时是 16.7 GB。冻结的权重不求权重梯度，只算矩阵乘时每个 token 的训练 FLOPs 约是全量微调的 $2/3$'
+  - '合并：$W = W_0 + \frac{\alpha}{r} BA$ 和原来的矩阵一样大，推理没有额外的延迟，换任务时减掉再加另一组。不合并时一个底座可以同时服务很多个 LoRA，S-LoRA（2311.03285）在一张或几张 GPU 上服务几千个'
+  - '2405.09673 在 `Llama-2-7B` 上比较代码和数学的指令微调、持续预训练：常用的低秩设置下 LoRA 明显不如全量微调，持续预训练里每种配置都更差；但目标领域以外的能力保留得更好；代码的持续预训练里，全量微调的权重改动要解释 90% 的方差所需的秩，从最早的 2.5 亿个 token 起就是常见 LoRA 的 10 到 100 倍'
+stats:
+  - { value: "0.52%", label: "Llama 3 8B 的 7 个线性层都加 r = 16 的 LoRA，可训练参数占全部参数的比例" }
+  - { value: "约 2/3", label: "LoRA 每个 token 的训练 FLOPs 和全量微调之比（只算矩阵乘，冻结的权重不求权重梯度）" }
+  - { value: "万分之一、三分之一", label: "GPT-3 175B 上 LoRA 的可训练参数和显存，和 Adam 全量微调相比（2106.09685 摘要）" }
+questions:
+  - id: lora-what
+    type: 概念
+    q: LoRA 改了模型的哪一部分？$B$ 和 $A$ 为什么一个初始化成 0、一个随机？训完怎样部署？
+    a: |
+      - **改了什么。** 选中的线性层冻结 $W_0$，旁边加一条 $\frac{\alpha}{r} BA$ 的支路，$h = W_0 x + \frac{\alpha}{r} B A x$，只训练 $A$ 和 $B$。原论文（2106.09685 v2 §4.2）只加在 attention 的矩阵上、冻结 MLP，理由是简单和省参数；attention 里有 query、key、value 和输出的四个投影矩阵 $W_q$、$W_k$、$W_v$、$W_o$，论文的大多数实验只加在 $W_q$ 和 $W_v$ 上（v2 §5.1）。Llama 的 7 个线性层是 `q_proj`、`k_proj`、`v_proj`、`o_proj` 和 MLP 的 `gate_proj`、`up_proj`、`down_proj`。
+      - **初始化。** 论文（v2 §4.1）的 $A$ 用随机的高斯、$B$ 用 0，所以 $BA = 0$，训练开始时模型的输出和原模型一模一样；`loralib` 和 `peft` 的代码里 $A$ 和 `nn.Linear` 的 weight 一样用 Kaiming 均匀初始化，$B$ 也是 0。记 $g = \partial\mathcal L / \partial h$，$A$ 的梯度是 $\frac{\alpha}{r} B^\top g x^\top$，$B = 0$ 时是 0；$B$ 的梯度是 $\frac{\alpha}{r} g (Ax)^\top$，不是 0。所以第一步只有 $B$ 按梯度更新（用带权重衰减的 AdamW 时，$A$ 只按衰减乘上一个略小于 1 的数），之后两个一起动。
+      - **反过来、都为 0、都随机。** $A = 0$、$B$ 随机也能让 $BA = 0$，这时第一步只有 $A$ 的梯度不是 0；2602.06204 的分析里，两种初始化下最优学习率随宽度和秩变化的规律不同（见本页「面试追问」一节里讲 $\alpha/r$ 的那道题），常用的是 $B = 0$、$A$ 随机；两个都是 0 时两个梯度都是 0，永远学不动；两个都随机时，还没训练模型就已经变了。
+      - **合并。** 训完算出 $W = W_0 + \frac{\alpha}{r} BA$，形状和 $W_0$ 一样，推理和全量微调的模型完全一样快（v2 §4.1）。换任务时减掉这组 $BA$、加上另一组。每个任务只要存 $A$ 和 $B$：论文里 `GPT-3 175B` 只给 $W_q$、$W_v$ 加 $r = 4$ 时，检查点从 350 GB 降到 35 MB（v2 §4.2）。
+      - **不合并。** 合并以后，同一个 batch 里的样本要用不同的 LoRA 就不方便了（论文 v2 §4.2 说的局限）。不合并时，底座的矩阵乘照常做，每个样本再按自己的 LoRA 加上 $BAx$，代价是多两次小的矩阵乘。vLLM 的前缀缓存把用了哪个 LoRA 算进块的哈希，见「Prefix caching：radix tree、前缀命中与驱逐」那一页。
+      - **追问：一个底座同时挂几千个 LoRA 怎样服务？** S-LoRA（2311.03285 v3）把所有 LoRA 放在主机内存里，只把正在跑的请求用到的那些取到 GPU 上；不同秩的 LoRA 和不同长度的 KV cache 放在同一个分页的显存池里，混合的 batch 用专门的 CUDA kernel 算 LoRA 那一支。论文说它在一张或几张 GPU 上服务几千个 LoRA，同时服务 2,000 个时开销仍然很小；吞吐量最多是 vLLM 简单做法的 4 倍（论文的设置里简单做法受显存限制，只放得下不到 5 个 LoRA）、`peft` 库的 30 倍（v3 §7.2）。那时的 vLLM 还不支持 LoRA，论文的简单做法是把每个 LoRA 合并进一份底座的权重，在同一张 GPU 上每个 LoRA 跑一个 vLLM 的 worker。现在的 vLLM 自己就能按请求挂不同的 LoRA，它的文档（v0.35.0）说开销很小。
+  - id: lora-compare
+    type: 对比
+    q: 对照本页「图示」一节，只给 `q_proj`、`v_proj` 加 LoRA，给全部 7 个线性层加，和全量微调相比，可训练参数、显存和每个 token 的训练 FLOPs 各差多少？效果上各有什么证据？
+    a: |
+      - **只加 `q_proj`、`v_proj`。** 图的初值，$r = 8$：3,407,872 个参数，占 0.042%，存成 BF16 只有 6.8 MB；模型状态 16.1 GB（不含激活）；训练 FLOPs 是全量微调的 66.7%。这是 LoRA 论文多数实验的选择，也是 `peft` 库（v0.22.0）给 Llama 的默认。
+      - **全部 7 个。** $r = 16$ 时 41,943,040 个，占 0.52%，83.9 MB；模型状态 16.7 GB；FLOPs 67.2%。MLP 的三个矩阵在 4096 和 14336 之间，占每层 LoRA 参数的 67.5%；`k_proj`、`v_proj` 因为 GQA 只有 1024 维输出，比 `q_proj` 少。
+      - **全量微调。** 8,030,261,248 个参数都训练，模型状态 128.5 GB（不含激活）。
+      - **在图上看。** 模型状态的大头一直是冻结的权重 16.1 GB：$r \le 32$ 时 7 个都打开也不到 17.5 GB，$r = 256$ 时到 26.8 GB，仍然只有全量微调的约五分之一。FLOPs 一直在三分之二以上，$r \le 32$ 时不到 68%，7 个都打开、$r = 256$ 时是 75.6%；LoRA 省的是对权重求梯度那一次，前向和对输入求梯度一点没省。初值时实心点和空心点隔着两个多数量级，每个矩阵的 LoRA 只有它的 $r/d_\text{out} + r/d_\text{in}$。
+      - **加在哪里的证据。** LoRA 论文（v2 §7.1 表 5）在 `GPT-3 175B` 上固定 1800 万个参数：全放在 $W_q$ 或 $W_k$ 上明显差；$W_q$、$W_v$ 各 $r = 4$ 在 `WikiSQL`、`MultiNLI` 上是 73.7 和 91.3，四个矩阵各 $r = 2$ 是 73.7 和 91.7，论文的表注仍说 $W_q$、$W_v$ 总体最好。2405.09673（v2 §4.7）在 `Llama-2-7B` 的代码指令微调上发现只加 attention 不如只加 MLP 和全加，全加的提升大多来自 MLP。Thinking Machines 的博客 LoRA Without Regret（2025-09-29）在 `Llama-3.1-8B` 和 `Qwen3-30B-A3B-Base` 上看到，只加 attention 明显不如只加 MLP，在 MLP 之外再加 attention 也没有更好；秩 256 的 attention 和秩 128 的 MLP 参数差不多，前者仍然更差。
+      - **追问：论文说显存降到三分之一，是怎么来的？** `GPT-3 175B` 训练时的显存从 1.2 TB 降到 350 GB（v2 §4.2），因为冻结的参数不用存优化器状态；论文说 $r$ 远小于模型的宽度时最多能省三分之二。论文还说训练快了 25%（同样的模型并行设置下，每张 V100 每秒从 32.5 个 token 到 43.1 个，按每个 token 的时间算），原因和本页一样，大多数参数不用算权重梯度。FLOPs 降了不一定更快，2405.09673（v2 附录 I）在 8 张 H100 上用 `peft` 库测，7 个矩阵都加 LoRA 时同样的 batch 大小下吞吐量低约 15%，论文说它没有优化 LoRA 的实现；峰值显存在 batch 小时省约 40%，batch 大时激活占了大头，只省约 15%。
+  - id: lora-count
+    type: 计算
+    q: '`Llama 3 8B`（$d = 4096$、32 层、8 个 KV head、每个 head 128 维、FFN 隐藏维度 14336）的 7 个线性层都加 $r = 16$ 的 LoRA。可训练参数有多少，占全部 8,030,261,248 个参数的多少？只算模型状态，全量微调和 LoRA 各要多少显存？每个 token 的训练 FLOPs 是全量微调的多少？'
+    a: |
+      - **每个矩阵。** LoRA 有 $r(d_\text{in} + d_\text{out})$ 个参数。`q_proj`、`o_proj` 是 $4096 \times 4096$，各 $16 \times 8192 = 131072$；`k_proj`、`v_proj` 是 $1024 \times 4096$，各 $16 \times 5120 = 81920$；`gate_proj`、`up_proj`、`down_proj` 在 4096 和 14336 之间，各 $16 \times 18432 = 294912$。
+      - **总数。** 每层 $2 \times 131072 + 2 \times 81920 + 3 \times 294912 = 1310720$，32 层是 41,943,040，占 $41943040 / 8030261248 \approx 0.52\%$。把 `k_proj`、`v_proj` 也当成 $4096 \times 4096$（忘了 GQA）会多算到 45,088,768。
+      - **显存。** 全量微调每个参数 16 字节（BF16 的权重和梯度各 2 字节，FP32 的主参数和 Adam 的两个矩各 4 字节）：$16 \times 8030261248 \approx 128.5$ GB。LoRA 冻结的权重每个 2 字节、$A$ 和 $B$ 每个 16 字节：$2 \times 8030261248 + 16 \times 41943040 \approx 16.7$ GB。两者都没算激活，激活随 batch 和序列长度变。
+      - **FLOPs。** 参与矩阵乘的参数 $N_\text{mm} = 32 \times 218103808 + 128256 \times 4096 = 7504658432$（输入嵌入是查表，不算）。全量微调是 $6N_\text{mm}$；LoRA 冻结的权重不求权重梯度，是 $4N_\text{mm}$，加上 $A$、$B$ 的 $6N_L$，之比是 $\frac{2}{3} + \frac{N_L}{N_\text{mm}} \approx 0.6667 + 0.0056 \approx 67.2\%$。
+      - **追问：只给 `q_proj`、`v_proj` 加、$r = 8$ 呢？** $(8192 + 5120) \times 8 \times 32 = 3407872$，占 0.042%，模型状态 16.1 GB（不含激活），FLOPs 66.7%，存成 BF16 是 6.8 MB。
+  - id: lora-alpha
+    type: 概念
+    q: LoRA 的缩放 $\alpha/r$ 是做什么的？换 $r$ 时学习率要不要跟着改？LoRA 的学习率和全量微调比呢？
+    a: |
+      - **论文的说法。** 2106.09685（v2 §4.1）把 $BAx$ 乘上 $\alpha/r$，$\alpha$ 是和 $r$ 无关的常数。论文说用 Adam 时，只要把初始化相应地缩放，调 $\alpha$ 大致等于调学习率，所以 $\alpha$ 取第一次试的 $r$、之后不再调；论文说这个缩放让换 $r$ 时不太需要重调超参。论文自己的配置（v2 附录 D）里 $\alpha$ 不总等于 $r$：`RoBERTa` base 是 $r = 8$、$\alpha = 8$，large 是 $\alpha = 16$，`GPT-2` 是 $r = 4$、$\alpha = 32$。
+      - **库和论文的默认。** `peft` 库（v0.22.0）默认 $r = 8$、`lora_alpha` 8、不用 dropout。2405.09673（v2）用 $\alpha = 2r$，说高秩时这一点很关键：代码的指令微调上训 4 个 epoch、$r = 256$ 时，$\alpha = 512$ 在各个学习率下都比 256 和 32 好得多。LoRA Without Regret 用 $\alpha = 32$ 和 $1/r$ 的缩放。rsLoRA（2312.03732）把缩放改成 $\alpha/\sqrt r$。
+      - **换 $r$ 时。** 2602.06204 在无穷宽、无穷秩的极限下（用符号梯度下降代替 Adam）分析：$A$ 随机、$B = 0$ 时，缩放取 $1/r$ 的最优学习率大致和秩无关；缩放取 1、不除以 $r$ 时，最优学习率随 $r^{-1/2}$ 变小。LoRA Without Regret 也看到 $1/r$ 的缩放让最优学习率几乎不随秩变，从秩 4 到 512 变化不到 2 倍，秩 1 低一些。
+      - **和全量微调比。** 2405.09673（v2 §4.7）在 `Llama-2-7B` 的指令微调上，LoRA 最好的学习率比全量微调高一个数量级（附录 B，优化器是 LionW：代码 $5 \times 10^{-4}$ 对 $5 \times 10^{-5}$，数学 $2 \times 10^{-4}$ 对 $1 \times 10^{-5}$），而且对学习率更敏感。LoRA Without Regret 在 `Tulu3` 上用 14 个 Llama 和 Qwen 模型拟合出约 10 倍（9.8），不到一百步的短训练初步看约 15 倍。LoRA 论文给 `GPT-3 175B` 的是全量微调 $5 \times 10^{-6}$、LoRA $2 \times 10^{-4}$（v2 表 12）。2602.06204 找到一种设置，$B$ 随机、$A = 0$、缩放取 1：这时最优学习率和秩无关，随宽度的变化和全量微调一样（论文说这是学习率迁移的必要条件），所以在 LoRA 上调好的学习率可以当作全量微调不再重调的起点，论文的实验里多数模型上是这样；这不是常用的初始化。
+      - **追问：LoRA 一定要用 Adam 吗？** 2026 年的 2606.12921（4 位作者，只看了摘要）：摘要说，用 AdamW 这类给每个因子分别更新的优化器时，LoRA 对初始化敏感，最优学习率在不同的秩之间迁移得不好，常常赢不了稠密训练的基线。摘要说，它把 Muon 的谱最速下降规则用到低秩的参数上，得到 LoRA-Muon，最优学习率能在秩、宽度、深度和因子的缩放之间迁移。摘要说，在算力对齐的 `TinyShakespeare` 实验里，秩 2 的代理找回了稠密训练试过的最好的学习率，秩 32 的 LoRA-Muon 在多个种子平均的扫描里验证损失低于稠密的基线，摘要里只提到这一个实验。
+  - id: lora-vs-full
+    type: 开放
+    q: LoRA 能替代全量微调吗？为什么低秩的更新常常够用，什么情况下不够？
+    a: |
+      - **为什么常常够用。** 2012.13255 发现预训练模型微调时的本征维度很低：`RoBERTa-Large` 上只优化约 200 个参数（随机投影回整个参数空间），就能在 `MRPC` 上达到全量微调 90% 的效果，而且预训练更新步数相同时，模型越大本征维度往往越低。LoRA 论文（v2 §7.2）在 `GPT-3 175B` 上同时调 $W_q$、$W_v$ 时 $r = 1$ 就够，作者说的是在这些数据集上（`WikiSQL`、`MultiNLI`），并在脚注里说下游任务换一种语言时小的 $r$ 未必行。
+      - **差不多的情形。** LoRA Without Regret 说，在小到中等规模的指令微调和推理数据（`Tulu3`、`OpenThoughts3`，比的是对数损失）上，LoRA 加在所有层、学习率取约 10 倍时和全量微调一样；RL 里秩 1 也和全量微调一样，博客说是在 RL 的噪声允许的精度内（`Llama-3.1-8B` 上的 MATH 等数学题，`Qwen3-8B-Base` 上的 `DeepMath`）。它的解释是 RL 每条回答带的信息很少：约 1 万道题、每道 32 个回答，按每个回答 1 比特算只有约 32 万比特，而秩 1、7 个矩阵都加的 LoRA 也有 2,621,440 个参数（按本页的形状算）。
+      - **不够的情形。** 2405.09673（v2）在 `Llama-2-7B` 上做代码和数学：持续预训练（最多 200 亿 token）里 LoRA 每种配置都不如全量微调；指令微调（代码约 11 万对、数学约 40 万对）要较高的秩才追得上，代码上尤其如此，$r = 256$ 训 4 个 epoch 的 `HumanEval` 0.498 才和全量微调 8 个 epoch 的 0.497 持平；数学上 $r = 64$ 训 4 个 epoch 已经到 0.624，$r = 256$ 的 GSM8K 最好 0.634，全量微调 0.642。它还发现，代码的持续预训练里从最早的 2.5 亿个 token 起，全量微调的权重改动要解释 90% 的方差所需的秩就是常见 LoRA 的 10 到 100 倍，训得越多越高。LoRA Without Regret 也说数据量超出 LoRA 的容量时学得更慢；有些情形下 batch 很大时 LoRA 比全量微调吃亏，调高秩也补不回来。
+      - **忘得少。** 同一篇（2405.09673）用 `HellaSwag`、`ARC-Challenge`、`WinoGrande` 的平均分衡量遗忘：LoRA 忘得比全量微调少，忘多少随秩变，比权重衰减和 dropout 更能防遗忘；数学上 $r = 256$ 时几乎和全量微调忘得一样多。灾难性遗忘本身留给本模块后面的一页。
+      - **怎么用。** 2405.09673（v2 §4.7；v1 推荐的秩是 16）建议用 LoRA 做指令微调、不做持续预训练，显存够时 7 个矩阵都加、$r = 256$，$\alpha = 2r$，学习率在 $10^{-5}$ 到 $5 \times 10^{-4}$ 之间取能稳定训练的最大值。各种 LoRA 变体在调好学习率以后差别不大，2602.04998（v2）比较了 9 种变体，峰值都在 1 到 2 个百分点以内（9 种一起比的只有 `Qwen3-0.6B` 的数学和 `Gemma-3-1B` 的常识推理）。
+  - id: lora-code
+    type: 手撕
+    q: 用 PyTorch 写一个 `LoRALinear`：冻结一个 `nn.Linear`，加上 $B$ 和 $A$，写出前向和合并回权重；再写出一个矩阵加 LoRA 时的参数个数。
+    a: |
+      - **思路。** `nn.Linear` 的 weight 是 $d_\text{out} \times d_\text{in}$，算的是 $y = xW^\top + b$（$x$ 是行向量），所以 $A$ 是 $r \times d_\text{in}$、$B$ 是 $d_\text{out} \times r$，前向加上 $\frac{\alpha}{r} x A^\top B^\top$。先乘 $A$，中间只有 $r$ 维。合并是把 $\frac{\alpha}{r} BA$ 加到 weight 上。
+      - **代码。**
+
+        ```python
+        class LoRALinear(nn.Module):
+            def __init__(self, base, r, alpha):
+                super().__init__()
+                self.base = base.requires_grad_(False)
+                d_out, d_in = base.weight.shape
+                self.A = nn.Parameter(torch.empty(r, d_in))
+                nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))
+                self.B = nn.Parameter(torch.zeros(d_out, r))
+                self.scaling = alpha / r
+
+            def forward(self, x):
+                return self.base(x) + self.scaling * (x @ self.A.T @ self.B.T)
+
+            def merge(self):
+                out = copy.deepcopy(self.base)
+                with torch.no_grad():
+                    out.weight += self.scaling * (self.B @ self.A)
+                return out
+
+        def lora_params(d_in, d_out, r):
+            return r * (d_in + d_out)
+        ```
+
+      - **常见的错。** 缩放写成 $\alpha$ 或 $r/\alpha$；$A$、$B$ 都初始化成 0（梯度永远是 0）；合并时写成 $A^\top B^\top$（是 $BA$ 的转置）；把 $A$ 写成 $r \times d_\text{out}$；忘了冻结原来的 weight 和 bias。数参数时忘了 GQA 让 `k_proj`、`v_proj` 变窄；算显存时给冻结的权重也算上优化器状态。
+      - **追问：合并以后怎样换回原模型？** 减掉 $\frac{\alpha}{r} BA$ 就是 $W_0$（浮点误差以内），这也是 `peft` 里 `unmerge` 的做法。完整的实现和测试见本页「手撕」一节，测试核对开始时输出逐位不变、第一步只有 $B$ 的梯度不是 0、合并前后输出一样，以及 `Llama 3 8B` 的参数和图的读数。
+related: [zero-fsdp]
+papers:
+  - { title: "Intrinsic Dimensionality Explains the Effectiveness of Language Model Fine-Tuning", arxiv: "2012.13255", year: 2020 }
+  - { title: "LoRA: Low-Rank Adaptation of Large Language Models", arxiv: "2106.09685", year: 2021 }
+  - { title: "S-LoRA: Serving Thousands of Concurrent LoRA Adapters", arxiv: "2311.03285", year: 2023 }
+  - { title: "A Rank Stabilization Scaling Factor for Fine-Tuning with LoRA", arxiv: "2312.03732", year: 2023 }
+  - { title: "LoRA Learns Less and Forgets Less", arxiv: "2405.09673", year: 2024 }
+  - { title: "LoRA Without Regret (Thinking Machines Lab)", url: "https://thinkingmachines.ai/blog/lora/", year: 2025 }
+  - { title: "Learning Rate Matters: Vanilla LoRA May Suffice for LLM Fine-tuning", arxiv: "2602.04998", year: 2026 }
+  - { title: "Learning Rate Scaling across LoRA Ranks and Transfer to Full Finetuning", arxiv: "2602.06204", year: 2026 }
+  - { title: "LoRA-Muon: Spectral Steepest Descent on the Low-Rank Manifold", arxiv: "2606.12921", year: 2026 }
+reviewed: false
+updated: 2026-12-20
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import LoraExplorer from '@/components/viz/LoraExplorer';
+
+## 直觉
+
+全量微调更新模型的每一个参数。只算模型状态，混合精度 Adam 每个参数要 16 字节，8B 的模型就是 128 GB 以上，还没算激活；这笔账见「ZeRO-1/2/3 与 FSDP」那一页。
+
+LoRA（Low-Rank Adaptation，低秩适配）把预训练的权重 $W_0$ 冻结，只学一个低秩的改动：$\Delta W = \frac{\alpha}{r} BA$，$B$ 有 $r$ 列，$A$ 有 $r$ 行，$r$ 一般在 1 到几百之间（`peft` 库默认 8，2405.09673 用到 256），比 `Llama 3 8B` 的模型宽度 4096 小得多。$B$ 初始化成 0，所以训练开始时模型和原来一模一样。训完可以把 $\Delta W$ 加回 $W_0$，推理时和原模型一样快；也可以不加，一个底座挂很多个 LoRA，每个任务只存几十 MB。
+
+<mark>LoRA 省的是梯度和优化器状态，不是前向的算力，也不是冻结权重占的显存。可训练参数从 80 亿降到几百万、几千万，模型状态的显存从 128.5 GB 降到 16 GB 出头；每个 token 的训练 FLOPs 只从 $6N$ 降到约 $4N$，冻结的权重照样要做前向和对输入求梯度。</mark>
+
+SFT 本身在学什么，见「指令微调：SFT 在学什么」那一页。参数量和 $6N$ 的来历，见「参数量与 FLOPs（6ND）」那一页。
+
+## 图示
+
+<LoraExplorer client:visible />
+
+横轴是参数个数，对数刻度，每格 10 倍。每一行是 `Llama 3 8B` 每层的一个线性层：空心点是整个矩阵的 $d_\text{out} d_\text{in}$ 个参数，实心点是打开时 LoRA 的 $r(d_\text{in} + d_\text{out})$ 个；最后一行是整个模型的 8,030,261,248 个参数和可训练参数的总数。初值是 $r = 8$、只打开 `q_proj` 和 `v_proj`：可训练参数 3,407,872，占 0.042%，存成 BF16 是 6.8 MB；只算模型状态，全量微调 128.5 GB，LoRA 16.1 GB；每个 token 的训练 FLOPs 是全量微调的 66.7%。
+
+把 7 个开关都打开、$r$ 拖到 16：41,943,040 个，占 0.52%，模型状态 16.7 GB，FLOPs 67.2%。`gate_proj`、`up_proj` 是 $14336 \times 4096$、`down_proj` 是 $4096 \times 14336$ 的大矩阵，它们的 LoRA 也最大；`k_proj`、`v_proj` 因为 GQA 只有 1024 维输出，点在最左边。$r$ 拖到 256 时 671,088,640 个，占 8.4%，模型状态也只到 26.8 GB，FLOPs 75.6%：其中的大头一直是冻结的 16.1 GB，FLOPs 一直在三分之二以上。
+
+<Callout type="warn">
+
+示意，不含激活：显存只算模型状态，1 GB 按 $10^9$ 字节；激活和 batch、序列长度有关，batch 大、序列长时可能比模型状态还大。FLOPs 只算矩阵乘，没算 attention 里 query 和 key 的打分、对 value 的加权求和。
+
+</Callout>
+
+## 推导
+
+**记号。** 输入 $x \in \mathbb R^{d_\text{in}}$ 写成列向量，预训练的权重 $W_0 \in \mathbb R^{d_\text{out} \times d_\text{in}}$，$h = W_0 x$。PyTorch 的 `nn.Linear` 把 weight 存成 $d_\text{out} \times d_\text{in}$，对行向量算 $y = x W^\top + b$，是同一个矩阵；「参数量与 FLOPs（6ND）」那一页写 $y = xW$，那里的 $W$ 是这里的转置。LoRA 的 $B \in \mathbb R^{d_\text{out} \times r}$，$A \in \mathbb R^{r \times d_\text{in}}$，秩 $r \ll \min(d_\text{in}, d_\text{out})$，$\alpha$ 是和 $r$ 无关的常数。$N$ 是模型的参数总数，$N_\text{mm}$ 是参与矩阵乘的参数，$N_L$ 是 LoRA 的参数，$\mathcal L$ 是损失，$g = \partial \mathcal L / \partial h$，$M$ 是模型状态的显存（字节），$C$ 是每个 token 的训练 FLOPs。
+
+**前向。** 冻结的那一支照常算，旁边加上低秩的一支：
+
+$$
+h = W_0 x + \frac{\alpha}{r} B A x
+$$
+
+先算 $Ax$（只有 $r$ 维）再乘 $B$，每个 token 多 $r(d_\text{in} + d_\text{out})$ 次乘加，不用拼出 $d_\text{out} \times d_\text{in}$ 的 $BA$。
+
+**初始化和第一步。** $B = 0$、$A$ 随机，$BA = 0$。两个梯度是
+
+$$
+\begin{aligned}
+\frac{\partial \mathcal L}{\partial B} &= \frac{\alpha}{r} g (Ax)^\top \\
+\frac{\partial \mathcal L}{\partial A} &= \frac{\alpha}{r} B^\top g x^\top
+\end{aligned}
+$$
+
+$B = 0$ 时 $A$ 的梯度是 0，第一步只有 $B$ 按梯度更新；两个都是 0 时永远学不动。
+
+**参数。** 一个矩阵的 LoRA 有 $r(d_\text{in} + d_\text{out})$ 个参数，是原矩阵的 $\frac{r}{d_\text{out}} + \frac{r}{d_\text{in}}$。`Llama 3 8B` 每层 7 个矩阵加起来是 $81920r$，32 层是 $2621440r$。
+
+**显存。** 只算模型状态。全量微调每个参数 16 字节；LoRA 冻结的权重只存一份 BF16，没有梯度、FP32 的主参数和 Adam 的两个矩：
+
+$$
+\begin{aligned}
+M_\text{full} &= 16N \\
+M_\text{LoRA} &= 2N + 16N_L
+\end{aligned}
+$$
+
+$N_L \ll N$ 时 LoRA 约是全量微调的 $1/8$，大头是冻结的 $2N$；再省就要把冻结的权重也压小，这就是 QLoRA。
+
+**训练 FLOPs。** 一个 token 的前向是 $2N_\text{mm}$。反向对输入求梯度又是 $2N_\text{mm}$，传给前面的层，冻结的层也要做；对权重求梯度的 $2N_\text{mm}$ 只有训练的参数才做。所以
+
+$$
+\frac{C_\text{LoRA}}{C_\text{full}} = \frac{4N_\text{mm} + 6N_L}{6N_\text{mm}} \approx \frac{2}{3}
+$$
+
+$N_L$ 那一项包括 LoRA 支路的前向。这里没算 attention 里 query 和 key 的打分、对 value 的加权求和，上下文长时它们占得更多，比值更接近 1。
+
+**合并。** 训完以后
+
+$$
+W = W_0 + \frac{\alpha}{r} BA
+$$
+
+和 $W_0$ 一样是 $d_\text{out} \times d_\text{in}$，推理时只有一次矩阵乘。减掉 $\frac{\alpha}{r} BA$ 就回到 $W_0$，可以换上另一组 $B$、$A$。
+
+## 手撕
+
+PyTorch：`LoRALinear` 冻结传进来的 `nn.Linear`，加上 $B$（0 初始化）和 $A$（Kaiming 均匀初始化），写出前向和合并；`lora_params` 数一个矩阵的 LoRA 参数，`memory` 算模型状态的显存，`flops_ratio` 算训练 FLOPs 之比。下面的代码用到的 `_check_rank`（秩不是正整数时报错）、`BYTES_TRAIN` 和 `BYTES_FROZEN`（16 和 2 字节），以及图用的 `Llama 3 8B` 的形状、`trainable`、`figure_readouts`，都在同一个文件里，不在下面显示的部分。测试在 float64 上核对开始时输出逐位不变、第一步只有 $B$ 的梯度不是 0、前向等于 $W_0 x + \frac{\alpha}{r} BAx$、合并前后输出一样、训练时冻结的权重不动，以及 `Llama 3 8B` 的参数、显存、FLOPs 和图的读数。
+
+<AnnotatedCode src="sft-peft/lora_layer.py" region="main" />
