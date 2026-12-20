@@ -239,7 +239,7 @@ test('data-curation, data-constrained-scaling and env-scaling point here and lis
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['data-curation', 'data-constrained-scaling', 'env-scaling']);
+  expect(related).toEqual(['data-curation', 'data-constrained-scaling', 'env-scaling', 'pretraining-distillation']);
   for (const p of ['pretraining/data-curation/', 'pretraining/data-constrained-scaling/', 'rl-gym/env-scaling/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);

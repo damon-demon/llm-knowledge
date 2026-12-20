@@ -1,0 +1,235 @@
+---
+title: 预训练蒸馏：用老师的 logits 训小模型
+module: pretraining
+order: 8
+summary: 预训练时数据里每个位置只给出一个真实的下一个 token，大模型（老师）却能给出整个词表上的概率。预训练蒸馏让小模型（学生）在每个位置上拟合老师的分布，通常用前向 KL，可以再和下一个 token 的交叉熵混合，也可以只用蒸馏项。Gemma 2 的 2B、9B 用蒸馏代替了下一个 token 预测。整个词表的概率存不下，要么在线跑老师，要么离线只存前 K 个，截断以后重新归一化还是把剩下的概率合成一个桶，梯度不一样。老师越强不一定越好，要不要为蒸馏专门训一个老师，要看老师是否已经有了、要蒸馏几个学生。
+keyPoints:
+  - '损失：每个位置在整个词表上算前向 KL，$\mathrm{KL}(p_T \,\|\, p_S)$，等于以老师的分布为目标的交叉熵减去老师的熵。Hinton 等（1503.02531 §2）把它和数据上的交叉熵加权平均；温度 $\tau$ 下软目标的梯度量级按 $1/\tau^2$ 变化，两种目标一起用时乘 $\tau^2$。$\tau = 1$ 时对学生 logits 的梯度是 $p_S - p_T$'
+  - 'Gemma 2（2408.00118）的 2B、9B 用蒸馏代替下一个 token 预测，分别训 2T、8T token，§1 说这是算力最优的 token 数的 50 倍以上（§5 又说 2B 训 500B token 是算力最优的 10 倍，按这个算 2T 约是 40 倍）；§5 的表 6 里，2B 的学生在 500B token 上从 7B 的老师蒸馏，3 个基准的平均分从从头训的 60.3 升到 67.7。论文没写正式训练用的老师是哪个模型；§5 说消融里用 7B 的老师训 2B，是为了接近「27B 蒸馏到 9B」的比例，2B 的老师多大没写'
+  - '存储：25 万词表、每个概率 2 字节时，整个词表每个 token 要 500 KB；只存前 64 个（4 字节的下标加 2 字节的概率）是 384 字节。只留前 $K$ 个以后重新归一化，学生在前 $K$ 个以外的概率被往 0 压，学生已经等于老师时梯度也不是 0；把剩下的概率合成一个「其余」桶，学生等于老师时梯度是 0'
+  - 'Distillation Scaling Laws（2502.08606 v2）：老师已经有了、或者要蒸馏很多个学生时，在一个随学生大小可预测地变化的算力以内，蒸馏好于直接监督训练；只蒸馏一个学生、老师也要从头训时，一般直接训更好。老师太强时学生反而变差（capacity gap），差距是学习能力上的，不只是大小'
+  - 'Peng 等（2410.16215）用 `GLM-4-9B` 在 100B token 上蒸馏 1.9B 的学生：logits 先按 top-p 0.95、再按 top-k 100 截断并重新归一化，100B token 的存储从 float32 整个词表的约 5.86 万 TB 降到约 15 TB；SFT 以后 8 个基准的平均分相对只用语言模型损失的基线高 1.6%（相对值，37.7 到 38.3）；学生越大一般得益越多，老师越大不一定越好'
+stats:
+  - { value: "500 KB", label: "25 万词表、每个概率 2 字节时，存老师整个词表的概率每个 token 要的字节数；只存前 64 个（下标 4 字节、概率 2 字节）是 384 字节" }
+  - { value: "60.3 → 67.7", label: "Gemma 2 的表 6：2B 的模型在 500B token 上从头训和从 7B 的老师蒸馏，3 个基准的平均分（2408.00118 §5）" }
+  - { value: "0.11 nats", label: "Busbridge 等只存老师前 128 个概率、重新归一化以后，学生的验证 loss 比完整蒸馏高出的量；再混入 0.3 的数据交叉熵，差距在 0.01 nats 以内（2502.08606 附录 G.4）" }
+questions:
+  - id: ptdistill-loss
+    type: 概念
+    q: 预训练蒸馏的损失怎么写？温度和 $\tau^2$ 起什么作用？它和 SFT 阶段的蒸馏（比如 R1 把推理链交给小模型）有什么不同？
+    a: |
+      - **损失。** 预训练语料的每个位置 $t$，老师给出整个词表上的分布 $p_T(\cdot \mid x_{<t})$，学生给出 $p_S(\cdot \mid x_{<t})$。蒸馏项是前向 KL：
+
+        $$
+        \mathrm{KL}(p_T \,\|\, p_S) = \sum_{v=1}^{V} p_T(v)\log\frac{p_T(v)}{p_S(v)}
+        $$
+
+        它等于以 $p_T$ 为目标的交叉熵减去老师的熵，后者和学生无关。Hinton 等（1503.02531 §2）就把它叫作「和软目标的交叉熵」，再和数据里真实 token 的交叉熵加权平均，说真实标签那一项的权重低得多时效果一般最好；Gemma 2（2408.00118 §3.2）写的是 $\sum_x -P_T(x \mid x_c)\log P_S(x \mid x_c)$（$P_T$、$P_S$ 就是本页的 $p_T$、$p_S$，$x_c$ 是上文），没有提温度和真实标签的那一项。
+      - **温度。** 两边的 logits 都除以 $\tau$ 再 softmax，$\tau > 1$ 时分布变平，老师给小概率 token 的差别放大。蒸馏项对学生 logit 的梯度是 $(p_S^{\tau} - p_T^{\tau})/\tau$（1503.02531 的式 2），Hinton 等说软目标的梯度量级按 $1/\tau^2$ 变化（高温极限下是式 4 的 $1/(V\tau^2)$，式里的类别数在本页是词表大小 $V$），同时用软、硬两种目标时要乘 $\tau^2$，换温度时两项的相对贡献才大致不变（§2）。数据上的交叉熵用 $\tau = 1$。Busbridge 等（2502.08606）在 $\tau$ 从 0.5 到 10 之间比较，各个规模上都是 $\tau = 1$ 最好（附录 G.2），主实验只用蒸馏项（附录 G.1 说蒸馏项的权重大于 0.5 时学生的 loss 基本不变，只有老师特别弱时才该多给数据上的交叉熵）。
+      - **方向。** 前向 KL 在老师给了概率的地方都要学生给概率，学生学到的是覆盖老师的分布；反向 KL $\mathrm{KL}(p_S \,\|\, p_T)$ 让学生集中在老师的高概率处。Busbridge 等在 1.82B 的老师、546M 的学生上比较，学生在数据上的交叉熵前向 KL 是 2.42、反向是 2.70，他们建议用前向（附录 G.5）。
+      - **和 SFT 阶段的蒸馏不同。** 预训练蒸馏在固定的语料上逐 token 对齐整个分布，文本不是老师写的。R1 的小模型是在老师生成的约 80 万条回答上做 SFT，每个位置只有老师采出的一个 token，学到的是老师的回答；学生先自己生成、再在自己的样本上向老师的分布靠拢的是 on-policy 蒸馏，Qwen3 的小模型两种都用，见「R1 式 RL：推理模型是怎么训出来的」那一页。Gemma 2 的后训练也在学生自己的分布上蒸馏（2408.00118 §4）。RL 里 KL 怎样估计、放在哪里，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。
+      - **还会改变学生记住什么。** Borkar 等（2601.15394）在微调的设定里研究（主要的设定是 `Pythia 12B` 微调后当老师、`Pythia 1.4B` 当学生，前向 KL；也用了 OLMo-2、Qwen-3 两个家族），摘要说蒸馏出的模型记住的训练数据不到标准微调的一半；有些样本天生容易记，蒸馏中的记忆 95% 以上来自它们。摘要还说软、硬两种蒸馏的总记忆率相近，但硬蒸馏继承的老师特有的记忆样本是软蒸馏的 2.7 倍。这是微调的结果，预训练的设定只在 v2 的附录 A.7（v1 是附录 A.6）做了一个小实验。
+
+      **追问：同一个蒸馏目标，放在 mid-training（预训练主体和后训练之间的一段）里还好用吗？** 2026 年的 2609.01532（12 位作者，只看了摘要）：摘要说，用后训练过的老师做前向 KL 蒸馏，在预训练里相对下一个 token 预测同时改善推理和事实记忆，在 mid-training 里却拖慢事实记忆的获得，推理照样变好。摘要的解释是老师在程序性的数据上比在知识密集的数据上更自信，学生又较早学会低熵的事实知识。摘要说，它提出的 Switch Distillation 只在老师自信的 token 上蒸馏（用老师预测的熵做路由），其余的 token 退回交叉熵；推理成绩是下一个 token 预测的 1.61 到 1.71 倍，知识和常识是 1.13 到 1.19 倍，事实记忆保留下一个 token 预测的 96.7% 到 96.8%；后训练之后推理和知识、常识仍是 1.25 到 1.32 倍和 1.13 到 1.20 倍。摘要没写模型大小、token 数和基准。
+  - id: ptdistill-compare
+    type: 对比
+    q: 对照本页「图示」一节，one-hot、完整的老师分布、只留前 $K$ 个再归一化、前 $K$ 个加一个「其余」桶，这四种训练目标要存什么、梯度往哪推、老师要不要在线？为什么软目标比 one-hot 有用？
+    a: |
+      - **one-hot。** 只认数据里的那个 token，不用老师，也不用另存什么。梯度是 $p_S - e_y$，所有别的 token 都被往下压，压多少只看学生自己的概率。一个位置的 one-hot 是从真实的条件分布里采出的一个样本，它对「哪些 token 也说得通」什么都不说。
+      - **完整的老师分布。** 每个位置给出 $V$ 个概率，梯度是 $p_S - p_T$，每个 token 都朝老师给它的概率走。要么训练时在线跑老师的前向，要么事先把整个词表的概率存下来；25 万词表、每个概率 2 字节就是每个 token 500 KB。
+      - **前 $K$ 个再归一化。** 离线跑一遍老师，每个位置只存前 $K$ 个 token 的下标和概率，再除以它们的和 $S$。前 $K$ 个以外的 token 目标是 0，梯度就是 $p_S$，学生的尾部被一直往 0 压，前 $K$ 个被往上推，学生容易比老师更尖（这个损失的最优解是前 $K$ 个各除以 $S$、尾部为 0）。学生已经等于老师时梯度还不是 0。
+      - **前 $K$ 个加「其余」桶。** 前 $K$ 个照抄，剩下的 $r_T = 1 - S$ 合成一项，和学生在前 $K$ 个以外的总概率 $r_S$ 比。尾部 token 的梯度是 $p_S(1 - r_T/r_S)$，按学生自己的比例分，尾部的总量和老师一样时就停；存储和归一化一样，桶的概率由 1 减出来。这是本页的写法；本页引的论文里，截断老师分布的 Peng 等、Busbridge 等都是重新归一化，Minitron 是老师和学生都截。
+      - **为什么软目标有用。** 每个位置给出的不是一个采样，而是整个分布，信息多，没有采样的噪声，相当于告诉学生哪些「错」的 token 也差不多对。这是常见的解释，Busbridge 等（2502.08606 §1）说为什么蒸馏有效还没有共识，错误类别之间的概率比、正则化、降低训练中的噪声都有人提。Gemma 2（2408.00118 §5）的表 6：2B 的模型在 500B token 上（论文说这是 2B 的算力最优 token 数的 10 倍；按这个算，正式训的 2T 约是 40 倍，§1 说的是 50 倍以上）从头训的 3 个基准平均 60.3，从 7B 的老师蒸馏是 67.7（论文没写是哪 3 个基准）；两边都是 500B token，论文没有把老师前向的算力算进来，不是按算力对齐的比较。表 7 里老师固定为 7B，200M、400M、1B 的学生的验证困惑度从 23、19、17 降到 21、17、15（论文没写训了多少 token），论文说收益随模型变大「保持」。
+      - **在图上看。** 四个面板是同一个位置（上文「今天天气很」，数据里下一个是「热」，老师给它 0.25）。「要存的概率」一行是 0、10、3、3 个；学生等于老师时梯度各分量的绝对值之和是 1.5、0、0.46、0。0.46 就是 $2(1 - S)$，$S = 0.77$ 是老师前 3 个的概率之和：前 3 个被往上推了 0.23，尾部被往下压了 0.23。
+
+      **追问：老师的 logits 从哪来、什么时候算？** 在线蒸馏每一步都要跑老师的前向，显存里同时放着老师和学生；离线蒸馏事先跑一遍、存下来，可以给多个学生复用。按常用的近似，老师每个 token 的前向约 $2N_T$ 次浮点运算，学生每个 token 的训练约 $6N_S$（$N_T$、$N_S$ 是老师、学生的参数量），老师的参数量是学生的 3 倍以上时，算 logits 就比训学生本身还贵（这一步是按式子推的）；Busbridge 等（2502.08606 §5 的式 9）把算老师 logits 的开销单独记成一项，分情形决定算不算进总算力。Peng 等（2410.16215 §3.5）比较过另一种「在线」：老师自己预训练时顺手存下的 logits。这个老师是从头只训了 400B token 的 9B 模型（§3.5、附录 A.5），用它的 logits 的三次训练里两次比只用语言模型损失的基线还差（相对值 −20.9%、−3.9%），把蒸馏项的权重降到 0.1、截断改成 top-p 0.95 再 top-k 50 的那次只高 0.5%，不如用训好的老师离线算的 logits。
+  - id: ptdistill-teacher
+    type: 开放
+    q: 蒸馏的老师越大越好吗？什么时候值得为了蒸馏专门训一个老师？
+    a: |
+      - **不一定越好。** Busbridge 等（2502.08606 v2，ICML 2025）在 C4 的英文子集上训了 143M 到 12.6B 参数（不算嵌入）的学生和老师，数据从几十亿到 512B token（§1、§4.1）。学生的 loss 只通过老师的交叉熵 $\mathcal L_T$ 依赖老师的大小和数据量；$\mathcal L_T$ 降低一般让学生更好，但老师太强时学生反而变差，这叫 capacity gap（§4.3）。他们说这是学习能力（假设空间和优化能力）上的差距，大小只是其中一种情形（§1）。
+      - **什么时候蒸馏划算。** v2 的摘要说，老师已经有了、或者要蒸馏很多个学生时，在一个随学生大小可预测地变化的算力以内，蒸馏好于监督训练；只蒸馏一个学生、老师也要训时，一般直接监督训练更好。§1 还说，数据或算力都足够时蒸馏得不到比监督训练更低的交叉熵；蒸馏更省，要求学生用的算力或 token 不超过一个随学生大小变化的门槛（§5.1），并且老师已经存在、或者训老师不只为了这一次蒸馏（§5.3）。
+      - **Peng 等的结果。** 2410.16215 的摘要说学生越大一般从预训练蒸馏里得益越多，老师越大不一定更好；§3.4 用 9B、32B 的老师蒸馏 330M 到 6.8B 的学生，说学生大约到老师的 10% 以上时蒸馏才有效，并说大老师不一定更好可能是 capacity gap 造成的。
+      - **弱老师也有用。** Lu 和 Liu（2605.23857）用 0.7B 到 8.0B 的模型（`Llama3` 的结构）、在 FineWeb-Edu 上训了 10B 到 300B token 的 24 个老师，学生主要是 1.7B、训 50B token。摘要说，语言模型损失和蒸馏损失混合得当时，又小又没训够的老师也能帮到更大的学生；把老师推得更强（更多参数或更多 token），收益会饱和甚至反转；蒸馏改善分布外和下游的表现比改善同分布上的拟合更容易。§4.2 的例子：8.0B 的老师训 30B token 时，学生在 15 个下游基准上的准确率比不蒸馏的基线高 4.3%（各基准相对变化的平均，混合系数取最好的那个），老师训到 300B token 时只高 2.8%。
+      - **剪枝加蒸馏。** 已经有大模型时，另一条路是先剪出小模型，再用大模型的 logits 把它训回来。Minitron（2407.14679）从 15B 的模型剪出 8B、4B，摘要说每个模型要的训练 token 最多只有从头训的 1/40，训练整个家族（15B、8B、4B）的算力降到原来的 1/1.8，`MMLU` 比从头训最多高 16%；它只用 logits 上的 KL 做损失、温度取 1（v2 的 §4.3 和附录 A.3，附录 A.3 在 v1 里是 A.2）。Meta 介绍 Llama 3.2 的博客说，1B、3B 是从 `Llama 3.1 8B` 一次性做结构化剪枝得到的，预训练时把 `Llama 3.1 8B` 和 `Llama 3.1 70B` 的 logits 当作 token 级的目标，剪枝以后用蒸馏恢复性能；博客没写损失、温度和 token 数。
+      - **怎么答。** 先问老师是不是已经有了、要蒸馏几个学生，再问学生能用多少算力：老师已有、或者要分给多个学生时，学生的算力或 token 不超过一个随学生大小变化的门槛，蒸馏才比直接监督训练好，给够数据和算力时蒸馏得不到更低的交叉熵（Busbridge 等的 §1、§5.1）；只为一个学生训老师，一般不如把那份算力直接花在学生上。再看差距：学生太小，换一个小一点、或者训得少一点的老师可能更好，混一部分数据上的交叉熵也可能有帮助（Lu 和 Liu 的混合系数是在 0.2 到 1.0 之间搜的）。
+  - id: ptdistill-topk
+    type: 计算
+    q: 词表 25 万、每个概率 2 字节，学生训 1T 个 token。离线存老师整个词表的概率要多少字节？只存前 64 个（下标 4 字节、概率 2 字节）呢？截断以后重新归一化和加一个「其余」桶，学生已经等于老师时梯度各是多少？
+    a: |
+      - **整个词表。** 下标就是位置，不用存，每个 token $250{,}000 \times 2 = 5\times10^{5}$ 字节，即 500 KB；1T 个 token 是 $5\times10^{17}$ 字节。
+      - **前 64 个。** 每个 token $64 \times (4 + 2) = 384$ 字节，1T 个 token 是 $3.84\times10^{14}$ 字节，即 384 TB，是整个词表的 $384/500{,}000$，约 1/1300。Peng 等（2410.16215 §3.1）的设置：词表约 15 万，存 float32 的整个词表要约 5.86 万 TB，先按 top-p 0.95、再按 top-k 100 截断，100B token 存下来约 15 TB，是原来的 1/4000；他们固定 top-p 0.95 比较 $k$ 时，各个 $k$ 都有提升、差别不大，$k = 50$ 最好（§3.2）。Busbridge 等（2502.08606 附录 G.4）的词表是 32168，float32 每个 token 约 129 KB，存整个 C4（约 2T token）约 26 万 TB。
+      - **重新归一化。** 老师前 $K$ 个的概率之和是 $S$，目标 $\tilde q_i = p_T(i)/S$（前 $K$ 个），其余是 0。梯度 $p_S - \tilde q$：学生等于老师时，前 $K$ 个是 $p_T(i)(1 - 1/S) < 0$，尾部是 $p_T(j) > 0$，各分量的绝对值之和是 $(1 - S) + (1 - S) = 2(1 - S)$。本页的图里 $S = 0.77$，是 0.46。损失也不是 0，是 $-\log S$。
+      - **「其余」桶。** 前 $K$ 个上梯度是 $p_S(i) - p_T(i)$，尾部是 $p_S(j)(1 - r_T/r_S)$，学生等于老师时 $r_S = r_T$，梯度全是 0。代价是尾部内部怎么分不受约束，梯度不会把学生的尾部推向老师在尾部的形状；logits 上的梯度按 $p_S(j)$ 分，尾部 token 的概率都很小时，它们之间的比例几乎不变（这一步是按式子推的）。
+      - **真实的损失有多大。** Busbridge 等只存前 128 个、重新归一化以后，学生的验证 loss 比完整蒸馏高 0.11 nats，top-p 0.9 高 0.13 nats；蒸馏项的权重取 0.7、其余 0.3 给数据上的交叉熵时，前 128 个的结果和完整蒸馏差在 0.01 nats 以内（附录 G.4 图 54，三对学生和老师是 198M 和 7.75B、546M 和 1.82B、1.82B 和 546M，图注只给一个数、没说是哪一对；图注把完整蒸馏写成前 32768 个，和正文的词表 32168 对不上）。Minitron 把老师和学生的 logits 都截到前 $K$ 个，$K \le 100$ 时准确率明显下降，$K$ 再大就不降了，但也不比不截断好（2407.14679 v2 的附录 A.3，v1 是附录 A.2）。两边都截时学生的尾部不进损失，既不被往 0 压，总量也不受约束（这一步是按式子推的，论文没写截断以后怎样归一化）。
+
+      **追问：离线存 top-$K$ 在工程上省下了什么？** 2026 年的 2608.03796（8 位作者，只看了摘要）：摘要说，一次性缓存老师的 top-$K$ logits、学生对着缓存训练（离线蒸馏），训练 loss 和在线蒸馏几乎一样，显存里不再放老师，每次迭代快约 29%，一张 H200 上吞吐最多高 41%，都是相对在线蒸馏；它的分块 KL 损失不把整个词表大小的 logits 张量展开，峰值显存随序列长度线性增长，单卡能训 4 倍长的上下文（32,768 个 token）。摘要没写 $K$ 的值；摘要说，它的场景是把压缩过的小模型用蒸馏训回来。
+  - id: ptdistill-code
+    type: 手撕
+    q: 用 PyTorch 写带温度的蒸馏损失 `kd_loss`（和数据上的交叉熵按 $\lambda$ 混合），再写只存老师前 $k$ 个概率时的 `topk_kd_loss`（重新归一化和「其余」桶两种），以及存储的字节数 `topk_storage_bytes`。
+    a: |
+      ```python
+      import torch
+      import torch.nn.functional as F
+
+      def kd_loss(student_logits, teacher_logits, tau=1.0, lam=1.0, targets=None):
+          log_ps = F.log_softmax(student_logits / tau, dim=-1)
+          log_pt = F.log_softmax(teacher_logits / tau, dim=-1)
+          kl = (log_pt.exp() * (log_pt - log_ps)).sum(-1).mean()
+          soft = tau**2 * kl  # 梯度量级大致不随 τ 变
+          if lam == 1.0:
+              return soft
+          v = student_logits.shape[-1]
+          ce = F.cross_entropy(student_logits.reshape(-1, v), targets.reshape(-1))
+          return (1 - lam) * ce + lam * soft
+
+      def topk_kd_loss(student_logits, topk_idx, topk_logprobs, mode):
+          log_ps = F.log_softmax(student_logits, dim=-1)
+          log_ps_k = log_ps.gather(-1, topk_idx)
+          if mode == "renorm":
+              log_q = topk_logprobs.log_softmax(-1)
+              return (log_q.exp() * (log_q - log_ps_k)).sum(-1).mean()
+          q = topk_logprobs.exp()
+          kl = (q * (topk_logprobs - log_ps_k)).sum(-1)
+          if topk_idx.shape[-1] < student_logits.shape[-1]:
+              r_t = (1 - q.sum(-1)).clamp_min(0)
+              tail = torch.ones_like(log_ps, dtype=torch.bool)
+              tail = tail.scatter(-1, topk_idx, False)
+              log_r_s = log_ps.masked_fill(~tail, float("-inf")).logsumexp(-1)
+              kl = kl + torch.xlogy(r_t, r_t) - r_t * log_r_s
+          return kl.mean()
+
+      def topk_storage_bytes(tokens, k, idx_bytes=4, prob_bytes=2):
+          return tokens * k * (idx_bytes + prob_bytes)
+      ```
+
+      - **温度要两边都除。** 只除老师的 logits，目标变平了，学生却还在 $\tau = 1$ 上比，最优解不再是 $p_S = p_T$。
+      - **$\tau^2$。** 不乘的话，蒸馏项的梯度随 $\tau$ 变小，换温度就等于换了它和交叉熵的相对权重。
+      - **方向。** `log_pt.exp() * (log_pt - log_ps)` 是 $p_T \log(p_T/p_S)$，对 $p_T$ 取期望；写成 $p_S \log(p_S/p_T)$ 就成了反向 KL，$\tau = 1$ 时梯度也不再是 $p_S - p_T$。
+      - **桶的质量用老师的。** $r_T = 1 - \sum_{i \le k} p_T(i)$ 来自存下的老师的概率，$r_S$ 是学生在前 $k$ 个以外的概率之和，用 `logsumexp` 在 log 空间里算。$k$ 等于词表大小时没有尾部，两种写法都退化成完整的蒸馏，代码里跳过桶那一项，免得算 0 乘负无穷。
+      - **怎么测。** 学生等于老师时 KL 是 0；$\tau = 1$ 时对学生 logits 的梯度等于 $(p_S - p_T)$ 除以位置数（和 autograd 对照）；$\lambda = 0$ 时等于交叉熵；$k$ 等于词表大小时两种 top-$k$ 都等于完整的蒸馏；学生等于老师时重新归一化的梯度不是 0、桶的梯度是 0。
+related: [synthetic-data]
+papers:
+  - { title: "Distilling the Knowledge in a Neural Network", arxiv: "1503.02531", year: 2015 }
+  - { title: "Compact Language Models via Pruning and Knowledge Distillation", arxiv: "2407.14679", year: 2024 }
+  - { title: "Gemma 2: Improving Open Language Models at a Practical Size", arxiv: "2408.00118", year: 2024 }
+  - { title: "Llama 3.2: Revolutionizing edge AI and vision with open, customizable models", url: "https://ai.meta.com/blog/llama-3-2-connect-2024-vision-edge-mobile-devices/", year: 2024 }
+  - { title: "Pre-training Distillation for Large Language Models: A Design Space Exploration", arxiv: "2410.16215", year: 2024 }
+  - { title: "Distillation Scaling Laws", arxiv: "2502.08606", year: 2025 }
+  - { title: "Memorization Dynamics in Knowledge Distillation for Language Models", arxiv: "2601.15394", year: 2026 }
+  - { title: "Strong Teacher Not Needed? On Distillation in LLM Pretraining", arxiv: "2605.23857", year: 2026 }
+  - { title: "Efficient Knowledge Distillation for LLMs: Offline Top-K Logits and a Fused Chunked KL Loss", arxiv: "2608.03796", year: 2026 }
+  - { title: "Knowledge Distillation During Mid-Training Favors Reasoning over Factual Recall", arxiv: "2609.01532", year: 2026 }
+reviewed: false
+updated: 2026-12-19
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import Compare from '@/components/compare/Compare.astro';
+import ComparePanel from '@/components/compare/ComparePanel.astro';
+import KdTargetPanel from '@/components/viz/KdTargetPanel';
+
+## 直觉
+
+预训练的目标是下一个 token 的交叉熵：每个位置，数据里写的是哪个 token，就把哪个 token 的概率往上推。上文「今天天气很」后面数据里是「热」，可「好」「冷」「闷」也都说得通，one-hot 的目标对这些什么都不说，只是从真实的条件分布里采出了一个样本。一个已经训好的大模型（老师）能在每个位置给出整个词表上的概率，小模型（学生）去拟合这个分布，同样多的 token 里得到的信息多得多。
+
+小模型常常要训远超算力最优的 token 数（见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页），预训练蒸馏就是在这时把老师的分布当作更好的目标。Gemma 2 的 2B、9B 用蒸馏代替了下一个 token 预测，Llama 3.2 的 1B、3B 从 `Llama 3.1 8B` 剪出来，再用 `Llama 3.1 8B` 和 `Llama 3.1 70B` 的 logits 当目标。
+
+<mark>预训练蒸馏在固定的语料上，每个位置让学生的分布向老师的分布靠拢（前向的 KL 散度，即 Kullback–Leibler divergence），可以再和数据上的交叉熵混合，也可以只用蒸馏项。整个词表的概率存不下，离线只存前 $K$ 个时，截断的方式决定学生的尾部被怎样训。老师越强不一定越好，蒸馏要比直接训划算，得老师已经有了、或者要分给多个学生，并且学生用的算力或 token 不超过一个随学生大小变化的门槛。</mark>
+
+用老师生成的文本（而不是 logits）来训，是合成数据，见「预训练里的合成数据：改写、教科书与模型崩溃」那一页。SFT（监督微调）阶段在老师生成的回答上训小模型，见「R1 式 RL：推理模型是怎么训出来的」那一页；学生自己生成、再向老师靠拢的 on-policy 蒸馏，留给以后讲 SFT 的模块。
+
+## 图示
+
+<Compare
+  label="同一个位置上的四种训练目标：one-hot 只认数据里的「热」，完整分布就是老师在 10 个 token 上的概率，top-K 归一化只留前 3 个再除以 0.77，top-K 加其余把前 3 个照抄、剩下的 0.23 合成一个桶"
+  legend={[
+    { tone: 'accent', label: '训练目标' },
+    { tone: 'warn', label: '「其余」桶' },
+  ]}
+  legendNote="虚线框是老师的完整分布，四个面板一样"
+  corner="目标"
+  columns={[
+    { label: '每个 token 存多少', hl: 'store' },
+    { label: '损失有几项' },
+    { label: '尾部的梯度', key: true },
+    { label: '学生等于老师时', hl: 'grad' },
+    { label: '老师' },
+  ]}
+  rows={[
+    { name: 'one-hot', cells: ['0（就是数据）', '1', '$p_S$', '1.5', '不用'] },
+    { name: '完整分布', cells: ['500 KB', '$V$', '$p_S - p_T$', '0', '在线跑或存全表'] },
+    { name: 'top-K 归一化', cells: ['384 B', '$K$', '$p_S$', '0.46', '离线跑一遍'] },
+    { name: 'top-K 加其余', cells: ['384 B', '$K + 1$', '$p_S(1 - r_T/r_S)$', '0', '离线跑一遍'] },
+  ]}
+>
+  <ComparePanel name="one-hot" note="数据里下一个是「热」">
+    <KdTargetPanel kind="hard" />
+  </ComparePanel>
+  <ComparePanel name="完整分布" note="老师在 10 个 token 上的概率">
+    <KdTargetPanel kind="soft" />
+  </ComparePanel>
+  <ComparePanel name="top-K 归一化" note="只留前 3 个，再除以它们的和 0.77">
+    <KdTargetPanel kind="renorm" />
+  </ComparePanel>
+  <ComparePanel name="top-K 加其余" note="前 3 个照抄，剩下的 0.23 合成一个桶">
+    <KdTargetPanel kind="rest" />
+  </ComparePanel>
+  <Fragment slot="caption">
+
+电脑上把鼠标移到一个面板的条上（手机上点一下），「手撕」里算这种目标的一行一起高亮（one-hot 是交叉熵，完整分布是 KL，top-K 归一化是除以前 $K$ 个之和的一行，top-K 加其余是桶的质量）；移到「要存的概率」一行上，四个面板的这一行、维度表的「每个 token 存多少」一列和「手撕」里算存储的一行一起高亮；移到「学生等于老师时的梯度」一行上，四个面板的这一行和维度表的「学生等于老师时」一列一起高亮。
+
+示意：老师在 10 个 token 上的概率是编的，面板里只留前 $K = 3$ 个。「尾部」指前 $K$ 个以外的 token，one-hot 和完整分布两行指数据里那个 token 以外的。「学生等于老师时」一列是学生的分布已经等于老师时，梯度各分量的绝对值之和，按本页的玩具算。维度表的存储按 25 万词表、$K = 64$、4 字节的下标加 2 字节的概率算；「其余」桶的概率由 1 减去存下的概率得到，不另存。$r_T$、$r_S$ 是老师、学生在前 $K$ 个以外的总概率。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**记号。** 词表有 $V$ 个 token。一个位置上老师和学生的 logits 是 $z_T$、$z_S$，分布 $p_T = \mathrm{softmax}(z_T)$、$p_S = \mathrm{softmax}(z_S)$；带温度 $\tau$ 时 $p^{\tau} = \mathrm{softmax}(z/\tau)$。数据里的下一个 token 是 $y$，$e_y$ 是它的 one-hot 向量。$\lambda$ 是蒸馏项的混合系数，$\ell$ 是一个位置上的损失。离线只存老师前 $K$ 个 token 时，它们的概率之和是 $S$，$r_T = 1 - S$ 和 $r_S$ 是老师、学生在前 $K$ 个以外的总概率。
+
+**损失和梯度。** 一个位置上：
+
+$$
+\begin{aligned}
+\ell &= (1 - \lambda)\,\bigl(-\log p_S(y)\bigr) \\
+&\quad + \lambda\,\tau^2\,\mathrm{KL}\bigl(p_T^{\tau} \,\|\, p_S^{\tau}\bigr)
+\end{aligned}
+$$
+
+$\mathrm{KL}(p_T^{\tau} \,\|\, p_S^{\tau}) = \sum_v p_T^{\tau}(v)\log p_T^{\tau}(v) - \sum_v p_T^{\tau}(v)\log p_S^{\tau}(v)$，前一项和学生无关。$\log p_S^{\tau}(v) = z_{S,v}/\tau - \log\sum_u e^{z_{S,u}/\tau}$，对 $z_{S,j}$ 求导：
+
+$$
+\frac{\partial\,\mathrm{KL}}{\partial z_{S,j}} = \frac{1}{\tau}\bigl(p_S^{\tau}(j) - p_T^{\tau}(j)\bigr)
+$$
+
+乘上 $\tau^2$ 是 $\tau\,(p_S^{\tau} - p_T^{\tau})$。$\tau$ 很大时 $p^{\tau} \approx (1 + z/\tau)/V$，差值本身又带一个 $1/\tau$，不乘 $\tau^2$ 的梯度按 $1/\tau^2$ 变小（1503.02531 §2.1 的式 3、式 4，logits 各自减去均值时）。$\tau = 1$ 时蒸馏项的梯度是 $p_S - p_T$，交叉熵的是 $p_S - e_y$，混合后是 $p_S - \bigl((1 - \lambda)e_y + \lambda p_T\bigr)$，相当于目标换成 one-hot 和老师分布的加权平均。
+
+**只存前 $K$ 个：重新归一化。** 目标是 $\tilde q_i = p_T(i)/S$（$i$ 在前 $K$ 个里），其余是 0。损失 $\sum_{i} \tilde q_i \log(\tilde q_i/p_S(i))$，梯度 $p_S - \tilde q$。前 $K$ 个以外的 token 梯度是 $p_S(j)$，只要学生给尾部留了概率，就一直被往下压；最优解是 $p_S = \tilde q$，比老师尖。Busbridge 等（2502.08606 附录 G.4 的式 55）和 Peng 等（2410.16215 的式 4）都这样重新归一化老师的分布。
+
+**只存前 $K$ 个：「其余」桶。** 把前 $K$ 个以外合成一个类别，在 $K + 1$ 个类别上算 KL：
+
+$$
+\ell = \sum_{i \le K} p_T(i)\log\frac{p_T(i)}{p_S(i)} + r_T\log\frac{r_T}{r_S}
+$$
+
+前 $K$ 个里 $\partial \ell/\partial z_{S,i} = p_S(i) - p_T(i)$。尾部的 $j$ 从两处进入损失：前 $K$ 项里 softmax 的分母，导数是 $S\,p_S(j)$；桶那一项里的 $r_S$（学生在前 $K$ 个以外的概率之和），$\partial r_S/\partial z_{S,j} = p_S(j)(1 - r_S)$，导数是 $-r_T(1 - r_S)\,p_S(j)/r_S$。两项相加、用上 $S + r_T = 1$，
+
+$$
+\frac{\partial \ell}{\partial z_{S,j}} = p_S(j)\Bigl(1 - \frac{r_T}{r_S}\Bigr)
+$$
+
+学生的尾部质量多于老师时往下压，少于老师时往上推，按每个尾部 token 自己的概率分，等于老师时停。它只约束尾部的总量，不约束尾部内部怎么分。这是本页的写法；本页引的论文里截断老师分布的 Peng 等、Busbridge 等都用重新归一化，Busbridge 等改用混入数据上的交叉熵来弥补截断的损失。
+
+**存储。** 每个 token 存 $K$ 个下标和 $K$ 个概率，一个下标、一个概率各占 $b_{\text{idx}}$、$b_{\text{prob}}$ 字节，一共 $K(b_{\text{idx}} + b_{\text{prob}})$ 字节；存整个词表时下标就是位置，$V b_{\text{prob}}$ 字节。$V = 250{,}000$、$b_{\text{prob}} = 2$ 时是 500 KB，$K = 64$、$b_{\text{idx}} = 4$ 时是 384 字节，是它的 1/1300 左右。
+
+<Callout type="ask">
+截断以后的分布还要不要加温度？Peng 等先截断、再在 $\tau = 1$ 下重新归一化（§3.1）；他们的温度只除老师截断后的 logits（式 3、式 4），学生不除，调的是目标本身有多尖，比较时 $\tau \le 2$ 的提升相近，$\tau \ge 5$ 时提升有限（§3.2 表 2）。Busbridge 等的温度两边都除，各个规模上都是 $\tau = 1$ 最好。
+</Callout>
+
+## 手撕
+
+CPU 上的 PyTorch：`kd_loss` 是带温度的前向 KL，乘 $\tau^2$，再和数据上的交叉熵按 $\lambda$ 混合；`teacher_topk` 离线取老师前 $k$ 个的下标和 log 概率；`topk_kd_loss` 有重新归一化和「其余」桶两种；`topk_storage_bytes` 算存储。图里的梯度和 `figure_readouts` 用 autograd 求出的一样。
+
+<AnnotatedCode src="pretraining/pretraining_distillation.py" region="main" />
