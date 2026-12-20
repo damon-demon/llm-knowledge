@@ -206,7 +206,7 @@ export function MtpFigure({ step }: { step: number }) {
         {step === 4 && (
           <>
             <p className="mtx__row-read" data-hl="head">
-              同时放着的 logits：<b data-v="head">{`${mtpPeak(MTP_N, false).logits} 份 → ${mtpPeak(MTP_N, true).logits} 份`}</b>（每份是序列长度乘词表大小）
+              同时放着的 logits：<b data-v="head">{`${mtpPeak(MTP_N, false).logits} 份 → ${mtpPeak(MTP_N, true).logits} 份`}</b>（按一个位置算，每份是词表大小 V）
             </p>
             <p className="mtx__row-read" data-hl="trunk">
               主干输出的梯度：<b data-v="trunk">d 维</b>，各个头的梯度累加在这里，主干只反传一次

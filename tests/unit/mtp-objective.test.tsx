@@ -25,6 +25,8 @@ describe('the targets of each head', () => {
     expect(mtpCount(mtpTargets(2, 7))).toBe(6 + 5);
     expect(() => mtpTargets(0)).toThrow('needs 1 ≤ n < 6');
     expect(() => mtpTargets(6)).toThrow('needs 1 ≤ n < 6');
+    // n = 5 是 6 个 token 时最大的 n：5 + 4 + 3 + 2 + 1 个目标
+    expect(mtpCount(mtpTargets(5))).toBe(15);
   });
 
   it('the sequential module at depth k joins the embedding of the token k ahead and predicts the one after it', () => {
@@ -34,6 +36,9 @@ describe('the targets of each head', () => {
     // 深度 1：主模型 5 个目标、模块 4 个
     expect(mtpSeq(1)[0].filter((c) => c !== null)).toHaveLength(4);
     expect(() => mtpSeq(5)).toThrow('needs 1 ≤ depth < 5');
+    // 最大的深度 4：第 4 个模块只有 1 个位置；深度 0 也拒绝
+    expect(mtpSeq(4)[3].filter((c) => c !== null)).toHaveLength(1);
+    expect(() => mtpSeq(0)).toThrow('depth 0 needs 1 ≤ depth < 5');
   });
 
   it('the weights: n heads at 1 each, and the main model at 1 with λ/(n − 1) on every depth', () => {
@@ -50,6 +55,8 @@ describe('the targets of each head', () => {
     expect(mtpPeak(3, false)).toEqual({ logits: 3, trunk: 1 });
     expect(mtpPeak(3, true)).toEqual({ logits: 1, trunk: 1 });
     expect(mtpPeak(5, false).logits).toBe(5);
+    expect(mtpPeak(1, false)).toEqual({ logits: 1, trunk: 1 });
+    expect(() => mtpPeak(1.5, false)).toThrow('n = 1.5');
   });
 
   it('the layout fits the board', () => {

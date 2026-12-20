@@ -7,7 +7,7 @@ keyPoints:
   - 'Gloeckle 等（2404.19737 §2）：共享的主干后面接 $n$ 个独立的头（各一层 Transformer），共用一个 unembedding，第 $i$ 个头预测往后第 $i$ 个 token，损失是 $n$ 个交叉熵之和；加 $n - 1$ 层头就从主干去掉 $n - 1$ 层，参数量不变（§3）。7B 在 200B 个代码 token 上 $n = 4$ 在 `MBPP` 和 `HumanEval` 上最好（`APPS/Intro` 上是 $n = 6$，§3.4）；按字节训练的 7B（314B 个字节，每个头有自己的 unembedding）$n = 8$ 最好'
   - 'Gloeckle 等（2404.19737）的 6 个规模（0.3B 到 13B，3B 及以下训 91B 个代码 token，7B、13B 训 209.7B 个）里小模型变差、大模型变好：13B、$n = 4$ 的 pass@1 在 `HumanEval` 上从 14.1 到 15.8、`MBPP` 上从 26.0 到 30.5，即摘要说的相对多解出 12%、17% 的题（表 S7）。7B 在 200B 个自然语言 token 上训练，选择题式的基准上 $n = 2$ 持平、$n = 4$ 略降（§3.7）'
   - 'DeepSeek-V3（2412.19437 §2.2）：深度 1 的顺序模块（本页的 $n = 2$），把主模型在位置 $t$ 的表示和 $x_{t+1}$ 的嵌入各自归一化后拼起来，过一个投影和一个 Transformer 块，用共享的输出头预测 $x_{t+2}$；MTP 的交叉熵乘 $\lambda$ 加到主模型的交叉熵上，$\lambda$ 前 10T token 是 0.3、后 4.8T token 是 0.1（§4.2）。§4.5.1 的消融（15.7B 的 MoE 训 1.33T token，228.7B 的训 540B token）里大多数基准变好，也有变差的，大的那个 `MMLU` 从 67.5 降到 66.6，小的那个 `NaturalQuestions` 从 22.7 降到 22.3'
-  - '显存：一起反传时 $n$ 个头的 logits 和它们的梯度（每份是序列长度乘 $V$）同时在显存里；先算主干，再一个头一个头地前向、反传，把梯度累加在主干的输出上，峰值从 $O(nV + d)$ 降到 $O(V + d)$（2404.19737 §2）。论文说这不增加运行时间，它自己的表 S5 里训练时间是只预测下一个 token 的 1.02 到 1.22 倍（0.3B 到 13B，$n = 2$ 和 $n = 4$），作者归因于并行方式没有实现好'
+  - '显存：一起反传时 $n$ 个头的 logits 和它们的梯度（每份是序列长度乘 $V$）同时在显存里；先算主干，再一个头一个头地前向、反传，把梯度累加在主干的输出上，按一个位置算，峰值从 $O(nV + d)$ 降到 $O(V + d)$（2404.19737 §2）。论文说这不增加运行时间，它自己的表 S5 里训练时间是只预测下一个 token 的 1.02 到 1.22 倍（0.3B 到 13B，$n = 2$ 和 $n = 4$），作者归因于并行方式没有实现好'
   - '为什么有用，Gloeckle 等（2404.19737）把 §5 叫作「Some speculation」：多 token 预测按一个 token 和后文的相关程度给它加权，在一个计数的玩具模型里，后文取决于它的选择点得到 $n(n+1)/2$ 的权重，其余得到 $n$；$n = 2$ 时损失里 $I(X;Y)$ 的权重是只预测下一个 token 时的 2 倍。1.3B、3B 的课程（2505.22757）在子词模型上没有超过只预测下一个 token'
 stats:
   - { value: "14.1 → 15.8", label: "Gloeckle 等 13B 的代码模型在 HumanEval 上的 pass@1，只预测下一个 token 和 n = 4（209.7B 个代码 token，2404.19737 表 S7）；摘要写成相对多解出 12% 的题" }
@@ -28,7 +28,7 @@ questions:
       - **RL 阶段。** 模块的输入是主模型的表示，预训练时 MTP 的交叉熵也反传到主模型里（这是按 DeepSeek-V3 式 21 的结构说的，报告没有单独写）。Wang 等（2605.28184）说现在的 RL 做法把 MTP 的梯度断开（按他们图 1 的说明，就是不让 MTP 的梯度流进主模型），因为一起训会让效果变差；他们把 MTP 每一步对 RL 目标的影响拆成一阶的相关项和二阶的惩罚项（这是一个下界的分解），按对数概率在线校准 MTP 的系数，在 `MiMo-7B-RL`（DAPO 和 GSPO）、`GLM-4.5-Air`（DAPO）上，6 个数学竞赛基准里和断开梯度的做法持平或更好。
       - **推理时。** 两种都可以只留下一个 token 的那部分：DeepSeek-V3 说 MTP 主要是为了让主模型更好，推理时可以直接扔掉模块，主模型照常工作，也可以拿来做投机解码（§2.2），§5.4.3 说第二个 token 的接受率在 85% 到 90%，每秒生成的 token 数是原来的 1.8 倍（没写硬件和 batch）。Gloeckle 等预测 4 个 token 的 7B 模型用其余的头做自投机，在 1T 个代码 token 上训的那个在代码上快 3.0 倍，在 500B 个文本 token 上训的那个在文本上快 2.7 倍（§3.2、表 S2，greedy，batch 42）。草稿怎样验证、树怎样搭，见「Medusa、EAGLE 与 MTP：自带的草稿头」那一页。
 
-      **追问：留下来当草稿的 MTP 头，推理时有没有代价？** 2026 年的 2607.21535（单作者，只看了摘要）讲的是长上下文里的推理成本。v2 的摘要说，模型自带的全 attention 的 MTP 草稿头每一步草稿都对整个 KV cache 做 attention，而混合结构的目标模型只有 9% 到 25% 的层保留完整的 attention；在难的、接受率低的负载上，深的原生 MTP 草稿反而比不做投机还慢。摘要说，把草稿头的 attention 换成窗口的，不用训练，在两类混合结构的三个模型上、单卡、100 万的上下文里，每一步解码比原生 MTP 快 1.28 到 1.44 倍。
+      **追问：留下来当草稿的 MTP 头，推理时有没有代价？** 2026 年的 2607.21535（单作者，只看了摘要）：摘要说，它讲的是长上下文里的推理成本。v2 的摘要说，模型自带的全 attention 的 MTP 草稿头每一步草稿都对整个 KV cache 做 attention，而混合结构的目标模型只有 9% 到 25% 的层保留完整的 attention；在难的、接受率低的负载上，深的原生 MTP 草稿反而比不做投机还慢。摘要说，把草稿头的 attention 换成窗口的，不用训练，在两类混合结构的三个模型上、单卡、100 万的上下文里，每一步解码比原生 MTP 快 1.28 到 1.44 倍。
   - id: mtp-obj-compare
     type: 对比
     q: 对照本页「图示」一节，只预测下一个 token、$n$ 个并行的头、深度 1 的顺序模块，三者每个位置的目标、多出来的参数、损失的权重和推理时的用法有什么不同？
@@ -83,6 +83,12 @@ questions:
           logits = model.unembed(model.heads[i](z))
           return F.cross_entropy(logits.flatten(0, 1), targets[i].flatten(),
                                  ignore_index=IGNORE)
+
+      def parallel_loss(model, tokens):
+          z = model.trunk(model.emb(tokens))
+          tg = mtp_targets(tokens, len(model.heads))
+          return sum(head_loss(model, z, tg, i)
+                     for i in range(len(model.heads)))
 
       def parallel_backward_one_head_at_a_time(model, tokens):
           z = model.trunk(model.emb(tokens))

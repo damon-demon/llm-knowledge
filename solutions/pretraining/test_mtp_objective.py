@@ -53,6 +53,8 @@ def test_head_i_at_position_t_targets_the_token_i_steps_ahead():
     for n in (0, 6, 1.5):
         with pytest.raises(ValueError, match=f"n = {n} needs 1 ≤ n < 6"):
             mtp_targets(torch.arange(FIG_T).view(1, -1), n)
+    # n = 5 是 6 个 token 时最大的 n：5 个头各 5、4、3、2、1 个目标
+    assert (mtp_targets(torch.arange(FIG_T).view(1, -1), 5) != IGNORE).sum().item() == 15
 
 
 def test_the_stand_in_layer_is_causal():
@@ -141,6 +143,10 @@ def test_the_sequential_module_joins_h_with_the_embedding_of_the_next_token_and_
             sequential_loss(m, TOKENS, lam)
     with pytest.raises(ValueError, match="depth 6 needs 1 ≤ depth < 6"):
         sequential_loss(sequential_model(6), TOKENS, 0.3)
+    # 7 个 token 时最大的深度是 5（第 5 个模块只有 1 个位置）；深度 0 也拒绝
+    assert torch.isfinite(sequential_loss(sequential_model(5), TOKENS, 0.3))
+    with pytest.raises(ValueError, match="depth 0 needs 1 ≤ depth < 6"):
+        sequential_loss(sequential_model(0), TOKENS, 0.3)
 
 
 def test_two_modules_chain_and_the_weight_is_lambda_over_the_depth():
@@ -196,3 +202,6 @@ def test_the_memory_numbers_of_the_page():
     # 和 mtpPeak 一样：n 是正整数，一个头一个头地反传时也检查
     with pytest.raises(ValueError, match="n = 0 must be a positive integer"):
         peak_logit_bytes(10, 7, 0, 5, True)
+    assert peak_logit_bytes(10, 7, 1, 5, False) == 2 * 10 * 7 * 2 + 10 * 5 * 2
+    with pytest.raises(ValueError, match="n = 1.5 must be a positive integer"):
+        peak_logit_bytes(10, 7, 1.5, 5, False)
