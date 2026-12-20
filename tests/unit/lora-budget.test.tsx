@@ -158,6 +158,14 @@ describe('the plot', () => {
     expect(html).toContain(`cx="${loxX(TOTAL)}"`);
     expect(html).toContain(`data-n="3407872"`);
     expect(html).toContain(`cx="${loxX(3_407_872)}"`);
+    // 哪个点是哪个：整个模型一行（y = 173）的空心点在总参数、实心点在可训练参数，图例的空心点是整个矩阵、实心点是 LoRA，模块名在点的下方 3.5 处；对调或挪动时个数不变，这几条会失败
+    const total = /lox__mod--total">.*?<\/g><\/g>/.exec(html)![0];
+    expect(total).toContain(`class="lox__full" cx="${loxX(TOTAL)}" cy="173"`);
+    expect(total).toContain(`class="lox__lora" cx="${loxX(3_407_872)}" cy="173"`);
+    expect(html).toMatch(/class="lox__full lox__dead" cx="8"[^>]*><\/circle><text[^>]*>整个矩阵/);
+    expect(html).toMatch(/class="lox__lora lox__dead" cx="196"[^>]*><\/circle><text[^>]*>LoRA 的 A 和 B</);
+    expect(html).toContain('<text class="lox__label" x="4" y="42.5">q_proj</text>');
+    expect(html).not.toContain('<!--');
     expect([...html.matchAll(/class="lox__tick"[^>]*>(10[^<]*)</g)].map((m) => m[1])).toEqual(['10³', '10⁴', '10⁵', '10⁶', '10⁷', '10⁸', '10⁹', '10¹⁰']);
     expect(html).toContain('横轴是参数个数（对数），每格 10 倍');
     expect(loxRowY(0)).toBe(39);
@@ -189,6 +197,9 @@ describe('the plot', () => {
     const html = render(ALL, 16);
     expect(readouts(html)).toEqual(['41,943,040', '0.52%', '83.9 MB', '128.5 GB', '16.7 GB', '67.2%']);
     expect(html).toContain('（整个模型 16.1 GB）');
+    // 读数的 key 挂在各自那一行：mem 是显存，flops 是 FLOPs；两行对调 key 时个数不变，这两条会失败
+    expect(html).toMatch(/<p class="lox__row" data-hl="mem">显存（不含激活）/);
+    expect(html).toMatch(/<p class="lox__row" data-hl="flops">每个 token 的训练 FLOPs/);
     expect(html).toContain('data-r="16"');
     expect(html).toContain(`data-on="${LR_MODULES.join(',')}"`);
     expect(render(NONE, 8)).toContain('data-on=""');
