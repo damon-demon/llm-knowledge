@@ -183,7 +183,7 @@ export default function QloraExplorer() {
         <>
           <QloraPlot m={v.m} r={QL_RANKS[v.r]} block={QL_BLOCKS[v.b]} dq={v.dq === 1} />
           <p className="qlx__note">
-            示意，不含激活：Llama 3.2 1B、Llama 3 8B、Llama 3 70B 的形状来自各自的配置，7 个线性层都加秩 r 的 LoRA。显存只算模型状态，1 GB = 10⁹ 字节：全量微调每个参数 16 字节；LoRA 冻结的原模型每个参数 2 字节（BF16）；QLoRA 只把线性层的权重存成 4 bit，嵌入、输出矩阵和 norm 留在 BF16（用 peft v0.22.0 的 prepare_model_for_kbit_training 时会转成 FP32）；LoRA 的参数每个 16 字节（参数、梯度和 Adam 的两个矩）。下面的 4096 个数是 12 个均匀随机数之和减 6，近似标准正态；INT4 是对称的 −7 到 7 乘上 absmax/7；均方误差按没有量化的 absmax 算。
+            示意，不含激活：Llama 3.2 1B、Llama 3 8B、Llama 3 70B 的形状来自各自的配置，7 个线性层都加秩 r 的 LoRA。显存只算模型状态，1 GB = 10⁹ 字节：全量微调每个参数 16 字节；LoRA 冻结的原模型每个参数 2 字节（BF16）；QLoRA 只把线性层的权重存成 4 bit，嵌入、输出矩阵和 norm 留在 BF16（用 peft v0.22.0 的 prepare_model_for_kbit_training 时会转成 FP32）；LoRA 的参数每个 16 字节（参数、梯度和 Adam 的两个矩）。下面的 4096 个数是 12 个均匀随机数之和减 6（固定种子），近似标准正态；INT4 是对称的 −7 到 7 乘上 absmax/7；均方误差按没有量化的 absmax 算。
           </p>
         </>
       )}
