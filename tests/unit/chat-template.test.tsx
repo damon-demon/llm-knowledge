@@ -211,6 +211,11 @@ describe('ChatTemplateStepper', () => {
     expect(kinds('class="ctx__prow" data-row="1"')).toBe([...Array(3).fill('d1'), ...Array(5).fill('pad')].join(' '));
     expect(count(h, 'class="ctx__m ctx__m--on"')).toBe(21);
     expect(count(h, 'class="ctx__m ctx__m--cross"')).toBe(15);
+    // 掩码的第 i 行是查询、第 j 列是键，画在 x = 252 + 14j、y = 30 + 14i：下三角里第 4 行第 0 列有、第 0 行第 1 列没有；跨样本的第 5 行第 4 列有、第 4 行第 5 列没有（行列对调就成了上三角）
+    expect(h).toContain('class="ctx__m ctx__m--on" x="252" y="86"');
+    expect(h).not.toContain('class="ctx__m ctx__m--on" x="266" y="30"');
+    expect(h).toContain('class="ctx__m ctx__m--cross" x="308" y="100"');
+    expect(h).not.toContain('class="ctx__m ctx__m--cross" x="322" y="86"');
     expect(count(h, 'data-hl="mask"')).toBe(1 + 1);
     expect(count(h, 'data-hl="pos"')).toBe(1 + 1);
     expect(texts(h, 'ctx__s').slice(-8)).toEqual(['0', '1', '2', '3', '4', '0', '1', '2']);
