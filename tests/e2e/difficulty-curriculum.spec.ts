@@ -175,7 +175,7 @@ test('five pages point here, four list it as related, and difficulty-curriculum 
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['data-mixing', 'env-scaling', 'rl-reasoning-boundary', 'rl-scaling']);
+  expect(related.sort()).toEqual(['data-mixing', 'env-scaling', 'rl-reasoning-boundary', 'rl-scaling', 'sft-data-selection']);
   for (const p of ['rl-gym/env-scaling/', 'alignment-rl/rl-scaling/', 'alignment-rl/grpo-variants/', 'reasoning/rl-reasoning-boundary/', 'pretraining/data-mixing/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);

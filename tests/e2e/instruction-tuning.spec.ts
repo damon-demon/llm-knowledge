@@ -60,7 +60,7 @@ test('four pages point here, mid-training-annealing lists it as related both way
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['chat-template', 'mid-training-annealing']);
+  expect(related).toEqual(['chat-template', 'sft-data-selection', 'mid-training-annealing']);
   await expect(page.locator('#gl-sft .gl-pop__link')).toHaveCount(0); // 当前页就是详解
   for (const [p, where, text] of [
     ['pretraining/mid-training-annealing/', '#interview .qi[data-qid="midtrain-what"]', `SFT 的目标和数据见${TITLE}。`],

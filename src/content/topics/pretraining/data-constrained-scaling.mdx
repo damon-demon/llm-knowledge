@@ -108,7 +108,7 @@ Chinchilla 式的 scaling law 默认每个训练 token 都是新的。模型越�
 
 <mark>每多重复一遍，这一遍的 token 的价值约乘上 $e^{-1/R_D^{*}}$。算力固定、数据受限时，4 个 epoch 以内和全用新数据相比 loss 几乎不变，这是 loss 的结论；有效数据量从第二遍起就在打折，4 个 epoch 时是原始 token 的 93.1%，重复多少遍也到不了 $(1 + R_D^{*})\,U_D$。</mark>
 
-参数化的 loss 和它怎样拟合，见「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页。过训练的小模型每个参数要的 token 更多，独有数据更早不够用；过训练本身见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页。去重和过滤先决定了独有数据有多少，见「网页数据流水线：去重与质量过滤」那一页。混合里各来源的权重怎样定，见「数据配比：DoReMi、Data Mixing Laws 与 RegMix」那一页。
+参数化的 loss 和它怎样拟合，见「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页。过训练的小模型每个参数要的 token 更多，独有数据更早不够用；过训练本身见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页。去重和过滤先决定了独有数据有多少，见「网页数据流水线：去重与质量过滤」那一页。混合里各来源的权重怎样定，见「数据配比：DoReMi、Data Mixing Laws 与 RegMix」那一页。长 CoT 的 SFT 里固定更新步数时，少量数据多训几遍可以好于更多数据训一遍，见「SFT 数据：质量、数量与怎样挑」那一页。
 
 ## 图示
 

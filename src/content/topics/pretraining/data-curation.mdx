@@ -85,7 +85,7 @@ questions:
       - `lsh_candidates` 按（第几段，这一段的 $r$ 个值）分桶，同桶的两篇是候选对；签名长度不是 $b\cdot r$ 就报错。测试用 2000 对、每位以概率 0.7 相等的签名（固定种子），$b = 14$、$r = 8$ 时成为候选的比例 0.5465，公式是 0.5645。
       - `near_duplicates` 先找候选、再算真正的 Jaccard、只留不低于 $t$ 的。验证能去掉假阳性，漏掉的对找不回来；$b = 20$、$r = 1$ 时只前一半相同的一对也会成为候选，验证把它去掉；它的 Jaccard 正好是 96/296，$t$ 取这个数时留下、再大一点就去掉。测试还核对 $n$ 和 `seed` 都用到了：按单个词切，这一对的 Jaccard 是 1/3；$b = 1$、$r = 2$ 时换个种子，候选就不一样（固定种子）。
       - `candidate_probability`、`lsh_threshold`、`steepest_point`、`error_rates` 和图里的公式一样，测试逐条核对图里的读数。
-related: [data-mixing, data-constrained-scaling, synthetic-data]
+related: [data-mixing, data-constrained-scaling, synthetic-data, sft-data-selection]
 papers:
   - { title: "On the resemblance and containment of documents", url: "https://doi.org/10.1109/SEQUEN.1997.666900", year: 1997 }
   - { title: "Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer", arxiv: "1910.10683", year: 2019 }
@@ -124,7 +124,7 @@ import LshCurveExplorer from '@/components/viz/LshCurveExplorer';
 
 <mark>去重比的是两篇文档的 shingle 集合（连续 $n$ 个词）有多像，即 Jaccard 相似度。MinHash 把集合压成一个短签名，LSH（Locality-Sensitive Hashing，局部敏感哈希）只让签名有一段完全相同的文档对去比较，成为候选的概率随相似度变成一条 S 形曲线。质量过滤删的是分类器认为不像好文本的文档，说清楚分类器的正例是什么，才知道它在偏向什么。</mark>
 
-按来源决定各类数据的比例，见「数据配比：DoReMi、Data Mixing Laws 与 RegMix」那一页。数据不够、不得不重复时一个 token 还值多少，见「数据受限的 scaling：重复的 token 值多少」那一页。把低质量的网页改写成合成数据，见「预训练里的合成数据：改写、教科书与模型崩溃」那一页。去评测污染和分词不在本页讲。
+按来源决定各类数据的比例，见「数据配比：DoReMi、Data Mixing Laws 与 RegMix」那一页。数据不够、不得不重复时一个 token 还值多少，见「数据受限的 scaling：重复的 token 值多少」那一页。把低质量的网页改写成合成数据，见「预训练里的合成数据：改写、教科书与模型崩溃」那一页。SFT 数据的挑选（用强模型打分、按要训的模型自己的信号、按梯度相似度），见「SFT 数据：质量、数量与怎样挑」那一页。去评测污染和分词不在本页讲。
 
 ## 图示
 

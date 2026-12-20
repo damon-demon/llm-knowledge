@@ -79,7 +79,7 @@ questions:
       - `BetaPassRate.update` 在对了 $c$ 个、错了 $G - c$ 个以后把后验从 $\mathrm{Beta}(a, b)$ 变成 $\mathrm{Beta}(a + c,\, b + G - c)$；`mixed_prob` 用 $\mathbb{E}[p^G] = \prod_{j<G} (a + j)/(a + b + j)$ 算后验下一组有对有错的概率 $1 - \mathbb{E}[p^G] - \mathbb{E}[(1-p)^G]$；`select` 取它最高的几道，一样高时取编号小的。
       - 没见过的题（$\mathrm{Beta}(1, 1)$）$G = 8$ 时是 $7/9 \approx 0.778$，见过 4 对 4 错的题（$\mathrm{Beta}(5, 5)$）是 0.959：两者的均值都是 $1/2$，前者的后验宽，全对、全错的可能都算进去了。只看均值离 $1/2$ 多近的话分不出这两道题。
       - `HORA`（2605.07114）也用 $\mathrm{Beta}(1, 1)$ 的先验：每一步先每题采 $G_0$ 条，只用这几条算后验，按「再加的 rollout 里有一条以上答对」的后验概率把剩下的 rollout 分给各题（§3.2）；实验里 $G_0 = 8$，每题平均 $G = 32$ 条（§4）。v2 的 §3.2 写明它不跨步保留每题的状态，`BetaPassRate` 则跨步累积，策略变了以后旧的计数容易过时。`select` 和 `HORA` 都按后验的期望挑，不从后验里抽样；从后验里抽一个通过率再按它挑是 Thompson sampling，见「探索与多臂老虎机：ε-greedy、UCB 与 Thompson sampling」那一页。
-related: [env-scaling, rl-scaling, rl-reasoning-boundary, data-mixing]
+related: [env-scaling, rl-scaling, rl-reasoning-boundary, data-mixing, sft-data-selection]
 papers:
   - { title: "Kimi k1.5: Scaling Reinforcement Learning with LLMs", arxiv: "2501.12599", year: 2025 }
   - { title: "DAPO: An Open-Source LLM Reinforcement Learning System at Scale", arxiv: "2503.14476", year: 2025 }
@@ -111,7 +111,7 @@ GRPO 一类的做法对一道题采一组 $G$ 个回答，用组内的平均 rew
 
 <mark>做法有三类：训练前按通过率筛题，训练中按这一组的结果过滤（DAPO 的 Dynamic Sampling、平衡过滤），按难度安排顺序和比例的课程；每题采多少条也可以不一样。过滤不造信号，只是不让 batch 浪费在零优势的组上，代价是多采：零优势的组占 $z$ 时，平均每得到一个有效组要采 $1/(1-z)$ 组。</mark>
 
-环境那一侧也在卡难度，自动出题时只留解题者答对次数在中间的题，见「环境规模化：真实仓库、合成环境与自动出题」那一页。
+环境那一侧也在卡难度，自动出题时只留解题者答对次数在中间的题，见「环境规模化：真实仓库、合成环境与自动出题」那一页。SFT 阶段怎样挑数据，见「SFT 数据：质量、数量与怎样挑」那一页。
 
 ## 图示
 

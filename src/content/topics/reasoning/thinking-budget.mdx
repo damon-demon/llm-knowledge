@@ -22,7 +22,7 @@ questions:
       - **上限**：思考写到预算的 token 数时，直接接上思考结束标记，可选再接「Final Answer:」，让模型提前结束思考、给出当前最好的答案。
       - **下限**：模型想写思考结束标记、但还没到下限时，不让结束标记出来，可选在推理后面接上「Wait」，鼓励模型回头检查刚才的推理。每屏蔽一次接一个「Wait」。
 
-      s1 的模型本身很简单：从 16 个来源的 59,029 道题里，按难度、多样性和质量选出 1,000 道（s1K），推理过程来自 `Gemini 2.0 Flash Thinking`，在 `Qwen2.5-32B-Instruct` 上 SFT，16 块 H100 训 26 分钟。论文把 budget forcing 和按 token 数、步数或长短类别写进提示的条件控制、拒绝采样放在一起比（表 3，AIME 2024）：论文的结论是 budget forcing 控制得最准（上限是硬截断，遵守预算的比例是 100%）、scaling 也好，AIME 2024 上的分数最高（56.7，即 30 道题答对 17 道；别的方法都不超过 40.0）。表里的几个对照：
+      s1 的模型本身很简单：从 16 个来源的 59,029 道题里，按难度、多样性和质量选出 1,000 道（s1K），推理过程来自 `Gemini 2.0 Flash Thinking`，在 `Qwen2.5-32B-Instruct` 上 SFT，16 块 H100 训 26 分钟。这 1,000 道怎样挑、只用一个标准时差多少，见「SFT 数据：质量、数量与怎样挑」那一页。论文把 budget forcing 和按 token 数、步数或长短类别写进提示的条件控制、拒绝采样放在一起比（表 3，AIME 2024）：论文的结论是 budget forcing 控制得最准（上限是硬截断，遵守预算的比例是 100%）、scaling 也好，AIME 2024 上的分数最高（56.7，即 30 道题答对 17 道；别的方法都不超过 40.0）。表里的几个对照：
 
       - 只在提示里写 token 数：模型即使训练过也数不准，遵守预算的比例只有 40%，scaling 是负的；加上 budget forcing 的截断以后才到 100%。
       - 按长短类别写进提示：scaling 的分数是 25，比 budget forcing 的 15 高，但只有短、长两个设置，遵守预算的比例 50%，最高分 36.7。
@@ -99,7 +99,7 @@ questions:
       - **下限**：只在模型想结束时检查，不够就换成「Wait」；「Wait」本身也算进思考的长度。
       - **两者都设**：下限不能超过上限，否则抛 `ValueError`；同时设时上限优先。
       - **测试**：不加预算时自己结束；上限 5 截断在 5 个、接上作答前缀；下限 13 追加 2 次、下标是 8 和 12（第 9 和第 13 个 token）；正好在下限结束时不追加；任意上限和下限的组合下，长度不超过上限、不低于下限，截断时长度正好等于上限。
-related: [test-time-scaling, hybrid-thinking, overthinking]
+related: [test-time-scaling, hybrid-thinking, overthinking, sft-data-selection]
 papers:
   - { title: "s1: Simple test-time scaling", arxiv: "2501.19393", year: 2025 }
   - { title: "L1: Controlling How Long A Reasoning Model Thinks With Reinforcement Learning", arxiv: "2503.04697", year: 2025 }
