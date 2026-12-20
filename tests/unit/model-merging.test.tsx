@@ -28,10 +28,10 @@ import {
 const render = (step: number) => renderToStaticMarkup(<MergeFigure step={step} />);
 const count = (html: string, s: string) => html.split(s).length - 1;
 const v = (html: string, key: string) => new RegExp(`data-v="${key}">([^<]*)<`).exec(html)?.[1];
-/** 第 t 行（0 到 2）各格的样子和数，按列排 */
+/** 第 t 行（0 到 2）各格的样子和数，按列排；同时读格子的位置、大小和字的位置、样式 */
 function row(html: string, t: number) {
-  return [...html.matchAll(new RegExp(`class="mgx__c mgx__c--(full|cut|against)" data-t="${t}" data-j="(\\d)"><rect class="([^"]*)" x="(\\d+)" y="(\\d+)"[^>]*></rect><text[^>]*>([^<]*)<`, 'g'))]
-    .map((m) => ({ j: Number(m[2]), look: m[1], cls: m[3], x: Number(m[4]), y: Number(m[5]), text: m[6] }))
+  return [...html.matchAll(new RegExp(`class="mgx__c mgx__c--(full|cut|against)" data-t="${t}" data-j="(\\d)"><rect class="([^"]*)" x="(\\d+)" y="(\\d+)" width="(\\d+)" height="(\\d+)"></rect><text class="([^"]*)" x="(\\d+)" y="(\\d+)"[^>]*>([^<]*)<`, 'g'))]
+    .map((m) => ({ j: Number(m[2]), look: m[1], cls: m[3], x: Number(m[4]), y: Number(m[5]), w: Number(m[6]), h: Number(m[7]), tcls: m[8], tx: Number(m[9]), ty: Number(m[10]), text: m[11] }))
     .sort((a, b) => a.j - b.j);
 }
 const looks = (html: string, t: number) => row(html, t).map((c) => c.look[0]).join('');
@@ -41,6 +41,22 @@ const merged = (html: string) => {
   const g = html.split('class="mgx__merged"')[1];
   return g ? [...g.split('</g></g>')[0].matchAll(/class="mgx__v"[^>]*>([^<]*)</g)].map((m) => m[1]) : [];
 };
+/** 符号一行（cls = mgx__signs）或合并一行（mgx__merged）的 8 格：矩形的位置、大小、样式，字的位置和内容 */
+function strip(html: string, cls: 'mgx__signs' | 'mgx__merged') {
+  const g = html.split(`class="${cls}"`)[1];
+  if (!g) return [];
+  return [...g.split('</g></g>')[0].matchAll(/<rect class="([^"]*)" x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"><\/rect><text class="([^"]*)" x="(\d+)" y="(\d+)"[^>]*>([^<]*)</g)].map((m) => ({
+    cls: m[1], x: Number(m[2]), y: Number(m[3]), w: Number(m[4]), h: Number(m[5]), tcls: m[6], tx: Number(m[7]), ty: Number(m[8]), text: m[9],
+  }));
+}
+/** 左边的名字：Δ₁ Δ₂ Δ₃、符号、合并 */
+const names = (html: string) => [...html.matchAll(/class="mgx__name" x="(\d+)" y="(\d+)" text-anchor="end">([^<]*)</g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]), text: m[3] }));
+/** 顶上的列号 */
+const heads = (html: string) => [...html.matchAll(/class="mgx__col[^"]*" x="(\d+)" y="(\d+)" text-anchor="middle">(\d)</g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]), text: m[3] }));
+/** 数的正负对应的颜色类，和图里的写法一致 */
+const toneOf = (x: number) => (x > 0 ? 'mgx__cell--pos' : x < 0 ? 'mgx__cell--neg' : 'mgx__cell--zero');
+/** 合并一行在各步里的数：第 2 步平均，第 5 步 TIES，第 6 步 DARE（下标 1、4、5） */
+const mergedAt = (f: ReturnType<typeof mgFigure>) => ({ 1: f.avg, 4: f.ties, 5: f.dare }) as Record<number, number[]>;
 const near = (a: readonly number[], b: readonly number[]) => a.forEach((x, i) => expect(x, `#${i}`).toBeCloseTo(b[i], 12));
 
 describe('task arithmetic, TIES and DARE on the three vectors', () => {
@@ -158,10 +174,65 @@ describe('the stepper', () => {
     // Δ₂ 的第 4 维（0.70）在 x = 176、y = 46；行倒过来或列错开时这两条失败
     expect(row(h, 1)[3]).toMatchObject({ x: 176, y: 46, text: '0.70' });
     expect(row(h, 2)[4]).toMatchObject({ x: 218, y: 72, text: '−0.70' });
+    // 24 个格子每个都在自己的列和行，大小一样，字在格子正中、基线在格子里 15 处
+    for (let t = 0; t < 3; t++) {
+      const r = row(h, t);
+      expect(r.map((c) => c.j), `row ${t}`).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+      r.forEach((c, j) => {
+        expect(c, `Δ${t + 1} column ${j + 1}`).toMatchObject({ x: mgxX(j), y: mgxY(t), w: MGX.CELL_W, h: MGX.CELL_H, tx: mgxX(j) + MGX.CELL_W / 2, ty: mgxY(t) + 15 });
+      });
+    }
+    // 名字、列号、「符号」和「合并」各在自己的位置，且只在该出现的步里出现
+    const f = mgFigure();
+    for (let s = 0; s < 6; s++) {
+      const hs = render(s);
+      const nm = names(hs);
+      const rows = nm.filter((n) => /^Δ/.test(n.text));
+      expect(rows, `step ${s + 1} names`).toEqual([0, 1, 2].map((t) => ({ x: MGX.NAME_X, y: mgxY(t) + 15, text: `Δ${'₁₂₃'[t]}` })));
+      expect(nm.filter((n) => n.text === '符号'), `step ${s + 1} 符号`).toEqual(s === 3 || s === 4 ? [{ x: MGX.NAME_X, y: MGX.SIGN_Y + 13, text: '符号' }] : []);
+      expect(nm.filter((n) => n.text === '合并'), `step ${s + 1} 合并`).toEqual(s === 1 || s === 4 || s === 5 ? [{ x: MGX.NAME_X, y: MGX.MERGE_Y + 15, text: '合并' }] : []);
+      expect(nm.length, `step ${s + 1} name count`).toBe(3 + (s === 3 || s === 4 ? 1 : 0) + (s === 1 || s === 4 || s === 5 ? 1 : 0));
+      expect(heads(hs), `step ${s + 1} heads`).toEqual(Array.from({ length: 8 }, (_, j) => ({ x: mgxX(j) + MGX.CELL_W / 2, y: MGX.HEAD_Y, text: String(j + 1) })));
+      // 变暗的字正好是被修剪（第 3 到 5 步）、和选出的符号相反（第 4、5 步）或被丢掉（第 6 步）的格子，别的步没有
+      const dim = [0, 1, 2].map((t) => row(hs, t).map((c) => (c.tcls === 'mgx__v mgx__v--dim' ? 'd' : c.tcls === 'mgx__v' ? 'n' : '?')).join(''));
+      const cutOf = (t: number) => (s >= 2 && s <= 4 ? f.trimmed[t].map((x, j) => x === 0 || (s >= 3 && Math.sign(x) !== f.sign[j])) : s === 5 ? f.masks[t].map((k) => !k) : Array(8).fill(false));
+      expect(dim, `step ${s + 1} dim`).toEqual([0, 1, 2].map((t) => cutOf(t).map((c: boolean) => (c ? 'd' : 'n')).join('')));
+      // 合并一行和符号一行只在该有的步里有
+      expect(strip(hs, 'mgx__merged').length, `step ${s + 1} merged cells`).toBe(s in mergedAt(f) ? 8 : 0);
+      expect(strip(hs, 'mgx__signs').length, `step ${s + 1} sign cells`).toBe(s === 3 || s === 4 ? 8 : 0);
+    }
     expect(MGX.SIGN_Y).toBeGreaterThan(mgxY(2) + MGX.CELL_H);
     expect(MGX.MERGE_Y).toBeGreaterThan(MGX.SIGN_Y + MGX.SIGN_H);
     expect(MGX.MERGE_Y + MGX.CELL_H).toBeLessThanOrEqual(MGX.H);
     expect(mgxX(7) + MGX.CELL_W).toBeLessThanOrEqual(MGX.W);
+    // 合并一行和符号一行在各自的列和行，颜色跟数的正负一致
+    for (const [idx, vals] of Object.entries(mergedAt(f))) {
+      const c = strip(render(Number(idx)), 'mgx__merged');
+      expect(c.map((x) => x.text), `step ${Number(idx) + 1} numbers`).toEqual(vals.map(mgFmt));
+      c.forEach((cell, j) => {
+        expect(cell, `step ${Number(idx) + 1} column ${j + 1}`).toEqual({
+          cls: `mgx__cell ${toneOf(vals[j])}`, x: mgxX(j), y: MGX.MERGE_Y, w: MGX.CELL_W, h: MGX.CELL_H,
+          tcls: 'mgx__v', tx: mgxX(j) + MGX.CELL_W / 2, ty: MGX.MERGE_Y + 15, text: mgFmt(vals[j]),
+        });
+      });
+    }
+    // 三种合并的颜色各是什么（读法：p 正，n 负，z 零）
+    const tones = (vals: number[]) => vals.map((x) => (x > 0 ? 'p' : x < 0 ? 'n' : 'z')).join('');
+    expect([f.avg, f.ties, f.dare].map(tones)).toEqual(['ppppnnnp', 'ppzpnznz', 'ppnpnznz']);
+    for (const idx of [3, 4]) {
+      const c = strip(render(idx), 'mgx__signs');
+      c.forEach((cell, j) => {
+        expect(cell, `step ${idx + 1} sign ${j + 1}`).toEqual({
+          cls: `mgx__sign mgx__sign--${f.sign[j] > 0 ? 'pos' : f.sign[j] < 0 ? 'neg' : 'zero'}`, x: mgxX(j), y: MGX.SIGN_Y, w: MGX.CELL_W, h: MGX.SIGN_H,
+          tcls: 'mgx__v', tx: mgxX(j) + MGX.CELL_W / 2, ty: MGX.SIGN_Y + 13, text: f.sign[j] > 0 ? '+' : f.sign[j] < 0 ? '−' : '0',
+        });
+      });
+    }
+    // 第 1 步的任务向量格子的颜色跟数的正负一致；第 6 步留下的格子是放大后的数的颜色
+    for (let t = 0; t < 3; t++) {
+      expect(row(render(0), t).map((c) => c.cls), `row ${t}`).toEqual(MG_DELTAS[t].map((x) => `mgx__cell ${toneOf(x)}`));
+      expect(row(render(5), t).map((c) => c.cls), `dare row ${t}`).toEqual(f.masks[t].map((k, j) => (k ? `mgx__cell ${toneOf(f.dared[t][j])}` : 'mgx__cell mgx__cell--cut')));
+    }
   });
 
   it('step 1 shows the three task vectors, positive in the accent and negative in purple, with the 6 conflicting columns marked', () => {
