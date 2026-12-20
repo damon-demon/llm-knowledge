@@ -788,6 +788,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '持续学习里防遗忘的一种正则：按 Fisher 信息给每个参数加权，罚它离旧任务的解的平方距离，前面乘 γ/2。',
       topic: 'catastrophic-forgetting',
     },
+    {
+      term: 'GKD',
+      full: 'Generalized Knowledge Distillation',
+      zh: '广义知识蒸馏',
+      desc: '一种 on-policy 蒸馏：学生在自己生成的序列上训练，老师给出每个位置的分布；可以按比例混入固定的数据，散度也可以换成反向 KL。',
+      topic: 'post-training-distillation',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };

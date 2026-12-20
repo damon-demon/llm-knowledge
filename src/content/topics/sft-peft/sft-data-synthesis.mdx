@@ -102,7 +102,7 @@ questions:
 
       - **常见的错。** 把留下的概率写成 $p^n$（$n$ 个全对）或 $1 - p^n$；忘了上限，按 $np$ 算有上限时的条数；补采的部分不乘 $(1-p)^k$，或者补采以后只算补采的 $2k$ 个；难题的占比按留下样本的题数算，而不是按保留的样本算。
       - **追问：Self-Instruct 的去重和谁比？** 和池子里所有已有的指令比，包括前面刚生成、刚加进去的，不只和种子比；本页的 `grow_pool` 就是这样写的。完整的实现和测试见本页「手撕」一节。
-related: [instruction-tuning, sft-data-selection, synthetic-data]
+related: [instruction-tuning, sft-data-selection, synthetic-data, post-training-distillation]
 papers:
   - { title: "STaR: Bootstrapping Reasoning With Reasoning", arxiv: "2203.14465", year: 2022 }
   - { title: "Self-Instruct: Aligning Language Models with Self-Generated Instructions", arxiv: "2212.10560", year: 2022 }
@@ -129,7 +129,7 @@ SFT（Supervised Fine-Tuning，监督微调）要成对的指令 $x$ 和回答 $
 
 <mark>按对错过滤，留下的数据偏向模型已经会的题。通过率 $p$ 低的题，$k$ 个回答全错的概率 $(1-p)^k$ 大，常常一条也留不下；不补采、不设上限时，每道题期望留下 $kp$ 条，也和 $p$ 成正比。所以要按难度补采、给每道题设上限。</mark>
 
-指令微调本身学的是什么、只在回答上算损失，见「指令微调：SFT 在学什么」那一页。合成以后怎样挑，见「SFT 数据：质量、数量与怎样挑」那一页。只在对的回答上做 SFT 和策略梯度的关系，见「策略梯度定理与 REINFORCE」那一页。R1 用 RL 训出的模型拒绝采样、再蒸馏给小模型，见「R1 式 RL：推理模型是怎么训出来的」那一页。预训练里的改写和合成教科书，见「预训练里的合成数据：改写、教科书与模型崩溃」那一页。RL 的任务和环境怎样合成，见「环境规模化：真实仓库、合成环境与自动出题」那一页。
+指令微调本身学的是什么、只在回答上算损失，见「指令微调：SFT 在学什么」那一页。合成以后怎样挑，见「SFT 数据：质量、数量与怎样挑」那一页。只在对的回答上做 SFT 和策略梯度的关系，见「策略梯度定理与 REINFORCE」那一页。R1 用 RL 训出的模型拒绝采样、再蒸馏给小模型，见「R1 式 RL：推理模型是怎么训出来的」那一页。在老师的回答上 SFT、逐 token 对齐老师的 logits、让学生在自己的回答上向老师靠拢，这三种蒸馏的比较见「后训练蒸馏：序列级、logit 与 on-policy」那一页。预训练里的改写和合成教科书，见「预训练里的合成数据：改写、教科书与模型崩溃」那一页。RL 的任务和环境怎样合成，见「环境规模化：真实仓库、合成环境与自动出题」那一页。
 
 ## 图示
 

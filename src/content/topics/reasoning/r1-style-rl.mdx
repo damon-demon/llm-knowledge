@@ -53,7 +53,7 @@ questions:
       1. 把更强的模型蒸馏给小模型效果很好；小模型靠本文这种大规模 RL 要花大量算力，还不一定赶得上蒸馏。
       2. 蒸馏又省又有效，但要超越现有的智能边界，可能还需要更强的底座和更大规模的 RL。
 
-      蒸馏的小模型只做 SFT，没有 RL；论文说在它们上面再做 RL 还能明显提高，但没有报告这部分结果。Qwen3（2505.09388）也这样做：小模型用从强到弱的蒸馏（off-policy 加 on-policy）。这里的 off-policy 蒸馏是学生在老师生成的回答上做 SFT，on-policy 蒸馏是学生先自己生成回答、再让自己的分布向老师的靠拢（最小化 KL）；RL 里 on-policy 和 off-policy 怎样区分（看更新用的样本是哪个策略采的），见「on-policy、off-policy 与 offline RL」那一页。在 `Qwen3-8B` 上、从同一个 off-policy 蒸馏的检查点出发、只看数学和代码时，on-policy 蒸馏比直接做 RL 好得多，GPU 小时约为 RL 的 1/10，AIME 上的 pass@64 也提高了（RL 没有提高 pass@64）。论文还说初步实验里，蒸馏比给每个小模型都走一遍四阶段训练的 pass@1、pass@64 都高，GPU 小时只要四阶段训练的 1/10。
+      蒸馏的小模型只做 SFT，没有 RL；论文说在它们上面再做 RL 还能明显提高，但没有报告这部分结果。Qwen3（2505.09388）也这样做：小模型用从强到弱的蒸馏（off-policy 加 on-policy）。这里的 off-policy 蒸馏是学生在老师生成的回答上做 SFT，on-policy 蒸馏是学生先自己生成回答、再让自己的分布向老师的靠拢（最小化 KL）；RL 里 on-policy 和 off-policy 怎样区分（看更新用的样本是哪个策略采的），见「on-policy、off-policy 与 offline RL」那一页。在 `Qwen3-8B` 上、从同一个 off-policy 蒸馏的检查点出发、只看数学和代码时，on-policy 蒸馏比直接做 RL 好得多，GPU 小时约为 RL 的 1/10，AIME 上的 pass@64 也提高了（RL 没有提高 pass@64）。论文还说初步实验里，蒸馏比给每个小模型都走一遍四阶段训练的 pass@1、pass@64 都高，GPU 小时只要四阶段训练的 1/10。on-policy 蒸馏的梯度、为什么比 RL 省，见「后训练蒸馏：序列级、logit 与 on-policy」那一页。
 
       蒸馏和 RL 在能力边界上也不一样：2504.13837 认为蒸馏能从老师那里带来新的推理模式，RL 则受限于底座，见「RL 能否扩展推理能力：pass@k 之争」那一页。
 

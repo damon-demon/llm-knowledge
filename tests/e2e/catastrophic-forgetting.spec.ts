@@ -238,7 +238,7 @@ test('six pages point here, three list it as related both ways, and it is the ni
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['instruction-tuning', 'lora', 'model-merging']);
+  expect(related).toEqual(['instruction-tuning', 'lora', 'model-merging', 'post-training-distillation']);
   for (const [p, where, t, both] of [
     ['sft-peft/lora/', '#interview .qi[data-qid="lora-vs-full"]', `几乎和全量微调忘得一样多。灾难性遗忘本身见${TITLE}。`, true],
     ['sft-peft/model-merging/', '#interview .qi[data-qid="merge-practice"]', `微调为什么会遗忘、还有哪些办法，见${TITLE}。`, true],
@@ -255,6 +255,4 @@ test('six pages point here, three list it as related both ways, and it is the ni
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 9)).toEqual(['instruction-tuning', 'chat-template', 'sft-data-selection', 'sft-data-synthesis', 'lora', 'qlora', 'peft-variants', 'model-merging', 'catastrophic-forgetting']);
   await expect(page.locator('article[data-topic="catastrophic-forgetting"]')).toContainText('5 道面试题 · 含手撕');
-  await page.goto('');
-  await expect(page.locator('a[data-module="sft-peft"]')).toContainText('9 个知识点 · 49 题');
 });

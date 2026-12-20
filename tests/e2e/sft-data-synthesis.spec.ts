@@ -258,7 +258,7 @@ test('seven pages point here, three list it as related both ways, and it is the 
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['instruction-tuning', 'sft-data-selection', 'synthetic-data']);
+  expect(related).toEqual(['instruction-tuning', 'sft-data-selection', 'synthetic-data', 'post-training-distillation']);
   for (const [p, where, t, both] of [
     ['sft-peft/instruction-tuning/', '.prose', `数据怎样让模型自己造（Self-Instruct、拒绝采样），见${TITLE}。`, true],
     ['sft-peft/sft-data-selection/', '.prose', `SFT 数据怎样生成，见${TITLE}；评测集的去污染留给以后讲评测的模块。`, true],

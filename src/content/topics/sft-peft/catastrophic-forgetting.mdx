@@ -41,7 +41,7 @@ questions:
       - **向底座的正则。** `L2-SP`（1802.01483）罚 $\frac{\alpha}{2}\|w - w_0\|^2$，$w_0$ 是预训练的权重（式 2）；EWC（1612.00796，14 位作者）按 Fisher 信息给每个参数加权，罚 $\sum_i\frac{\gamma}{2}F_i(\theta_i - \theta^*_i)^2$（式 3，论文写 $\lambda$）。也可以在 SFT 数据上加一项对底座的 KL。代价是多存一份底座的权重（EWC 还要存 Fisher，而 Fisher 要在旧任务的数据上估），罚得重时新任务也学得少。
       - **少动参数。** 学习率小：2310.03693 看到学习率大、batch 小时安全对齐通常坏得更厉害（`Llama-2-7b-Chat` 在 `Alpaca` 上训 1 个 epoch，图 5a），epoch 多却不一定更糟（图 5b）。LoRA 忘得比全量微调少，但数学上秩 256 时几乎一样多，代价是新任务也学得少，继续预训练时它在所有设置下都不如全量微调（2405.09673 v2 §4.1）。冻结底部的层（2501.13453）也有代价，新任务的格式和知识都新时冻得多反而更差，连续知识编辑上冻 3 层、6 层时 Efficacy 从不冻的 62.47 降到 53.75、51.49（表 2），作者建议这时只冻 1 到 2 层。扩容：2603.08647（4 位作者）把 MLP 的上投影复制一份、下投影的两份各乘上 1/2，扩容后的模型在初始化时和原来的完全一样，只训新加的参数（`MathQA` 上用的变体连原来的上投影一起训）；摘要说下游追平全量微调、原有能力不降，正文说「几乎完全保住」，遗忘只在 `WinoGrande` 上测，模型是 `Gemma3-1B`（附录 C.1 还试了 `Gemma-4B`），所有实验包括全量微调的基线都用 Adam、学习率 1e-3（§4）。全部层都扩时要训的参数约是原来的 60%，只扩 9 到 10 层约 30%，模型也变大了。
       - **合并回底座。** 把微调后的模型和底座插值，`WiSE-FT`（2109.01903）就是这样换回分布外的鲁棒性，见「模型合并：model soups、task arithmetic、TIES 与 DARE」那一页。代价是插值的系数要挑：`WiSE-FT` 在 `CLIP ViT-L/14@336px` 上把微调模型的权重取一半时，`ImageNet` 上反而从 86.2% 升到 86.8%，五个分布偏移上的平均从 68.6% 升到 76.9%（v3 表 1）；微调模型的权重越小越接近零样本的 76.6%，取 0.3 时 `ImageNet` 是 85.1%（v3 表 4）。
-      - **用自己的分布。** 自蒸馏微调（2402.13669）先让模型参照原来的回答用自己的话改写一遍，再在改写的回答上训。`Llama-2-7b-chat` 用秩 8 的 LoRA 在 `OpenFunctions` 上微调，`HumanEval` 的 pass@1 从 13.4 掉到 9.8，改写以后反而到 15.2（表 1）；它也说普通微调对 `MMLU` 这类通用知识影响相对小，比如在 `OpenFunctions` 上微调以后和底座差不到 1 分（§4.5）。更进一步是 on-policy 的方法，RL 或者 on-policy 蒸馏，留给本模块最后一页。代价是多一遍生成，改写也可能改错。
+      - **用自己的分布。** 自蒸馏微调（2402.13669）先让模型参照原来的回答用自己的话改写一遍，再在改写的回答上训。`Llama-2-7b-chat` 用秩 8 的 LoRA 在 `OpenFunctions` 上微调，`HumanEval` 的 pass@1 从 13.4 掉到 9.8，改写以后反而到 15.2（表 1）；它也说普通微调对 `MMLU` 这类通用知识影响相对小，比如在 `OpenFunctions` 上微调以后和底座差不到 1 分（§4.5）。更进一步是 on-policy 的方法，RL 或者 on-policy 蒸馏，后者见「后训练蒸馏：序列级、logit 与 on-policy」那一页。代价是多一遍生成，改写也可能改错。
       - **追问：把更新整体缩回去行不行？** 2026 年的 2612.03595（2 位作者，只看了摘要）：摘要说，把更新整体按比例缩回预训练的权重，LoRA 和全量微调的预训练 loss 都明显下降，也就是忘得少；他们把缩回去时预训练 loss 降得多、下游任务的 loss 只升一点的方向叫过度放大的方向（`OAD`），用一个基于能量的代理指标、只用底座和微调后的两份权重挑出近似的 `OAD`，在四个任务、16 种 `RoBERTa` 设置里，同样的下游代价下能好于整体缩放。另一个做法是保守的 SFT，同年的 2608.16620（8 位作者，只看了摘要）是 Palmyra x6 的技术报告，摘要说配方有意做得保守，只用 626 条验证过的、合成的工具调用轨迹，训 1 个 epoch、学习率低，再加一项对冻结底座的 KL；摘要没说这样是为了防遗忘。
   - id: forget-cpt
     type: 开放
@@ -79,7 +79,7 @@ papers:
   - { title: "Reasoning-Preserving Fine-Tuning of Post-RL LLMs with Null-Basis LoRA", arxiv: "2609.25618", year: 2026 }
   - { title: "Can Native Safety Travel? Reusing Safety Pretraining Across Models via On-Policy Distillation", arxiv: "2610.27555", year: 2026 }
   - { title: "Not Intruders, but Over-Amplified Directions: Rethinking Forgetting in LoRA and Full Fine-Tuning", arxiv: "2612.03595", year: 2026 }
-related: [instruction-tuning, lora, model-merging]
+related: [instruction-tuning, lora, model-merging, post-training-distillation]
 reviewed: false
 updated: 2026-12-20
 ---

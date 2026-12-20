@@ -128,7 +128,7 @@ test('the code is the hand-written solution of the page, and the page has five q
   for (const t of [
     '小模型常常要训远超算力最优的 token 数（见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页），预训练蒸馏就是在这时把老师的分布当作更好的目标。',
     '用老师生成的文本（而不是 logits）来训，是合成数据，见「预训练里的合成数据：改写、教科书与模型崩溃」那一页。',
-    'SFT（监督微调）阶段在老师生成的回答上训小模型，见「R1 式 RL：推理模型是怎么训出来的」那一页；',
+    'SFT（监督微调）阶段在老师生成的回答上训小模型，见「R1 式 RL：推理模型是怎么训出来的」那一页。',
   ])
     await expect(article).toContainText(t);
 });
@@ -187,7 +187,7 @@ test('the panels sit two by two on desktop and stack on mobile, with no arrows, 
 test('synthetic-data points here and lists it as related both ways, and it is the eighth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['synthetic-data', 'mtp-objective', 'mid-training-annealing']);
+  expect(related).toEqual(['synthetic-data', 'mtp-objective', 'mid-training-annealing', 'post-training-distillation']);
   await page.goto('pretraining/synthetic-data/');
   await expect(page.locator('.prose')).toContainText(`用老师的 logits 而不是老师生成的文本训小模型，见${TITLE}。`);
   await expect(page.locator('#related a[href$="pretraining/pretraining-distillation/"]')).toHaveCount(1);

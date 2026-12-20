@@ -1,0 +1,207 @@
+---
+title: 后训练蒸馏：序列级、logit 与 on-policy
+module: sft-peft
+order: 10
+summary: 预训练以后把大模型的能力交给小模型，有三种做法。序列级蒸馏让老师写回答、学生在上面做 SFT；logit 蒸馏在固定的回答上让学生每个位置的分布对齐老师在整个词表上的分布；on-policy 蒸馏让学生自己写回答，老师给学生走到的每个位置打分。学生的表达力不够时，前向 KL 让学生把概率摊开、盖住老师的每个峰，反向 KL 让它集中到一个峰上。on-policy 蒸馏的梯度是把逐 token 的 log p_T − log p_S 当奖励的策略梯度：奖励每个 token 一个，老师只做一次前向，所以比 RL 省；监督落在学生自己会走到的前缀上，所以比只在老师的回答上训好。学生和老师的思维方式差得太远，或者老师没有学生没见过的能力时，它就不灵。
+keyPoints:
+  - '序列级蒸馏（1606.07947）：老师用 beam search 在训练集上生成输出，学生在这些输出上做普通的交叉熵，也就是在老师的样本上 SFT。`WMT 2014` 英译德上，`2 × 500` 的 `LSTM` 学生贪心解码的 `BLEU` 比不蒸馏的同尺寸基线高 4.2（表 1），而且似乎不再需要 beam search。R1 的小模型只做了这一种蒸馏，Qwen3 的小模型先做这一种、再做 on-policy 蒸馏'
+  - 'logit 蒸馏在固定的序列（数据里的，或者老师生成的）上逐 token 对齐老师在整个词表上的分布，一般是前向 $\mathrm{KL}(p_T\|p_S)$，两边的 logits 都除以温度 $\tau$、再乘 $\tau^2$。指令数据上只在回答的 token 上算，老师和学生要用同一个分词器。损失和预训练蒸馏一样，只是数据换了'
+  - 'on-policy 蒸馏：学生自己采样回答，老师在学生走到的每个前缀上给出分布或打分。GKD（Generalized Knowledge Distillation，广义知识蒸馏，2306.13649）把学生生成的数据按比例 $\lambda$ 和固定的数据混起来，散度可以换成反向 KL 或 `JSD(β)`；MiniLLM（2306.08543）用反向 KL、按策略梯度优化；Thinking Machines 的博客（2025 年 10 月）把逐 token 的 $\log p_T - \log p_S$ 当作稠密的奖励，折扣取 0'
+  - '前向和反向 KL：学生的表达力不够时，前向 KL 要学生在老师有概率的每个地方都给概率，学生把概率摊开、盖住老师的几个峰；反向 KL 只在学生给概率的地方算，学生集中到老师的一个峰上（GKD v3 图 A.16）。MiniLLM 说前向 KL 让学生高估老师概率低的地方，GKD 说最好的散度似乎随任务而变'
+  - '为什么 on-policy：只在老师的前缀上训，学生生成时走到自己的前缀就没见过；on-policy 蒸馏监督的正是学生会走到的状态，每个 token 一个奖励，老师只做一次前向。`Qwen3-8B` 上从同一个 off-policy 蒸馏的检查点出发、只用数学和代码的提示，它在 AIME 2024 上是 74.4、RL 是 67.6，GPU 小时是 1,800 对 17,920（2505.09388 表 21）。学生和老师的思维方式不兼容，或者老师没有学生没见过的能力时，它就不灵（2604.13016）'
+stats:
+  - { value: "74.4 对 67.6", label: "Qwen3-8B 从同一个 off-policy 蒸馏的检查点出发、只用数学和代码的提示，on-policy 蒸馏和 RL 在 AIME 2024 上的分数，GPU 小时 1,800 对 17,920（2505.09388 表 21）" }
+  - { value: "79.3% 对 75.9%", label: "Qwen3-1.7B 学生在 MATH-500 上：RL 过的 8B 老师经前向 KL 预热和 on-policy 蒸馏，对比学生直接做 GRPO（2605.12483）" }
+  - { value: "97%–99%", label: "on-policy 蒸馏成功时，学生和老师各自放在两者共有的前 16 个 token 上的概率（2604.13016 §4.1）" }
+questions:
+  - id: postdistill-compare
+    type: 对比
+    q: 对照本页「图示」一节，一个只能有一个峰的学生分别按前向 KL 和反向 KL 去学有两个峰的老师，各学成什么样？为什么 MiniLLM 说生成任务该用反向 KL？
+    a: |
+      - **前向 KL。** $\mathrm{KL}(p_T\|p_S)$ 按老师的概率加权：老师有概率、学生给得很少的 token，$\log\frac{p_T}{p_S}$ 很大。学生只能有一个峰时，为了两个峰上都给概率，只好把峰放宽，老师几乎不给的 token 也分到不少概率。GKD 叫它 mode-covering（v3 图 A.16 的图注）；MiniLLM（2306.08543 v6 §1）说标准的知识蒸馏本质上是在最小化近似的前向 KL，迫使学生覆盖老师的所有峰。
+      - **反向 KL。** $\mathrm{KL}(p_S\|p_T)$ 按学生的概率加权：学生不给概率的地方不算，学生在老师给得少的地方给概率才罚得重。所以学生可以放掉一个峰、集中在另一个上，GKD 叫它 mode-seeking。
+      - **在图上看。** 默认（峰距 5、主峰占比 70%）时老师的两个峰在第 4 和第 9 个 token，老师给的不到 1% 的 6 个 token 一共只有 1.9%。前向 KL 最小的学生峰在 5.25、σ = 2.75，在这 6 个 token 上放了 41.7%；反向 KL 最小的学生峰在 4.00、σ = 0.75，贴着主峰，只放了 3.1%。峰距拉到 6 时，老师给的不到 1% 的只剩 4 个 token，一共 0.2%；前向的学生 σ = 4.00，在这 4 个上还放了 31.8%，反向的峰在 3.50，只放 0.4%。峰距 2、主峰占比 60% 时两个峰几乎连成一个，两个方向挑出的是同一个学生（峰在 6.25、σ = 1.25）。
+      - **为什么生成任务用反向。** 生成时从学生采样，学生放在老师几乎不给的 token 上的概率会被采出来。MiniLLM 的摘要说，换成反向 KL 是为了不让学生高估老师分布里概率低的地方；GKD（v3 §3.1）说前向 KL 要学生盖住老师有概率的每个 token，学生可能给老师概率低的 token 分配概率，这可能导致幻觉和低质量的生成，学生的容量比老师小得多、又用温度采样时容易出现；反向 KL 这样找峰的散度优先老师概率高的 token，可以避开低质量的生成，代价是同一个输入的生成没那么多样。
+      - **不是处处都好。** GKD 说最好的散度似乎随任务而变（v3 §3.1）：`GSM8K` 上前向 KL 就很好，反向 KL 也不错、只在固定数据上训时尤其如此（§4.3）；`FLAN` 的指令微调上（`FLAN T5-XL` 当老师、`FLAN T5-Base` 当学生，在蒸馏没用过的 `MMLU` 和 `BBH` 上测）反向 KL 好得多，GKD 推测这是因为找峰让模型抓住指令的主要意图（§4.4）。两个方向的最小值只在学生的表达力不够时才不同，学生能表示老师时都是老师本身（标准结论）。
+      - **追问：温度对两个方向一样吗？** 2026 年的 2606.00306（2 位作者，只看了摘要）：摘要说，温度让前向 KL 多拿到非主导 token 的信号，对反向 KL 主要只是缩放梯度；$\tau = 1$ 时反向 KL 好于前向 KL，温度高时前向 KL 在指令遵循的基准上一直好于反向 KL。同年的 2608.14685（7 位作者，只看了摘要）把 on-policy 的反向 KL 拆成拟合老师的一项和学生的熵一项，摘要说逐 token 的最优学生是老师分布调过温度的一个版本。预训练蒸馏里的温度和 $\tau^2$，见「预训练蒸馏：用老师的 logits 训小模型」那一页。
+      - **追问：反向 KL 能把老师的知识教给学生吗？** 2026 年的 2610.09639（2 位作者，只看了摘要）：摘要说它用一个可控的合成设置，分别控制老师多出的事实、组合技能或两者；在三个家族的四个模型上，反向 KL 的 on-policy 蒸馏能可靠地迁移组合技能，事实知识却迁移得很少；把反向 KL 换成前向 KL 能恢复事实的迁移，学生自己的 rollout 则专门改善多步推理的执行。
+  - id: postdistill-kinds
+    type: 概念
+    q: 序列级蒸馏、logit 蒸馏和 on-policy 蒸馏，在数据从哪来、每个位置的监督、要不要老师的 logits、分词要不要一致上有什么区别？和预训练蒸馏的边界在哪？
+    a: |
+      - **序列级。** Kim 和 Rush（1606.07947 v4 §3.2）把整个序列上的分布当作蒸馏的对象，用老师的众数近似：老师在训练集上跑 beam search（束宽 $K = 5$），学生在这些输出上做交叉熵。这就是在老师的样本上 SFT，每个位置只监督老师采出的那一个 token，不要老师的 logits，分词也可以不同，交出去的是文本。`WMT 2014` 英译德上，`4 × 1000` 的 `LSTM` 老师、`2 × 500` 的学生，贪心解码的 `BLEU` 是 18.9，不蒸馏的同尺寸基线是 14.7（表 1）；贪心解码的学生比用 beam search 的老师快 10 倍（在一块 GPU 上每秒翻译 1051.3 对 101.9 个源语言的词，§5.1 和表 2）。R1 的约 80 万条和 Qwen3 的 off-policy 一步都属于这一种，数字见「R1 式 RL：推理模型是怎么训出来的」那一页。
+      - **logit（词级）。** 同一篇的 §3.1：每个位置在整个词表上对齐老师的分布，再和数据上的交叉熵混合。序列是固定的，可以是数据里的，也可以是老师生成的；指令数据上只在回答的 token 上算，见「指令微调：SFT 在学什么」那一页。要老师在每个位置的 logits（或者前 $k$ 个），老师和学生要用同一个分词器，词表的每一维才对得上。损失、温度和 $\tau^2$、只存前 $k$ 个的做法，和预训练蒸馏一样。
+      - **on-policy。** 学生先生成回答，老师在学生走到的每个前缀上给出分布，学生在这些位置向老师靠拢。GKD（2306.13649 v3 §3.1）不对学生的采样反传梯度，说这样训练稳定、算得快；它把学生生成的数据按比例 $\lambda$ 和固定的数据混起来（$\lambda = 1$ 是纯 on-policy，$\lambda = 0$ 是在固定数据上蒸馏），散度可以是前向 KL、反向 KL 或 `JSD(β)`。GKD 里的 on-policy 蒸馏和监督式蒸馏，就是散度取前向 KL、$\lambda$ 取 1 和 0 的两个特例，所以数据从哪来和用哪个方向的 KL 是两个分开的选择。老师只对学生的样本做一次前向，不用生成。逐 token 比较也要同一个分词器；Thinking Machines 的博客只要老师在学生采到的 token 上的 log 概率，不要整个分布。
+      - **和预训练蒸馏的边界。** 预训练蒸馏在固定的大语料上逐 token 做前向 KL，文本不是老师写的，讲的是损失、温度、只存前 $k$ 个和老师与学生的容量差距，见「预训练蒸馏：用老师的 logits 训小模型」那一页。本页在预训练以后：数据是指令和回答，回答可以来自老师（序列级）、来自数据（logit），或者来自学生自己（on-policy）。
+      - **叫法。** 蒸馏的文献把在老师的样本上 SFT 叫 off-policy 蒸馏（Qwen3 就这么叫）；按「on-policy、off-policy 与 offline RL」那一页的分法，它是在一份固定数据上做行为克隆，属于 offline。GKD（v3 §3）沿用 Kim 和 Rush 的叫法，叫它序列级蒸馏，说它可以看成在老师生成的输出上做监督微调；GKD 说的监督式蒸馏是另一种，在固定的序列上逐 token 对齐老师的分布，也就是 logit 蒸馏。综述见 2604.00626（2 位作者）。
+      - **追问：学生生成的样本能不能重复用？** DistiLLM（2402.03898，ICML 2024）用 skew KL，$\mathrm{KL}(p_T\,\|\,\alpha p_T + (1-\alpha)p_S)$（$\alpha$ 是混进学生分布里的老师的比例，$\alpha = 0$ 时就是前向 KL），加上自适应的 off-policy：学生生成的输出存进回放缓冲区反复用，摘要说训练的速度最多是最近的蒸馏做法（§1 里是 MiniLLM 和 GKD）的 4.3 倍。2026 年的 2611.26803（3 位作者，只看了摘要）重用老师做 RL 时存下的 rollout：摘要说直接在上面 SFT 不如标准的蒸馏，直接 DPO 效果不差、但不稳定，在较弱的学生上会崩；按题目的通过率排序，先在最容易的题上 SFT 预热，再在有对有错的题上做 DPO，用存下的老师似然挑适合学生的回答，在数学推理和 Python 代码上、几个家族的学生上，平均表现和标准的蒸馏相当，构造数据不用额外推理。
+  - id: postdistill-grad
+    type: 计算
+    q: 一个位置上学生的分布是 $p_S = (0.5, 0.5)$，老师是 $p_T = (0.8, 0.2)$。采到每个 token 时的奖励 $r = \log p_T - \log p_S$ 是多少？它的期望和反向 KL 是什么关系？整条回答上反向 KL 的梯度和带 KL 奖励的 RL 是什么关系？
+    a: |
+      - **一个位置。** 采到第 1 个 token 时 $r = \log 0.8 - \log 0.5 = 0.470$，采到第 2 个时 $r = \log 0.2 - \log 0.5 = -0.916$。按学生的概率取期望，$0.5 \times 0.470 + 0.5 \times (-0.916) = -0.223$，正是 $-\mathrm{KL}(p_S\|p_T)$。单个样本的 $r$ 可正可负，期望是负的反向 KL，所以 $-r$ 就是「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页的 $k_1$，参考策略换成了老师。
+      - **对 logits 的梯度。** 对学生的 logits $z$ 求导，$\nabla_z\mathrm{KL}(p_S\|p_T) = p_S \odot (\log p_S - \log p_T - \mathrm{KL})$，这里是 $0.5 \times (-0.693, 0.693) = (-0.347, 0.347)$。梯度下降把第 1 个 token 的 logit 往上推，学生向老师靠。
+      - **整条回答。** 令 $R(y) = \log\pi_T(y) - \log\pi_\theta(y)$，序列上的反向 KL 是 $-\mathbb E_{y \sim \pi_\theta}[R(y)]$。期望里的分布也依赖 $\theta$，求导以后（本页「推导」一节）梯度是 $-\mathbb E[R(y)\nabla\log\pi_\theta(y)]$，$R$ 本身的梯度那一项期望为 0。这就是奖励为 $R$、不对 $R$ 求导的策略梯度。
+      - **按 token 拆开。** $R(y) = \sum_t r_t$，每个 token 一个奖励。第 $t$ 个 token 之前的奖励和它的 $\nabla\log p_S(y_t)$ 相乘，期望为 0，所以乘在第 $t$ 个 token 上的是从 $t$ 往后的奖励之和；MiniLLM 的式 2 就是这个形式，多出一个期望为 0 的 $-1$。Thinking Machines 的博客把折扣取 0，每个 token 只乘自己的 $r_t$，期望梯度是学生走到的每个前缀上逐 token 反向 KL 的梯度，不管这个 token 让后面走到哪；博客说更大的折扣在实践里没有更好。
+      - **和 RL 的关系。** PPO 那样把 $k_1$ 放进 reward 的 KL 惩罚就是这个形式：参考策略换成老师、去掉任务的奖励，剩下的只有 KL 奖励。博客说在带 KL 正则的 RL 代码上只要改一行，把正则用的模型换成老师。和 RL 的区别是奖励稠密（每个 token 一个），来自老师而不是验证器，也不用等回答写完才能算。
+      - **追问：单个样本的方差大怎么办？** vOPD（2605.07865，5 位作者，只看了摘要）：摘要说 on-policy 蒸馏的价值函数有闭式解，就是每个 token 上负的反向 KL，从已有的前向就能算；把它当作不传梯度的基线减掉，梯度仍然无偏，方差变小。摘要说已有的稳定办法要么在整个词表上精确算反向 KL，开销大，要么只在前 $k$ 个上算，目标有偏；基线本身也可以只在前 $k$ 个上近似，摘要说这样更省、效果不降，在数学、科学和指令遵循的基准上一直好于原来的 on-policy 蒸馏，和最贵的整个词表的做法相当。2026 年的 2610.30844（3 位作者，只看了摘要，摘要里只有理论结果）问老师给出整个分布和只给学生采到的动作的概率差多少：摘要说在线的（学生生成）反向 KL 蒸馏里后者可能要多得多的数据，离线的（老师生成）两种反馈能达到同样的最优速率，因为老师自己生成的动作就透露了它的偏好。
+      - **追问：带特权信息的自蒸馏能写成 KL 正则的 RL 吗？** 2026 年的 2607.28582（5 位作者，只看了摘要）：摘要说，原来的 on-policy 自蒸馏正是一族策略优化里 $\beta = 1$ 的那一个，$\beta$ 是把学生拉向参考策略的 KL 惩罚的权重；把 $\beta$ 当作可调的正则以后，这个目标的最优策略是参考策略和带特权信息的老师之间的几何插值；它不直接做 RL，而是把这个闭式解当作蒸馏的目标，按 $\beta$ 混合两者在 token 上的 logits 来实现。同年的 2609.21432（7 位作者，只看了摘要）：摘要说 `GVPO` 能自然地推广到 on-policy 蒸馏，还能优化一大族扩展的蒸馏目标。KL 正则的闭式解见「熵正则、soft Bellman 与 KL 正则的最优策略」那一页。
+  - id: postdistill-why
+    type: 开放
+    q: 为什么 on-policy 蒸馏比 RL 省、比在老师的回答上 SFT 好？代价是什么？
+    a: |
+      - **比 SFT 好：监督学生自己会走到的状态。** 在老师的回答上训时，学生每一步的前缀都是老师写的；生成时学生走到自己的前缀，一步和老师不同就到了没见过的地方，错误会累积（exposure bias）。GKD 的摘要把这叫训练时看到的序列和学生推理时生成的序列分布不一致。on-policy 蒸馏在学生自己生成的前缀上给监督，学生在哪里偏离就在哪里被纠正。
+      - **比 RL 省：奖励稠密，老师只做前向。** RL 一条回答只有一个奖励，Thinking Machines 的博客说 RL 每个 episode 只教 $O(1)$ 比特，蒸馏教 $O(N)$ 比特（$N$ 是 token 数）。老师不用生成，只对学生的样本做一次前向；奖励不用等回答写完，只采一部分的 rollout 也能训。
+      - **数字。** Qwen3（2505.09388 §4.7 表 21）在 `Qwen3-8B` 上、从同一个 off-policy 蒸馏的检查点出发、只用数学和代码的提示，on-policy 蒸馏在 AIME 2024 上是 74.4、RL 是 67.6，GPU 小时 1,800 对 17,920，约为十分之一。Thinking Machines 的博客（2025 年 10 月，Kevin Lu 和 Thinking Machines 的同事）里，`Qwen3-8B-Base` 先在 40 万条 `OpenThoughts-3` 上 SFT，AIME 2024 是 60%，再 on-policy 蒸馏约 150 步到 70%；作者按 SFT 的曲线外推，只靠 SFT 要约 200 万条才到 70%；按 FLOPs 算，SFT 的数据现成（或者摊到很多次训练上）时 on-policy 蒸馏的成本是它的 1/9，把老师生成这些数据的成本也算上时约是 1/30。这一组的老师实际用的是 `Qwen3-8B`，算力按 `Qwen3-32B` 算。另一个实验里，`Qwen3-8B-Base` 先在 `DeepMath` 上用秩 128 的 LoRA 做 RL，再把训出的模型当老师、on-policy 蒸馏回同一个初始模型，梯度步数是 RL 的 1/7 到 1/10，博客估计算力是 RL 的 1/50 到 1/100。
+      - **稀疏和稠密怎么分工。** 2605.12483（6 位作者）提出一条经验原则：稀疏的序列级奖励（RL）用在能探索、能发现更好的行为的模型上，稠密的老师监督用来把这些行为压进更小的部署模型。部署的学生固定为 `Qwen3-1.7B` 时，先对 8B 的老师做 RL、再经前向 KL 预热和 on-policy 蒸馏，MATH-500 上是 79.3%，学生直接做 GRPO 是 75.9%，AIME 2024 上是 25.2% 对 19.8%（avg@16）；用 RL 之前的老师只有 71.5%，比直接做 GRPO 还差。
+      - **也能用来找回忘掉的能力。** 博客里 `Qwen3-8B` 在公司内部的文档（混 30% 的对话数据）上继续训以后，指令遵循（`IF-eval`）从 85% 掉到 79%；再用原来的 `Qwen3-8B` 当老师、在 `Tulu3` 的提示上 on-policy 蒸馏，回到 83%，内部文档的问答从 36% 到 41%。遗忘本身见「灾难性遗忘：怎样测、为什么 SFT 忘得多、怎样缓解」那一页。
+      - **代价。** 要有一个更强、分词器相同的老师，训练时老师和学生都要在线；学生学的是老师在它走到的状态上的分布，这个目标的最小值就是学生和老师一样，单靠它学不到老师没有的东西（这是从目标推出来的，不是论文里测的）；学生一开始和老师差得太远时，信号很差。
+      - **追问：要多少条提示？** 2026 年的 2609.04172（13 位作者，只看了摘要）：摘要说只在一条提示上训，on-policy 蒸馏也能持续提高几百步，恢复全量数据的大部分收益。摘要用状态覆盖率解释，即全量数据训练走到的状态里、这组提示的 rollout 能走到的比例：一条提示已到 71.5%，16 条语义不同的提示到 98.9%，追平全量数据。摘要还说，对齐的速度不管是一条还是全量数据都同样地变慢，作者的说法是数据喂得过多、算法跟不上。
+      - **追问：先蒸馏再 RL 呢？** 2026 年的 2609.28145（29 位作者，只看了摘要，v2）：摘要说，同样的 RL 设置下，先用 on-policy 蒸馏初始化的学生最后比直接 RL 或者先 SFT 再 RL 都好，这个优势在蒸馏本身没怎么提高准确率时也可能出现；反向 KL 的蒸馏在 RL 之前更好，前向 KL 的在 RL 之后反超，后面要接 RL 时，在他们的比较里偏向前向 KL。
+  - id: postdistill-fail
+    type: 开放
+    q: on-policy 蒸馏什么时候不灵？自蒸馏里给老师看的特权信息起什么作用？
+    a: |
+      - **两个条件。** 2604.13016（11 位作者）的总结：学生和老师的思维方式要兼容，不兼容时即使老师分数更高，逐 token 的信号也弱；老师要有学生训练时没见过的能力，分数高不等于有新的知识（§3）。例子是反过来蒸馏：`JustRL-1.5B` 是在 `R1-Distill-1.5B` 上做 RL 得到的，拿它当学生，分别蒸馏向 `R1-Distill-1.5B` 和分数略高于它的 `R1-Distill-7B`，两次训练几乎分不开，学生都退回到 RL 之前的水平。作者的解释是在学生走到的状态上，同一家族的 1.5B 和 7B 给出的局部分布几乎一样（§3.3）。
+      - **成功时是什么样。** 在学生走到的状态上，学生和老师概率最高的前 16 个 token 重合得越来越多（重合率从约 72% 到 91% 以上），两边各自有 97% 到 99% 的概率落在这一小组共有的 token 上，只优化这些共有的 token 就够了（§4、附录 B.1）；失败的训练里重合率从一开始就不涨。补救是先在老师的回答上 SFT 做冷启动再 on-policy 蒸馏，以及用和老师后训练数据对齐的提示，再混进别的提示，防止熵塌缩（§5）。这些都只在数学推理、7B 以下的模型上。
+      - **老师的熵高时。** 2603.07079（8 位作者，ICML 2026）：反向 KL 找峰的性质在老师的分布熵高时降低生成的多样性，信号也不稳。它在老师的 token 熵超过 0.8 的位置加上前向 KL（用老师的前 16 个 token 算），老师是不开思考的 `Qwen3-8B`；六个数学基准上 Pass@8 的平均，`Qwen3-0.6B-Base`、`Qwen3-1.7B-Base`、`Qwen3-4B-Base` 比 on-policy 蒸馏的基线分别高 1.37、2.39、5.05（§5.2）。
+      - **自蒸馏和特权信息。** 不用别的老师，同一个模型给老师一侧多看学生看不到的东西。on-policy 自蒸馏（2601.18734，7 位作者，ICML 2026）给老师看验证过的推理链或标准答案，学生只看题目，在学生自己的回答上逐 token 最小化两者的散度，梯度只走学生的 logits，老师固定为初始的模型，论文说这样训练更稳，也相当于不让模型离初始的太远（v4 §4.1）。`Qwen3-1.7B`、`Qwen3-4B`、`Qwen3-8B` 上它每道题只采一条、1024 个 token，GRPO 要 8 条、每条 16k；论文说在每个设置上都追平或超过 GRPO（v4 §4.2）。on-policy 的上下文蒸馏（2602.12275，5 位作者）把经验或系统提示放进老师的上下文，学生不看，在自己的轨迹上对带上下文的老师最小化反向 KL。
+      - **追问：特权信息要不要是对的？** 2026 年的 2611.35936（7 位作者，只看了摘要）：摘要说，在纯文本和视觉语言的数学推理上，（更大的）专家给的特权轨迹对不对，对 on-policy 自蒸馏大多无关紧要；SFT 却不同，在错的轨迹上 SFT 出的学生明显更差。摘要说，对的和错的上下文给出的逐 token 更新方向几乎一样，主要在最后答案的几个 token 上分开，这些 token 只占 loss 的很小一部分。同年的 2608.09228（4 位作者，只看了摘要）把配对的参考换成另一道题的题目和解答，摘要说在三个模型、三个数学基准上它比底座好，和原来的自蒸馏相当；同年的 2608.18271（2 位作者，只看了摘要）的摘要也说，正确的参考在不同的模型大小和数据集上没有稳定的好处，另一道题的解答在几个数学基准上还可能更好；同年的 2610.07842（2 位作者，只看了摘要）在 `Qwen2.5-7B` 上比较，摘要说固定来源、只换特权上下文的内容（示范、反馈或改写）时，离底座的 KL 的中位数变化的范围比固定内容、只换来源时宽，两个范围之比在逐 token 的 KL 上是 5.1，在逐序列的 KL 上是 2.2，摘要的说法是特权上下文和策略漂移多远、往哪漂有关。
+      - **追问：老师和学生是不是同源，有关系吗？** 2026 年的 2608.16647（16 位作者，只看了摘要）：摘要说同源的老师和学生，学生在别的语言、不同的推理长度甚至别的领域上也接近老师，跨源的大多只拟合训练的分布；把几个领域的专家老师合起来时，按领域路由提示也限制不住每个老师的影响，能力之间随混合比例此消彼长。摘要还说迁移的是老师的推理行为，不是具体题目的答案，所以训练题的难度几乎没关系，连老师自己也解不出的题都有用。多老师的 on-policy 蒸馏用来分开思考的档位，见「思考 / 不思考混合模式与推理强度」那一页；它对 pass@k 的影响，见「RL 能否扩展推理能力：pass@k 之争」那一页。
+      - **追问：老师最看好的 token 一定对学生最好吗？** 2026 年的 2612.21617（6 位作者，只看了摘要）：摘要说，老师排得靠后的 token 有时反而更好，在学生熵高、学生和老师的 KL 小的前缀上尤其如此；它在挑出的前缀上按估计的学生续写成功率，把老师的目标分布往成功率高的 token 偏一点（`SCOUT-OPD`）。摘要说，`Qwen3-8B` 当老师，六个数学基准上 0.6B、1.7B、4B 的 Qwen3 学生的宏平均 Pass@8 比原来的 on-policy 蒸馏高 2.95、4.20、4.66 个百分点；只改了约 0.004% 的 token，训练成本是三种用结果来纠正的 on-policy 蒸馏的 1/2.0 到 1/7.6。
+  - id: postdistill-code
+    type: 手撕
+    q: 用 PyTorch 写带温度的 logit 蒸馏损失，以及 on-policy 蒸馏的逐 token 奖励和损失。奖励为什么要 detach？折扣取 0 时期望梯度是什么？
+    a: |
+      - **代码。** `student_logits`、`teacher_logits` 的形状是 $(B, T, V)$，`tokens` 是学生采到的 token，形状是 $(B, T)$：
+
+        ```python
+        import torch.nn.functional as F
+
+        def logit_kd_loss(student_logits, teacher_logits, tau=1.0):
+            log_s = F.log_softmax(student_logits / tau, dim=-1)
+            log_t = F.log_softmax(teacher_logits / tau, dim=-1)
+            kl = (log_t.exp() * (log_t - log_s)).sum(-1)
+            return tau**2 * kl.mean()
+
+        def opd_loss(student_logits, tokens, teacher_logits):
+            idx = tokens.unsqueeze(-1)
+            logp_s = F.log_softmax(student_logits, -1).gather(-1, idx).squeeze(-1)
+            logp_t = F.log_softmax(teacher_logits, -1).gather(-1, idx).squeeze(-1)
+            r = (logp_t - logp_s).detach()  # 老师比学生更看好这个 token 时为正
+            return -(r * logp_s).mean()
+        ```
+
+      - **要点。** 两边的 logits 都除以 $\tau$，再乘 $\tau^2$，梯度的量级才大致不随 $\tau$ 变，见「预训练蒸馏：用老师的 logits 训小模型」那一页；前向 KL 在整个词表上求和，不是只在采到的 token 上。奖励是 $\log p_T - \log p_S$，符号反了学生就往远离老师的方向走。
+      - **为什么 detach。** 损失是 $-r\log p_S$，$r$ 只该是乘在 $\nabla\log p_S$ 前面的权重。不 detach 时 $r$ 里的 $-\log p_S$ 也被求导，梯度多出 $\log p_S\,\nabla\log p_S$ 一项，按学生的概率取期望是 $-\nabla H(p_S)$（$H$ 是熵），优化的就不再是反向 KL 了。
+      - **期望梯度。** 折扣取 0 时每个 token 只乘自己的奖励。在一个前缀上对学生的 token 取期望，$\sum_v p_S(v)\,\nabla[-r(v)\log p_S(v)] = \nabla\mathrm{KL}(p_S\|p_T)$，就是这个位置上整个词表的反向 KL 的梯度，单个样本是它的无偏估计。本页的测试在固定的小张量上按学生的概率给每个 token 加权，和 `reverse_kl` 用 autograd 求出的梯度对上。
+papers:
+  - { title: "Sequence-Level Knowledge Distillation", arxiv: "1606.07947", year: 2016 }
+  - { title: "MiniLLM: On-Policy Distillation of Large Language Models", arxiv: "2306.08543", year: 2023 }
+  - { title: "On-Policy Distillation of Language Models: Learning from Self-Generated Mistakes", arxiv: "2306.13649", year: 2023 }
+  - { title: "DistiLLM: Towards Streamlined Distillation for Large Language Models", arxiv: "2402.03898", year: 2024 }
+  - { title: "Qwen3 Technical Report", arxiv: "2505.09388", year: 2025 }
+  - { title: "On-Policy Distillation (Thinking Machines Lab)", url: "https://thinkingmachines.ai/blog/on-policy-distillation/", year: 2025 }
+  - { title: "Self-Distilled Reasoner: On-Policy Self-Distillation for Large Language Models", arxiv: "2601.18734", year: 2026 }
+  - { title: "On-Policy Context Distillation for Language Models", arxiv: "2602.12275", year: 2026 }
+  - { title: "Entropy-Aware On-Policy Distillation of Language Models", arxiv: "2603.07079", year: 2026 }
+  - { title: "A Survey of On-Policy Distillation for Large Language Models", arxiv: "2604.00626", year: 2026 }
+  - { title: "Rethinking On-Policy Distillation of Large Language Models: Phenomenology, Mechanism, and Recipe", arxiv: "2604.13016", year: 2026 }
+  - { title: "KL for a KL: On-Policy Distillation with Control Variate Baseline", arxiv: "2605.07865", year: 2026 }
+  - { title: "Beyond GRPO and On-Policy Distillation: An Empirical Sparse-to-Dense Reward Principle for Language-Model Post-Training", arxiv: "2605.12483", year: 2026 }
+  - { title: "Rethinking the Role of Temperature in Large Language Model Distillation", arxiv: "2606.00306", year: 2026 }
+  - { title: "β-OPSD: Deriving with Policy Optimization, Training with Self-Distillation", arxiv: "2607.28582", year: 2026 }
+  - { title: "Privileged Solutions or Context-Induced Teacher Behavior? Dissecting On-Policy Self-Distillation", arxiv: "2608.09228", year: 2026 }
+  - { title: "Rethinking Reverse KL as Adaptive Entropy Distillation", arxiv: "2608.14685", year: 2026 }
+  - { title: "Every Coin Has Two Sides: On the Dual Nature of Generalization in On-Policy Distillation of Large Language Models", arxiv: "2608.16647", year: 2026 }
+  - { title: "Rethinking Privileged Information in On-Policy Self-Distillation", arxiv: "2608.18271", year: 2026 }
+  - { title: "Rethinking On-Policy Distillation of Large Language Models II: One Training Example", arxiv: "2609.04172", year: 2026 }
+  - { title: "GVPO++: Group Variance Policy Optimization for LLM Post-Training and On-Policy Distillation", arxiv: "2609.21432", year: 2026 }
+  - { title: "RL Starts before RL: On Policy Distillation for Better Reinforcement Learning", arxiv: "2609.28145", year: 2026 }
+  - { title: "Privileged Context as Drift in On-Policy Self-Distillation", arxiv: "2610.07842", year: 2026 }
+  - { title: "On-Policy Distillation Teaches New Skills but Not New Knowledge", arxiv: "2610.09639", year: 2026 }
+  - { title: "Reverse-KL Policy Distillation: Statistical Guarantees and Limits", arxiv: "2610.30844", year: 2026 }
+  - { title: "Don't Discard Your Rollouts: Reusing Teacher RL Traces for Student Distillation", arxiv: "2611.26803", year: 2026 }
+  - { title: "On-Policy Self-Distillation Does Not Require Verified Privileged Information", arxiv: "2611.35936", year: 2026 }
+  - { title: "Beyond Teacher Preference: Adapting On-Policy Distillation to Student Capability", arxiv: "2612.21617", year: 2026 }
+related: [pretraining-distillation, sft-data-synthesis, catastrophic-forgetting, hybrid-thinking]
+reviewed: false
+updated: 2026-12-20
+---
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import DistillExplorer from '@/components/viz/DistillExplorer';
+
+## 直觉
+
+预训练以后，要把大模型的能力交给小模型，有三种做法。第一种让老师写回答，学生在这些回答上做 SFT，叫序列级蒸馏，R1 的小模型只做了这一步，Qwen3 的小模型把它当第一步。第二种在固定的回答上，让学生每个位置在整个词表上的分布去对齐老师的，叫 logit 蒸馏，要老师的 logits，也要同一个分词器。第三种让学生自己写回答，老师给学生写的每个 token 打分，学生在自己走到的地方向老师靠，叫 on-policy 蒸馏。
+
+前两种只在老师或者数据的前缀上训。学生生成时，一步和老师不一样就走到了没见过的前缀，错误会累积。on-policy 蒸馏的监督正好落在学生会走到的地方；它的梯度是把 $\log p_T - \log p_S$ 当奖励的策略梯度，每个 token 一个奖励，老师只做一次前向，所以比 RL 省得多。
+
+<mark>学生的表达力不够时，散度的方向决定它学成什么样：前向 KL 要学生在老师有概率的地方都给概率，学生摊开、盖住老师的每个峰；反向 KL 只看学生给概率的地方，学生集中到一个峰上。on-policy 蒸馏一般用逐 token 的反向 KL，但学生和老师的思维方式差得太远，或者老师没有新东西可教时，它就不灵。</mark>
+
+预训练阶段的 logit 蒸馏、温度和 $\tau^2$、只存前 $k$ 个，见「预训练蒸馏：用老师的 logits 训小模型」那一页。R1 和 Qwen3 的蒸馏数字见「R1 式 RL：推理模型是怎么训出来的」那一页。KL 放进 reward 的 $k_1$，见「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页。on-policy 和 off-policy 怎样区分，见「on-policy、off-policy 与 offline RL」那一页。
+
+## 图示
+
+<DistillExplorer client:visible />
+
+老师是 12 个 token 上编的分布，两个高斯形的峰，左边的是主峰。学生只能是一个高斯形的峰，在峰的位置和 σ 的网格上逐个试，挑出前向 KL 最小和反向 KL 最小的两个。默认（峰距 5、主峰占比 70%）时，老师给的概率不到 1% 的 6 个 token 一共只有 1.9%；前向 KL 最小的学生峰在 5.25、σ = 2.75，在它们上面放了 41.7%，反向 KL 最小的学生峰在 4.00、σ = 0.75，贴着主峰，只放了 3.1%。主峰占比调到 90% 时，前向的学生往主峰挪（峰在 4.50），反向的还在 4.00，反向 KL 降到 0.110。
+
+<Callout type="warn">
+
+示意：真实的词表常有十几万个 token，学生是同一个网络在每个位置给出的分布，不是只有两个参数的一个峰；表达力够时，两个方向的最小值都是老师本身。图只说明容量受限的学生在两个方向下各偏向什么。
+
+</Callout>
+
+## 推导
+
+**记号。** $x$ 是提示，$y = (y_1, \dots, y_T)$ 是回答，$y_{<t}$ 是第 $t$ 个 token 之前的部分。$\pi_\theta$ 是学生（参数是 $\theta$），$\pi_T$ 是老师，$\pi(y) = \prod_t \pi(y_t \mid x, y_{<t})$。一个位置上学生和老师在词表上的分布记作 $p_S$、$p_T$，词表大小是 $V$，$v$ 是其中一个 token，$\tau$ 是温度，$p_S^\tau$、$p_T^\tau$ 是两边的 logits 都除以 $\tau$ 以后的分布，和「预训练蒸馏：用老师的 logits 训小模型」那一页一样。$r_t$ 是第 $t$ 个 token 的奖励，$R(y)$ 是整条回答的奖励，$L(\theta)$ 是序列上的反向 KL。$\lambda$ 是 GKD（Generalized Knowledge Distillation，广义知识蒸馏）里学生生成的数据所占的比例。$k_1$ 是「KL 估计器（k1/k2/k3）与 KL 放在哪里」那一页的 $k_1$ 估计器，用一个样本上两个分布的 $\log$ 概率之差估计 KL。
+
+**两个方向。** 一个位置上，
+
+$$
+\mathrm{KL}(p_T\|p_S) = \sum_{v=1}^{V} p_T(v)\log\frac{p_T(v)}{p_S(v)}
+$$
+
+按老师的概率加权，是 logit 蒸馏用的前向 KL。反过来
+
+$$
+\mathrm{KL}(p_S\|p_T) = \sum_{v=1}^{V} p_S(v)\log\frac{p_S(v)}{p_T(v)}
+$$
+
+按学生的概率加权，是反向 KL。带温度时两边的 logits 都除以 $\tau$，前向 KL 再乘 $\tau^2$。
+
+**序列上的梯度。** 令 $R(y) = \log\pi_T(y) - \log\pi_\theta(y)$，序列上的反向 KL 是
+
+$$
+L(\theta) = -\mathbb E_{y \sim \pi_\theta}\big[R(y)\big]
+$$
+
+期望里的分布也依赖 $\theta$。写成对 $y$ 的和，用 $\nabla\pi_\theta = \pi_\theta\nabla\log\pi_\theta$ 求导；$R$ 本身的梯度那一项是 $\mathbb E[\nabla\log\pi_\theta(y)] = \sum_y\nabla\pi_\theta(y) = 0$，剩下
+
+$$
+\nabla L = -\mathbb E\big[R(y)\,\nabla\log\pi_\theta(y)\big]
+$$
+
+这是奖励为 $R$、不对 $R$ 求导的策略梯度。
+
+**按 token 拆开。** $\log\pi(y) = \sum_t\log\pi(y_t \mid x, y_{<t})$，所以 $R(y) = \sum_t r_t$，
+
+$$
+r_t = \log p_T(y_t) - \log p_S(y_t)
+$$
+
+这里的 $p_T$、$p_S$ 是第 $t$ 个位置、前缀 $y_{<t}$ 下的分布。$t' < t$ 的 $r_{t'}$ 只依赖 $y_{t'}$ 和它之前的 token，和 $\nabla\log p_S(y_t)$ 相乘以后期望为 0，所以第 $t$ 个 token 乘的是 $\sum_{t' \ge t} r_{t'}$。折扣取 0 时只乘 $r_t$，对 $y_t \sim p_S$ 取期望，
+
+$$
+\mathbb E_{y_t}\big[-r_t\,\nabla\log p_S(y_t)\big] = \nabla\mathrm{KL}(p_S\|p_T)
+$$
+
+就是这个位置上逐 token 反向 KL 的梯度（前缀当作固定的）。又因为 $\mathbb E_{y_t}[r_t] = -\mathrm{KL}(p_S\|p_T)$，$-r_t$ 是这个 KL 的一个无偏估计，就是 $k_1$。
+
+## 手撕
+
+CPU 上的 PyTorch：`seq_kd_loss` 是在老师的 token 上的交叉熵（序列级），`logit_kd_loss` 是带温度、乘 $\tau^2$ 的前向 KL，`token_reward` 是逐 token 的 $\log p_T - \log p_S$，`opd_loss` 用不传梯度的奖励乘 $\log p_S$，`reverse_kl` 是在整个词表上精确算的逐 token 反向 KL，用来对照。`logit_kd_loss` 用到的 `_check_tau`（温度不是正数时报错）在文件开头；文件末尾的常量和 `teacher`、`student`、`kl`、`fit`、`low_tokens`、`pct`、`figure` 只用 `math` 算出图里的读数，和 `src/lib/post-distill.ts` 逐个对上，不在下面显示的部分。测试核对序列级蒸馏就是交叉熵，前向 KL 的方向、两边的温度和 $\tau^2$，对学生 logits 的梯度是 $\tau(p_S^\tau - p_T^\tau)$，奖励的符号，损失里的奖励不传梯度，按学生的概率取期望以后梯度等于 `reverse_kl` 的梯度，网格的两端，以及图里的读数。
+
+<AnnotatedCode src="sft-peft/post_training_distillation.py" region="main" />
