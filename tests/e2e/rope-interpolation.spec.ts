@@ -135,8 +135,8 @@ test('each linked line lights its part of the figure (a method’s line only whi
     await point(line.locator('span').first(), mobile);
     await expect(fig.locator('[data-hl-on]'), key).toHaveCount(n);
     await expect(page.locator('[data-hl-on]'), key).toHaveCount(n + 1);
-    // 图例没有 key，点亮任何一组时变淡
-    await expect(fig.locator('.rpi__key'), key).toHaveCSS('opacity', '0.25');
+    // 图例讲的是柱子：点亮柱子（pi、ntk、yarn）时不变淡，点亮两条虚线（ramp）或温度那一行（temp）时变淡
+    await expect(fig.locator('.rpi__key'), key).toHaveCSS('opacity', key === 'ramp' || key === 'temp' ? '0.25' : '1');
   }
   // 显示 PI 时，NTK-aware 的那一行在图里没有东西可亮
   {
@@ -216,7 +216,7 @@ test('the code is the required solution of the page, the page has six questions 
   await expect(page.locator('#gl-rope .gl-pop__link')).toHaveCount(0); // RoPE 仍然指向 rope 那一页
 });
 
-test('the bars take the accent and the out-of-range ones the warning colour of their legend swatches, and pointing at a group outlines it in --link-hl, shades its readout row and dims the rest while its hit shapes stay clear, in dark mode and again in light mode', async ({ page }, info) => {
+test('the bars take the accent and the out-of-range ones the warning colour of their legend swatches, and pointing at a group shades its readout row and dims the rest (the bars keep their own colours with no outline, the two dashed lines turn into solid --link-hl lines, the legend dims only while something other than the bars is lit) while its hit shapes stay clear, in dark mode and again in light mode', async ({ page }, info) => {
   test.slow();
   const mobile = info.project.name === 'mobile';
   const style = (loc: Locator, prop: 'fill' | 'stroke' | 'color' | 'opacity') => loc.evaluate((el, p) => getComputedStyle(el)[p], prop);
@@ -250,21 +250,23 @@ test('the bars take the accent and the out-of-range ones the warning colour of t
     // 没点亮时：读数行没有底色，什么都不变淡
     await expect(methodRow, scheme).toHaveCSS('background-color', CLEAR);
     await expect(ramp, scheme).toHaveCSS('opacity', '1');
-    // 真的用指针指着柱子（落到透明的矩形上）：柱子描 2.5px 的 --link-hl，透明的矩形没有边、照样接指针，
-    // 这个方法的那一行读数有底色，温度一行没有，斜坡和图例变淡
+    // 真的用指针指着柱子（落到透明的矩形上）：柱子保持自己的填充色、不描边（站点规则给的 2.5px 的 stroke-width 还在，但 stroke 是 none），透明的矩形没有边、照样接指针，
+    // 这个方法的那一行读数有底色，温度一行没有，斜坡变淡、图例不变淡
     const hit = bars.locator('rect.rpi__hit');
     await hit.scrollIntoViewIfNeeded();
     await point(hit, mobile);
     await expect(bars, scheme).toHaveAttribute('data-hl-on', '');
-    await expect(bars.locator('rect.rpi__bar').first(), scheme).toHaveCSS('stroke', hl);
-    await expect(bars.locator('rect.rpi__bar').first(), scheme).toHaveCSS('stroke-width', '2.5px');
+    await expect(bars.locator('rect.rpi__bar').first(), scheme).toHaveCSS('stroke', 'none');
+    await expect(out, scheme).toHaveCSS('stroke', 'none');
+    expect(await style(bar, 'fill'), scheme).toBe(accent);
+    expect(await style(out, 'fill'), scheme).toBe(warn);
     await expect(hit, scheme).toHaveCSS('stroke', 'none');
     await expect(hit, scheme).toHaveCSS('fill', CLEAR);
     await expect(hit, scheme).toHaveCSS('pointer-events', 'all');
     await expect(methodRow, scheme).not.toHaveCSS('background-color', CLEAR);
     await expect(tempRow, scheme).toHaveCSS('background-color', CLEAR);
     await expect(ramp, scheme).toHaveCSS('opacity', '0.25');
-    await expect(fig.locator('.rpi__key'), scheme).toHaveCSS('opacity', '0.25');
+    await expect(fig.locator('.rpi__key'), scheme).toHaveCSS('opacity', '1');
     // 指着斜坡的一条虚线：两条虚线变成 2.5px 的 --link-hl 实线，透明的粗线 12px 宽、只在描边上接指针，柱子变淡
     await pointAtBound(page, ramp.locator('line.rpi__hitline').first(), mobile);
     await expect(ramp, scheme).toHaveAttribute('data-hl-on', '');
@@ -278,7 +280,12 @@ test('the bars take the accent and the out-of-range ones the warning colour of t
     await expect(hitline, scheme).toHaveCSS('stroke-width', '12px');
     await expect(hitline, scheme).toHaveCSS('pointer-events', 'stroke');
     await expect(bars, scheme).toHaveCSS('opacity', '0.25');
+    await expect(fig.locator('.rpi__key'), scheme).toHaveCSS('opacity', '0.25');
     await expect(methodRow, scheme).toHaveCSS('background-color', CLEAR);
+    // 指着温度那一行：图例也变淡
+    await point(tempRow, mobile);
+    await expect(tempRow, scheme).not.toHaveCSS('background-color', CLEAR);
+    await expect(fig.locator('.rpi__key'), scheme).toHaveCSS('opacity', '0.25');
   }
 });
 

@@ -2297,8 +2297,10 @@ html[data-hl-active] .viz-svg .ptd__key { opacity: 0.25; }
 .viz-svg .rpi__hit, .viz-svg [data-hl-on] .rpi__hit { fill: transparent; stroke: none; pointer-events: all; }
 .viz-svg .rpi__hitline, .viz-svg [data-hl-on] .rpi__hitline { stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
 .viz-svg [data-hl-on] .rpi__bound { stroke: var(--link-hl); stroke-width: 2.5px; stroke-dasharray: none; }
-/* 图例没有 key：点亮任何一组时跟着变淡 */
-html[data-hl-active] .viz-svg .rpi__key { opacity: 0.25; }
+/* 点亮的柱子保持自己的填充色、不描边：64 根柱子只有 3.4 宽、隔 5.2，2.5px 的描边会把 1.8 的缝糊死，还和警示色的填充一个颜色；亮的状态靠别的组变淡和读数那一行的底色来看 */
+.viz-svg [data-hl-on] .rpi__bar, .viz-svg [data-hl-on] .rpi__bar--oob { stroke: none; }
+/* 图例没有 key：点亮柱子时不变淡（它讲的就是这些柱子），点亮别的组时跟着变淡 */
+html[data-hl-active]:not(:has(.rpi__bars[data-hl-on])) .viz-svg .rpi__key { opacity: 0.25; }
 .rpi__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
 .rpi__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .rpi__read b { color: var(--accent); white-space: nowrap; }

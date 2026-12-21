@@ -326,3 +326,120 @@ describe('ScalePlot', () => {
     for (const bad of [-1, 1.5]) expect(() => rsReadouts(0, bad)).toThrow(`scale index ${bad} out of range`);
   });
 });
+
+// D230：评审 13a Task 1 的重要问题 2——aria-label、整段说明、类名、命中矩形和网格、第三行读数、rsxBound 和 rsOutOfRange 的参数
+const NOTE =
+  '设定：每个注意力头 d = 128 维、64 对，base b = 10⁴，训练长度 L = 4096，要扩到 sL。柱子是第 i 对的角频率改成了原来的几倍（θ′ᵢ/θᵢ，往下每一格再乘上 1/2）。PI 把位置 m 换成 m/s，等于每一对的频率都除以 s；NTK-aware 把 base 换成 b 乘上 s 的 d/(d − 2) 次方，最高频的一对不动、最低频的一对正好除以 s；YaRN 按 rᵢ = L/λᵢ 分段（rᵢ 是第 i 对在训练长度里转的圈数，λᵢ = 2π/θᵢ 是它的波长），两条虚线是它的斜坡的两端：rᵢ > β = 32 的对不动，rᵢ < α = 1 的对除以 s，中间按 rᵢ 线性过渡（α、β 是 YaRN 论文给 Llama 系列的值，论文说要按模型调）。警示色的柱子在 L 内转不满一圈，到长度 sL 时角度 sL·θ′ᵢ 又超过了训练时最大的 L·θᵢ。数都按这个设定精确算出，不是测出来的效果。';
+const ariaOf = (html: string) => /<svg class="viz-svg"[^>]* aria-label="([^"]*)"/.exec(html)?.[1];
+
+describe('D230: what the markup says, whole', () => {
+  it('the board’s aria-label, whole, for each method (hi and lo, keep and oob each in their own place, with the A1 qualifiers)', () => {
+    const tail = '在 L 内转不满一圈、到长度 sL 时转过训练时没见过的角度的';
+    expect(ariaOf(render(0, 2))).toBe(`PI、s = 8：最高频的一对乘上 1/8，最低频的一对乘上 1/8；不动的 0 对，除以 s 的 64 对，${tail} 0 对`);
+    expect(ariaOf(render(1, 2))).toBe(`NTK-aware、s = 8：最高频的一对乘上 1，最低频的一对乘上 1/8；不动的 1 对，除以 s 的 1 对，${tail} 17 对`);
+    expect(ariaOf(render(1, 4))).toBe(`NTK-aware、s = 32：最高频的一对乘上 1，最低频的一对乘上 1/32；不动的 1 对，除以 s 的 1 对，${tail} 17 对`);
+    expect(ariaOf(render(2, 2))).toBe(`YaRN、s = 8：最高频的一对乘上 1，最低频的一对乘上 1/8；不动的 21 对，除以 s 的 18 对，${tail} 0 对`);
+    // 标签和下面的读数是同一组数
+    const ntk = render(1, 2);
+    expect(ntk).toContain('不动的 1 对，除以 s 的 1 对，');
+    expect(v(ntk, 'keep')).toBe('1\u00a0对');
+    expect(v(ntk, 'full')).toBe('1\u00a0对');
+    expect(v(ntk, 'oob')).toBe('17\u00a0对');
+  });
+
+  it('the explorer’s own label, and the note whole (every clause, A2’s 「论文说要按模型调」 included)', () => {
+    const html = renderToStaticMarkup(<RopeScaleExplorer />);
+    expect(html).toContain('<figure class="viz-explorable" aria-label="三种 RoPE 插值怎样改每一对维度的频率：拖动方法和倍数 s，看 64 对维度各自的 θ′ᵢ/θᵢ、YaRN 的斜坡的两端和读数">');
+    // React 把 > 和 < 写成 &gt; 和 &lt;
+    expect(/<p class="rpi__note">([^<]*)<\/p>/.exec(html)?.[1].replaceAll('&gt;', '>').replaceAll('&lt;', '<')).toBe(NOTE);
+    expect(NOTE.endsWith('（α、β 是 YaRN 论文给 Llama 系列的值，论文说要按模型调）。警示色的柱子在 L 内转不满一圈，到长度 sL 时角度 sL·θ′ᵢ 又超过了训练时最大的 L·θᵢ。数都按这个设定精确算出，不是测出来的效果。')).toBe(true);
+  });
+
+  it('the classes the CSS and the E2E use occur the right number of times', () => {
+    const html = renderToStaticMarkup(<RopeScaleExplorer />);
+    const once = ['rpi__bars', 'rpi__ramp', 'rpi__key', 'rpi__read', 'rpi__note', 'rpi__hit'];
+    for (const c of once) expect([c, count(html, new RegExp(`class="${c}"`, 'g'))]).toEqual([c, 1]);
+    expect(count(html, /class="rpi"/g)).toBe(1);
+    expect(count(html, /class="rpi__hitline"/g)).toBe(2);
+    expect(count(html, /class="rpi__bound"/g)).toBe(2);
+    expect(count(html, /class="rpi__blabel"/g)).toBe(2);
+    expect(count(html, /class="rpi__grid"/g)).toBe(6);
+    expect(count(html, /class="rpi__row-read"/g)).toBe(4);
+    expect(count(html, /class="rpi__rowname"/g)).toBe(2);
+    expect(count(html, /class="rpi__tick"/g)).toBe(10);
+    expect(count(html, /class="rpi__name"/g)).toBe(2);
+    expect(count(html, /class="rpi__swatch rpi__bar/g)).toBe(2);
+    expect(count(html, /class="rpi__bar( rpi__bar--oob)?" data-i=/g)).toBe(64);
+    // 联动 key：柱子那一组、斜坡那一组、第一行读数、温度那一行
+    expect(html).toContain('<g class="rpi__bars" data-hl="pi">');
+    expect(html).toContain('<g class="rpi__ramp" data-hl="ramp">');
+    expect(html).toContain('<p class="rpi__row-read" data-hl="pi">');
+    expect(html).toContain('<p class="rpi__row-read" data-hl="temp">');
+    expect(html).toContain('<div class="rpi__read">');
+  });
+
+  it('the hit rectangle covers the 64 slots and the 5 octaves exactly, and the 6 grid lines span the same width at every octave', () => {
+    const html = render(1, 2);
+    const hit = /<rect class="rpi__hit" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"><\/rect>/.exec(html)!;
+    expect(hit.slice(1).map(Number)).toEqual([RSX.X0, RSX.Y0, 64 * RSX.SLOT, 5 * RSX.OCT]);
+    expect(hit.slice(1).map(Number)).toEqual([46, 24, 332.8, 110]);
+    const grid = [...html.matchAll(/<line class="rpi__grid" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"><\/line>/g)].map((m) => m.slice(1).map(Number));
+    expect(grid).toEqual(range(0, 5).map((k) => [46, 24 + 22 * k, 378.8, 24 + 22 * k]));
+    // 命中矩形在柱子的前面（先画），盖住柱子的整个范围
+    expect(html.indexOf('class="rpi__hit"')).toBeLessThan(html.indexOf('class="rpi__bar"'));
+    expect(RSX.X0 + 64 * RSX.SLOT).toBeGreaterThan(rsxX(63) + RSX.BAR);
+    expect(RSX.Y0 + 5 * RSX.OCT).toBeGreaterThanOrEqual(RSX.Y0 + Number(bars(render(0, 4))[0][6]));
+  });
+
+  it('readout sentence 3 says the pairs that never finish a turn (18) and the ones past the seen angles (17) apart under NTK-aware, where full is 1', () => {
+    expect(render(1, 2)).toContain('<p class="rpi__row-read">在 L 内转不满一圈的 18 对里，有 <b data-v="oob">17\u00a0对</b>到长度 sL 时转过训练时没见过的角度</p>');
+    expect(render(1, 0)).toContain('<p class="rpi__row-read">在 L 内转不满一圈的 18 对里，有 <b data-v="oob">17\u00a0对</b>到长度 sL 时转过训练时没见过的角度</p>');
+    expect(render(0, 2)).toContain('<p class="rpi__row-read">在 L 内转不满一圈的 18 对里，有 <b data-v="oob">0\u00a0对</b>到长度 sL 时转过训练时没见过的角度</p>');
+    // 第 2 行的「整个除以 s」是 full（NTK-aware 里是 1），不是第 3 行的 18
+    expect(render(1, 2)).toContain('，整个除以 s 的 <b data-v="full">1\u00a0对</b>，');
+  });
+
+  it('rsxBound follows d and base: i = (d/2)·ln(L/(2πr))/ln b', () => {
+    const at = (r: number, d: number, base: number, L = 4096) => (d / 2) * (Math.log(L / (2 * Math.PI * r)) / Math.log(base));
+    expect(rsxBound(1, { ...RS_SETTING, base: 5e5 })).toBeCloseTo((64 * Math.log(4096 / (2 * Math.PI))) / Math.log(5e5), 12);
+    expect(rsxBound(1, { ...RS_SETTING, d: 64 })).toBeCloseTo(at(1, 64, 10000), 12);
+    expect(rsxBound(32, { ...RS_SETTING, d: 64, base: 5e5 })).toBeCloseTo(at(32, 64, 5e5), 12);
+    expect(rsxBound(1, { ...RS_SETTING, d: 64, base: 5e5 })).toBeCloseTo((32 * Math.log(4096 / (2 * Math.PI))) / Math.log(5e5), 12);
+    // 反过来：下标取在边界上，rsTurns 回到 r
+    for (const set of [RS_SETTING, { ...RS_SETTING, d: 64 }, { ...RS_SETTING, base: 5e5 }, { ...RS_SETTING, d: 64, base: 5e5, L: 8192 }]) {
+      const i = rsxBound(7, set);
+      expect(set.L / ((2 * Math.PI) / set.base ** (-(2 * i) / set.d))).toBeCloseTo(7, 9);
+    }
+  });
+
+  it('rsOutOfRange: r = 1 exactly is not “less than one turn”, d = 64 runs over 32 pairs, and a ratio just past 1 is still out of range', () => {
+    // L = 2π：第 0 对正好转 1 圈（r = 1），其余都不到 1 圈
+    const set = { ...RS_SETTING, L: 2 * Math.PI };
+    expect(rsTurns(0, 128, 10000, 2 * Math.PI)).toBe(1);
+    expect(rsTurns(1, 128, 10000, 2 * Math.PI)).toBeLessThan(1);
+    expect(rsOutOfRange(1, 8, set)).toEqual(range(1, 62));
+    expect(rsOutOfRange(0, 8, set)).toEqual([]);
+    // d = 64：只有 32 对，循环到 31 为止（到 64 的话 ropeTheta 会报错）；L = 4096、base = 10⁴ 时 r < 1 从第 23 对起
+    const d64 = { ...RS_SETTING, d: 64 };
+    expect(rsTurns(22, 64, 10000, 4096)).toBeGreaterThan(1);
+    expect(rsTurns(23, 64, 10000, 4096)).toBeLessThan(1);
+    expect(rsOutOfRange(1, 8, d64)).toEqual(range(23, 30));
+    expect(rsOutOfRange(0, 8, d64)).toEqual([]);
+    expect(rsOutOfRange(2, 8, d64)).toEqual([]);
+    // 余地很小的真超出也算：第 1 对 r ≈ 0.8，α 比它小 1e-6，斜坡 γ ≈ 3e-8，s·θ′/θ − 1 = γ(s − 1) ≈ 3e-8
+    const tiny = { d: 4, base: 100, L: 50, alpha: rsTurns(1, 4, 100, 50) - 1e-6, beta: 32 };
+    expect(rsTurns(1, 4, 100, 50)).toBeLessThan(1);
+    const g = yarnRamp(rsTurns(1, 4, 100, 50), tiny.alpha, tiny.beta);
+    expect(g).toBeGreaterThan(1e-8);
+    expect(g).toBeLessThan(1e-7);
+    expect(2 * rsRatio(2, 1, 2, tiny) - 1).toBeGreaterThan(1e-8);
+    expect(rsOutOfRange(2, 2, tiny)).toEqual([1]);
+    // 1e-12 的余地：s·(1/s) 在双精度里从不超过 1（对 5e7 个随机 s 和 2 到 199 的整数都试过），所以 PI 和 YaRN 里 r < α 的对永远不会因为末位误差进来，
+    // 把 1e-12 改成 0 没有任何输入能分出来；下面的 s 把常见的非 2 的幂都过一遍，并核对乘积确实不超过 1
+    for (const s of [3, 5, 6, 7, 10, 12, 49, 98, 1.1, 2.5, 33]) {
+      expect(s * (1 / s)).toBeLessThanOrEqual(1);
+      expect(rsOutOfRange(0, s)).toEqual([]);
+      expect(rsOutOfRange(2, s)).toEqual([]);
+    }
+  });
+});

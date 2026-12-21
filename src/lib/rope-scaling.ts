@@ -58,7 +58,8 @@ export function rsRatio(method: number, i: number, s: number, set: RsSetting = R
 export function rsOutOfRange(method: number, s: number, set: RsSetting = RS_SETTING): number[] {
   const out: number[] = [];
   for (let i = 0; i < set.d / 2; i++) {
-    // PI 和 YaRN 的 r < α 的对 s·θ′ᵢ/θᵢ 恰好是 1，浮点数可能差一个末位，所以留 1e-12 的余地
+    // PI 和 YaRN 的 r < α 的对 s·θ′ᵢ/θᵢ 在数学上恰好是 1，留 1e-12 的余地防末位误差；
+    // 实际上双精度的 s·(1/s) 从不超过 1（5×10⁷ 个随机 s 和 2 到 199 的整数都试过），所以这个余地在测试里分不出 0 和 1e-12，只防得住比它大的容差（单元测试用 γ ≈ 3×10⁻⁸ 的真超出钉住上界）
     if (rsTurns(i, set.d, set.base, set.L) < 1 && s * rsRatio(method, i, s, set) > 1 + 1e-12) out.push(i);
   }
   return out;
@@ -70,7 +71,7 @@ export function yarnMscale(s: number): number {
   return s <= 1 ? 1 : 0.1 * Math.log(s) + 1;
 }
 
-/** 图下面的读数：最高频和最低频那一对乘上几、不动 / 整个除以 s / 介于两者之间的对数、超出见过的角度的对、注意力的温度 */
+/** 图下面的读数（只给这张图用：设定固定为 RS_D、RS_BASE、RS_L，所以没有设定参数，循环的上界 RS_D / 2 也不随参数变）：最高频和最低频那一对乘上几、不动 / 整个除以 s / 介于两者之间的对数、超出见过的角度的对、注意力的温度 */
 export function rsReadouts(method: number, sIdx: number) {
   if (!(Number.isInteger(sIdx) && sIdx >= 0 && sIdx < RS_S.length)) throw new Error(`scale index ${sIdx} out of range`);
   const s = RS_S[sIdx];
