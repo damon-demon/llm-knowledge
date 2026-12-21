@@ -2451,3 +2451,27 @@ html[data-hl-active]:not(:has(.opx__walk[data-hl-on])):not(:has(.opx__curve[data
 .opx__read b { color: var(--accent); white-space: nowrap; }
 .opx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .opx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- WeightDecayExplorer（adamw-weight-decay 的 Explorable；数据和几何在 src/lib/weight-decay.ts） ---------- */
+/* 两条曲线和两条横的虚线都细：各垫一条透明的粗线接指针，看得见的线、圆点、刻度自己不接 */
+/* 图例没有 key：三对各讲一两组（实线是两条曲线，虚线是 1 − 1/e 和平衡值，圆点是 k = τ），点亮的组里没有它讲的东西时那一对变淡 */
+.viz-svg .wdx__name, .viz-svg .wdx__title { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .wdx__ytick, .viz-svg .wdx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .wdx__name, .viz-svg .wdx__title, .viz-svg .wdx__ytick, .viz-svg .wdx__tick { pointer-events: none; }
+.wdx__frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.wdx__grid { stroke: var(--border); stroke-width: 1; }
+.wdx__line { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.wdx__ref { stroke: var(--viz-muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.wdx__dot { fill: var(--text); stroke: var(--surface); stroke-width: 1; }
+.viz-svg .wdx__frame, .viz-svg .wdx__grid, .viz-svg .wdx__line, .viz-svg .wdx__ref, .viz-svg .wdx__dot, .viz-svg .wdx__swatch { pointer-events: none; }
+.viz-svg .wdx__hitline, .viz-svg [data-hl-on] .wdx__hitline { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
+.viz-svg [data-hl-on] .wdx__line, .viz-svg [data-hl-on] .wdx__ref { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .wdx__dot { fill: var(--link-hl); stroke: var(--text); stroke-width: 1px; }
+.wdx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.wdx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.wdx__read b { color: var(--accent); white-space: nowrap; }
+.wdx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active]:not(:has(.wdx__share[data-hl-on], .wdx__norm[data-hl-on])) .viz-svg .wdx__pair--line { opacity: 0.25; }
+html[data-hl-active]:not(:has(.wdx__tau[data-hl-on], .wdx__norm[data-hl-on])) .viz-svg .wdx__pair--ref { opacity: 0.25; }
+html[data-hl-active]:not(:has(.wdx__tau[data-hl-on])) .viz-svg .wdx__pair--dot { opacity: 0.25; }
+.wdx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
