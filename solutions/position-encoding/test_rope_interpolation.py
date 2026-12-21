@@ -74,6 +74,10 @@ def test_ntk_aware_keeps_pair_0_divides_the_last_pair_by_s_and_is_geometric_betw
     np.testing.assert_allclose(ntk_inv_freq(4, 10000.0, 8), [1.0, 0.01 / 8], rtol=0, atol=1e-15)
     with pytest.raises(ValueError, match='^NTK-aware needs d >= 4, got 2$'):
         ntk_inv_freq(2, 10000.0, 8)
+    # d 不是正偶数时和 TS 一样先报 d 的错（3 在 4 以下，也不报 NTK-aware 的错）
+    for bad in (3, 7, 0):
+        with pytest.raises(ValueError, match=f'^d must be a positive even integer, got {bad}$'):
+            ntk_inv_freq(bad, 10000.0, 8)
     with pytest.raises(ValueError, match='^the scale s must be at least 1, got 0.5$'):
         ntk_inv_freq(128, 10000.0, 0.5)
 
@@ -116,6 +120,8 @@ def test_yarn_keeps_21_pairs_divides_18_by_s_and_ramps_25_between():
     np.testing.assert_array_equal(yarn_inv_freq(128, 10000.0, 8, 4096, 1e-9, 1e-8), theta)
     with pytest.raises(ValueError, match='^the training length L must be positive, got 0$'):
         yarn_inv_freq(128, 10000.0, 8, 0)
+    with pytest.raises(ValueError, match='^the scale s must be at least 1, got 0.5$'):
+        yarn_inv_freq(128, 10000.0, 0.5, 4096)
 
 
 def test_s_equal_to_1_changes_no_frequency():
@@ -152,6 +158,8 @@ def test_dynamic_scaling_follows_the_current_length_and_does_nothing_below_the_t
     theta = inv_freq(128, 10000.0)
     np.testing.assert_allclose(dynamic_ntk_inv_freq(128, 10000.0, 4096, 4096), theta, rtol=0, atol=0)
     np.testing.assert_allclose(dynamic_ntk_inv_freq(128, 10000.0, 16384, 4096), ntk_inv_freq(128, 10000.0, 4), rtol=0, atol=0)
+    # 不到训练长度时 dynamic NTK 也不改频率
+    np.testing.assert_array_equal(dynamic_ntk_inv_freq(128, 10000.0, 1000, 4096), theta)
     # 长度从 4096 长到 16384 以后 base 变了：缓存里按旧 base 转过的 k 和现在的 q 对不上
     n = 3000
     old, new = n * dynamic_ntk_inv_freq(128, 10000.0, 4096, 4096), n * dynamic_ntk_inv_freq(128, 10000.0, 16384, 4096)
@@ -173,10 +181,15 @@ def test_the_index_linear_ramp_agrees_with_the_paper_only_at_the_two_ends():
     np.testing.assert_array_equal(index[46:], paper[46:])
     np.testing.assert_allclose([paper[32], index[32]], [0.280778, 0.596154], rtol=0, atol=1e-6)
     np.testing.assert_allclose(index[21:46], [1 - 7 / 8 * (i - 20) / 26 for i in range(21, 46)], rtol=0, atol=1e-12)
+    # 换 base、α、β：两端取整到第 14 和 32 对（b = 5×10⁵）、第 25 和 41 对（α = 2、β = 16）
+    t5 = inv_freq(128, 500000.0)
+    np.testing.assert_allclose(yarn_inv_freq_index_ramp(128, 500000.0, 8, 4096) / t5, [1 - 7 / 8 * min(max((i - 14) / 18, 0), 1) for i in range(64)], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(yarn_inv_freq_index_ramp(128, 10000.0, 8, 4096, 2.0, 16.0) / theta, [1 - 7 / 8 * min(max((i - 25) / 16, 0), 1) for i in range(64)], rtol=0, atol=1e-12)
 
 
 def test_the_figure_readouts_match_the_typescript_figure():
-    got = {(m, s): figure_readouts(m, s) for m in range(3) for s in SCALES}
+    # 第二个参数是「倍数 s」的档位 0 到 4，和 TS 的 rsReadouts 一样
+    got = {(m, s): figure_readouts(m, i) for m in range(3) for i, s in enumerate(SCALES)}
     for s in SCALES:
         assert got[0, s] == {'hi': f'1/{s}', 'lo': f'1/{s}', 'keep': 0, 'full': 64, 'mid': 0, 'incomplete': 18, 'oob': 0, 'temp': None}
         assert {k: got[1, s][k] for k in ('hi', 'lo', 'keep', 'full', 'mid', 'oob', 'temp')} == {'hi': '1', 'lo': f'1/{s}', 'keep': 1, 'full': 1, 'mid': 62, 'oob': 17, 'temp': None}
@@ -184,5 +197,9 @@ def test_the_figure_readouts_match_the_typescript_figure():
     assert [got[2, s]['temp'] for s in SCALES] == [('1.069', '1.143'), ('1.139', '1.296'), ('1.208', '1.459'), ('1.277', '1.631'), ('1.347', '1.813')]
     # 方法的守卫和 TS 的 rsRatio 报一样的话：0 到 2 能过（上面），-1、3、1.5 报错
     for bad in (-1, 3, 1.5):
-        with pytest.raises(ValueError, match=f'method {bad} out of range'):
-            figure_readouts(bad, 8)
+        with pytest.raises(ValueError, match=f'^method {bad} out of range$'):
+            figure_readouts(bad, 2)
+    # 倍数档位的守卫和 TS 的 rsReadouts 一样：0 到 4 能过（上面），-1、5、1.5 报错；传 s 本身（8）也报错
+    for bad in (-1, 5, 1.5, 8):
+        with pytest.raises(ValueError, match=f'^scale index {bad} out of range$'):
+            figure_readouts(0, bad)

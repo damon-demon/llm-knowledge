@@ -1,6 +1,6 @@
 import { ropeTheta, ropeWavelength } from './rope';
 
-/** rope-interpolation 的图的设定：每个头 d = 128 维（64 对）、base 10⁴、训练长度 4096；YaRN 的 α = 1、β = 32（论文给 Llama 系列的值） */
+/** rope-interpolation 的图的设定：每个头 d = 128 维（64 对）、base 10⁴、训练长度 4096；YaRN 的 α = 1、β = 32（论文给 Llama 系列的值，论文说要按模型调） */
 export const RS_D = 128;
 export const RS_BASE = 10000;
 export const RS_L = 4096;
@@ -23,9 +23,15 @@ export interface RsSetting {
 }
 export const RS_SETTING: RsSetting = { d: RS_D, base: RS_BASE, L: RS_L, alpha: RS_ALPHA, beta: RS_BETA };
 
+/** d 要是正偶数：和 Python 的 _check_d 报一样的错（rope.ts 的 ropeTheta 自己的错带着「ropeTheta: 」，所以这里先查） */
+function checkD(d: number): void {
+  if (!Number.isInteger(d) || d < 2 || d % 2 !== 0) throw new Error(`d must be a positive even integer, got ${d}`);
+}
+
 /** r = L/λ：第 i 对在训练长度 L 里转的圈数 */
 export function rsTurns(i: number, d: number, base: number, L: number): number {
   if (!(L > 0)) throw new Error(`the training length L must be positive, got ${L}`);
+  checkD(d);
   return L / ropeWavelength(i, d, base);
 }
 
@@ -40,6 +46,7 @@ export function yarnRamp(r: number, alpha: number, beta: number): number {
 /** 第 i 对的角频率改成原来的几倍：θ′ᵢ/θᵢ。method 0 是 PI，1 是 NTK-aware，2 是 YaRN */
 export function rsRatio(method: number, i: number, s: number, set: RsSetting = RS_SETTING): number {
   if (!(s >= 1)) throw new Error(`the scale s must be at least 1, got ${s}`);
+  checkD(set.d);
   ropeTheta(i, set.d, set.base);
   if (method === 0) return 1 / s;
   if (method === 1) {

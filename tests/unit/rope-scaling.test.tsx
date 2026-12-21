@@ -53,6 +53,9 @@ describe('the setting and the turns r = L/λ', () => {
     expect(rsTurns(0, 128, 10000, 0.5)).toBeCloseTo(0.5 / (2 * Math.PI), 12);
     expect(() => rsTurns(0, 128, 10000, 0)).toThrow('the training length L must be positive, got 0');
     expect(() => rsTurns(64, 128, 10000, 4096)).toThrow('ropeTheta: pair index must be in [0, 63], got 64');
+    // d 的守卫和 Python 的 _check_d 报一样的错，不带「ropeTheta: 」：2 能过，奇数、0、1.5 报错
+    expect(rsTurns(0, 2, 10000, 4096)).toBeCloseTo(4096 / (2 * Math.PI), 12);
+    for (const bad of [7, 0, 1.5]) expect(() => rsTurns(0, bad, 10000, 4096)).toThrow(new RegExp(`^d must be a positive even integer, got ${bad}$`));
   });
 
   it('the YaRN ramp is 0 below α, 1 above β and linear in r between, for any α < β', () => {
@@ -85,6 +88,8 @@ describe('the three frequency rules', () => {
     // 方法的守卫和 Python 的 figure_readouts 报一样的话：0 到 2 能过，-1、3、1.5 报错
     for (const bad of [-1, 3, 1.5]) expect(() => rsRatio(bad, 0, 8)).toThrow(`method ${bad} out of range`);
     expect(() => rsRatio(0, 64, 8)).toThrow('ropeTheta: pair index must be in [0, 63], got 64');
+    // d 的守卫和 Python 的 _check_d 报一样的错，三种方法都一样；d = 3 在 4 以下，NTK-aware 也先报这个
+    for (const m of [0, 1, 2]) for (const bad of [7, 3, 0]) expect(() => rsRatio(m, 0, 8, { ...RS_SETTING, d: bad })).toThrow(new RegExp(`^d must be a positive even integer, got ${bad}$`));
   });
 
   it('NTK-aware keeps pair 0, divides the last pair by exactly s, is geometric in between and equals the base b·s^(d/(d−2))', () => {

@@ -7,7 +7,7 @@ import math
 import numpy as np
 
 D, BASE, L_TRAIN = 128, 10000.0, 4096  # 图的设定：每个头 128 维（64 对）、base 10⁴、训练长度 4096
-ALPHA, BETA = 1.0, 32.0  # YaRN 论文给 Llama 系列的斜坡两端
+ALPHA, BETA = 1.0, 32.0  # YaRN 论文给 Llama 系列的斜坡两端（论文说要按模型调）
 SCALES = (2, 4, 8, 16, 32)
 METHODS = ('PI', 'NTK-aware', 'YaRN')
 
@@ -43,6 +43,7 @@ def pi_inv_freq(d, base, s):
 def ntk_inv_freq(d, base, s):
     # @step:3 NTK-aware 不动位置，把 base 换成 b·s^(d/(d−2))
     _check_s(s)
+    _check_d(d)
     if d < 4:
         raise ValueError(f'NTK-aware needs d >= 4, got {d}')
     # 💡 这样第 0 对不动，最后一对 i = d/2 − 1 正好除以 s
@@ -108,16 +109,22 @@ def yarn_inv_freq_index_ramp(d, base, s, L, alpha=ALPHA, beta=BETA):
     return (1 - g) * theta / s + g * theta
 
 
-def figure_readouts(method, s):
-    """RopeScaleExplorer 的读数（d = 128、b = 10⁴、L = 4096）：和 src/lib/rope-scaling.ts 的 rsReadouts 一样。"""
+def figure_readouts(method, s_idx):
+    """RopeScaleExplorer 的读数（d = 128、b = 10⁴、L = 4096）：和 src/lib/rope-scaling.ts 的 rsReadouts 一样，
+    method 是方法的档位 0 到 2，s_idx 是「倍数 s」的档位 0 到 4（SCALES 里的第几个），档位不合法时报一样的错。"""
+    if not (isinstance(s_idx, int) and 0 <= s_idx < len(SCALES)):
+        raise ValueError(f'scale index {s_idx} out of range')
+    s = SCALES[s_idx]
     if not (isinstance(method, int) and 0 <= method <= 2):
         raise ValueError(f'method {method} out of range')
     theta = inv_freq(D, BASE)
     new = (pi_inv_freq(D, BASE, s), ntk_inv_freq(D, BASE, s), yarn_inv_freq(D, BASE, s, L_TRAIN))[method]
     ratio = new / theta
-    # 闭式里正好是 1 和 1/s 的对，按 base 算出来可能差几个末位，所以比较留 1e-12
+    # full（正好是 1/s 的对）按 base 算出来可能差几个末位，所以比较留 1e-12；
+    # keep（正好是 1 的对）在 NTK-aware 的 i = 0 和 YaRN 的 γ = 1 时本来就精确等于 1，留不留都一样
     keep = int(np.sum(np.abs(ratio - 1) < 1e-12))
     full = int(np.sum(np.abs(ratio * s - 1) < 1e-12))
+    # r < 1 和 r ≤ 1 在这个固定设定下分不出来（没有哪一对的 r 正好是 1），单元测试里用别的 L 钉的是 TS 那边
     incomplete = L_TRAIN * theta / (2 * math.pi) < 1
     oob = int(np.sum(incomplete & (s * ratio > 1 + 1e-12)))
 
