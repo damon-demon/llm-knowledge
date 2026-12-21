@@ -120,6 +120,8 @@ def test_projected_cosine_keeps_only_delta_for_matrices_that_commute_with_the_ro
     eye = np.eye(32)
     for m, n in ((0, 5), (12, 30)):
         assert abs(projected_cosine(m, n, eye, eye, 32) - pe_cosine(m, n, 32)) < ATOL
+    # d 和 base 也换一次：d = 4、b = 100、投影是单位阵时等于 (cos 4 + cos 0.4)/2，因为 ω = 1、0.1
+    assert abs(projected_cosine(0, 4, np.eye(4), np.eye(4), 4, 100.0) - (math.cos(4) + math.cos(0.4)) / 2) < ATOL
     # 按对分块、每块是 a·I + b·J（缩放加旋转）的矩阵和每个 M_Δ 都可交换：分数仍只看 m − n
     a = np.linspace(0.5, 2.0, 16)
     b = np.linspace(-0.3, 0.4, 16)
@@ -165,7 +167,7 @@ def test_projections_are_identity_plus_eps_times_centred_mulberry32_draws_wq_fir
     i4, k4 = projections(4, 7, 0.0)
     assert i4.tolist() == np.eye(4).tolist() and k4.tolist() == np.eye(4).tolist()
     assert projections(2, 3, 1.0)[0][0, 0] == 2 * mulberry32(3)()
-    for bad in (-0.1, math.nan):
+    for bad in (-0.1, math.nan, math.inf):
         with pytest.raises(ValueError, match='the perturbation size must be a non-negative finite number'):
             projections(32, 2, bad)
     with pytest.raises(ValueError, match='d must be a positive even integer, got 3'):

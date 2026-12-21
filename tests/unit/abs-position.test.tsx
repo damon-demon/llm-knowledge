@@ -50,6 +50,7 @@ describe('the sinusoidal encoding', () => {
 
   it('ωᵢ = b^(−2i/d): 1 on pair 0, falling by b^(−2/d) a pair, so the last pair of d = 32 is 10⁴^(−30/32)', () => {
     expect(apOmega(0, 32, 1e4)).toBe(1);
+    // toBeCloseTo(…, 15)：|差| < 5 × 10⁻¹⁶（第二个比值用 14，|差| < 5 × 10⁻¹⁵）；b^(−2i/d) 和 10 的幂是两种 pow 的算法，末位可能不同
     expect(apOmega(15, 32, 1e4)).toBeCloseTo(10 ** -3.75, 15);
     for (let i = 1; i < 16; i++) expect(apOmega(i, 32, 1e4) / apOmega(i - 1, 32, 1e4)).toBeCloseTo(10 ** -0.25, 14);
     // b 和 d 换一次：d = 4、b = 100 时第 1 对是 100^(−1/2) = 0.1
@@ -120,6 +121,7 @@ describe('the random projection and the curve', () => {
     expect(apProjections(2, 3, 1).wq[0][0]).toBe(2 * mulberry32(3)());
     expect(() => apProjections(32, 2, -0.1)).toThrow('the perturbation size must be a non-negative finite number, got -0.1');
     expect(() => apProjections(32, 2, NaN)).toThrow('the perturbation size must be a non-negative finite number, got NaN');
+    expect(() => apProjections(32, 2, Infinity)).toThrow('the perturbation size must be a non-negative finite number, got Infinity');
     expect(() => apProjections(3, 2, 0.2)).toThrow('d must be a positive even integer, got 3');
   });
 

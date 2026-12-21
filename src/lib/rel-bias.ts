@@ -1,4 +1,4 @@
-/** relative-position-bias 的图的设定：32 个位置的因果偏置矩阵，8 个头；T5 按 decoder 的分桶（单向，32 个桶，最远 128） */
+/** relative-position-bias 的图的设定：32 个位置的因果偏置矩阵，8 个头；T5 照 transformers v5.27.1 里 decoder 的分桶（单向，32 个桶，最远 128） */
 export const PB_T = 32;
 export const PB_H = 8;
 export const PB_BUCKETS = 32;
@@ -18,7 +18,7 @@ export function pbSlope(h: number, H: number): number {
 
 /**
  * T5 的分桶（和 transformers v5.27.1 的 T5Attention._relative_position_bucket 一样）：rel = key 的位置 − query 的位置。
- * 双向时一半的桶给 rel > 0；单向（decoder）时只看 rel ≤ 0 的距离 n = −rel。n 小于 max_exact = 桶数的一半时一个距离一个桶，
+ * 双向时一半的桶给 rel > 0；单向（decoder）时只看 rel ≤ 0 的距离 n = −rel。n 小于 max_exact（这一侧桶数的一半：单向 16，双向 8）时一个距离一个桶，
  * 往后按 log(n/max_exact)/log(max_distance/max_exact) 分到剩下的桶，超过的都落进最后一个桶。
  */
 export function t5Bucket(rel: number, bidirectional: boolean, numBuckets = PB_BUCKETS, maxDistance = PB_MAX_DIST): number {

@@ -85,5 +85,4 @@ test('rope and rope-interpolation list it as related both ways, rope-interpolati
   expect(ids.indexOf('partial-rope')).toBe(ids.indexOf('rope-base-length') + 1);
   // 没有手撕题，但正文有「手撕」一节，卡片也写「含手撕」
   await expect(page.locator('article[data-topic="partial-rope"]')).toContainText('5 道面试题 · 含手撕');
-
 });

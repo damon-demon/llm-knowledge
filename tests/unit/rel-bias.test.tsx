@@ -60,7 +60,7 @@ describe('the ALiBi slopes and the T5 buckets', () => {
     expect(pbSlope(1, 1)).toBe(1 / 256);
     // 守卫的两侧：h = 1 和 h = H 能过（上面），0、H + 1、1.5 和不是 2 的幂的 H 报错
     for (const bad of [0, 9, 1.5]) expect(() => pbSlope(bad, 8)).toThrow(`head ${bad} out of range 1 to 8`);
-    for (const bad of [12, 0, 6]) expect(() => pbSlope(1, bad)).toThrow(`the number of heads must be a power of 2 here, got ${bad}`);
+    for (const bad of [12, 0, 6, 1.5]) expect(() => pbSlope(1, bad)).toThrow(`the number of heads must be a power of 2 here, got ${bad}`);
   });
 
   it('the decoder buckets: one per distance below 16, then logarithmic up to 128, everything beyond in the last one; keys after the query share bucket 0', () => {
@@ -76,7 +76,7 @@ describe('the ALiBi slopes and the T5 buckets', () => {
     }
   });
 
-  it('the encoder buckets: half for keys after the query, 8 exact distances each side, the rest logarithmic up to 128', () => {
+  it('the encoder buckets: 16 a side, offset 0 on the side before the query, so keys after it start at bucket 17; exact below 8, then logarithmic up to 128', () => {
     expect([0, 7, -7, 11, 12, -11, -12, 90, 91, -90, -91, 1000, -1000].map((r) => t5Bucket(r, true))).toEqual([0, 23, 7, 24, 25, 8, 9, 30, 31, 14, 15, 31, 15]);
     expect(range(1, 7).map((r) => t5Bucket(r, true))).toEqual(range(17, 23));
     expect(range(1, 7).map((r) => t5Bucket(-r, true))).toEqual(range(1, 7));
@@ -107,9 +107,9 @@ describe('the bias and the weights', () => {
     expect(pbBias(1, 4, 31, 14)).toBe(-17 / 16);
     expect(pbBias(1, 3, 7, 7) === 0 && pbBias(0, 3, 7, 7) === 0).toBe(true);
     // 守卫的两侧：j = 0、j = i、i = 31 能过（上面），别的报错
-    expect(() => pbBias(2, 1, 1, 0)).toThrow('the method switch is 0 or 1, got 2');
+    for (const bad of [2, -1, 0.5]) expect(() => pbBias(bad, 1, 1, 0)).toThrow(`the method switch is 0 or 1, got ${bad}`);
     for (const bad of [0, 9]) expect(() => pbBias(1, bad, 1, 0)).toThrow(`head ${bad} out of range 1 to 8`);
-    for (const [i, j] of [[32, 0], [4, 5], [3, -1], [1.5, 0]]) expect(() => pbBias(1, 1, i, j)).toThrow(`need 0 ≤ j ≤ i < 32, got i = ${i}, j = ${j}`);
+    for (const [i, j] of [[32, 0], [4, 5], [3, -1], [1.5, 0], [3, 0.5]]) expect(() => pbBias(1, 1, i, j)).toThrow(`need 0 ≤ j ≤ i < 32, got i = ${i}, j = ${j}`);
   });
 
   it('the last row’s weights sum to 1; ALiBi’s are geometric, rᵏ(1 − r)/(1 − r³²) with r = e^(−mₕ); T5’s are equal inside a bucket', () => {
@@ -297,7 +297,7 @@ describe('BiasPlot', () => {
     expect(PBX.BX0 + PB_T * PBX.BW).toBeLessThan(PBX.W - 10);
     // 守卫的两侧
     for (const bad of [-1, 32, 0.5]) expect(() => pbxCol(bad)).toThrow(`column ${bad} out of range`);
-    for (const bad of [-1, 32]) expect(() => pbxRow(bad)).toThrow(`row ${bad} out of range`);
+    for (const bad of [-1, 32, 0.5]) expect(() => pbxRow(bad)).toThrow(`row ${bad} out of range`);
     for (const bad of [-1, 32, 1.5]) expect(() => pbxBar(bad)).toThrow(`distance ${bad} out of range`);
     for (const bad of [-0.01, 0.41, NaN]) expect(() => pbxH(bad)).toThrow(`a weight in [0, 0.4], got ${bad}`);
     for (const bad of [0.1, NaN]) expect(() => pbxFill(bad)).toThrow(`a bias of at most 0, got ${bad}`);
@@ -306,7 +306,7 @@ describe('BiasPlot', () => {
   it('the explorer starts at ALiBi, head 4, with the two slider labels and the note’s sentences', () => {
     const html = renderToStaticMarkup(<RelBiasExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="T5 的分桶偏置和 ALiBi 的线性偏置：切换方法、拖动第几个头，看 32 × 32 的偏置矩阵、最后一行的权重随距离怎样变和读数">');
-    expect(html).toContain('<p class="pbx__note">设定：32 个位置、8 个头的因果注意力。左边第 i 行是 query 位置 i、第 j 列是 key 位置 j，只画 j ≤ i；每格的填色比例是 e 的偏置次方，也就是内容分数相同时这个偏置把未归一化的权重乘上多少，0 不填、1 填满。ALiBi 的偏置是 −mₕ·(i − j)，第 h 个头的斜率 mₕ = 2^(−8h/H)，8 个头时就是 2^(−h)，按这个设定精确算出。T5 按 decoder 的分桶（单向、32 个桶、最远 128）：距离 0 到 15 一个距离一个桶，往后按对数分桶，图里 16 到 31 落进第 16 到 21 号桶。T5 每个桶的偏置是学出来的，图里取 −mₕ 乘上这个桶里最近的距离，只是示意，看得出哪些距离共用一个偏置，不代表学出来的值。右边是框出的最后一行（i = 31）在内容分数都一样时的权重，按距离 i − j 排，虚线左边的柱子加起来刚过一半；T5 分桶时柱子下面的短线是每个桶开始的距离（16、19、21、24、27、31），同一个桶里的柱子一样高。</p>');
+    expect(html).toContain('<p class="pbx__note">设定：32 个位置、8 个头的因果注意力。左边第 i 行是 query 位置 i、第 j 列是 key 位置 j，只画 j ≤ i；每格的填色比例是 e 的偏置次方，也就是内容分数相同时这个偏置把未归一化的权重乘上多少，0 不填、1 填满。ALiBi 的偏置是 −mₕ·(i − j)，第 h 个头的斜率 mₕ = 2^(−8h/H)，8 个头时就是 2^(−h)，按这个设定精确算出。T5 照 transformers v5.27.1 里 decoder 的分桶（单向、32 个桶、最远 128）：距离 0 到 15 一个距离一个桶，往后按对数分桶，图里 16 到 31 落进第 16 到 21 号桶。T5 每个桶的偏置是学出来的，图里取 −mₕ 乘上这个桶里最近的距离，只是示意，看得出哪些距离共用一个偏置，不代表学出来的值。右边是框出的最后一行（i = 31）在内容分数都一样时的权重，按距离 i − j 排，从距离 0 起把权重加起来，加到虚线左边那根柱子时第一次过半；T5 分桶时柱子下面的短线是每个桶开始的距离（16、19、21、24、27、31），同一个桶里的柱子一样高。</p>');
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['方法', 'head h']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['ALiBi', '4']);
     expect(html).toContain('data-method="1" data-h="4"');
