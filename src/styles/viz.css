@@ -2281,3 +2281,26 @@ html[data-hl-active] .viz-svg .ptd__key { opacity: 0.25; }
 .ptd__read b { color: var(--accent); white-space: nowrap; }
 .ptd__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .ptd__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- RopeScaleExplorer（rope-interpolation 的 Explorable；数据和几何在 src/lib/rope-scaling.ts） ---------- */
+.viz-svg .rpi__name, .viz-svg .rpi__rowname { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .rpi__ytick, .viz-svg .rpi__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .rpi__ytick--s { fill: var(--accent); font-weight: 600; }
+.viz-svg .rpi__blabel { font-size: 9px; fill: var(--text); }
+.viz-svg .rpi__name, .viz-svg .rpi__rowname, .viz-svg .rpi__ytick, .viz-svg .rpi__tick, .viz-svg .rpi__blabel { pointer-events: none; }
+.rpi__grid { stroke: var(--border); stroke-width: 1; }
+.rpi__bar { fill: var(--accent); stroke: none; }
+.rpi__bar--oob { fill: var(--warn); stroke: none; }
+.rpi__bound { stroke: var(--viz-muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+/* 柱子很细、虚线很细：柱子那一组垫一块透明的大矩形，虚线各垫一条透明的粗线接指针，柱子、虚线和网格线自己不接 */
+.viz-svg .rpi__bar, .viz-svg .rpi__bound, .viz-svg .rpi__grid, .viz-svg .rpi__swatch { pointer-events: none; }
+.viz-svg .rpi__hit, .viz-svg [data-hl-on] .rpi__hit { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg .rpi__hitline, .viz-svg [data-hl-on] .rpi__hitline { stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
+.viz-svg [data-hl-on] .rpi__bound { stroke: var(--link-hl); stroke-width: 2.5px; stroke-dasharray: none; }
+/* 图例没有 key：点亮任何一组时跟着变淡 */
+html[data-hl-active] .viz-svg .rpi__key { opacity: 0.25; }
+.rpi__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.rpi__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.rpi__read b { color: var(--accent); white-space: nowrap; }
+.rpi__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.rpi__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
