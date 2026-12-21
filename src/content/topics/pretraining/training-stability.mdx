@@ -58,7 +58,7 @@ questions:
     type: 开放
     q: Adam 为什么会引发 loss spike？和 $v_t$、$\epsilon$ 有什么关系，能怎样改？
     a: |
-      - **Adam 的更新。** $g_t$ 是第 $t$ 步的梯度，$m_t$、$v_t$ 是 $g_t$ 和 $g_t^2$（逐个坐标平方）的指数移动平均，衰减系数分别是 $\beta_1$、$\beta_2$；$\hat m_t$、$\hat v_t$ 是分别除以 $1-\beta_1^t$、$1-\beta_2^t$ 做了偏差校正的版本。更新是 $\eta\,\hat m_t/(\sqrt{\hat v_t} + \epsilon)$，$\epsilon$ 是防止除以 0 的小常数。$v_t$ 大约记得最近 $1/(1-\beta_2)$ 步，$\beta_2 = 0.95$ 时约 20 步，$0.999$ 时约 1000 步。
+      - **Adam 的更新。** $g_t$ 是第 $t$ 步的梯度，$m_t$、$v_t$ 是 $g_t$ 和 $g_t^2$（逐个坐标平方）的指数移动平均，衰减系数分别是 $\beta_1$、$\beta_2$；$\hat m_t$、$\hat v_t$ 是分别除以 $1-\beta_1^t$、$1-\beta_2^t$ 做了偏差校正的版本。更新是 $\eta\,\hat m_t/(\sqrt{\hat v_t} + \epsilon)$，$\epsilon$ 是防止除以 0 的小常数。$v_t$ 大约记得最近 $1/(1-\beta_2)$ 步，$\beta_2 = 0.95$ 时约 20 步，$0.999$ 时约 1000 步。更新式和偏差修正的推导见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。
       - **$v_t$ 跟不上。** Bai 等（2506.04805）v2 的解释：某些层的梯度变小以后 $v_t$ 跟着衰减，预条件后 Hessian $\hat H_t$ 的最大特征值慢慢变大。它超过 $2/\eta$ 时不稳定开始，梯度越来越大，$v_t$ 却还在按 $\beta_2$ 自顾自衰减（和 $g_t^2$ 脱节）；梯度方向上的曲率也超过 $2/\eta$ 时 loss 才跳高。等梯度大到能推高 $v_t$，最大特征值回到 $2/\eta$ 以下，loss 才回落。他们把这分成五个阶段（v2 §5），用梯度方向上的曲率预测 spike。在约 10M 参数的 8 层 Transformer 上（合成的推理数据），取相邻三步里这个曲率的最小值当预测量，对上了全部 7 次 spike；在 187M 非嵌入参数的 LLaMA 结构模型上（`SlimPajama` 的 100B token，$\beta_2 = 0.999$），loss spike 出现了多次，他们细看的一次里这个曲率超过了 $2/\eta$。两组实验里降低 $\beta_2$ 都能缓解，187M 的那组 spike 变少了（v2 §6.2）。
       - **更新和下降方向不相关。** Molybog 等（2304.09871）在 7B、30B、65B、546B 的训练里看到，Adam 会进入一种状态，更新向量的范数较大，方向却和损失下降的方向基本不相关，于是发散；深模型、大 batch 时更容易出现。他们归因于前面几层的梯度估计在时间上相关（§9）。在 546B 的模型上，前面几层的梯度范数比后面的层小几个数量级，平时就和 $\epsilon$ 差不多大，其中 4 层明显低于 $\epsilon = 10^{-8}$（§6）。
       - **$\epsilon$ 太大也有问题。** Wortsman 等（2309.14322）v2 §3.4 看到，模型越大、学习率越大，梯度的 RMS 越小，默认的 $\epsilon = 10^{-8}$ 显得太大，更新变得太小。4.8B 的模型在学习率 0.3 时把 $\epsilon$ 降到 $10^{-15}$，loss 变好，升到 $10^{-6}$ 则发散。OLMo 2（2501.00656）v3 §3.4.1 把 AdamW 的 $\epsilon$ 从 $10^{-5}$ 降到 $10^{-8}$，梯度范数更快稳定、之后一直更低。
@@ -85,7 +85,7 @@ questions:
       - **BF16 的间距。** `torch.frexp` 把 $x$ 写成 $m\cdot 2^k$，$0.5 \le |m| < 1$，所以 $e = k - 1$，间距是 $2^{e-7} = 2^{k-8}$。测试拿 `torch.bfloat16` 核对，从 $x$ 往离 0 更远的方向挪不到半个间距的数存成 BF16 以后舍回 $x$，超过半个间距的进到下一个数。
       - **SpikeGuard。** loss 超过它的指数移动平均的 `ratio` 倍就算 spike，spike 那一步不进平均。和上一步的 loss 比会误报，上一步碰巧很低时，正常的一步也像 spike。
       - **回滚。** 每 `ckpt_every` 次更新存一个 checkpoint（参数和读到第几个 batch）。发现 spike 时回到最近的 checkpoint，从它读到的位置起跳过 `skip` 个 batch，盖住 checkpoint 和 spike 之间读过的 batch。测试里（batch 和更新都从 0 数）第 41 到 43 个 batch 是坏数据，第 41 次更新前发现 spike，回到第 40 次更新时的 checkpoint，跳过第 40 到 44 个 batch；之后的参数和直接在去掉这 5 个 batch 的数据上训练完全一样。`skip` 太小会再碰上坏数据，回滚次数超过上限就报错。
-related: [qk-norm, moe-load-balancing, scaling-laws]
+related: [qk-norm, moe-load-balancing, scaling-laws, sgd-momentum-adam]
 papers:
   - { title: "A Study of BFLOAT16 for Deep Learning Training", arxiv: "1905.12322", year: 2019 }
   - { title: "ST-MoE: Designing Stable and Transferable Sparse Expert Models", arxiv: "2202.08906", year: 2022 }

@@ -207,6 +207,7 @@ export const GLOSSARY: GlossaryData = {
       full: 'Stochastic Gradient Descent',
       zh: '随机梯度下降',
       desc: '每一步用一个 mini-batch 的梯度更新参数；带动量的 SGD 还要保存一份梯度的指数加权累积（动量缓冲）。',
+      topic: 'sgd-momentum-adam',
     },
     { term: 'LLM', full: 'Large Language Model', zh: '大语言模型', desc: '参数量很大、在海量文本上预训练的语言模型。' },
     {

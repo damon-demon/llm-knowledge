@@ -104,7 +104,7 @@ questions:
       - **归一化**：LayerNorm、BatchNorm 把每层的激活值拉回固定的尺度，不再依赖初始化一直保持住。
       - **残差连接**：$x_{l+1} = x_l + F(x_l)$ 的雅可比是 $I + \frac{\partial F}{\partial x_l}$，梯度总有一条恒等的通路直接传回浅层。现在的 LLM 大多把归一化放在残差分支里面（pre-norm），这条恒等通路不经过归一化，深层也好训练。
       - **RNN**：每步乘同一个 $W$。设 $\gamma$ 是 $|\sigma'|$ 的上界（tanh 为 1，sigmoid 为 1/4），最大奇异值 $< 1/\gamma$ 是梯度消失的充分条件，$> 1/\gamma$ 是爆炸的必要条件（Pascanu 等）。裁剪只治爆炸，不治消失。
-      - **梯度裁剪**：对付爆炸的直接办法，梯度范数超过阈值时按比例缩小。Pascanu 等人在分析 RNN 的训练难点时提出了按范数裁剪，现在训练 LLM 也很常用。
+      - **梯度裁剪**：对付爆炸的直接办法，梯度范数超过阈值时按比例缩小。Pascanu 等人在分析 RNN 的训练难点时提出了按范数裁剪，现在训练 LLM 也很常用。裁剪在优化器步里的位置、它和 Adam 的关系见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。
   - id: mlp-autodiff-modes
     type: 对比
     q: 反向模式和前向模式的自动微分有什么区别？深度学习为什么用反向模式？
@@ -119,7 +119,7 @@ questions:
       代价是显存：反传要用 forward 的中间结果，必须存下来，和层数、batch、序列长度成正比。activation checkpointing 只存一部分，反传时重算，用计算换显存。
 
       前向模式也有用处：输入少、输出多的时候更省；和反向模式组合，可以不构造 Hessian 就算出 Hessian 乘向量。
-related: [zero-fsdp]
+related: [zero-fsdp, sgd-momentum-adam]
 papers:
   - { title: "On the difficulty of training Recurrent Neural Networks", arxiv: "1211.5063", year: 2012 }
   - { title: "Automatic differentiation in machine learning: a survey", arxiv: "1502.05767", year: 2015 }

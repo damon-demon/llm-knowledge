@@ -1,0 +1,186 @@
+---
+title: SGD、动量与 Adam：偏差修正、ε 与 β₂
+module: optimization
+order: 1
+summary: 二次函数上，SGD 的学习率被最陡的方向限住，最平的方向每步只走一小步，条件数越大越慢；动量把过去的梯度累加起来，在平的方向上越走越快。Adam 给每个坐标除以梯度平方的指数移动平均的平方根，每步在每个坐标上大约最多走学习率那么远（梯度的符号和大小变化不大时接近这么远），和这个坐标的曲率、梯度的尺度都无关。两个移动平均从 0 起步，所以要做偏差修正；ε 加在开方之后，梯度比 ε 小得多时 Adam 退化成学习率很大的 SGD。
+keyPoints:
+  - 'Adam（1412.6980 v9 算法 1，论文把学习率记作 $\alpha$）：$m_t = \beta_1 m_{t-1} + (1-\beta_1)g_t$，$v_t = \beta_2 v_{t-1} + (1-\beta_2)g_t^2$，$\hat m_t$、$\hat v_t$ 各除以 $1-\beta_1^t$、$1-\beta_2^t$，$\theta_t = \theta_{t-1} - \eta\,\hat m_t/(\sqrt{\hat v_t}+\epsilon)$，$\epsilon$ 在开方之外、也在修正之后。论文说对它测过的问题，好的默认值是 $\eta = 0.001$、$\beta_1 = 0.9$、$\beta_2 = 0.999$、$\epsilon = 10^{-8}$，`torch.optim.Adam`（2.12.0、2.15.0）的默认和写法一样。'
+  - '偏差修正：$m_0 = 0$ 时 $m_t = (1-\beta_1)\sum_{i\le t}\beta_1^{t-i}g_i$，梯度平稳时 $\mathbb E[m_t] = (1-\beta_1^t)\,\mathbb E[g]$（1412.6980 v9 §3 对 $v_t$ 推的是同一个式子）。修正后第一步正好是 $\eta g_1/(|g_1|+\epsilon)$；不修正时（$\epsilon$ 忽略不计）是它的 $(1-\beta_1)/\sqrt{1-\beta_2}$ 倍，默认参数下约 3.16，$\beta_2 = 0.95$ 时只有 0.447（本页算的）。'
+  - '动量的两种写法：`torch.optim.SGD`（2.12.0、2.15.0，默认 `dampening=0`）是 $b_t = \beta b_{t-1} + g_t$、$\theta \leftarrow \theta - \eta b_t$，梯度不变时步长趋向 $\eta/(1-\beta)$；指数移动平均 $m_t = \beta m_{t-1} + (1-\beta)g_t$ 的写法步长趋向 $\eta$，它把学习率取成 $\eta/(1-\beta)$，两者的轨迹就一样。二次函数上梯度下降要 $\eta < 2/h_{\max}$，最平的方向每步只缩到 $1 - \eta h_{\min}$。'
+  - '$\epsilon$ 的两头：梯度一直是 $g$ 时每步走 $\eta|g|/(|g|+\epsilon)$，$|g| \gg \epsilon$ 时约是 $\eta$、接近符号更新，$|g| \ll \epsilon$ 时约是 $(\eta/\epsilon)|g|$、成了学习率 $\eta/\epsilon$ 的 SGD。$\beta_2$ 的半衰期 $\ln 2/(-\ln\beta_2)$ 在 0.95 时是 13.5 步、0.999 时是 692.8 步。'
+  - '为什么 Transformer 上 Adam 比 SGD 好，有三种解释：2402.16788 v4 的摘要说各参数块的 Hessian 谱差别很大，初步的理论分析认为 SGD 吃亏在所有块只用一个学习率；1912.03194 v2 说重尾的梯度噪声是「一个原因」；2605.17787 v2 说差距的「很大一部分」来自 SGD 撑不住 Adam 那样大的有效学习率，加两种裁剪以后，`LLaMA` 结构的 7B 模型在 `C4` 上训练 100B token（batch 1M token），训练结束时验证 loss 和 Adam 只差约 2.3%。'
+stats:
+  - { value: "3.16", label: "β₁ = 0.9、β₂ = 0.999 时不做偏差修正的第一步是修正后的几倍，(1 − β₁)/√(1 − β₂)" }
+  - { value: "692.8", label: "β₂ = 0.999 时二阶矩的半衰期（步）；β₂ = 0.95 时是 13.5" }
+  - { value: "2.3%", label: "LLaMA 结构的 7B 模型在 C4 上训练 100B token（batch 1M token），加了裁剪、学习率 300 的 SGD 训练结束时的验证 loss 比 Adam 相对高出多少（2605.17787 v2 表 1）" }
+questions:
+  - id: sgdadam-momentum
+    type: 概念
+    q: SGD 在病态的二次函数上为什么慢？动量怎样帮忙？`torch` 的动量写法和指数移动平均的写法怎样换算？
+    a: |
+      - **梯度下降在二次函数上。** 设 $f(\theta) = \tfrac12\sum_i h_i\theta_i^2$，第 $i$ 个坐标的梯度是 $h_i\theta_i$，一步以后 $\theta_i \leftarrow (1-\eta h_i)\theta_i$。每个方向都不发散要 $|1-\eta h_i| < 1$，也就是 $\eta < 2/h_{\max}$；最平的方向每步只缩到 $1-\eta h_{\min}$。两头一起照顾时最好的是 $\eta = 2/(h_{\max}+h_{\min})$，每步缩到 $(\kappa-1)/(\kappa+1)$，$\kappa = 100$ 时是 0.980，把最平的方向缩到 1% 要约 230 步。条件数越大，学习率越被陡的方向限住，平的方向越走不动。这是全批量的梯度下降，mini-batch 的 SGD 还要加上噪声。
+      - **动量。** `torch.optim.SGD`（2.12.0、2.15.0）的写法是 $b_t = \beta b_{t-1} + g_t$、$\theta \leftarrow \theta - \eta b_t$（第一步 $b_1 = g_1$）。梯度在一个方向上一直同号时 $b_t$ 越积越大，梯度不变时步长趋向 $\eta/(1-\beta)$，$\beta = 0.9$ 时是 $10\eta$；在陡的方向上梯度来回变号，累加时互相抵消。把它写成 $\theta_t = \theta_{t-1} - \eta g_t + \beta(\theta_{t-1} - \theta_{t-2})$ 就是 heavy-ball 动量。在二次函数上，每个坐标的 $(\theta_i, b_i)$ 每步乘上一个 2×2 的迭代矩阵；取 $\eta = 4/(\sqrt{h_{\max}}+\sqrt{h_{\min}})^2$、$\beta = \big((\sqrt\kappa-1)/(\sqrt\kappa+1)\big)^2$ 时，每个方向上它的特征值的模都是 $(\sqrt\kappa-1)/(\sqrt\kappa+1)$（标准结论，本页用特征值核对过），$\kappa = 100$ 时是 $9/11 \approx 0.818$，按这个速度算，缩到 1% 只要约 23 步。这是渐近的速度：在 $h_{\min}$ 和 $h_{\max}$ 上两个特征值重合，误差除了每步乘上 $9/11$，还多一个随步数线性变大的因子；从 $\theta_i = 1$ 起实际走，最平和最陡的方向分别在第 33 步和第 45 步才低于 1%，仍远少于梯度下降的约 230 步（本页算的）。
+      - **两种写法怎样换算。** 指数移动平均的写法是 $m_t = \beta m_{t-1} + (1-\beta)g_t$、$\theta \leftarrow \theta - \eta' m_t$，Adam 的 $\beta_1$ 就是这样用的。从 $m_0 = 0$ 起，$m_t = (1-\beta)b_t$，所以 $\eta' = \eta/(1-\beta)$ 时两种写法走出同一条轨迹；照搬学习率而换了写法，步长就变成原来的 $1-\beta$ 或 $1/(1-\beta)$ 倍。`torch.optim.SGD` 的 `dampening` 取 $\beta$ 时，以后各步按指数移动平均累加，可第一步的缓冲仍是整个 $g_1$（`torch` 2.12.0 和 2.15.0 的 `sgd.py` 第一步直接拷贝梯度），和从 0 起步的平均差一个 $1-\beta$。
+      - **追问：动量加速，是因为累加了梯度，还是因为能用更大的学习率？** 2026 年的 2609.30957（7 位作者，只看了摘要）：摘要说，它在河谷（river-valley）型的 loss 地形上做理论分析，动量稳住了普通梯度下降承受不了的大学习率，又不会偏离河道太远，大学习率反过来让它沿着河走得更快。摘要说，河道很平、转得很慢时，动量本身对沿河的速度没有直接的贡献，主要的加速来自能用的学习率更大。摘要没有提实验，也没有提模型的规模。
+  - id: sgdadam-bias
+    type: 概念
+    q: 推导 Adam 的偏差修正：$m_0 = 0$ 时 $m_t$ 的期望等于什么？不修正时第一步是修正后的几倍？$\epsilon$ 放在哪里？
+    a: |
+      - **展开。** $m_t = \beta_1 m_{t-1} + (1-\beta_1)g_t$ 从 $m_0 = 0$ 展开是 $m_t = (1-\beta_1)\sum_{i=1}^{t}\beta_1^{t-i}g_i$。梯度的期望不随时间变时，
+
+        $$
+        \mathbb E[m_t] = (1-\beta_1^t)\,\mathbb E[g]
+        $$
+
+        $v_t$ 同理，$\mathbb E[v_t] = (1-\beta_2^t)\,\mathbb E[g^2]$（1412.6980 v9 §3 的式 (1) 到 (4)；二阶矩不平稳时多一项 $\zeta$，论文说可以让它很小）。所以 $\hat m_t = m_t/(1-\beta_1^t)$、$\hat v_t = v_t/(1-\beta_2^t)$ 才是没有偏的估计。$\beta_2 = 0.999$ 时 $1-\beta_2^t$ 在第 10 步还不到 0.01，第 693 步才到一半，约 3000 步才到 0.95。
+      - **第一步。** $t = 1$ 时 $m_1 = (1-\beta_1)g_1$、$v_1 = (1-\beta_2)g_1^2$。修正后 $\hat m_1 = g_1$、$\hat v_1 = g_1^2$，每个坐标走 $\eta g_1/(|g_1|+\epsilon)$，约是 $\eta\operatorname{sign}(g_1)$。不修正时（$\epsilon$ 忽略不计）是
+
+        $$
+        \frac{1-\beta_1}{\sqrt{1-\beta_2}}\;\eta\operatorname{sign}(g_1)
+        $$
+
+        默认的 $\beta_1 = 0.9$、$\beta_2 = 0.999$ 下是修正后的 $0.1/0.0316 \approx 3.16$ 倍；LLM 预训练常用的 $\beta_2 = 0.95$（2309.14322 v2 §2 的默认设置就是它）下是 $0.1/0.224 \approx 0.447$ 倍，反而更小（本页算的）。同样的 $m_t$、$v_t$ 下（$\epsilon$ 忽略不计），不修正的步一直是修正后的 $(1-\beta_1^t)/\sqrt{1-\beta_2^t}$ 倍，默认参数下第 12 步前后最大（约 6.57），第 1000 步还是 1.258 倍。
+      - **同一个比值也出现在论文的上界里。** 1412.6980 v9 §2.1 说，$\epsilon = 0$ 时修正后的步长在 $1-\beta_1 > \sqrt{1-\beta_2}$ 时不超过 $\eta(1-\beta_1)/\sqrt{1-\beta_2}$，否则不超过 $\eta$，默认参数下前一个上界就是 $3.16\eta$（代入是本页算的）；前一种只在最稀疏的情形碰到（梯度只在当前这一步不是 0），一般的情形步长约是 $\eta$，论文把这叫作当前参数周围的「信赖域」。§5 说 $\beta_2$ 接近 1 时（稀疏梯度需要这样取）不修正偏差会让步长很大、常常发散；§6.4 在变分自编码器上比较（图 4），$\beta_2$ 接近 1 又不修正时训练不稳定，开头几个 epoch 尤其明显。
+      - **$\epsilon$ 放在哪里。** 算法 1 是 $\hat m_t/(\sqrt{\hat v_t}+\epsilon)$，先修正、开方，再加 $\epsilon$。`torch.optim.Adam`（2.12.0、2.15.0 的 `_single_tensor_adam`）也是这样：分母是 $\sqrt{v_t}/\sqrt{1-\beta_2^t} + \epsilon$，再把 $m_t$ 乘上 $\eta/(1-\beta_1^t)$。论文（v9）§2 另给了一种省计算的次序，$\alpha_t = \alpha\sqrt{1-\beta_2^t}/(1-\beta_1^t)$、$\theta_t = \theta_{t-1} - \alpha_t m_t/(\sqrt{v_t}+\hat\epsilon)$，没有说 $\hat\epsilon$ 是什么；按式子推，它和算法 1 只在 $\hat\epsilon = \epsilon\sqrt{1-\beta_2^t}$ 时相等，$\hat\epsilon$ 取常数时前几步略有不同（这一步是本页推的）。把 $\epsilon$ 放进根号里（$\sqrt{\hat v_t + \epsilon}$）是另一种算法，梯度小的坐标步长差得很多。
+      - **修正了期望，没有修正方差。** RAdam（1908.03265）v4 的摘要说，自适应学习率在训练早期的方差大得有问题，它认为 warmup 起的作用是降低这个方差（摘要称这是它的假设，给了实验和理论上的证据），再给 Adam 加一项来修正这个方差。
+  - id: sgdadam-calc
+    type: 计算
+    q: $\beta_2 = 0.95$ 和 $0.999$ 时 $v_t$ 大约记得多少步、半衰期是多少？$\epsilon = 10^{-8}$ 时，一个坐标的梯度一直是 $10^{-6}$ 或 $10^{-9}$，Adam 每步走多远？
+    a: |
+      - **记忆长度。** $k$ 步以前那个 $g^2$ 在 $v_t$ 里的权重是 $(1-\beta_2)\beta_2^k$，加起来是 1，平均落后 $\beta_2/(1-\beta_2)$ 步。常说的「记得最近 $1/(1-\beta_2)$ 步」指的就是它，$\beta_2 = 0.95$ 时约 20 步，$0.999$ 时约 1000 步。
+      - **半衰期。** 权重降到一半要 $\ln 2/(-\ln\beta_2)$ 步，$\beta_2 = 0.95$ 是 13.5 步，$0.99$ 是 69.0 步，$0.999$ 是 692.8 步。$\beta_2 = 0.999$ 时一次很大的梯度要过约 693 步，它在 $v_t$ 里的权重才减半；梯度突然变小以后，$\sqrt{v_t}$ 也要这么久才跟着变小。
+      - **$\epsilon$ 的两头。** 梯度一直是 $g$ 时，修正后 $\hat m_t = g$、$\hat v_t = g^2$（正好相等，不只是期望），每步走 $\eta|g|/(|g|+\epsilon)$。$|g| = 10^{-6}$ 时是 $10^{-6}/(1.01\times10^{-6}) \approx 0.990$ 乘上 $\eta$，和梯度的大小几乎无关。$|g| = 10^{-9}$ 时是 $10^{-9}/(1.1\times10^{-8}) \approx 0.091$ 乘上 $\eta$；梯度再小下去，步长约是 $(\eta/\epsilon)|g|$，成了学习率 $\eta/\epsilon$ 的 SGD（$\eta = 10^{-3}$ 时是 $10^5$）。
+      - **大模型上。** Wortsman 等（2309.14322）v2 §3.4 看到，模型越大、学习率越大，梯度的 RMS 越小，在他们试的最大规模和学习率上已经和默认的 $\epsilon = 10^{-8}$ 差不多，更新随之变小；4.8B 的模型在学习率 0.3 时把 $\epsilon$ 降到 $10^{-15}$ 后 loss 变好，升到 $10^{-6}$ 则出现不稳定。大模型的训练里 $\beta_2$、$\epsilon$ 和 loss spike 的关系，见「训练稳定性：loss spike、z-loss 与输出 logit 发散」那一页。
+  - id: sgdadam-compare
+    type: 对比
+    q: 对照本页「图示」一节，SGD、动量和 Adam 在条件数很大的二次函数上各怎样走？为什么 Adam 的轨迹几乎不随 $\kappa$ 变？
+    a: |
+      - **SGD。** 学习率被陡的方向限住（这里 $h_y = 10$，要 $\eta < 0.2$），平的方向每步只缩到 $1 - 10\eta/\kappa$；$\eta$ 靠近 0.2 时陡的方向每步乘上 $1 - 10\eta$，接近 $-1$，来回跳。
+      - **动量（$\beta = 0.9$）。** 平的方向上梯度起初一直同号，累加以后越走越快，速度大了也会冲过最低点再折回来；陡的方向上来回变号、互相抵消，只要 $\eta h_i < 2(1+\beta) = 3.8$ 就不发散。可 $\beta$ 固定在 0.9 时，振荡的方向每步只缩到 $\sqrt{0.9} \approx 0.949$，学习率大了，陡的方向要振荡很久。
+      - **Adam。** 每个坐标除以自己梯度平方的平均的平方根，修正后第一步两个坐标都走约 $\eta$，方向接近 $-\operatorname{sign}(g)$，不是沿着负梯度。之后每步最多大约走 $\eta$：靠近最低点时梯度变小，$\hat m_t$ 跟着变小，$\beta_2 = 0.999$ 的 $\sqrt{\hat v_t}$ 却还记着前面大的梯度；过了最低点梯度变号，$m_t$ 正负抵消，步子就比 $\eta$ 小得多。默认的 $\kappa = 100$、$\eta = 0.19$ 下，从第 6 步起每个坐标每步都不到 $0.8\eta$，从第 9 步起都不到 $0.4\eta$（本页算的）。步长和这个坐标的曲率无关，平的方向不会因为曲率小就走得慢，所以条件数对它几乎没有影响。
+      - **为什么不随 $\kappa$ 变。** 图里只有 $h_x = 10/\kappa$ 随 $\kappa$ 变。在同一个 $\theta$ 上把 $h_x$ 乘上 $c$，$x$ 方向的梯度也乘上 $c$，$m_x$ 和 $\sqrt{v_x}$ 都乘上 $c$，更新不变（$\epsilon$ 忽略不计）；从起点一步一步推下去，整条轨迹都一样。这只对和坐标轴对齐的曲率成立，把二次函数转 30°，逐坐标的缩放就对不上曲率的方向，轨迹会变（本页的测试核对过）。真实网络的曲率不是对角的，Adam 只照顾到对角的那一部分。
+      - **在图上看。** 默认是 SGD、$\kappa = 100$、$\eta = 0.19$（离发散的 0.2 很近），50 步后 loss 是起点的 $5.7\times10^{-3}$，第 37 步才低于 1%。切到「动量」是 $5.2\times10^{-3}$、第 43 步，反而更晚；切到「Adam」是 $3.2\times10^{-3}$、第 11 步。把 $\eta$ 拖到 0.05，SGD 50 步只到 $2.3\times10^{-2}$、一直没有低于 1%，动量第 23 步低于 1%（50 步后 $4.8\times10^{-3}$），Adam 第 11 步（50 步后 $7.8\times10^{-5}$）。选 Adam、把 $\kappa$ 从 100 拖到 1，轨迹一动不动，第三行读数一直是 x、y 各走 0.050；loss 曲线会变，因为 loss 本身随 $h_x$ 变。$\kappa = 1$ 时 SGD 反而远好过 Adam，50 步后是 $7.9\times10^{-31}$（Adam 是 $1.2\times10^{-3}$），因为 $\eta = 0.05$ 时两个方向每步都乘 $1 - 10\eta = 0.5$。
+      - **这是一个玩具。** 没有噪声、只有两维、曲率和坐标轴对齐。关掉偏差修正时这里有的设定反而更快（$\kappa = 100$、$\eta = 0.01$ 时 Adam 修正后 50 步是 $4.2\times10^{-2}$，不修正是 $3.7\times10^{-4}$），因为不修正的前几百步走得更远，在这个没有噪声的二次函数上正好是好事，不能拿来说明真实训练里该不该修正。
+  - id: sgdadam-why-adam
+    type: 开放
+    q: 为什么训练 Transformer 一般用 Adam（AdamW），不用 SGD？
+    a: |
+      - **一种解释是曲率在参数块之间差别很大。** Zhang 等（2402.16788）v4 的摘要说，Transformer 各参数块的 Hessian 谱差别很大（他们叫 block heterogeneity），这时 SGD 不如 Adam；没有这种差别的问题上（他们查了 Transformer、卷积网络、MLP 和二次函数）SGD 可以和 Adam 一样好。摘要说他们初步的理论分析表明，SGD 不如 Adam 是因为所有块只用一个学习率，按坐标给学习率（Adam 的做法）可能缓解这一点。本页「图示」一节的二次函数是这件事最简单的版本，$x$ 方向的曲率只有 $y$ 方向的 $1/\kappa$。
+      - **一种解释是重尾的梯度噪声。** Zhang 等（1912.03194）v2 的摘要说，随机梯度的噪声是重尾分布，这是 SGD 在注意力模型上表现差的一个原因；梯度裁剪在对付这种噪声时起关键作用，他们据此提出按坐标自适应裁剪的 `ACClip`，在 `BERT` 的预训练和微调上效果更好（正文说的是比 Adam 好）。同一篇的 §1 说，在通常 SGD 比 Adam 好的 `ImageNet` 训练上，梯度噪声很集中、接近高斯；梯度裁剪能让 SGD 变快，但补不上它和 Adam 的差距，他们接着提出的是按坐标、阈值自适应的裁剪。
+      - **一种解释是有效学习率。** Glentis 等（2605.17787）v2 的摘要把差距的「很大一部分」归因于 SGD 撑不住和 Adam 的有效学习率相当的大学习率。摘要说，预训练里梯度的范数小、权重和梯度的范数之比大，batch 越大越明显，需要很大的有效学习率；输出层各个 token 类别的梯度大小很不均匀，训练中又常有很大的梯度尖峰，都限制了 SGD 能用的学习率。他们给 SGD 加了两种裁剪（按层裁剪更新的 RMS、输出层按 token 类别裁剪，论文叫 `SGD-LL`），学习率用到 100 到 300。正文的表 1 里，`LLaMA` 结构的 7B 模型在 `C4` 上训练 100B token（batch 是 1M token），训练结束时的验证 loss 是 Adam 2.21、SGD 3.48、加了裁剪的 SGD 2.26（学习率各自按验证 perplexity 调过，分别是 $10^{-3}$、0.25 和 300），相对差距从 57% 降到约 2.3%，没有完全消失。这里的 SGD 都带动量（$\beta = 0.9$），Adam 的 $\beta_2 = 0.95$，主实验都不加 weight decay（附录 C）。
+      - **代价。** Adam 每个参数要多存 $m$、$v$ 两份状态，带动量的 SGD 只存一份缓冲。混合精度下每个参数的字节数怎样数，见「ZeRO-1/2/3 与 FSDP」那一页。
+      - **追问：Adam 这类按坐标归一化的方法，对稀有 token 有什么副作用？** 2026 年的 2609.37535（1 位作者，只看了摘要）：摘要说，在 softmax 输出层里，一个稀有 token 大多数步只收到一个小的正的 logit 梯度，只在它是目标的那几步收到大得多的负梯度；SGD 把这些直接相加，Adam、RMSProp 和符号下降却给每次更新除以对它大小的滑动估计，而这个估计正好在这个 token 刚出现以后最大。摘要说，在 unigram 模型里，符号下降会以固定的期望速度压低每个出现在不到一半 minibatch 里的 token 的 logit。摘要说，对周期出现的 token，RMSProp 的不动点有闭式解，一个 token 连续两个或更多的 minibatch 不出现时，不管学习率是多少，它平衡时的概率都严格低于它在数据里的频率；同一个模型里 SGD 和 AMSGrad 的不动点没有偏。摘要说，它在 unigram 模型和一个按已知分布生成数据训练的小语言模型上检验了这些预测，摘要没有给模型的规模。
+  - id: sgdadam-code
+    type: 手撕
+    q: 手撕：带动量的 SGD（含 Nesterov）和 Adam 的一步，和 `torch.optim.SGD`、`torch.optim.Adam` 一步一步对上。
+    a: |
+      - **代码。**
+
+        ```python
+        import numpy as np
+
+        def sgd_momentum_step(theta, g, buf, lr, beta, nesterov=False):
+            g = np.asarray(g, dtype=float)
+            b = g.copy() if buf is None else beta * buf + g
+            d = g + beta * b if nesterov else b
+            return theta - lr * d, b
+
+        def adam_step(theta, g, m, v, t, lr, beta1=0.9, beta2=0.999, eps=1e-8):
+            m = beta1 * m + (1 - beta1) * g
+            v = beta2 * v + (1 - beta2) * g * g
+            m_hat = m / (1 - beta1**t)
+            v_hat = v / (1 - beta2**t)
+            return theta - lr * m_hat / (np.sqrt(v_hat) + eps), m, v
+        ```
+
+      - **要点。** 动量的缓冲不乘 $1-\beta$（`torch.optim.SGD` 在 2.12.0、2.15.0 里默认 `dampening=0`），学习率乘在缓冲外面；Nesterov 按 $g + \beta b$ 走一步。Adam 的 $t$ 从 1 数（`torch` 2.12.0、2.15.0 先把步数加一再算），$\epsilon$ 加在修正和开方之后；$\beta_1$、$\beta_2$ 写反，$v$ 用 $|g|$ 而不是 $g^2$，只修正 $m$ 不修正 $v$，第一步就对不上。函数返回新的状态，不在原地改调用者的数组。
+      - **怎样验证。** 在 CPU 上用 float64 的 `torch.optim.SGD`（含 `nesterov=True`）和 `torch.optim.Adam`（`torch` 2.12.0、2.15.0）走 20 步，每步把同一个梯度放进 `p.grad`，每一步的参数都对上（误差在 $10^{-12}$ 以内，`torch` 的除法次序不同，最后几位会差）；第一步等于 $\eta g/(|g|+\epsilon)$；关掉修正、$\epsilon = 0$ 时第一步是修正后的 $(1-\beta_1)/\sqrt{1-\beta_2}$ 倍；$\epsilon = 0$ 时所有梯度乘同一个常数，Adam 的轨迹不变；梯度不变时动量的步长趋向 $\eta/(1-\beta)$。
+papers:
+  - { title: "Adam: A Method for Stochastic Optimization", arxiv: "1412.6980", year: 2014 }
+  - { title: "On the Variance of the Adaptive Learning Rate and Beyond", arxiv: "1908.03265", year: 2019 }
+  - { title: "Why are Adaptive Methods Good for Attention Models?", arxiv: "1912.03194", year: 2019 }
+  - { title: "Small-scale proxies for large-scale Transformer training instabilities", arxiv: "2309.14322", year: 2023 }
+  - { title: "Why Transformers Need Adam: A Hessian Perspective", arxiv: "2402.16788", year: 2024 }
+  - { title: "Revisiting the Adam-SGD Gap in LLM Pre-Training: The Role of Large Effective Learning Rates", arxiv: "2605.17787", year: 2026 }
+  - { title: "Towards Understanding Momentum Acceleration in River-Valley Loss Landscape", arxiv: "2609.30957", year: 2026 }
+  - { title: "Why Adaptive Optimizers Underestimate Rare Tokens", arxiv: "2609.37535", year: 2026 }
+related: [training-stability, mlp-backprop]
+reviewed: false
+updated: 2026-12-21
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import OptPathExplorer from '@/components/viz/OptPathExplorer';
+
+## 直觉
+
+训练神经网络的 loss 在不同的方向上弯曲得很不一样。梯度下降每步沿负梯度走 $\eta$ 乘上梯度那么远，陡的方向梯度大，学习率稍大一点就来回跳、发散；平的方向梯度小，同一个学习率下几乎不动。最简单的例子是二次函数，最陡和最平的两个方向的曲率之比就是条件数 $\kappa$，$\kappa$ 远大于 1 时，梯度下降要的步数大约和 $\kappa$ 成正比。
+
+动量把过去的梯度累加起来，平的方向上梯度一直同号、越积越快，陡的方向上来回变号、互相抵消。<mark>Adam 换了一个思路：每个坐标除以它自己梯度平方的移动平均的平方根，于是每步在每个坐标上最多大约走 $\eta$（梯度的符号和大小变化不大时接近 $\eta$），和这个坐标的曲率、梯度的尺度都无关；两个移动平均都从 0 起步，所以要除以 $1-\beta^t$ 做偏差修正。</mark>代价是每个参数要多存两份状态，走的方向也不再是负梯度。
+
+Adam 怎样引出 loss spike，大模型上 $\beta_2$、$\epsilon$ 和 spike 的关系，见「训练稳定性：loss spike、z-loss 与输出 logit 发散」那一页。反向传播怎样算出梯度、梯度裁剪最早怎样提出，见「MLP 反向传播」那一页。
+
+## 图示
+
+<OptPathExplorer client:visible />
+
+左边是 $f(x, y) = \tfrac12(h_x x^2 + h_y y^2)$ 的三条等高线和从 $(-1, 0.5)$ 出发走 50 步的轨迹，$h_y = 10$、$h_x = 10/\kappa$；右边是每一步的 loss 除以起点的 loss（对数轴）。默认是 SGD、$\kappa = 100$、$\eta = 0.19$，轨迹在陡的 $y$ 方向上来回跳，在平的 $x$ 方向上一步只挪一点，50 步后还在 $x \approx -0.38$。切到「动量」，$x$ 方向走得快多了，$y$ 方向却振荡得更久。切到「Adam」，第一步在两个坐标上都走约 $\eta$，轨迹先朝右下斜着走，不是沿着几乎竖直向下的负梯度；这时拖动 $\kappa$，轨迹不变。再把「偏差修正」关掉，加粗的第一步变成原来的 3.16 倍长。
+
+<Callout type="warn">
+
+图里的数由这个设定精确算出：确定性的二次函数、精确的梯度（不加噪声）、只有两维、曲率和坐标轴对齐。这个二次函数本身是示意，不代表真实网络的 loss 地形；关掉偏差修正时有的设定反而更快，也不说明真实训练里该关掉。
+
+</Callout>
+
+## 推导
+
+**记号。** $\theta$ 是参数，$g_t$ 是第 $t$ 步的梯度（$t$ 从 1 数），$\eta$ 是学习率（1412.6980 记作 $\alpha$）。动量的系数是 $\beta$、缓冲是 $b_t$；Adam 的 $m_t$、$v_t$ 是 $g_t$ 和 $g_t^2$（逐个坐标平方）的指数移动平均，衰减系数是 $\beta_1$、$\beta_2$，$\hat m_t$、$\hat v_t$ 是除以 $1-\beta_1^t$、$1-\beta_2^t$ 以后的值，$\epsilon$ 是加在分母上的小常数，这几个记号和「训练稳定性：loss spike、z-loss 与输出 logit 发散」那一页一样。动量的 $\beta$ 和 Adam 的 $\beta_1$ 都是平均过去梯度的系数，写法不同（见下面的动量）。二次函数 $f(\theta) = \tfrac12\sum_i h_i\theta_i^2$ 的第 $i$ 个方向的曲率是 $h_i$，最大、最小的是 $h_{\max}$、$h_{\min}$，条件数 $\kappa = h_{\max}/h_{\min}$；图里只有两维，$h_y = 10$、$h_x = 10/\kappa$。$c$ 是乘在梯度上的常数，$G$ 是梯度裁剪的阈值。
+
+**二次函数上的梯度下降。** 每个坐标各走各的：
+
+$$
+\begin{aligned}
+\theta_{t,i} &= (1-\eta h_i)\,\theta_{t-1,i} \\
+|1-\eta h_i| < 1 &\iff 0 < \eta < 2/h_i
+\end{aligned}
+$$
+
+所以 $\eta < 2/h_{\max}$，最平的方向每步只缩到 $1-\eta h_{\min}$。
+
+**动量（`torch.optim.SGD` 2.12.0、2.15.0 的写法）。**
+
+$$
+\begin{aligned}
+b_t &= \beta\, b_{t-1} + g_t \\
+\theta_t &= \theta_{t-1} - \eta\, b_t
+\end{aligned}
+$$
+
+第一步 $b_1 = g_1$。梯度不变时 $b_t \to g/(1-\beta)$；Nesterov 用 $g_t + \beta b_t$ 代替 $b_t$。指数移动平均的写法 $m_t = \beta m_{t-1} + (1-\beta)g_t$ 从 $m_0 = 0$ 起满足 $m_t = (1-\beta)\,b_t$。
+
+**Adam（1412.6980 v9 算法 1）。** $m_0 = v_0 = 0$，
+
+$$
+\begin{aligned}
+m_t &= \beta_1 m_{t-1} + (1-\beta_1)\, g_t \\
+v_t &= \beta_2 v_{t-1} + (1-\beta_2)\, g_t^2 \\
+\theta_t &= \theta_{t-1} - \eta\,\frac{\hat m_t}{\sqrt{\hat v_t} + \epsilon}
+\end{aligned}
+$$
+
+$\hat m_t = m_t/(1-\beta_1^t)$，$\hat v_t = v_t/(1-\beta_2^t)$。
+
+**偏差修正。** 梯度平稳时 $\mathbb E[m_t] = (1-\beta_1^t)\,\mathbb E[g]$、$\mathbb E[v_t] = (1-\beta_2^t)\,\mathbb E[g^2]$。$\epsilon = 0$ 时，同样的 $m_t$、$v_t$ 下不修正的步是修正后的 $(1-\beta_1^t)/\sqrt{1-\beta_2^t}$ 倍，$t = 1$ 时是 $(1-\beta_1)/\sqrt{1-\beta_2}$。
+
+**尺度不变。** $\epsilon = 0$ 时把所有的 $g_t$ 都乘上 $c > 0$，$m_t$ 乘上 $c$、$\sqrt{v_t}$ 也乘上 $c$，更新不变；只把某一个坐标的梯度乘上 $c$ 也一样（1412.6980 v9 §2.1 也说有效步长对梯度的尺度不变）。
+
+**梯度裁剪在哪一步。** 按全局范数裁剪在算出梯度之后、优化器这一步之前，$g_t \leftarrow g_t\cdot\min(1, G/\lVert g_t\rVert)$。SGD 的步长和梯度成正比，裁剪直接限住这一步走多远。Adam 对所有步一起乘的常数不敏感，裁剪只在梯度范数超过 $G$ 的那几步把梯度按比例压到范数 $G$，这几步在 $m_t$、$v_t$ 的平均里的分量变小，相当于降低了这几步的权重；梯度小到和 $\epsilon$ 相当时，缩放才直接改变步长（这一段是本页按式子推的）。
+
+## 手撕
+
+NumPy，本页的手撕题。`sgd_momentum_step` 是带动量的 SGD 的一步（`buf` 是 `None` 时是第一步），`adam_step` 是 Adam 的一步（`t` 从 1 数，`bias_correction=False` 时不修正，只用来和图对照）。守卫用到文件开头的 `_check_lr`、`_check_beta`、`_check_adam`（学习率是正的有限数，$\beta$ 在 $[0, 1)$ 里，$t$ 是正整数，$\epsilon$ 是非负的有限数），报错的话和图的 `src/lib/opt-path.ts` 一样，只用 `numpy`。
+
+<AnnotatedCode src="optimization/adam.py" region="main" />
+
+测试（`solutions/optimization/test_adam.py`）核对：在 CPU 上用 float64 的 `torch.optim.SGD`（$\beta$ 取 0.9、0.5、0，含 Nesterov）和 `torch.optim.Adam`（三组学习率、$\beta_1$、$\beta_2$、$\epsilon$）走 20 步，每一步都对上，`torch` 2.12.0 和 2.15.0 都一样；动量第一步的缓冲是 $g$ 的拷贝、第二步是 $\beta b + g$，梯度不变时步长趋向 $10\eta$，指数移动平均的写法学习率取 $\eta/(1-\beta)$ 时轨迹一样，`dampening` 取 $\beta$ 时第一步不打折；heavy-ball 取最好的参数时 $\kappa = 100$ 下迭代矩阵的特征值的模是 $9/11$，从 1 起实际走，最平和最陡的方向第 33 步和第 45 步低于 1%；Adam 的第一步是 $\eta g/(|g|+\epsilon)$，$\epsilon = 0$ 时不修正的第一步是它的 $(1-\beta_1)/\sqrt{1-\beta_2}$ 倍；所有梯度乘 1000 时轨迹不变，曲率按坐标缩放时轨迹不变、转 30° 以后就变；$\epsilon$ 两头的步长和 $\beta_2$ 的半衰期；守卫的两侧（空的参数也能走一步，NumPy 的整数也能当 $t$，报错里的数照 TypeScript 的 `String` 打印）；图里每个设定的读数和 `src/lib/opt-path.ts` 逐个对上（方法和开关写成 1.0 也一样），Adam 在默认设定下每个坐标的步长从第 6 步起不到 $0.8\eta$、从第 9 步起不到 $0.4\eta$，没有读数挨着四舍五入的中点，每一步的 loss 比离 1% 都有距离。

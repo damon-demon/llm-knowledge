@@ -197,7 +197,7 @@ test('qk-norm and moe-load-balancing point here, they and scaling-laws list it a
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['qk-norm', 'moe-load-balancing', 'scaling-laws']);
+  expect(related).toEqual(['qk-norm', 'moe-load-balancing', 'scaling-laws', 'sgd-momentum-adam']);
   for (const p of ['transformer/qk-norm/', 'architectures/moe-load-balancing/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);
