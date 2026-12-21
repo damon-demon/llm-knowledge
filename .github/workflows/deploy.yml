@@ -34,8 +34,9 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    # E2E 在 CI 上约 20 分钟（1700 个测试），慢的 runner 上整个 job 到过 27 分钟；30 分钟的上限在 f3439dd 上把 E2E 截断了
-    timeout-minutes: 45
+    # E2E 在 CI 上约 20 分钟（1700 个测试），慢的 runner 上整个 job 到过 27 分钟；30 分钟的上限在 f3439dd 上把 E2E 截断了。
+    # 87ac89c 上 1742 个测试的 E2E 跑了 35.7 分钟、整个 job 37 分钟，离 45 分钟只差 8 分钟，每份计划还要加几十个测试，所以给 60 分钟
+    timeout-minutes: 60
     env:
       SITE_URL: https://${{ github.repository_owner }}.github.io
       # 仓库名就是 <owner>.github.io 时，把这一行改成 SITE_BASE: /

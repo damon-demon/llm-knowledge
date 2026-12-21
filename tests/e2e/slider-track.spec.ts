@@ -9,7 +9,9 @@ const MIN_TRACK = 100;
 
 test('every slider on every topic page keeps a track at least 100 px wide from 390 to 1280 px', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'viewport widths are set in the test');
-  test.slow();
+  // 一个测试走遍每个知识点页，时间随页数涨：127 页时本机 44 秒，CI 上 test.slow() 的 90 秒已经不够（87ac89c 的 CI 在 rl-gym/tool-use-rl 超时，重试一次也超时），
+  // 所以给 6 分钟，约是本机的 8 倍
+  test.setTimeout(360_000);
   const narrow: string[] = [];
   let sliders = 0;
   let pages = 0;
