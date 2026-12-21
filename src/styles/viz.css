@@ -2475,3 +2475,36 @@ html[data-hl-active]:not(:has(.wdx__share[data-hl-on], .wdx__norm[data-hl-on])) 
 html[data-hl-active]:not(:has(.wdx__tau[data-hl-on], .wdx__norm[data-hl-on])) .viz-svg .wdx__pair--ref { opacity: 0.25; }
 html[data-hl-active]:not(:has(.wdx__tau[data-hl-on])) .viz-svg .wdx__pair--dot { opacity: 0.25; }
 .wdx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- SteepestExplorer（lion-sign-descent 的 Explorable；数据和几何在 src/lib/steepest.ts） ---------- */
+/* 方向 u、一步 Δθ 和右边的曲线都细：各垫一条透明的粗线接指针，看得见的线、圆点、单位球和刻度自己不接 */
+/* 图例没有 key：梯度 g 和「另一个范数」不在任何一组里，点亮哪一组都变淡；「当前范数」讲 u 和右边的曲线，「一步 Δθ」讲一步，点亮的组里没有它讲的东西时变淡 */
+.viz-svg .stx__name, .viz-svg .stx__title { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .stx__ytick, .viz-svg .stx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .stx__name, .viz-svg .stx__title, .viz-svg .stx__ytick, .viz-svg .stx__tick { pointer-events: none; }
+.stx__frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.stx__grid, .stx__axis { stroke: var(--border); stroke-width: 1; }
+.stx__ball { fill: none; stroke: var(--viz-muted); stroke-width: 1; }
+.stx__ball--on { stroke: var(--text); stroke-width: 1.5; }
+.stx__g { stroke: var(--text); stroke-width: 1.5; }
+.stx__gtip { fill: var(--text); }
+.stx__u { stroke: var(--accent); stroke-width: 2; }
+.stx__u--other { stroke: var(--viz-muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.stx__utip { fill: var(--accent); }
+.stx__stepline { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 2 2; }
+.stx__stepdot { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+.stx__curve { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.stx__curve--other { stroke: var(--viz-muted); stroke-dasharray: 4 3; }
+.stx__dot { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+.viz-svg .stx__frame, .viz-svg .stx__grid, .viz-svg .stx__axis, .viz-svg .stx__ball, .viz-svg .stx__g, .viz-svg .stx__gtip, .viz-svg .stx__u, .viz-svg .stx__utip, .viz-svg .stx__stepline, .viz-svg .stx__stepdot, .viz-svg .stx__curve, .viz-svg .stx__dot, .viz-svg .stx__swatch { pointer-events: none; }
+.viz-svg .stx__hitline, .viz-svg [data-hl-on] .stx__hitline { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
+.viz-svg [data-hl-on] .stx__u, .viz-svg [data-hl-on] .stx__curve, .viz-svg [data-hl-on] .stx__stepline { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .stx__utip, .viz-svg [data-hl-on] .stx__dot, .viz-svg [data-hl-on] .stx__stepdot { fill: var(--link-hl); stroke: var(--text); stroke-width: 1px; }
+.stx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.stx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.stx__read b { color: var(--accent); white-space: nowrap; }
+.stx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active] .viz-svg .stx__pair--g, html[data-hl-active] .viz-svg .stx__pair--other { opacity: 0.25; }
+html[data-hl-active]:not(:has(.stx__dir[data-hl-on], .stx__dual[data-hl-on])) .viz-svg .stx__pair--cur { opacity: 0.25; }
+html[data-hl-active]:not(:has(.stx__step[data-hl-on])) .viz-svg .stx__pair--step { opacity: 0.25; }
+.stx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
