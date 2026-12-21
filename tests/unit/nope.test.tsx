@@ -68,7 +68,7 @@ describe('the layers, the uniform output and the temperature', () => {
     expect(npLlama4Scale(16383)).toBe(1 + 0.1 * Math.log(3));
     expect(npLlama4Scale(2 ** 20 - 1)).toBe(1 + 0.1 * Math.log(129));
     expect(npLlama4Scale(10 * 2 ** 20 - 1)).toBe(1 + 0.1 * Math.log(1281));
-    for (const bad of [-1, 2.5]) expect(() => npLlama4Scale(bad)).toThrow(`the position must be a non-negative integer, got ${bad}`);
+    for (const bad of [-1, 2.5]) expect(() => npLlama4Scale(bad)).toThrow('positions must be non-negative integers');
   });
 
   it('a target with a gap g over T − 1 equal keys gets 1/(1 + (T − 1)e^(−sg)), which falls towards 0 as T grows', () => {
@@ -78,9 +78,12 @@ describe('the layers, the uniform output and the temperature', () => {
     expect(Math.abs(npTarget(8192, 9, 1) - Math.exp(9) / (Math.exp(9) + 8191))).toBeLessThan(1e-15);
     expect(Math.abs(npTarget(100, 2, 1.5) - Math.exp(3) / (Math.exp(3) + 99))).toBeLessThan(1e-15);
     for (let k = 1; k < 30; k++) expect(npTarget(2 ** k, 9, 1)).toBeLessThan(npTarget(2 ** (k - 1), 9, 1));
-    for (const bad of [0, 1.5]) expect(() => npTarget(bad, 9, 1)).toThrow(`the number of keys must be a positive integer, got ${bad}`);
+    for (const bad of [0, 1.5]) expect(() => npTarget(bad, 9, 1)).toThrow('the number of keys must be positive integers');
     expect(() => npTarget(8, NaN, 1)).toThrow('the gap must be finite and the scale positive, got NaN and 1');
     expect(() => npTarget(8, 9, 0)).toThrow('the gap must be finite and the scale positive, got 9 and 0');
+    // 有限的那一半：Infinity 的差和缩放也报错
+    expect(() => npTarget(8, Infinity, 1)).toThrow('the gap must be finite and the scale positive, got Infinity and 1');
+    expect(() => npTarget(8, 9, Infinity)).toThrow('the gap must be finite and the scale positive, got 9 and Infinity');
   });
 
   it('the two curves: the same up to T = 2^12, then the scaled one keeps the target far above the plain one', () => {
@@ -117,7 +120,7 @@ describe('the readouts', () => {
 });
 
 describe('NopePlot', () => {
-  it('48 layer cells from x = 70, 6.5 apart, the 4th of every group in the NoPE class; ticks at layers 1, 4 and 48', () => {
+  it('48 layer cells from x = 70, 6.5 apart, the 4th of every group in the NoPE class; ticks at layers 0, 3 and 47 (from 0)', () => {
     const html = render(0, 8);
     const cells = [...html.matchAll(/<rect class="(nox__layer[^"]*)" data-l="(\d+)" x="([\d.]+)" y="12" width="5.5" height="9"><\/rect>/g)];
     expect(cells.map((c) => Number(c[2]))).toEqual(range(0, 47));
@@ -126,9 +129,9 @@ describe('NopePlot', () => {
     expect(html).toContain('<text class="nox__rowname" x="4" y="20">48 层</text>');
     const ticks = [...html.matchAll(/class="nox__tick" x="([\d.]+)" y="(\d+)" text-anchor="middle">([^<]*)</g)].map((m) => [m[3], Number(m[1]), Number(m[2])]);
     expect(ticks).toEqual([
-      ['1', 72.75, 31],
-      ['4', 92.25, 31],
-      ['48', 378.25, 31],
+      ['0', 72.75, 31],
+      ['3', 92.25, 31],
+      ['47', 378.25, 31],
       ['0', 45.1, 176],
       ['31', 113.3, 176],
       ['63', 183.7, 176],
@@ -194,6 +197,13 @@ describe('NopePlot', () => {
     ]);
     expect(html).toContain('<rect class="nox__swatch nox__layer nox__layer--nope" x="4" y="200" width="8" height="8"></rect>');
     expect(html).toContain('<line class="nox__swatch nox__line nox__line--ref" x1="300" y1="205" x2="312" y2="205"></line>');
+    // 四个色块各在自己的名字左边：主色块、灰色块、实线、虚线
+    expect([...html.matchAll(/<(?:rect|line) class="(nox__swatch[^"]*)" x1?="(\d+)"/g)].map((m) => [m[1], Number(m[2])])).toEqual([
+      ['nox__swatch nox__layer nox__layer--nope', 4],
+      ['nox__swatch nox__layer', 84],
+      ['nox__swatch nox__line', 226],
+      ['nox__swatch nox__line nox__line--ref', 300],
+    ]);
   });
 
   it('the keys: layers on the strip and the third readout, uniform on the bars and the first, plain or llama4 on the curves and the second', () => {
@@ -212,13 +222,15 @@ describe('NopePlot', () => {
     const p = render(0, 8);
     expect(['frac', 'w13', 'w20', 'w24', 'scale'].map((k) => v(p, k))).toEqual(['1/9', '0.497', '0.008', '0.000', '1.000']);
     expect(p).toContain(`<p class="nox__row-read" data-hl="uniform">位置 8：均匀地分给 9${NB}个 key，输出 <b data-v="frac">1/9</b></p>`);
-    expect(p).toContain('<p class="nox__row-read" data-hl="plain">不调：目标的权重在 T = 8192 时 <b data-v="w13">0.497</b>，T = 2^20 时 <b data-v="w20">0.008</b>，T = 2^24 时 <b data-v="w24">0.000</b>；T = 2^20 时 q 乘上 <b data-v="scale">1.000</b></p>');
-    expect(p).toContain(`<p class="nox__row-read" data-hl="layers">48 层里每 4 层的第 4 层不加位置编码，共 12${NB}层</p>`);
+    expect(p).toContain(`<p class="nox__row-read" data-hl="plain">不调：目标的权重在 T${NB}=${NB}8192 时 <b data-v="w13">0.497</b>，T${NB}=${NB}2²⁰ 时 <b data-v="w20">0.008</b>，T${NB}=${NB}2²⁴ 时 <b data-v="w24">0.000</b>；T${NB}=${NB}2²⁰ 时 q 乘上 <b data-v="scale">1.000</b></p>`);
+    expect(p).toContain(`<p class="nox__row-read" data-hl="layers">48${NB}层里每 4${NB}层的第 4${NB}层不加位置编码，共 12${NB}层</p>`);
     const l = render(1, 63);
     expect(['frac', 'w13', 'w20', 'w24', 'scale'].map((k) => v(l, k))).toEqual(['1/64', '0.649', '0.380', '0.316', '1.486']);
-    expect(l).toContain('<p class="nox__row-read" data-hl="llama4">Llama 4：目标的权重在 T = 8192 时 ');
-    expect(render(0, 0)).toContain('aria-label="位置 0 的输出 1/1；不调：T = 8192 时目标的权重 0.497，T = 2^20 时 0.008"');
-    expect(l).toContain('aria-label="位置 63 的输出 1/64；Llama 4：T = 8192 时目标的权重 0.649，T = 2^20 时 0.380"');
+    expect(l).toContain(`<p class="nox__row-read" data-hl="llama4">Llama 4：目标的权重在 T${NB}=${NB}8192 时 `);
+    expect(render(0, 0)).toContain('aria-label="位置 0 的输出 1/1；不调：T = 8192 时目标的权重 0.497，T = 2²⁰ 时 0.008"');
+    expect(l).toContain('aria-label="位置 63 的输出 1/64；Llama 4：T = 8192 时目标的权重 0.649，T = 2²⁰ 时 0.380"');
+    // 三行的次序：位置 m 的输出、目标的权重、层数
+    for (const [h, k] of [[p, 'plain'], [l, 'llama4']]) expect([...h.matchAll(/<p class="nox__row-read" data-hl="([^"]*)"/g)].map((m) => m[1])).toEqual(['uniform', k, 'layers']);
   });
 
   it('the geometry: everything inside the board, the strip above the panels, the ticks, names and legend in rows that do not touch', () => {
@@ -242,13 +254,13 @@ describe('NopePlot', () => {
   it('the explorer starts at position 8 without the temperature, with the two slider labels and the note’s sentences', () => {
     const html = renderToStaticMarkup(<NopeExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="不加位置编码的层、因果 mask 下的均匀注意力和 Llama 4 的温度：拖动位置 m、切换温度，看 48 层里哪些层不加位置编码、位置 m 这一层的输出和目标的权重随上下文长度怎样变">');
-    expect(html).toContain('<p class="nox__note">顶上是 Llama 4 Scout 的 48 层（transformers v5.27.1 的默认设置）：每 4 层的第 4 层不加位置编码、看全部的上文，其余的层用 RoPE、只看自己所在的 8192 个 token 一块。左边按 2305.19466 附录 C.1 的构造精确算出：内容分数都一样、只有位置 0 的 &lt;bos&gt; 的 value 是 1，因果 mask 下位置 m 均匀地看 m + 1 个 key，这一层的输出就是 1/(m + 1)，后面的前馈层能从它读出 m。右边是示意：T 个 key 里一个目标的 logit 比其余的高 9，其余的都一样；不调温度时 T 越大目标分到的越少，Llama 4 那一档给最后一个 query 乘上 1 + 0.1·ln(1 + ⌊T/8192⌋)，虚线是不调的那条。</p>');
+    expect(html).toContain('<p class="nox__note">顶上是 Llama 4 Scout 的 48 层（transformers v5.27.1 的默认设置）：每 4 层的第 4 层不加位置编码、看全部的上文，其余的层用 RoPE、只看自己所在的 8192 个 token 一块。左边按 2305.19466 附录 C.1 的构造精确算出：内容分数都一样、只有位置 0 的 &lt;bos&gt; 的 value 是 1，因果 mask 下位置 m 均匀地看 m + 1 个 key，这一层的输出就是 1/(m + 1)，后面的前馈层能从它读出 m。右边是示意：T 个 key 里一个目标的 logit 比其余的高 9，其余的都一样；不调温度时 T 越大目标分到的越少，Llama 4 那一档在不加位置编码的层里给最后一个 query 乘上 1 + 0.1·ln(1 + ⌊T/8192⌋)，虚线是不调的那条。</p>');
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['位置 m', '温度']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['8', '不调']);
     expect(html).toContain('data-temp="0" data-m="8"');
     expect(html).toContain('左边按 2305.19466 附录 C.1 的构造精确算出');
     expect(html).toContain('右边是示意：T 个 key 里一个目标的 logit 比其余的高 9，其余的都一样；');
-    expect(html).toContain('Llama 4 那一档给最后一个 query 乘上 1 + 0.1·ln(1 + ⌊T/8192⌋)，虚线是不调的那条。');
+    expect(html).toContain('Llama 4 那一档在不加位置编码的层里给最后一个 query 乘上 1 + 0.1·ln(1 + ⌊T/8192⌋)，虚线是不调的那条。');
     expect(html).not.toContain('<!--');
   });
 

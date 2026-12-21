@@ -20,6 +20,25 @@ def _check_positions(p):
     return p
 
 
+def _js(x):
+    """标量按 TypeScript 的写法打印（NaN、Infinity、9 而不是 9.0），错误信息和 src/lib/nope.ts 的一样；数组照常打印"""
+    x = np.asarray(x)
+    if x.ndim:
+        return str(x)
+    x = float(x)
+    if math.isnan(x):
+        return 'NaN'
+    if math.isinf(x):
+        return 'Infinity' if x > 0 else '-Infinity'
+    return str(int(x)) if x == int(x) else repr(x)
+
+
+def _check_gap_scale(gap, scale):
+    g, s = np.asarray(gap, dtype=float), np.asarray(scale, dtype=float)
+    if not (np.all(np.isfinite(g)) and np.all(np.isfinite(s)) and np.all(s > 0)):
+        raise ValueError(f'the gap must be finite and the scale positive, got {_js(gap)} and {_js(scale)}')
+
+
 # @region:main
 def nope_layers(n_layers, interval):
     # @step:1 第 layer 层（从 0 数）在 (layer + 1) 是 interval 的倍数时不加位置编码，其余的层用 RoPE
@@ -70,12 +89,13 @@ def target_weight(T, gap, scale=1.0):
     T = np.asarray(T)
     if not np.issubdtype(T.dtype, np.integer) or (T.size and T.min() < 1):
         raise ValueError('the number of keys must be positive integers')
+    _check_gap_scale(gap, scale)  # 差要有限，缩放要有限且为正
     return 1.0 / (1.0 + (T - 1) * np.exp(-scale * gap))  # @hl:plain
 # @endregion
 
 
 def figure_curve(temp):
-    """右边的曲线：T = 2^10 到 2^24 时目标的权重；Llama 4 那一档按最后一个 query 的位置 p = T − 1 乘上温度。"""
+    """右边的曲线：T = 2^10 到 2^24 时目标的权重；Llama 4 那一档在不加位置编码的层里按最后一个 query 的位置 p = T − 1 乘上温度。"""
     if temp not in (0, 1):
         raise ValueError(f'the temperature switch is 0 or 1, got {temp}')
     T = np.array([2 ** k for k in KS])

@@ -120,6 +120,12 @@ def test_target_weight_equals_the_softmax_of_one_high_logit_among_equal_ones():
     for bad in (0, -2, 2.5):
         with pytest.raises(ValueError, match='the number of keys must be positive integers'):
             target_weight(bad, 9.0)
+    # 差和缩放的守卫（和 src/lib/nope.ts 的 npTarget 一样的话）：NaN、±Infinity 的差，Infinity、0 和负的缩放报错；缩放 1 能过
+    for gap, scale, shown in ((float('nan'), 1.0, 'NaN and 1'), (float('inf'), 1.0, 'Infinity and 1'), (float('-inf'), 1.0, '-Infinity and 1'),
+                              (9.0, float('inf'), '9 and Infinity'), (9.0, 0.0, '9 and 0'), (9.0, -1.0, '9 and -1'), (9.5, float('nan'), '9.5 and NaN')):
+        with pytest.raises(ValueError, match=f'^the gap must be finite and the scale positive, got {shown}$'):
+            target_weight(8, gap, scale)
+    assert target_weight(8, 9.0, 1.0) == target_weight(8, 9.0)
 
 
 def test_figure_curves_and_readouts_equal_the_typescript_ones():

@@ -69,6 +69,9 @@ test('every slider track is wider than 100px and every name is one line; the met
   await expect(fig.locator('line.pbx__bstart')).toHaveCount(6);
   expect(await fig.locator('line.pbx__bstart').evaluateAll((els) => els.map((el) => el.getAttribute('x1')))).toEqual(['300.8', '316.7', '327.3', '343.2', '359.1', '380.3']);
   expect(await weights(fig)).toEqual(['0.033', '0.029', `≤${NB}15`]);
+  await slider(fig, 'head h').press('Home');
+  await expect(box).toHaveAttribute('data-h', '1');
+  expect(await weights(fig)).toEqual(['0.393', '0.000', `≤${NB}1`]);
   await to(fig, 'head h', 3);
   await expect(box).toHaveAttribute('data-h', '4');
   expect(await weights(fig)).toEqual(['0.069', '0.010', `≤${NB}9`]);
@@ -302,7 +305,7 @@ test('every related page lists it back, rope-interpolation points here, and it i
     await expect(page.locator('#related a[href$="position-encoding/relative-position-bias/"]'), p).toHaveCount(1);
   }
   await page.goto('position-encoding/rope-interpolation/');
-  await expect(page.locator('#interview')).toContainText(`摘要说纯 BF16 训练时 ALiBi 看起来的优势也来自温度没调，见${TITLE}。`);
+  await expect(page.locator('#interview')).toContainText(`摘要说纯 BF16 训练时 ALiBi 看起来的优势在调好温度以后也没有了，见${TITLE}。`);
   await page.goto('position-encoding/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids[1]).toBe('relative-position-bias');

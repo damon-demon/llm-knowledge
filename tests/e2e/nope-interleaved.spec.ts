@@ -191,6 +191,7 @@ test('the NoPE layers and the bars take the accent colour, the RoPE layers the m
     const accent = await tokenColor(page, '--accent');
     const muted = await tokenColor(page, '--viz-muted');
     const hl = await tokenColor(page, '--link-hl');
+    const text = await tokenColor(page, '--text');
     expect(hl).not.toBe(accent);
     const layers = fig.locator('.nox__layers');
     const bars = fig.locator('.nox__bars');
@@ -221,13 +222,13 @@ test('the NoPE layers and the bars take the accent colour, the RoPE layers the m
     await expect(bars, scheme).toHaveCSS('opacity', '0.25');
     await expect(curves, scheme).toHaveCSS('opacity', '0.25');
     await expect(key, scheme).toHaveCSS('opacity', '1');
-    // 指着柱子：柱子填 --link-hl、不描边，框 2.5px 的 --link-hl，第一行读数有底色，图例变淡
+    // 指着柱子：柱子填 --link-hl、不描边，框 1.5px 的 --text（和亮着的柱子分得开），第一行读数有底色，图例变淡
     await point(bars.locator('rect.nox__hit'), mobile);
     expect(await style(bars.locator('rect.nox__bar').first(), 'fill'), scheme).toBe(hl);
     await expect(bars.locator('rect.nox__bar').first(), scheme).toHaveCSS('stroke', 'none');
     await expect(key, scheme).toHaveCSS('opacity', '0.25');
-    await expect(bars.locator('rect.nox__cur'), scheme).toHaveCSS('stroke', hl);
-    await expect(bars.locator('rect.nox__cur'), scheme).toHaveCSS('stroke-width', '2.5px');
+    await expect(bars.locator('rect.nox__cur'), scheme).toHaveCSS('stroke', text);
+    await expect(bars.locator('rect.nox__cur'), scheme).toHaveCSS('stroke-width', '1.5px');
     await expect(row('uniform'), scheme).not.toHaveCSS('background-color', CLEAR);
     await expect(layers, scheme).toHaveCSS('opacity', '0.25');
     // 指着曲线：两条线 2.5px 的 --link-hl，虚线仍是虚的，透明的粗线 12px 宽、只在描边上接指针，第二行读数有底色，图例不变淡
@@ -243,6 +244,18 @@ test('the NoPE layers and the bars take the accent colour, the RoPE layers the m
     await expect(row('plain'), scheme).not.toHaveCSS('background-color', CLEAR);
     await expect(bars, scheme).toHaveCSS('opacity', '0.25');
     await expect(key, scheme).toHaveCSS('opacity', '1');
+    // 温度切到 Llama 4 再指着曲线：实线 2.5px 的 --link-hl，不调的虚线不是当前档的曲线，仍是灰色的 1.5px 虚线
+    const fig2 = await open(page);
+    await slider(fig2, '温度').press('End');
+    const curves2 = fig2.locator('.nox__curves');
+    await pointAtCurve(page, curves2.locator('polyline.nox__hitline'), mobile);
+    await expect(curves2, scheme).toHaveAttribute('data-hl-on', '');
+    await expect(fig2.locator('.nox__row-read[data-hl="llama4"]'), scheme).not.toHaveCSS('background-color', CLEAR);
+    await expect(curves2.locator('polyline.nox__line').last(), scheme).toHaveCSS('stroke', hl);
+    await expect(curves2.locator('polyline.nox__line').last(), scheme).toHaveCSS('stroke-width', '2.5px');
+    await expect(curves2.locator('polyline.nox__line--ref'), scheme).toHaveCSS('stroke', muted);
+    await expect(curves2.locator('polyline.nox__line--ref'), scheme).toHaveCSS('stroke-width', '1.5px');
+    await expect(curves2.locator('polyline.nox__line--ref'), scheme).toHaveCSS('stroke-dasharray', '4px, 3px');
   }
 });
 
@@ -268,7 +281,7 @@ test('the figure fits, the axes carry their labels, and no label leaves the boar
   test.slow();
   const fig = await open(page);
   await expectFiguresFit(page);
-  await expect(fig.locator('text.nox__tick')).toHaveText(['1', '4', '48', '0', '31', '63', '2¹⁰', '2¹³', '2¹⁶', '2²⁰', '2²⁴']);
+  await expect(fig.locator('text.nox__tick')).toHaveText(['0', '3', '47', '0', '31', '63', '2¹⁰', '2¹³', '2¹⁶', '2²⁰', '2²⁴']);
   await expect(fig.locator('text.nox__ytick')).toHaveText(['0', '0', '0.5', '0.5', '1', '1']);
   await expect(fig.locator('text.nox__rowname')).toHaveText(['48 层', '这一层的输出', '目标分到的权重', '位置 m', '上下文长度 T']);
   await expect(fig.locator('text.nox__flabel')).toHaveText('8192');

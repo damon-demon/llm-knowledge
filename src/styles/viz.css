@@ -2410,8 +2410,10 @@ html[data-hl-active]:not(:has(.apx__curves[data-hl-on])) .viz-svg .apx__key { op
 .viz-svg [data-hl-on] .nox__layer, .viz-svg [data-hl-on] .nox__bar { stroke: none; }
 .viz-svg [data-hl-on] .nox__layer--nope { fill: var(--link-hl); }
 .viz-svg [data-hl-on] .nox__bar { fill: var(--link-hl); }
-.viz-svg [data-hl-on] .nox__cur { stroke: var(--link-hl); stroke-width: 2.5px; }
+/* 框住位置 m 的框：柱子亮着时都是 --link-hl，框也用它就和相邻的柱子连成一块，所以框改用 1.5px 的 --text；不调温度的虚线不是当前档的曲线，亮的时候仍是灰色的 1.5px */
+.viz-svg [data-hl-on] .nox__cur { stroke: var(--text); stroke-width: 1.5px; }
 .viz-svg [data-hl-on] .nox__line { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .nox__line--ref { stroke: var(--viz-muted); stroke-width: 1.5px; }
 /* 图例讲的是顶上一行的两种层和右边的两条线：这两组点亮时图例不变淡，点亮左边的柱子时才变淡 */
 html[data-hl-active]:not(:has(.nox__layers[data-hl-on], .nox__curves[data-hl-on])) .viz-svg .nox__key { opacity: 0.25; }
 .nox__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }

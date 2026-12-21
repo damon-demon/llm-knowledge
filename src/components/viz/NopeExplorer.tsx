@@ -32,7 +32,7 @@ const points = (c: number[]) => c.map((w, i) => `${npxK(NP_KS[i])},${npxY(w)}`).
 const PLAIN = points(npCurve(0));
 
 /**
- * 顶上：Llama 4 Scout 的 48 层，每 4 层的第 4 层不加位置编码（主色），其余用 RoPE（灰色）；
+ * 顶上：Llama 4 Scout 的 48 层（照 `transformers` v5.27.1 的配置），每 4 层的第 4 层不加位置编码（主色），其余用 RoPE（灰色）；
  * 左边：内容分数都一样、只有 <bos> 的 value 是 1 时，位置 0 到 63 这一层的输出 1/(m + 1)，框出位置 m；
  * 右边：一个目标 key 的 logit 比其余的高 9 时，它分到的权重随上下文长度 T = 2^10 到 2^24 的曲线，虚线不调温度，实线是开关的档。
  * 联动 key：layers（顶上一行和第三行读数 ↔ nope_interleaved.py 里 nope_layers 的 return）、
@@ -47,7 +47,7 @@ export function NopePlot({ temp, m }: { temp: number; m: number }) {
       <Board
         width={NPX.W}
         height={NPX.H}
-        label={`位置 ${m} 的输出 ${rd.frac}；${rd.name}：T = 8192 时目标的权重 ${rd.w13}，T = 2^20 时 ${rd.w20}`}
+        label={`位置 ${m} 的输出 ${rd.frac}；${rd.name}：T = 8192 时目标的权重 ${rd.w13}，T = ${pow2(20)} 时 ${rd.w20}`}
       >
         <g className="nox__layers" data-hl="layers">
           <rect className="nox__hit" x={NPX.SX0} y={NPX.SY} width={NP_LAYERS * NPX.SW} height={NPX.SH} />
@@ -58,8 +58,8 @@ export function NopePlot({ temp, m }: { temp: number; m: number }) {
         <text className="nox__rowname" x={4} y={NPX.SY + 8}>
           48 层
         </text>
-        {[1, 4, 48].map((l) => (
-          <text key={l} className="nox__tick" x={Number((npxLayer(l - 1) + (NPX.SW - 1) / 2).toFixed(2))} y={NPX.SY + NPX.SH + 10} textAnchor="middle">
+        {[0, 3, 47].map((l) => (
+          <text key={l} className="nox__tick" x={Number((npxLayer(l) + (NPX.SW - 1) / 2).toFixed(2))} y={NPX.SY + NPX.SH + 10} textAnchor="middle">
             {String(l)}
           </text>
         ))}
@@ -138,17 +138,17 @@ export function NopePlot({ temp, m }: { temp: number; m: number }) {
           <b data-v="frac">{rd.frac}</b>
         </p>
         <p className="nox__row-read" data-hl={key}>
-          {`${rd.name}：目标的权重在 T = 8192 时 `}
+          {`${rd.name}：目标的权重在 T\u00a0=\u00a08192 时 `}
           <b data-v="w13">{rd.w13}</b>
-          {'，T = 2^20 时 '}
+          {`，T\u00a0=\u00a0${pow2(20)} 时 `}
           <b data-v="w20">{rd.w20}</b>
-          {'，T = 2^24 时 '}
+          {`，T\u00a0=\u00a0${pow2(24)} 时 `}
           <b data-v="w24">{rd.w24}</b>
-          {'；T = 2^20 时 q 乘上 '}
+          {`；T\u00a0=\u00a0${pow2(20)} 时 q 乘上 `}
           <b data-v="scale">{rd.scale20}</b>
         </p>
         <p className="nox__row-read" data-hl="layers">
-          {`${NP_LAYERS} 层里每 ${NP_INTERVAL} 层的第 ${NP_INTERVAL} 层不加位置编码，共 ${NP_LAYERS / NP_INTERVAL}\u00a0层`}
+          {`${NP_LAYERS}\u00a0层里每 ${NP_INTERVAL}\u00a0层的第 ${NP_INTERVAL}\u00a0层不加位置编码，共 ${NP_LAYERS / NP_INTERVAL}\u00a0层`}
         </p>
       </div>
     </div>
@@ -168,7 +168,7 @@ export default function NopeExplorer() {
         <>
           <NopePlot temp={t} m={m} />
           <p className="nox__note">
-            {`顶上是 Llama 4 Scout 的 ${NP_LAYERS} 层（transformers v5.27.1 的默认设置）：每 ${NP_INTERVAL} 层的第 ${NP_INTERVAL} 层不加位置编码、看全部的上文，其余的层用 RoPE、只看自己所在的 8192 个 token 一块。左边按 2305.19466 附录 C.1 的构造精确算出：内容分数都一样、只有位置 0 的 <bos> 的 value 是 1，因果 mask 下位置 m 均匀地看 m + 1 个 key，这一层的输出就是 1/(m + 1)，后面的前馈层能从它读出 m。右边是示意：T 个 key 里一个目标的 logit 比其余的高 ${NP_GAP}，其余的都一样；不调温度时 T 越大目标分到的越少，Llama 4 那一档给最后一个 query 乘上 1 + 0.1·ln(1 + ⌊T/8192⌋)，虚线是不调的那条。`}
+            {`顶上是 Llama 4 Scout 的 ${NP_LAYERS} 层（transformers v5.27.1 的默认设置）：每 ${NP_INTERVAL} 层的第 ${NP_INTERVAL} 层不加位置编码、看全部的上文，其余的层用 RoPE、只看自己所在的 8192 个 token 一块。左边按 2305.19466 附录 C.1 的构造精确算出：内容分数都一样、只有位置 0 的 <bos> 的 value 是 1，因果 mask 下位置 m 均匀地看 m + 1 个 key，这一层的输出就是 1/(m + 1)，后面的前馈层能从它读出 m。右边是示意：T 个 key 里一个目标的 logit 比其余的高 ${NP_GAP}，其余的都一样；不调温度时 T 越大目标分到的越少，Llama 4 那一档在不加位置编码的层里给最后一个 query 乘上 1 + 0.1·ln(1 + ⌊T/8192⌋)，虚线是不调的那条。`}
           </p>
         </>
       )}

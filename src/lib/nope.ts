@@ -3,7 +3,7 @@ export const NP_LAYERS = 48;
 export const NP_INTERVAL = 4;
 export const NP_M = 64;
 export const NP_GAP = 9;
-/** Llama 4 的温度：q 乘上 1 + 0.1·ln(1 + ⌊(p + 1)/8192⌋)，只在不加位置编码的层 */
+/** Llama 4 的温度（照 `transformers` v5.27.1）：q 乘上 1 + 0.1·ln(1 + ⌊(p + 1)/8192⌋)，只在不加位置编码的层 */
 export const NP_FLOOR = 8192;
 export const NP_ATTN_SCALE = 0.1;
 /** 右边的横轴：上下文长度 T = 2^k，k = 10 到 24 */
@@ -30,15 +30,15 @@ export function npUniform(m: number): number {
   return 1 / (m + 1);
 }
 
-/** Llama 4 给位置 p（从 0 数）的 query 乘的数：1 + 0.1·ln(1 + ⌊(p + 1)/8192⌋)，p + 1 < 8192 时是 1 */
+/** Llama 4（照 `transformers` v5.27.1）给位置 p（从 0 数）的 query 乘的数：1 + 0.1·ln(1 + ⌊(p + 1)/8192⌋)，p + 1 < 8192 时是 1 */
 export function npLlama4Scale(p: number): number {
-  if (!(Number.isInteger(p) && p >= 0)) throw new Error(`the position must be a non-negative integer, got ${p}`);
+  if (!(Number.isInteger(p) && p >= 0)) throw new Error('positions must be non-negative integers');
   return 1 + NP_ATTN_SCALE * Math.log(1 + Math.floor((p + 1) / NP_FLOOR));
 }
 
 /** T 个 key 里一个目标的 logit 比其余 T − 1 个高 gap，logit 整体乘上 scale 以后目标分到的权重 */
 export function npTarget(T: number, gap: number, scale: number): number {
-  if (!(Number.isInteger(T) && T >= 1)) throw new Error(`the number of keys must be a positive integer, got ${T}`);
+  if (!(Number.isInteger(T) && T >= 1)) throw new Error('the number of keys must be positive integers');
   if (!(Number.isFinite(gap) && Number.isFinite(scale) && scale > 0)) throw new Error(`the gap must be finite and the scale positive, got ${gap} and ${scale}`);
   return 1 / (1 + (T - 1) * Math.exp(-scale * gap));
 }
@@ -51,7 +51,7 @@ function checkTemp(temp: number) {
   if (!(temp === 0 || temp === 1)) throw new Error(`the temperature switch is 0 or 1, got ${temp}`);
 }
 
-/** 右边的曲线：T = 2^10 到 2^24 时目标的权重；Llama 4 那一档按最后一个 query 的位置 p = T − 1 乘上温度 */
+/** 右边的曲线：T = 2^10 到 2^24 时目标的权重；Llama 4 那一档在不加位置编码的层里按最后一个 query 的位置 p = T − 1 乘上温度 */
 export function npCurve(temp: number): number[] {
   checkTemp(temp);
   return NP_KS.map((k) => {

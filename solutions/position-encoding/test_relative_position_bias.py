@@ -104,14 +104,14 @@ def test_t5_bucket_count_and_farthest_distance_change_the_buckets_with_guards_on
     assert int(t5_bucket(-16, False, 32, 17)) == 16
     with pytest.raises(ValueError, match='relative positions must be integers, got dtype float64'):
         t5_bucket(np.array([0.5]), False)
-    for bad in (6, 0, 2):
+    for bad in (6, 0, 2, 8.0):
         with pytest.raises(ValueError, match=f'the number of buckets must be a positive multiple of 4, got {bad}'):
             t5_bucket(-1, False, bad)
     with pytest.raises(ValueError, match='max_distance must be larger than 16, got 16'):
         t5_bucket(-1, False, 32, 16)
     with pytest.raises(ValueError, match='max_distance must be larger than 8, got 8'):
         t5_bucket(-1, True, 32, 8)
-    for bad in (32, -1):
+    for bad in (32, -1, 0.5):
         with pytest.raises(ValueError, match=f'bucket {bad} out of range'):
             first_distance(bad)
 
@@ -139,7 +139,7 @@ def test_causal_weights_rows_sum_to_one_and_masked_keys_get_zero():
     r = math.exp(-0.5)
     row = causal_weights(np.zeros(32), alibi_bias(32, [0.5])[0, 31])
     np.testing.assert_allclose(row[::-1], [r ** k * (1 - r) / (1 - r ** 32) for k in range(32)], rtol=0, atol=ATOL)
-    # 分数整体加一个常数不改变权重
+    # 分数整体加一个常数不改变权重；atol 1e-12：加 3 以后再减最大值，差在末位上会变，权重也只差末几位
     np.testing.assert_allclose(causal_weights(scores + 3.0, alibi_bias(6, [0.5, 0.125])), w, rtol=0, atol=1e-12)
 
 
@@ -151,10 +151,10 @@ def test_figure_bias_row_is_exact_alibi_or_the_t5_sketch_with_equal_bias_inside_
         assert t5.tolist() == [-mu * FIRST[DEC[k]] for k in range(32)]
         for k in range(1, 32):
             assert (t5[k] == t5[k - 1]) == (DEC[k] == DEC[k - 1])
-    for bad in (2, -1):
+    for bad in (2, -1, 0.5):
         with pytest.raises(ValueError, match=f'the method switch is 0 or 1, got {bad}'):
             figure_bias_row(bad, 1)
-    for bad in (0, 9):
+    for bad in (0, 9, 1.5):
         with pytest.raises(ValueError, match=f'head {bad} out of range 1 to 8'):
             figure_bias_row(1, bad)
 
