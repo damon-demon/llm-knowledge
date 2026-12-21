@@ -1,0 +1,162 @@
+---
+title: AdamW 与 weight decay：解耦、时间尺度与平衡范数
+module: optimization
+order: 2
+summary: 给 loss 加 L2 正则，在 SGD 下等于每步把权重乘上一个略小于 1 的数；在 Adam 下，L2 的梯度也被二阶矩的平方根除，梯度大的坐标几乎不受正则。AdamW 把衰减移到 Adam 的归一化之外，torch 2.12.0、2.15.0 的写法每步把权重乘上 1 − ηλ，学习率也管着衰减。这样权重成了最近各步更新的指数移动平均，时间尺度是 1/(ηλ) 步；后面接归一化的权重，范数会走到只由 η、λ 和这行权重的个数决定的平衡值。
+keyPoints:
+  - 'L2 和 weight decay：SGD 下给 loss 加 $\tfrac{\lambda}{2}\lVert\theta\rVert^2$，一步是 $\theta \leftarrow (1-\eta\lambda)\theta - \eta g$，和每步先衰减一样（1711.05101 v3 命题 1）；Adam 下 $\lambda\theta$ 进了 $m_t$、$v_t$，再被 $\sqrt{\hat v_t}$ 除，历史梯度大的坐标被拉回的量小，这类自适应的方法找不到和 weight decay 等价的 L2 系数（命题 2）。'
+  - 'AdamW 的两种写法：`torch.optim.AdamW`（2.12.0、2.15.0）每步先把权重乘上 $1 - \eta\lambda$，衰减乘了学习率，默认 $\lambda = 0.01$；1711.05101 v3 算法 2 第 12 行的衰减只乘日程的系数、不乘学习率。2309.14322 v2 §3.2.2 把后一种叫 independent weight decay，默认取 $10^{-4}$，对照的 torch 式取 0.1。'
+  - '指数移动平均：记 $u_t = \hat m_t/(\sqrt{\hat v_t}+\epsilon)$，AdamW 的 $\theta_t = (1-\eta\lambda)\theta_{t-1} + \eta\lambda\,(-u_t/\lambda)$ 是 $-u_t/\lambda$ 的指数移动平均（2405.13698 v3 式 (6)），时间尺度 $\tau = 1/(\eta\lambda)$ 步，$\eta = 10^{-3}$、$\lambda = 0.1$ 时是 10000 步；2505.13738 v2 式 (2) 把它除以总步数 $D/B$，$B/(\eta\lambda D)$ 是它占训练的比例（$\eta$ 取峰值学习率）。'
+  - '平衡范数（2305.17212 v4）：后面接归一化、只看方向的一行权重，梯度和它垂直；每步的更新互不相关、每个坐标的大小约是 $\eta$（忽略 $\epsilon$ 和偏差修正）时，期望上 $\lVert\theta_t\rVert^2 = (1-\eta\lambda)^2\lVert\theta_{t-1}\rVert^2 + \eta^2 C$，平衡时 $\lVert\theta\rVert = \sqrt{\eta C/(2\lambda - \eta\lambda^2)} \approx \sqrt{\eta C/(2\lambda)}$（式 (18)），AdamW 每步转过的角度约 $\sqrt{2\eta\lambda(1-\beta_1)/(1+\beta_1)}$（表 1）。范数看 $\eta/\lambda$，转角和时间尺度看 $\eta\lambda$。'
+  - '取值和不衰减的参数：2502.15938 v2 §2.3 说 LLM 训练里 $\lambda$ 通常取 0.1，它的实验照通行的做法不给 LayerNorm 层加 weight decay。偏置和归一化层的增益不是尺度不变的，通常不衰减（2405.13698 v3 附录 A.3.3 说这是通行的做法，但没找到专门研究它的文献）；`OLMo 2` 连嵌入也不衰减（2501.00656 v3 §3.4.2）。2505.13738 v2 在 610M、每个参数 20 个 token 时看到，batch 大小从 63 到 2016 个序列（每个序列 2048 个 token），按峰值学习率算的最优时间尺度都在训练的 0.21 左右，最优的 $\lambda$ 和 batch 大小成正比（图 2）。'
+stats:
+  - { value: "10000", label: "η = 10⁻³、λ = 0.1 时 AdamW 的时间尺度 1/(ηλ)（步）" }
+  - { value: "0.21", label: "610M 的模型、每个参数 20 个 token 时最优的时间尺度占训练的比例（按峰值学习率算），batch 从 63 到 2016 个序列都差不多（2505.13738 v2 图 2）" }
+  - { value: "15%", label: "1711.05101 v3 里 AdamW 比 Adam 加 L2 的测试错误率相对低的比例（两个图像分类数据集，Adam 的默认学习率 0.001）" }
+questions:
+  - id: wdecay-l2
+    type: 概念
+    q: L2 正则和 weight decay 在 SGD 下为什么等价、在 Adam 下为什么不同？数据的梯度为 0 时，AdamW 和 Adam 加 L2 各怎样把权重往 0 拉？
+    a: |
+      - **SGD 下等价。** 给 loss 加 $\tfrac{\lambda}{2}\lVert\theta\rVert^2$，梯度多了 $\lambda\theta$，一步是 $\theta \leftarrow \theta - \eta(g + \lambda\theta) = (1-\eta\lambda)\theta - \eta g$，和每步先把权重乘上 $1-\eta\lambda$ 再走 $-\eta g$ 一样。1711.05101 v3 的命题 1 说的就是这件事：每步衰减 $\lambda$ 和 L2 系数 $\lambda/\alpha$（$\alpha$ 是论文的学习率）走出同样的步，所以最好的 L2 系数和学习率绑在一起。带动量时两者就不一样了，论文的算法 1 把两种并排写了出来。
+      - **Adam 下不同。** Adam 加 L2 把 $g + \lambda\theta$ 当成梯度，$\lambda\theta$ 进了 $m_t$、$v_t$，最后被 $\sqrt{\hat v_t}$ 除。历史梯度大的坐标 $\sqrt{\hat v_t}$ 大，被拉回的量小；梯度小的坐标被拉回的量大。命题 2 说，预条件不是单位阵乘常数的优化器，找不到一个 L2 系数让它和 weight decay 走出一样的步。AdamW（论文的算法 2）把衰减放在归一化之外，每个坐标按同样的比例缩。本页的测试里，两个坐标的二阶矩是 $10^{-6}$ 和 1、$\eta = 10^{-3}$、$\lambda = 0.01$ 时，L2 一步拉回的量差约 950 倍，解耦的衰减两个坐标一样（本页算的）。
+      - **数据的梯度为 0 时。** AdamW 的 $m_t$、$v_t$ 都是 0，更新是 0，权重正好是 $(1-\eta\lambda)^t\theta_0$，按比例缩。Adam 加 L2 的梯度只剩 $\lambda\theta$，$\hat m_t/\sqrt{\hat v_t}$ 约是 $\operatorname{sign}(\theta)$，每步大约缩 $\eta$，和 $\lambda$ 几乎无关（只要 $\lambda\lvert\theta\rvert \gg \epsilon$），大的权重和小的权重缩得一样多。本页的测试里 $\eta = 10^{-3}$、$\lambda = 0.1$，100 步后 AdamW 把 1 和 10 缩到 0.990 和 9.900，Adam 加 L2 把它们各缩了 0.098 和 0.0998，$\lambda$ 换成 0.01 几乎不变（本页算的）。
+      - **效果。** 1711.05101 v3 在 `CIFAR-10` 和 `ImageNet32x32` 上报告，AdamW 的测试错误率（`CIFAR-10` 上是 top-1，`ImageNet32x32` 上是 top-5）比 Adam 加 L2 相对低 15%（Adam 的默认学习率 0.001），最优的学习率和 weight decay 也分得更开；论文的说法是「largely decouples」，不是完全无关。
+  - id: wdecay-ema
+    type: 概念
+    q: 为什么说 AdamW 的权重是最近各步更新的指数移动平均？时间尺度 $1/(\eta\lambda)$ 和比例 $B/(\eta\lambda D)$ 各是什么意思？学习率调度怎样改变它？
+    a: |
+      - **展开。** 记 $u_t = \hat m_t/(\sqrt{\hat v_t}+\epsilon)$，`torch`（2.12.0、2.15.0）的 AdamW 是 $\theta_t = (1-\eta\lambda)\theta_{t-1} - \eta u_t$，写成 $\theta_t = (1-\eta\lambda)\theta_{t-1} + \eta\lambda\,(-u_t/\lambda)$，就是系数为 $\eta\lambda$、输入为 $-u_t/\lambda$ 的指数移动平均（2405.13698 v3 式 (5)、(6)）。展开 $t$ 步，初始化的系数是 $(1-\eta\lambda)^t$，第 $s$ 步的是 $\eta\lambda(1-\eta\lambda)^{t-s}$，加起来正好是 1（本页的测试核对了展开式）。论文说这只是近似：标准的指数移动平均假设输入互相独立，AdamW 的这些输入彼此相关。
+      - **时间尺度。** $k$ 步以前那一步的系数约是 $\eta\lambda e^{-k\eta\lambda}$，过 $1/(\eta\lambda)$ 步降到 $1/e$；回看这么多步，它们一共约占 $1 - 1/e \approx 63\%$。$\eta = 3\times10^{-4}$、$\lambda = 0.1$ 时是 33333 步（本页算的）。2405.13698 v3 式 (10) 把它换算成 epoch 数；2505.13738 v2 式 (2) 针对只过一遍数据的 LLM 预训练，把它除以总步数 $D/B$，比例 $B/(\eta\lambda D)$ 是它占训练的几分之几，1 是整个训练（论文把这个比例记作 $\tau$；学习率衰减时它跟着变，论文按峰值学习率算，§2.2 脚注 1）。
+      - **两篇论文怎样用它。** 2405.13698 v3 的假设是最优的按 epoch 计的时间尺度不随模型和数据的大小变，由此预测数据越多最优的 $\lambda$ 越小，在 `ResNet-18`、`ViT` 和 124M 的 `NanoGPT`（`OpenWebText` 的子集，约 4 个 epoch）上验证；按 μP 让学习率随宽度变小时 $\lambda$ 要随宽度同比变大（式 (15)），在不同宽度的 `ResNet-18`、`ViT` 和宽 256 到 1024 的 8 层 GPT（`OpenWebText`，25 万步）上验证（§4.2、附录 E.1）。论文自己说这些都是多个 epoch 的设定，单个 epoch 时不一定成立（§5.1）。2505.13738 v2 在 111M 到 3.3B 的 LLM、每个参数 20 到 1280 个 token 上训练，拟合出最优的比例是 $1.084\,(D/N)^{-0.527}$（图 1、式 (3)；附录的文字写的是 $-0.520$），每个参数的 token 越多，最优的比例越小。图 1 里标了名字的 4 个点（3.3B 每个参数 30 个 token、1.7B 80 个、610M 320 个、111M 1280 个）没有参与拟合，是事后算来检验预测的，也落在这条线附近。
+      - **学习率调度。** `torch`（2.12.0、2.15.0）的写法里衰减乘的是当前的学习率，学习率降下来，每步的衰减跟着变小，时间尺度变长，平均的更新更多。2502.15938 v2 用这个视角解释为什么线性衰减到 0 好：前期要离开初始化，后期要平均更多的更新来压住梯度噪声；它的实验里，610M 的模型线性衰减到 0、每个参数 80 个 token，loss 比衰减到峰值的 10%、每个参数 200 个 token 的还低。衰减不乘学习率时，时间尺度不随调度变。
+      - **追问：动量的记忆和 weight decay 的时间尺度怎样相互作用？** 2026 年的 2611.29588（3 位作者，只看了摘要）：摘要说，从解耦 weight decay 下精确的范数动力学出发，参数的范数取决于更新在时间上的相关性，weight decay 决定这些相关性影响优化多久。摘要说，一个单独加权的慢动量可以显著增大参数的范数，对瞬时更新的贡献却可以忽略，于是起到内生的退火调度的作用。摘要说，受控的干预实验表明这个机制有明确的实际后果，是 `AdEMAMix` 胜过 AdamW 的一个重要因素。
+  - id: wdecay-calc
+    type: 计算
+    q: 后面接归一化的一行权重有 $C = 4096$ 个数，AdamW 的 $\eta = 10^{-3}$、$\lambda = 0.1$。平衡时这行权重的范数、每步转过的角度各是什么？$\eta$ 或 $\lambda$ 翻倍，各怎样变？
+    a: |
+      - **递推。** 后面接归一化、输出只看方向的权重，loss 对它的尺度不变，梯度和它垂直（2305.17212 v4 式 (4)、(5)）。设每步的更新互不相关、和权重垂直，每个坐标的大小是 $\eta$（忽略 $\epsilon$ 和偏差修正），一步以后 $\lVert\theta_t\rVert^2 = (1-\eta\lambda)^2\lVert\theta_{t-1}\rVert^2 + \eta^2 C$（期望），它的解是论文的式 (16)。
+      - **平衡范数。** 不动点是 $\lVert\theta\rVert^2 = \eta^2 C/(2\eta\lambda - \eta^2\lambda^2)$，即 $\sqrt{\eta C/(2\lambda - \eta\lambda^2)}$（式 (18)），$\eta\lambda \ll 2$ 时约 $\sqrt{\eta C/(2\lambda)}$（表 1）。代入是 $\sqrt{4.096/0.19999} \approx 4.53$，每个坐标的均方根约 0.0707，和初始化无关；本页「图示」一节的默认设定就是这里的一个坐标，平衡值读数 0.071（本页算的）。
+      - **转角。** 每步的更新 $\eta\sqrt C$ 和权重垂直，转角约是 $\eta\sqrt C/\lVert\theta\rVert = \sqrt{2\eta\lambda - \eta^2\lambda^2} \approx \sqrt{2\eta\lambda}$，代入是 0.0141 弧度（约 0.81°）。带动量时，表 1 给 AdamW 的是 $\sqrt{2\eta\lambda(1-\beta_1)/(1+\beta_1)}$，$\beta_1 = 0.9$ 时是 $3.24\times10^{-3}$ 弧度（约 0.19°）：表 1 里每步更新的大小多了 $\sqrt{(1-\beta_1)/(1+\beta_1)}$ 这个系数，平衡范数没有。
+      - **翻倍。** 范数看 $\eta/\lambda$：$\eta$ 翻倍是 $\sqrt2$ 倍（6.40），$\lambda$ 翻倍是 $1/\sqrt2$（3.20）。转角和时间尺度看 $\eta\lambda$：哪个翻倍，转角都变成 $\sqrt2$ 倍（0.0200 弧度），时间尺度都减半，10000 步变成 5000 步（本页算的）。
+      - **前提。** 这是随机游走的模型。Transformer 的权重不加 Weight Standardization 时不严格尺度不变，论文说平衡时的转角仍常常接近尺度不变时的值（§5.1，`GPT-2` 见附录 J）。Adam 加 L2 时，论文附录 E 算出的平衡范数和转角都和梯度的大小有关，论文认为这种不均衡可能是解耦的 weight decay 对 Adam 更有效的原因（§3.3）。
+      - **追问：既然 weight decay 在平衡时只是定了转角，能不能直接把范数固定住？** 2026 年的 2606.16899（5 位作者，只看了摘要）：摘要说，`Muon` 这类基于矩阵的优化器能显著加快语言模型的预训练，但用标准的常数解耦 weight decay 时，观察到它们相对 AdamW 的优势随模型和数据的规模增大而变小。摘要说，它提出的 Hyperball 是一个包装，给定 Adam 或 `Muon` 这样的基础优化器，把权重矩阵和对应更新的 Frobenius 范数都设成固定的常数。摘要说，在最大 1.2B 的 `Qwen3` 式模型上，`Muon` 加 Hyperball 比 weight decay 的基线有 20% 到 30% 的等效 token 加速，宽度和深度上的学习率迁移也比解耦 weight decay 好。摘要说，它的动机是已有的理论表明带 weight decay 训练的平衡范数只取决于超参，weight decay 由此决定角学习率，也就是权重矩阵的方向变得多快。
+  - id: wdecay-compare
+    type: 对比
+    q: 对照本页「图示」一节，衰减乘学习率（`torch` 2.12.0、2.15.0 的 AdamW）和不乘学习率（1711.05101 的算法 2、2309.14322 的 independent weight decay）时，改学习率各会怎样改变时间尺度和平衡范数？
+    a: |
+      - **乘学习率。** 每步衰减 $d = \eta\lambda$，时间尺度 $1/(\eta\lambda)$ 跟着学习率变；平衡时每个坐标的均方根 $\sqrt{\eta/(2\lambda - \eta\lambda^2)}$ 约和 $\sqrt\eta$ 成正比，每步转角约 $\sqrt{2\eta\lambda}$ 也跟着学习率变。学习率调度降下来时，衰减也跟着变小。
+      - **不乘学习率。** 每步衰减 $d$ 只由 $\lambda$ 定，时间尺度不随学习率变；平衡的均方根 $\eta/\sqrt{2d - d^2}$ 和 $\eta$ 成正比，转角约是 $\eta$ 除以均方根，即 $\sqrt{2d - d^2}$（本页推的），和学习率无关。对尺度不变的权重，学习率在平衡时只改范数，不改方向变得多快。2305.17212 v4 §5.3 说的就是这件事：1711.05101 原来的写法里衰减项是 $\lambda$ 而不是 $\eta\lambda$，平衡时的转角只取决于 $\lambda$，偏置、增益这类参数每步更新的大小只取决于 $\eta$，它用这一点解释 1711.05101 看到的学习率和 weight decay 可以分开调。2309.14322 v2 §3.2.2 的实验说独立地设 weight decay 降低了 loss 对学习率的敏感度（图 6），那篇论文没有从转角去解释。
+      - **在图上看。** 图是示意（学习率不变、没有 warmup，右边是 2305.17212 的随机游走），下面的读数都由这个设定精确算出，不是在真实模型上测的。默认 $\eta = 10^{-3}$、$\lambda = 0.1$、乘学习率：$\tau$ 是 10000 步、训练步数的 1.00 倍，最后 1000 步的更新占 9.5%，初始化还剩 36.8%，均方根从 0.020 走到 0.066，平衡值 0.071。把学习率拖到 $3\times10^{-3}$，$\tau$ 变成 3333 步（0.33 倍），初始化只剩 5.0%，均方根走到 0.12，已经在平衡值 0.12 上。再切到「不乘学习率」，$\tau$ 回到 10000 步、初始化 36.8%，均方根却走到 0.20、平衡值 0.21，是默认的 3 倍；乘学习率时是 $0.12/0.071$，约 $\sqrt3$ 倍。转角是 $\sqrt{2d - d^2}$：默认是 0.014，乘学习率、$\eta = 3\times10^{-3}$ 时是 0.024，不乘学习率时仍是 0.014（本页算的）。把学习率拖到 $2.5\times10^{-4}$、切回乘学习率，$\tau$ 是 40000 步、训练的 4.00 倍，初始化还剩 77.9%，均方根 0.027 离平衡值 0.035 还远。
+      - **追问：学习率和范数，到底哪一个决定 loss 怎样走？** 2026 年的 2608.24814（7 位作者，只看了摘要）：摘要说，语言模型预训练里学习率和参数范数主要通过两者之比，也就是有效学习率，决定 loss 的走势；有效学习率对齐时，学习率和范数差别很大的几次训练，loss 曲线全程重合。摘要说，跨优化器、架构、数据和规模，平均的重合误差通常是几个 $10^{-3}$，低于一个代表性配置里不同随机种子之间的差异。摘要说，受控的干预实验进一步表明，weight decay 和 Hyperball 主要通过它们诱导的有效学习率调度影响 loss 的走势；用有效学习率代替学习率以后，拟合的函数式 scaling law 能在不同的范数控制方法之间迁移。
+  - id: wdecay-code
+    type: 手撕
+    q: 手撕：AdamW 和「Adam 加 L2」的一步，和 `torch.optim.AdamW`、带 `weight_decay` 的 `torch.optim.Adam` 一步一步对上；哪些参数不加 weight decay？
+    a: |
+      - **代码。**
+
+        ```python
+        import numpy as np
+
+        def adamw_step(theta, g, m, v, t, lr, beta1=0.9, beta2=0.999, eps=1e-8,
+                       weight_decay=0.01, decoupled=True):
+            if decoupled:
+                theta = theta * (1 - lr * weight_decay)
+            else:
+                g = g + weight_decay * theta
+            m = beta1 * m + (1 - beta1) * g
+            v = beta2 * v + (1 - beta2) * g * g
+            m_hat, v_hat = m / (1 - beta1**t), v / (1 - beta2**t)
+            return theta - lr * m_hat / (np.sqrt(v_hat) + eps), m, v
+        ```
+
+      - **要点。** 解耦的衰减在矩更新之前，乘的是 `lr * weight_decay`：`torch.optim.AdamW`（2.12.0、2.15.0）每步先做 `param.mul_(1 - lr * weight_decay)`，默认 `weight_decay=1e-2`；先更新再衰减会差一个 $\eta^2\lambda u_t$。L2 是把 $\lambda\theta$ 加进梯度，`torch.optim.Adam`（2.12.0、2.15.0）的 `weight_decay` 就是这样（默认 0），`Adam(decoupled_weight_decay=True)` 等于 AdamW。偏置和归一化层的增益一般不衰减：它们不是尺度不变的，2405.13698 v3 附录 A.3.3 说时间尺度的那套推理对它们不成立，又说不衰减是通行的做法（它没找到专门研究这件事的文献）。`OLMo 2` 连嵌入也不衰减，它的说法是衰减把嵌入压得很小，前几层的梯度跟着变大，spike 也多一些（2501.00656 v3 §3.4.2）；嵌入是二维的，本页的 `param_groups` 只按维数分，分不出来。`torch` 里用两个参数组，把不衰减的那一组的 `weight_decay` 设成 0。
+      - **怎样验证。** 在 CPU 上用 float64 的 `torch.optim.AdamW`、`torch.optim.Adam(weight_decay=...)` 和 `Adam(decoupled_weight_decay=True)` 走 20 步，每一步都对上（`torch` 2.12.0 和 2.15.0，误差在 $10^{-12}$ 以内）；$\lambda = 0$ 时两种写法一样；数据的梯度为 0 时 AdamW 正好是 $(1-\eta\lambda)^t\theta_0$；不带动量的 `torch.optim.SGD` 的 `weight_decay` 等于每步先衰减（命题 1）；分两组交给 `torch.optim.AdamW` 时，一维的参数不动。
+papers:
+  - { title: "Decoupled Weight Decay Regularization", arxiv: "1711.05101", year: 2017 }
+  - { title: "Rotational Equilibrium: How Weight Decay Balances Learning Across Neural Networks", arxiv: "2305.17212", year: 2023 }
+  - { title: "Small-scale proxies for large-scale Transformer training instabilities", arxiv: "2309.14322", year: 2023 }
+  - { title: "How to set AdamW's weight decay as you scale model and dataset size", arxiv: "2405.13698", year: 2024 }
+  - { title: "2 OLMo 2 Furious", arxiv: "2501.00656", year: 2025 }
+  - { title: "Straight to Zero: Why Linearly Decaying the Learning Rate to Zero Works Best for LLMs", arxiv: "2502.15938", year: 2025 }
+  - { title: "Power Lines: Scaling Laws for Weight Decay and Batch Size in LLM Pre-training", arxiv: "2505.13738", year: 2025 }
+  - { title: "Fantastic Pretraining Optimizers and Where to Find Them II: Hyperball Optimization", arxiv: "2606.16899", year: 2026 }
+  - { title: "Effective Learning Rate Governs Loss Dynamics in Language Model Pretraining", arxiv: "2608.24814", year: 2026 }
+  - { title: "How Multi-Timescale Memory Cools Optimization: Theory and Evidence from AdEMAMix", arxiv: "2611.29588", year: 2026 }
+related: [sgd-momentum-adam]
+reviewed: false
+updated: 2026-12-21
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import WeightDecayExplorer from '@/components/viz/WeightDecayExplorer';
+
+## 直觉
+
+weight decay 每步把权重往 0 拉一点。SGD 下，它和给 loss 加 L2 正则是一回事；Adam 下不是，L2 的梯度也会被 Adam 按坐标除以梯度大小的平均，梯度大的坐标几乎不受正则。<mark>AdamW 把衰减从梯度里拿出来，每步先把权重乘上 $1-\eta\lambda$，再走 Adam 的一步；这样权重成了最近各步更新的指数移动平均，时间尺度是 $1/(\eta\lambda)$ 步，后面接归一化的权重，范数也会停在一个只由 $\eta$、$\lambda$ 和这行权重的个数决定的平衡值上。</mark>`torch`（2.12.0、2.15.0）的写法里衰减乘了学习率，学习率调度因此也在调衰减；原论文的写法不乘学习率，两种写法下 $\lambda$ 的取值差得很多。
+
+Adam 的更新式和偏差修正见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。数据有限时 weight decay 取多大，见「数据受限的 scaling：重复的 token 值多少」那一页。
+
+## 图示
+
+<WeightDecayExplorer client:visible />
+
+左边是回看 $k$ 步时这 $k$ 步的更新在当前权重里一共占的份额，即 $1-(1-d)^k$，$d$ 是每步的衰减；横的虚线是 $1-1/e$，圆点在 $k = \tau = 1/d$。右边是一个坐标的均方根 $r$ 从 0.02 走 10000 步（对数轴），横的虚线是平衡值。默认 $\eta = 10^{-3}$、$\lambda = 0.1$、衰减乘学习率，$\tau$ 正好等于训练的 10000 步，圆点落在左边面板的右边框上，初始化还剩 $1/e \approx 36.8\%$。把 $\lambda$ 拖到 1，$\tau$ 只有 1000 步，最后 1000 步的更新占了 63.2%，均方根很快停在 0.022；拖到 0.01，$\tau$ 是训练的 10 倍，圆点不见了，初始化还剩 90.5%，均方根到 10000 步还在往上走。切到「不乘学习率」再拖学习率，左边不动，右边的平衡值和学习率成正比。
+
+<Callout type="warn">
+
+图是示意：学习率不变、没有 warmup，右边是 2305.17212 的随机游走模型（每步的更新互不相关、和权重垂直，每个坐标的大小是 $\eta$），不是在真实模型上测的。真实训练里更新的大小和方向都随训练变，Transformer 的权重也不严格尺度不变。「不乘学习率」一档的系数取 $10^{-3}$，只是为了在默认的学习率上和「乘学习率」对齐。
+
+</Callout>
+
+## 推导
+
+**记号。** $\theta$ 是参数，$\theta_0$ 是初始化，$g_t$ 是第 $t$ 步的梯度，$\eta$ 是学习率；$m_t$、$v_t$、$\hat m_t$、$\hat v_t$、$\beta_1$、$\beta_2$、$\epsilon$ 和「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页一样，$u_t = \hat m_t/(\sqrt{\hat v_t}+\epsilon)$ 是 Adam 不乘学习率的那一步。$\lambda$ 是 weight decay 的系数（L2 正则写成 $\tfrac{\lambda}{2}\lVert\theta\rVert^2$），$d$ 是每步的衰减（权重乘上 $1-d$，`torch`（2.12.0、2.15.0）的 AdamW 是 $d = \eta\lambda$），$q_t$ 是指数移动平均的输入。1711.05101 把学习率记作 $\alpha$，$c_t$ 是它的日程系数（论文记作 $\eta_t$）。$\tau$ 是按步计的时间尺度（2405.13698 记作 $\tau_{\text{iter}}$），$k$ 是回看的步数，$s$ 是求和的下标，$e$ 是自然对数的底。$B$ 是 batch 大小，$D$ 是训练的数据量，两者用同一个单位（比如 token），$D/B$ 是总步数；$N$ 是参数量。$C$ 是一行权重的个数，$r_t$ 是这行权重每个坐标的均方根，$\lVert\theta_t\rVert^2 = C r_t^2$。
+
+**L2 和解耦的衰减。** SGD 下给 loss 加 $\tfrac{\lambda}{2}\lVert\theta\rVert^2$：
+
+$$
+\begin{aligned}
+\theta_t &= \theta_{t-1} - \eta\,(g_t + \lambda\theta_{t-1}) \\
+&= (1-\eta\lambda)\,\theta_{t-1} - \eta\, g_t
+\end{aligned}
+$$
+
+Adam 加 L2 把 $g_t + \lambda\theta_{t-1}$ 当成梯度送进 $m_t$、$v_t$。AdamW（`torch.optim.AdamW` 2.12.0、2.15.0 的写法）的 $m_t$、$v_t$ 只用 $g_t$：
+
+$$
+\theta_t = (1-\eta\lambda)\,\theta_{t-1} - \eta\, u_t
+$$
+
+1711.05101 v3 算法 2 第 12 行是 $\theta_t = \theta_{t-1} - c_t(\alpha u_t + \lambda\theta_{t-1})$，衰减乘日程的系数 $c_t$，不乘学习率 $\alpha$；学习率不变时（$c_t = 1$）每步衰减 $\lambda$。
+
+**指数移动平均。** 令 $d = \eta\lambda$、$q_t = -u_t/\lambda$：
+
+$$
+\begin{aligned}
+\theta_t &= (1-d)\,\theta_{t-1} + d\, q_t \\
+\theta_t &= (1-d)^t\theta_0 + \sum_{s=1}^{t} d\,(1-d)^{t-s} q_s
+\end{aligned}
+$$
+
+系数加起来是 1。回看 $k$ 步，这 $k$ 步一共占 $1-(1-d)^k$；$k = \tau = 1/d$ 时约是 $1-1/e$。总步数是 $D/B$，$\tau$ 占训练的比例是 $\tau B/D = B/(\eta\lambda D)$。
+
+**平衡范数。** 每步先乘 $1-d$，再加一个和权重垂直、每个坐标大小为 $\eta$ 的更新：
+
+$$
+\begin{aligned}
+r_t^2 &= (1-d)^2\, r_{t-1}^2 + \eta^2 \\
+r^2 &= \eta^2/(2d - d^2)
+\end{aligned}
+$$
+
+$d = \eta\lambda$ 时 $\lVert\theta\rVert = \sqrt{C}\,r = \sqrt{\eta C/(2\lambda - \eta\lambda^2)}$（2305.17212 v4 式 (18)）。每步的更新 $\eta\sqrt C$ 和权重垂直，转角约 $\eta\sqrt C/\lVert\theta\rVert = \sqrt{2d - d^2}$。前提是 loss 对这行权重的尺度不变、更新互不相关，忽略 $\epsilon$ 和偏差修正（论文 §2、§3）。
+
+## 手撕
+
+NumPy，本页的手撕题。`adamw_step` 是 AdamW（`decoupled=True`）或 Adam 加 L2（`decoupled=False`）的一步，`param_groups` 把参数按维数分成衰减和不衰减的两组，`timescale` 算 $1/(\eta\lambda)$ 和它占训练的比例，`equilibrium_rms` 算平衡时每个坐标的均方根。守卫用到文件开头的 `_check_lr`、`_check_adam`、`_check_wd`、`_check_lam`、`_check_steps`、`_check_decay`（学习率是正的有限数，$t$ 是正整数，$\beta_1$、$\beta_2$ 在 $[0, 1)$ 里，$\epsilon$ 是非负的有限数，一步里的 $\lambda$ 可以是 0，时间尺度的 $\lambda$ 要是正的，步数是正整数，每步的衰减在 $(0, 1)$ 里），报错的话和图的 `src/lib/weight-decay.ts` 一样，只用 `numpy` 和 `math`。
+
+<AnnotatedCode src="optimization/adamw.py" region="main" />
+
+测试（`solutions/optimization/test_adamw.py`）核对：在 CPU 上用 float64 的 `torch.optim.AdamW`、`torch.optim.Adam(weight_decay=...)` 和 `Adam(decoupled_weight_decay=True)` 走 20 步（四组学习率、$\beta_1$、$\beta_2$、$\epsilon$、$\lambda$，含 $\lambda = 0$），每一步都对上，`torch` 2.12.0 和 2.15.0 都一样；一步是先衰减再更新，衰减乘的是 $\eta\lambda$；L2 一步拉回的量在二阶矩小的坐标上大约 950 倍，解耦的两个坐标一样；数据的梯度为 0 时 AdamW 是 $(1-\eta\lambda)^t\theta_0$，Adam 加 L2 每步缩约 $\eta$；不带动量的 `torch.optim.SGD` 的 `weight_decay` 等于先衰减；权重等于 $-u_t/\lambda$ 的指数移动平均，系数加起来是 1；两个参数组交给 `torch.optim.AdamW` 时和 `param_groups` 一样；时间尺度和 $B/(\eta\lambda D)$；计算题和对比题里的范数、转角和时间尺度；平衡值是递推的不动点、递推和式 (16) 的闭式一样；按符号更新的随机游走的均方根走到平衡值；守卫的两侧（$\lambda = 0$ 能过，报错里的数照 TypeScript 的 `String` 打印）；图里每个设定的读数和 `src/lib/weight-decay.ts` 逐个对上，没有读数挨着四舍五入的中点。
