@@ -1,0 +1,156 @@
+---
+title: partial RoPE：只给一部分维度加位置
+module: position-encoding
+order: 6
+summary: RoPE 不一定要转每个 head 的全部维度。GPT-NeoX 只转每个 head 的前 25%，频率在被转的维度上重新排开；p-RoPE 保留原来的高频、去掉最低频的一部分，从头训练的 Gemma 2B 上验证困惑度略低于全量 RoPE；DeepSeek-V2 的 MLA 为了把 key 的上投影吸收进 query，另加 64 维带 RoPE 的 query 和所有 head 共享的 key，KV cache 里带位置的只有这 64 维。把训好的 MHA 改成 MLA 时，可以按每一对维度对注意力分数的贡献挑出留 RoPE 的那几对。从头训练的对照里，约 10% 的维度加 RoPE 就和全量一样收敛，完全不加（NoPE）在一些设置下会出现 loss 尖峰。只转一部分维度本身不外推，被转的维度里仍然有低频。
+keyPoints:
+  - '`GPT-NeoX-20B`（2204.06745 §2.1.1）只给每个 head 的前 25% 维度加 RoPE（每个 head 96 维，转 24 维），论文说初步实验里这样在效果和计算效率之间最平衡。GPT-NeoX v2.0 和 `transformers` v5.27.1 的实现都按被转的维数算频率，$\theta_j = b^{-2j/d_{\text{rot}}}$，被转的几对仍然从 1 排到最低频'
+  - 'p-RoPE（2410.06205）先分析 `Gemma 7B`：最高频的几对用来构造按位置的注意力模式，最低频的几对用得最多，作者推测它们承载语义。p-RoPE 去掉最低频的一部分，$p$ 是保留的比例，$p = 0$ 是 NoPE、$p = 1$ 是 RoPE；从头训练的 `Gemma 2B`（8k 上下文）上 $p = 0.75$ 的验证困惑度略低于 RoPE（`Wiki` 4.4414 对 4.4627），0.25 比 RoPE 差、比 NoPE 好'
+  - 'DeepSeek-V2（2405.04434 §2.1.3）的 MLA 另加每个 head $d_h^R = 64$ 维带 RoPE 的 query 和所有 head 共享的 64 维 key，拼在不带位置的部分后面；每个 token、每层缓存 $d_c + d_h^R = 512 + 64$ 个数，带位置的只有那 64 个'
+  - '`MHA2MLA`（2502.14837）把训好的 MHA 改成 MLA：每个 head 只留几对维度带 RoPE，默认按这一对上 query 和 key 的 2-范数之积挑最大的 $d_h/16$ 对，其余的去掉 RoPE、和 value 一起做低秩近似。v2 表 3 里单独比挑法时，只留低频的损失最大，等间隔地挑和按贡献挑损失最小'
+  - '2603.11611（v2）从头训练 1B 和 8B 的模型：约 10% 的维度加 RoPE 就和全量 RoPE 一样收敛，趋势在不同的结构、规模、序列长度和数据上大体一致；NoPE 在两组设置下出现降不回去的 loss 尖峰，加 QK-norm 以后消失。只转一部分不等于能外推：2603.18017 里在 4096 上从头训练、一半通道用原来 RoPE 的 1B 模型，`RULER` 在 4k 上 43.07，到 8k 只有 0.14'
+stats:
+  - { value: "25%", label: "GPT-NeoX-20B 每个 head 加 RoPE 的维度比例（96 维里转 24 维）" }
+  - { value: "512 + 64", label: "DeepSeek-V2 每个 token、每层缓存的数：latent 512 个，共享的 RoPE key 64 个" }
+  - { value: "约 10%", label: "从头训练时加 RoPE 就能和全量一样收敛的维度比例（2603.11611 v2，1B 和 8B）" }
+questions:
+  - id: partrope-compare
+    type: 对比
+    q: 对照本页「图示」一节，NeoX 式、p-RoPE、MLA 的解耦和 `RoPE-ID` 各转哪些维度？频率怎么取？KV cache 里带位置的是哪一部分？
+    a: |
+      - **NeoX 式。** 每个 head 只转前一部分维度，`GPT-NeoX-20B` 转 25%（2204.06745 §2.1.1，每个 head 96 维，转 24 维）。GPT-NeoX v2.0 和 `transformers` v5.27.1 的 GPT-NeoX 都按被转的维数算频率，$\theta_j = b^{-2j/d_{\text{rot}}}$，被转的 12 对仍然从 1 排到 $b^{-22/24}$。KV cache 里存的是转过的 key，前 25% 带位置。
+      - **p-RoPE。** 2410.06205 保留原来的高频、去掉最低频的一部分，$p$ 是保留的比例（§6.1）；论文附录里的代码让保留的频率保持原值，去掉的几对不转。$d = 128$、$p = 0.75$ 时保留第 0 到 47 对。KV cache 里的 key 只有留下的那几对带位置。
+      - **MLA 的解耦。** DeepSeek-V2 不在原来的维度里挑，而是另加每个 head $d_h^R = 64$ 维的 RoPE query 和所有 head 共享的 64 维 RoPE key（2405.04434 式 14 到式 17），频率在这 64 维上排开（`deepseek-ai/DeepSeek-V2` 在 commit 4461458 的 `config.json` 里 `qk_rope_head_dim` 是 64、`rope_theta` 是 10000）。缓存的是 512 维的 latent $c^{KV}$ 和共享的 64 维 key，带位置的只有后者。为什么要解耦，见「MHA / MQA / GQA / MLA」那一页「面试追问」一节里讲 MLA 为什么要单独处理 RoPE 的那道题。
+      - **`RoPE-ID`。** 2603.18017 给每个 head 的一半通道加 RoPE，频率重新取，最快的一对每 32 个位置转一圈，最慢的一对在训练长度 4096 里转两圈（§4.1、附录 A.4）。被转的维度里没有低频，训练长度以外也不会转到没见过的角度；它还按输入的长度调注意力的温度。表 1 里 `RoPE-ID` 的两行在 4k 上一样，到 8k、16k 带温度的那一行更高；论文说加了温度以后和 YaRN 相当、长序列上略好，但 3B 在 8k 上仍是 YaRN 更高（45.09 对 43.39）。KV cache 里 key 的一半带位置。
+      - **在图上看。** 「转哪些维度」那一列分三种，NeoX 式和 `RoPE-ID` 是每个 head 固定的一部分，p-RoPE 和 `MHA2MLA` 是从原来的对里去掉一些，MLA 是另加的 64 维；NoPE 一维都不转。「频率」那一列里，NeoX 式和 MLA 在被转的维上重新排开，p-RoPE 和 `MHA2MLA` 沿用原来的那几对，只有 `RoPE-ID` 换成了一套高频。「KV cache 里带位置的」那一列只有 MLA 是所有 head 共享的一份，其余的每个 head 各存各的。
+      - **追问：现在的模型还在用 partial RoPE 吗？** 2026 年的 2611.23035（1 位作者，只看了摘要）：摘要说，`Gemma 4` 31B 的全局 attention 层里，V 是归一化以后的 key 投影，K 是 V 乘上一个固定的权重，再在四分之一的维度上加 RoPE。K 和 V 怎样只存一份，见「PagedAttention：分页的 KV cache、块表与写时复制」那一页「面试追问」一节里算每个 token 的 KV 占多少的那道题。
+  - id: partrope-lowfreq
+    type: 概念
+    q: 为什么去掉的是低频而不是高频？为什么约 10% 的维度加 RoPE 就够了？完全不加会怎样？
+    a: |
+      - **高频和低频各做什么。** 2410.06205 分析 `Gemma 7B`（每个 head 256 维，128 对），按每一对上 query 和 key 的 2-范数看它们用了多少：最低频的几对范数最大，作者推测它们承载语义；最高频的几对能构造按位置的注意力模式，比如只看自己或前一个 token；论文证明 NoPE 不能对任意输入都把注意力任意精确地集中到自己或前一个 token 上，反例是一串重复的 token（§4、§5 命题 5.2）。低频转得慢，短距离内几乎不转，可以当作不随距离变化的语义通道；论文也证明这样的通道在长上下文里不稳（§6）。证据是 10 段 Shakespeare 引文上的平均范数，范数只是用了多少的上界。
+      - **去掉低频。** 所以 p-RoPE 去掉的是最低频（§6.1）。从头训练的 `Gemma 2B`（8k 上下文、$b = 10^4$、10,000 步、每批 512 条）上，$p = 0.75$ 的验证困惑度在 `Wiki` 上是 4.4414，RoPE 是 4.4627，在 `FlanV2` 上几乎一样（6.4422 对 6.4429）。v2 起表 2 多了几行，去掉最高频的 0.75 和只把 base 调到 500k 都不如 $p = 0.75$；$p = 0.25$ 比 RoPE 差，但明显好于 NoPE。表 2 没有给误差范围，看的只是困惑度，作者也说困惑度低不一定下游任务好（v3 附录 B.5）。
+      - **高频也不总有用。** 2502.11276（2 位作者）在 `Llama-3.1-8B-Instruct`、`Qwen-2.5-7B-Instruct` 和 `OLMo2-7B-Instruct` 上做 20 篇文档的多文档问答，在检索 head 里遮住转得最快的前 16 维，平均准确率略升，遮住前 32 维降不到 2.2%，遮住最后 32 维损害很大（§5.3）。它说的是高频维度对长距离检索用处不大，和 2410.06205 说的「高频用来构造按位置的模式」不矛盾，但两者不能合成一句「高频没用」。
+      - **约 10% 就够。** 2603.11611（v2）按 `Llama-3.2-1B`、`Llama-3.1-8B` 和 `Pythia-1B` 的结构从头训练，每个 head 的前 K% 维加 RoPE：10% 以上的设置和全量 RoPE 收敛得一样，每个 head 只转两维（`Llama-3.2-1B` 的结构里约 4%）和 NoPE 的最终 loss 更高；序列加长以后，10% 开始稍微落后于 25% 以上的设置，但差距比 NoPE 和只转两维的小（论文的第 1、3 个研究问题）。论文的结论是，比例低到 10% 也能和全量 RoPE 收敛得一样，具体能多低取决于结构和序列长度。
+      - **完全不加。** 同一篇论文里，NoPE 有两组训练出现降不回去的 loss 尖峰，一组是序列长 8192 的 `Llama-3.2-1B` 结构，一组是并行结构的 `Pythia-1B` 在 `FineWeb-Edu` 上，论文在并行结构上换了几个随机种子，尖峰照样出现；加 QK-norm 以后尖峰消失，但 loss 停在更高的位置，论文建议加 QK-norm 或者用 partial RoPE（v2 §4）。QK-norm 本身见「QK-norm 与 attention logit 增长」那一页。
+      - **追问：低频的维度真的可以去掉吗？** 2026 年的 2606.21249（1 位作者，只看了摘要）：摘要说，把检索 head 里最低频的 RoPE 维度置零，召回率随置零的维数下降，128 维里置零 32 维时从 1.00 降到 0.18，置零随机的 32 维还是 0.98；这个效应和具体的 head、任务有关，在打过补丁的五个模型上方向都一样。摘要说，作者不声称不同模型之间的效应大小。这是在训好的模型上再拿掉低频，p-RoPE 是从头训练时就不给，两种设定不同，不能直接拿来否定 p-RoPE。
+  - id: partrope-calc
+    type: 计算
+    q: 每个 head $d = 128$、$b = 10^4$、训练长度 $L = 4096$ 时，NeoX 式转 25%、p-RoPE 取 $p = 0.75$、MLA 的 64 维 RoPE 部分，各有几对在 $L$ 内转不满一圈？预先算好的 cos/sin 表能小多少？
+    a: |
+      - **NeoX 式 25%。** 转 32 维、16 对，$\theta_j = b^{-2j/32}$，$\lambda_j = 2\pi\cdot10^{j/4}$。$\lambda_j > 4096$ 即 $j/4 > \log_{10}(4096/2\pi) \approx 2.814$，是第 12 到 15 对，共 4 对，最慢的一对波长 $2\pi\cdot10^{3.75} \approx 35{,}333$。
+      - **p-RoPE 0.75。** 保留第 0 到 47 对，频率不变，$\lambda_i = 2\pi\cdot10^{i/16}$；$i > 45.03$ 的只有第 46、47 对，共 2 对，最慢的一对波长约 5,441。全量 RoPE 有 18 对（第 46 到 63 对，见「RoPE 旋转位置编码」那一页「面试追问」一节里讲波长的那道题），去掉的 16 对都转不满一圈。
+      - **MLA 的 64 维。** 32 对，$\lambda_j = 2\pi\cdot10^{j/8}$，$j > 22.5$ 的第 23 到 31 对共 9 对，最慢的一对波长约 47,117。DeepSeek-V2 的配置正是 $b = 10^4$、原来的训练长度 4096（`deepseek-ai/DeepSeek-V2` 在 commit 4461458 的 `config.json` 里 `rope_scaling` 的 `original_max_position_embeddings`）。预训练以后，它只在共享的 RoPE key 上用 YaRN（$s = 40$），把默认的上下文从 4K 扩到 128K，YaRN 的目标最大长度设成 160K（2405.04434 §3.1.4）。
+      - **`GPT-NeoX-20B` 自己的设置。** 每个 head 96 维、转 24 维、训练长度 2048（2204.06745 表 1）：$\lambda_j = 2\pi\cdot10^{j/3}$，第 8 到 11 对转不满一圈，最慢的一对波长约 $2.9\times10^4$。只转一部分并没有去掉低频，所以 partial RoPE 本身不外推；2603.18017 里在 4096 上从头训练、一半通道用原来 RoPE 的 1B 模型（表 1 的 HalfRoPE），`RULER` 在 4k 上 43.07，到 8k 是 0.14。
+      - **cos/sin 表。** 预先算好的表有 $L_{\max} \times d_{\text{rot}}$ 个数，FP32 下 $L_{\max} = 4096$、全转 128 维是 2 MiB，转 32 维是 512 KiB，是原来的 1/4。2603.11611 的摘要说，全量 RoPE 的这张表最多是 partial RoPE 的 10 倍大；这是按附录 C 式 1 估的，不是测出来的，图 1 按 `Pythia-1B` 每个 head 256 维算。按附录 A 表 1 推，`Llama-3.1-8B` 的结构里 10% 是 128 维里转 12 维，全量的表是它的 $128/12 \approx 10.7$ 倍。KV cache 不会因此变小，缓存里存的仍然是整个 key。
+  - id: partrope-mha2mla
+    type: 概念
+    q: 把训好的 MHA 模型改成 MLA 时，RoPE 留在哪些维度上？代价是什么？
+    a: |
+      - **为什么要挑。** MLA 要把 key 压成低秩的 latent，再把上投影吸收进 query，带 RoPE 的维度做不到（见「MHA / MQA / GQA / MLA」那一页「面试追问」一节里讲 MLA 为什么要单独处理 RoPE 的那道题）。训好的 MHA 每一维都带 RoPE，所以要先挑出几对留 RoPE，其余的去掉 RoPE、和 value 一起压缩。
+      - **`MHA2MLA` 的四种挑法。** 2502.14837 §3.1 让每个 head 留 $r$ 对：留最快的 $r$ 对（和 p-RoPE 一样），留最慢的 $r$ 对（作为对照），等间隔地挑（论文说和 GPT-Neo 的 partial RoPE 相似），按这一对上 query 和 key 的 2-范数之积挑最大的 $r$ 对（每个 head 各挑各的，用 1,024 条训练样本算）。默认是最后一种，$r = d_h/16$，每个 head 128 维的 `Llama2-7B` 上是每个 head 留 8 对、16 维。
+      - **哪种好。** v2 表 3 在 `SmolLM-135M` 和 `SmolLM-1.7B` 上比常识推理的平均分，和全转的微调结果相比：只留最慢的损失最大（135M 降 5.25、1.7B 降 1.87），只留最快的降 0.82 和 0.91，等间隔地挑都降 0.41，按贡献挑降 0.69 和 0.73。论文选按贡献挑，理由是去掉 RoPE 的那些维度更适合接下来的低秩近似；和联合的低秩近似一起用时，135M 上按贡献挑最好（降 2.24），1.7B 上和等间隔几乎一样（1.43 对 1.44）。表 3 里的差没有带「%」，正文（v2 §4.3）写成「%」，其实是平均分的差。
+      - **代价。** v2 说微调只用了预训练 token 的约 0.6% 到 1%（arXiv 摘要页和 v1 写的是 0.3% 到 0.6%）。`Llama2-7B` 的 KV cache 省 92.19% 时，`LongBench` 平均分从 27.4 降到 26.4（v1 是 26.9）；这个 92.19% 是低秩压缩再加上 4 bit 的 KV cache 量化（`HQQ`），只做低秩压缩、不量化的那一档（`d_kv` = 64）是 68.75%（表 2）。
+      - **另一种做法。** TransMLA（2502.07864 v5）把 GQA 的模型改成 MLA，借 DeepSeek 的解耦，把 key 里的位置信息集中到少数几维：先对 key 的输出做主成分分析，把所有 head 的主成分转到第一个 head 的维度里（RoRoPE），再利用相邻几对的频率相近、把它们合起来（FreqFold），其余维度去掉 RoPE（§1）。它说 `MHA2MLA` 只看 query 和 key 的范数挑维度，去掉同样比例时信息损失往往更大（§2）。
+  - id: partrope-design
+    type: 开放
+    q: 要设计一个长上下文模型，你会让哪些维度带位置？怎样验证？
+    a: |
+      - **先分清目标。** 只转一部分维度能省 cos/sin 表，给不带位置的维度留出专门比内容的空间，但不解决外推，被转的维度里仍有在训练长度内转不满一圈的低频对（见本页「面试追问」一节里算转不满一圈的对的那道题）。要外推，还得改频率，见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页。或者在更长的序列上接着训，见「RoPE 的 base 与训练长度：调大 base、base 的下界与 PoSE」那一页。
+      - **几种选择。** 想省 KV cache，用 MLA 的解耦，带位置的只有共享的一小段 key。想保留语义通道，用 p-RoPE 去掉最低频。想在训练长度以外不再微调、直接用到更长的输入，`RoPE-ID` 只给一半通道、只用高频，再按长度调温度（2603.18017 表 1，在 4096 上从头训练的 1B 在 16k 上 `RULER` 30.83，预先知道长度的 YaRN 30.25，原来的 RoPE（$b = 5\times10^5$）0.03；表 2 的 `LongBench` 上 3B 不如 YaRN）。比例上，约 10% 的维度加 RoPE 就能和全量一样收敛（2603.11611）。
+      - **怎样验证。** 从头训几个小模型对照，全量 RoPE、几个比例的 partial RoPE 和 NoPE，序列长度和数据都相同。看训练 loss 有没有尖峰，看训练长度以内的困惑度和短上下文的任务，再在训练长度的 2 倍、4 倍上测检索（`RULER` 这类），因为困惑度低不代表检索得到。也可以像 2410.06205 那样看每一对上 query 和 key 的范数，确认哪些频率真在用。
+      - **追问：每个 head 都该用同一套频率吗？** 2026 年的 2607.19363（7 位作者，只看了摘要）：摘要说，在简化的检索任务和长度泛化的设定里，功能不同的 head 需要不同的频率范围和注意力缩放，它给每个 head 可学习的频率和缩放。摘要说，用它预训练的模型一直比已有的 RoPE 变体好，包括 partial RoPE 和 NoPE 的基线。摘要没有给模型的大小、训练的 token 数和具体的数字。
+papers:
+  - { title: "GPT-NeoX-20B: An Open-Source Autoregressive Language Model", arxiv: "2204.06745", year: 2022 }
+  - { title: "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model", arxiv: "2405.04434", year: 2024 }
+  - { title: "Round and Round We Go! What makes Rotary Positional Encodings useful?", arxiv: "2410.06205", year: 2024 }
+  - { title: "TransMLA: Multi-Head Latent Attention Is All You Need", arxiv: "2502.07864", year: 2025 }
+  - { title: "The Rotary Position Embedding May Cause Dimension Inefficiency in Attention Heads for Long-Distance Retrieval", arxiv: "2502.11276", year: 2025 }
+  - { title: "Towards Economical Inference: Enabling DeepSeek's Multi-Head Latent Attention in Any Transformer-based LLMs", arxiv: "2502.14837", year: 2025 }
+  - { title: "Fractional Rotation, Full Potential? Investigating Performance and Convergence of Partial RoPE", arxiv: "2603.11611", year: 2026 }
+  - { title: "Frayed RoPE and Long Inputs: A Geometric Perspective", arxiv: "2603.18017", year: 2026 }
+  - { title: "Does RoPE Prevent or Degrade Retrieval Heads? A Mechanistic Analysis Across Model Families", arxiv: "2606.21249", year: 2026 }
+  - { title: "AdaRoPE: Not All Attention Heads Should Rotate and Scale Equally", arxiv: "2607.19363", year: 2026 }
+  - { title: "Storing the Gemma 4 K=V Cache Once: Exact Global-KV Memory Savings in a Paged Serving Engine with Unchanged Attention Kernels", arxiv: "2611.23035", year: 2026 }
+related: [rope, rope-interpolation]
+reviewed: false
+updated: 2026-12-20
+---
+
+import Compare from '@/components/compare/Compare.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+
+## 直觉
+
+RoPE 按位置旋转 query 和 key 的每一对维度，频率从最高的 $\theta_0 = 1$ 排到最低的 $\theta_{d/2-1} = b^{-(d-2)/d}$。不是每一对都必须转。只转一部分，其余的维度不带位置，两个 token 在这些维度上的点积和它们隔多远无关。
+
+做法有三类。GPT-NeoX 只转每个 head 的前一部分维度，频率在被转的维度上重新排开，被转的几对仍然覆盖从高到低的整个范围；p-RoPE 保留原来的高频、去掉最低频的一部分；DeepSeek-V2 的 MLA 把带位置的部分单独拿出来，另加几维带 RoPE 的 query 和所有 head 共享的 key。把训好的 MHA 改成 MLA 时，要从原来转的维度里挑出留下 RoPE 的那几对。
+
+<mark>只转一部分维度，带位置的维度少了，不带位置的维度可以专门比内容；它本身不解决外推，被转的维度里仍然有在训练长度内转不满一圈的低频对。</mark>
+
+该留多少，证据来自从头训练的对照。约 10% 的维度加 RoPE 就和全量一样收敛，完全不加时一些设置下 loss 会突然尖起，加 QK-norm 能压住。RoPE 本身的推导见「RoPE 旋转位置编码」那一页，改频率的插值办法见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页。
+
+## 图示
+
+<Compare
+  label="七种给 query 和 key 加位置的做法：全量 RoPE、NeoX 式、p-RoPE、MLA 的解耦、MHA2MLA、RoPE-ID 和 NoPE，各转哪些维度、频率怎么取、KV cache 里带位置的是哪一部分、论文报告的代表结果"
+  corner="做法"
+  columns={[
+    { label: '转哪些维度', key: true },
+    { label: '频率' },
+    { label: 'KV cache 里带位置的' },
+    { label: '代表结果' },
+  ]}
+  rows={[
+    { name: '全量 RoPE', cells: ['全部维度', '在全部维度上排开', '整个 key', '对照组'] },
+    { name: 'NeoX 式', cells: ['每个 head 的前 25%', '在被转的维上排开', 'key 的前 25%', '约 10% 就能收敛'] },
+    { name: 'p-RoPE', cells: ['去掉最低频的几对', '原来的高频', 'key 里留下的对', '困惑度略低'] },
+    { name: 'MLA 的解耦', cells: ['另加的 64 维', '在 64 维上排开', '共享的 64 维 key', '缓存是 MHA 的 1.8%'] },
+    { name: 'MHA2MLA', cells: ['按贡献挑的几对', '原来的那几对', '每个 head 留的对', '0.6% 到 1% 的数据'] },
+    { name: 'RoPE-ID', cells: ['每个 head 的一半', '32 到 2048 一圈', 'key 的一半', '不微调，和 YaRN 相当'] },
+    { name: 'NoPE', cells: ['不转', '没有', '没有', '可能有 loss 尖峰'] },
+  ]}
+>
+  <Fragment slot="caption">
+
+突出的一列「转哪些维度」决定了 query 和 key 的哪一部分带位置。「频率」一列里，「排开」指 $\theta_j = b^{-2j/d_{\text{rot}}}$ 在被转的 $d_{\text{rot}}$ 维上从 1 排到最低频（GPT-NeoX v2.0 和 `transformers` v5.27.1 的写法），「原来的」指沿用全量 RoPE 在 $d$ 维上的频率、只去掉一部分；`RoPE-ID` 一行是每一对的波长，从 32 个位置到 2048 个位置，训练长度 4096 里最慢的一对也转两圈。NeoX 式的 25% 是 `GPT-NeoX-20B` 的设置（2204.06745），MLA 的 64 维是 DeepSeek-V2 的设置（2405.04434）。
+
+代表结果是各篇论文自己报告的，设置各不相同。NeoX 式是 2603.11611 v2 从头训练的 1B 和 8B 模型（`FineWeb` 为主），约 10% 的维度加 RoPE 就和全量 RoPE 一样收敛。p-RoPE 是从头训练的 `Gemma 2B`（8k 上下文、$b = 10^4$、10,000 步），$p = 0.75$ 在 `Wiki` 上的验证困惑度 4.4414，RoPE 是 4.4627（2410.06205 表 2），作者也说困惑度低不一定下游任务好（v3 附录 B.5）。MLA 是 DeepSeek-V2 每个 token、每层缓存的 576 个数，128 个 head、每个 128 维的 MHA 要 32,768 个（2405.04434 表 1、§3.1.2）。`MHA2MLA` 是 2502.14837 v2 的说法，微调用的 token 约是预训练的 0.6% 到 1%（arXiv 摘要页和 v1 写的是 0.3% 到 0.6%）。`RoPE-ID` 是 2603.18017 在 4096 上从头训练的 1B 模型（原来的 RoPE 用 $b = 5\times10^5$）在 16k 上的 `RULER` 平均分，加按长度调的温度以后是 30.83，预先知道长度的 YaRN 是 30.25，原来的 RoPE 是 0.03（表 1）。NoPE 是 2603.11611 的两组设置，加 QK-norm 以后尖峰消失。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**记号。** 每个 head 的 query 和 key 有 $d$ 维，$b$ 是 base，第 $i$ 对的频率 $\theta_i = b^{-2i/d}$，$i = 0, \dots, d/2 - 1$，波长 $\lambda_i = 2\pi/\theta_i$。只转一部分时，被转的有 $d_{\text{rot}}$ 维（MLA 里就是 $d_h^R$），其中第 $j$ 对的频率是 $\theta_j$、波长是 $\lambda_j$。$p$ 是 p-RoPE 保留的比例。MLA 里 $n_h$ 是 head 数，$d_h$ 是每个 head 的维数（MLA 里指不带位置的 $q^C_h$、$k^C_h$ 的维数，MHA 里 $d_h = d$），$d_h^R$ 是带 RoPE 的维数，$d_c$ 是 latent $c^{KV}$ 的维数，第 $h$ 个 head 不带位置的 query 和 key 是 $q^C_h$、$k^C_h$，带 RoPE 的 query 是 $q^R_h$，所有 head 共享的 RoPE key 是 $k^R$。$m$、$n$ 是 query 和 key 的位置，$R_m$ 是转过 $m$ 个位置的旋转。$L$ 是训练长度，$L_{\max}$ 是预先算 cos/sin 表的最大长度，$r$ 是 `MHA2MLA` 每个 head 留的对数。
+
+**NeoX 式。** 每个 head 的前 $d_{\text{rot}}$ 维按 rotate_half 配对（第 $j$ 维和第 $j + d_{\text{rot}}/2$ 维），频率
+
+$$
+\theta_j = b^{-2j/d_{\text{rot}}}, \quad j = 0, \dots, d_{\text{rot}}/2 - 1
+$$
+
+后 $d - d_{\text{rot}}$ 维不动。$d_{\text{rot}} = d/4$ 时 $\theta_j = b^{-8j/d}$，正好是全量 RoPE 每隔 4 对取一对。
+
+**p-RoPE。** 保留前 $\lfloor pd/2 \rfloor$ 对的 $\theta_i$，其余几对的频率是 0（2410.06205 附录里的代码把它们的周期设成无穷大），转过的角度一直是 0。
+
+**MLA 的解耦。** 第 $h$ 个 head 的 query 是 $[q^C_h; R_m q^R_h]$，key 是 $[k^C_h; R_n k^R]$（2405.04434 式 16、式 17），分数是两部分点积之和：
+
+$$
+\begin{aligned}
+&{q^C_h}^\top k^C_h + (R_m q^R_h)^\top (R_n k^R) \\
+&\quad = {q^C_h}^\top k^C_h + {q^R_h}^\top R_{n-m}\, k^R
+\end{aligned}
+$$
+
+前一项和位置无关，后一项只依赖 $n - m$。每个 token、每层缓存 $d_c + d_h^R$ 个数，MHA 是 $2 n_h d_h$。
+
+**转不满一圈的对。** 被转的第 $j$ 对 $\lambda_j > L$ 时在训练长度内转不满一圈；频率是 0 的对不带位置，不算。
+
+**cos/sin 表。** 预先算好的表有 $L_{\max} \times d_{\text{rot}}$ 个数，和被转的维数成正比（2603.11611 附录 C 式 1 按全部 $d$ 维算）。
+
+## 手撕
+
+PyTorch（CPU），本页可选：`inv_freq` 是在 `n` 维上排开的频率，`p_rope_inv_freq` 是 p-RoPE 留下的频率，`rotate` 按 rotate_half 的配对旋转，`partial_rope` 是 NeoX 式，`p_rope` 是 p-RoPE，`mla_decoupled` 拼出 MLA 每个 head 的 query 和 key。下面的代码用到的 `_check_rot`（参数不合法时报错）和 `rotate_half`（前一半的第 $j$ 维和后一半的第 $j$ 维配对）在文件开头，`apply_rope` 从 `rope.py` 导入（相邻两维配对，见「RoPE 旋转位置编码」那一页的「手撕」一节）；文件末尾的 `incomplete_pairs`、`rope_table_bytes` 和 `kv_per_token` 算计算题里的数，不在下面显示的部分。测试核对频率在 `n` 维上排开、32 维的 16 对正好是 128 维每隔 4 对取一对，NeoX 式只改前 $d_{\text{rot}}$ 维、不是取整个 head 的前几对，整体平移位置以后分数不变、全转时和 `rope.py` 的两种写法一样，p-RoPE 留下的是最高频、去掉的几对原样不动（$p = 1$ 是 RoPE、$p = 0$ 是 NoPE），MLA 的 RoPE key 每个 head 都一样、平移位置以后分数不变，计算题里的 4、2、9 对和 `GPT-NeoX-20B` 的 4 对，以及 cos/sin 表按被转的维数变小。本页的面试题里没有手撕题。
+
+<AnnotatedCode src="position-encoding/partial_rope.py" region="main" />

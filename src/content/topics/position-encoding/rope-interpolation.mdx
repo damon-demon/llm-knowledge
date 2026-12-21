@@ -65,7 +65,7 @@ questions:
       - **YaRN。** 按 $r_i$ 分段，转很多圈的对不动、转不满一圈的对插值、中间线性过渡，再加温度。YaRN 的论文说，波长比 $L$ 短很多的对不用插值，波长不比 $L$ 短的对只插值、不外推（v3 §3.2）。`Llama 2` 7B 和 13B 用它扩到 128k，$s = 16$ 时在切成 64k 一段的 `PG19` 上训 400 步，$s = 32$ 时从 $s = 16$ 的检查点再训 200 步、数据也还是 64k 一段，论文说它能用到 128k（v3 §4.1）。论文的摘要说，它用的 token 是之前的方法的 1/10、训练步数是 1/2.5（v1、v2 的 §4 写明 token 是和 Code Llama 比、步数是和 PI 比，400 步对 1000 步）。
       - **在图上看。** 默认是 PI、$s = 8$，64 根柱子一样长，都到 ×1/8，三段的读数是 0、64、0 对。换到 NTK-aware，柱子从第 0 对的 0 往右越来越长，第 63 对到 ×1/8；第 46 到 62 对是警示色，读数是「有 17 对」转过训练时没见过的角度，把 $s$ 从 2 拖到 32 一直是 17 对。把 $s$ 拖回 8、换到 YaRN，左边那条虚线左边的 21 对不动，右边那条虚线右边的 18 对都到 ×1/8，中间 25 对在两条虚线之间往下过渡（第 45 对已经差不多到 ×1/8，压在右边那条虚线上），没有警示色的柱子，温度一行是 1.208 和 1.459。三种方法的最低频一对都乘上 $1/s$；转不满一圈的另外 17 对，PI 和 YaRN 都整个除以 $s$，NTK-aware 都没有除够，所以差别不只在高频和中频，NTK-aware 和另外两种在低频这一端也不一样。
       - **Llama 3.1 的做法。** Meta 的参考实现（`llama-models` v0.2.0 的 `apply_scaling`）也按波长分段，原长 8192，波长短于 $8192/4 = 2048$ 的对不动，长于 8192 的除以 8，中间按 $8192/\lambda_i$ 线性过渡，注释说这些值来自网格搜索；没有温度。`transformers` v5.27.1 里它是 `llama3` 这一种，和 `yarn` 分开。按 YaRN 的写法，它分段的两端是 $r_i = 1$ 和 $r_i = 4$。
-      - **DeepSeek-V2 的做法。** 把上下文从 4K 扩到 128K。论文说 YaRN 专门用在解耦出来的、所有 head 共享的 RoPE key 上（放出的模型代码 2024-06-08 的版本里，每个 head 的 RoPE query 也按同一套频率转），$s = 40$、$\alpha = 1$、$\beta = 32$，目标 160K；长度缩放的系数改成 $\sqrt t = 0.0707\ln s + 1$（它写的 $\sqrt t$ 相当于 YaRN v3 的 $\sqrt{1/t}$，代码里这个系数的平方乘在整个 logits 的缩放上，不只是 RoPE 那一部分）；在 32K 长的序列上再训 1000 步、每批 576 条，大海捞针的测试做到 128K（2405.04434 §3.1.4）。
+      - **DeepSeek-V2 的做法。** 把上下文从 4K 扩到 128K。论文说 YaRN 专门用在解耦出来的、所有 head 共享的 RoPE key 上（放出的模型代码 2024-06-08 的版本里，每个 head 的 RoPE query 也按同一套频率转），$s = 40$、$\alpha = 1$、$\beta = 32$，目标 160K；长度缩放的系数改成 $\sqrt t = 0.0707\ln s + 1$（它写的 $\sqrt t$ 相当于 YaRN v3 的 $\sqrt{1/t}$，代码里这个系数的平方乘在整个 logits 的缩放上，不只是 RoPE 那一部分）；在 32K 长的序列上再训 1000 步、每批 576 条，大海捞针的测试做到 128K（2405.04434 §3.1.4）。哪些维度带 RoPE、共享的 key 怎样拼进每个 head，见「partial RoPE：只给一部分维度加位置」那一页。
   - id: ropeinterp-dynamic
     type: 概念
     q: dynamic NTK 和固定的缩放有什么区别、坑在哪？LongRoPE 的搜索解决了什么？
@@ -121,7 +121,7 @@ papers:
   - { title: "How Data Shapes RoPE Frequency Usage: From Positional Scale Matching to Length Generalization", arxiv: "2607.07678", year: 2026 }
   - { title: "AdaRoPE: Not All Attention Heads Should Rotate and Scale Equally", arxiv: "2607.19363", year: 2026 }
   - { title: "Attention Temperature Confounds Zero-Shot Context Extension", arxiv: "2611.31113", year: 2026 }
-related: [rope, rope-base-length]
+related: [rope, rope-base-length, partial-rope]
 reviewed: false
 updated: 2026-12-20
 ---
