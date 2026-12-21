@@ -2306,3 +2306,30 @@ html[data-hl-active]:not(:has(.rpi__bars[data-hl-on])) .viz-svg .rpi__key { opac
 .rpi__read b { color: var(--accent); white-space: nowrap; }
 .rpi__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .rpi__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- RopeBaseExplorer（rope-base-length 的 Explorable；数据和几何在 src/lib/rope-base.ts） ---------- */
+.viz-svg .rbl__name, .viz-svg .rbl__rowname { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .rbl__ytick, .viz-svg .rbl__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .rbl__llabel { font-size: 9px; fill: var(--text); }
+.viz-svg .rbl__name, .viz-svg .rbl__rowname, .viz-svg .rbl__ytick, .viz-svg .rbl__tick, .viz-svg .rbl__llabel { pointer-events: none; }
+.rbl__grid { stroke: var(--border); stroke-width: 1; }
+.rbl__bar { fill: var(--accent); stroke: none; }
+.rbl__bar--inc { fill: var(--warn); stroke: none; }
+.rbl__len { stroke: var(--viz-muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+/* 柱子很细、虚线很细：柱子那一组垫一块透明的大矩形，虚线垫一条透明的粗线接指针，柱子、虚线和网格线自己不接 */
+.viz-svg .rbl__bar, .viz-svg .rbl__len, .viz-svg .rbl__grid, .viz-svg .rbl__swatch { pointer-events: none; }
+.viz-svg .rbl__hit, .viz-svg [data-hl-on] .rbl__hit { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg .rbl__hitline, .viz-svg [data-hl-on] .rbl__hitline { stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
+.viz-svg [data-hl-on] .rbl__len { stroke: var(--link-hl); stroke-width: 2.5px; stroke-dasharray: none; }
+/* 点亮的柱子保持自己的填充色、不描边：64 根柱子又细又密，2.5px 的描边会把柱子之间的缝糊死，还和警示色的填充一个颜色；亮着靠别的组变淡和读数那一行的底色来看 */
+.viz-svg [data-hl-on] .rbl__bar, .viz-svg [data-hl-on] .rbl__bar--inc { stroke: none; }
+/* 图例讲的是柱子和 L 那条虚线：点亮柱子或虚线时不变淡，点亮间隔那一行或别的组时跟着变淡 */
+html[data-hl-active]:not(:has(.rbl__bars[data-hl-on], .rbl__limit[data-hl-on])) .viz-svg .rbl__key { opacity: 0.25; }
+/* 指着 L 那条虚线时，λᵢ > L 的柱子正是它和「转不满一圈」那一行说的那几对：它们不变淡，其余的柱子照常变淡 */
+html[data-hl-active]:has(.rbl__limit[data-hl-on]) .viz-svg .rbl__bars { opacity: 1; }
+html[data-hl-active]:has(.rbl__limit[data-hl-on]) .viz-svg .rbl__bars .rbl__bar:not(.rbl__bar--inc) { opacity: 0.25; }
+.rbl__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.rbl__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.rbl__read b { color: var(--accent); white-space: nowrap; }
+.rbl__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.rbl__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
