@@ -89,6 +89,8 @@ def test_p_rope_keeps_the_highest_frequencies_and_leaves_the_lowest_pairs_unrota
     assert torch.count_nonzero(p_rope_inv_freq(128, 0.25)) == 16
     assert torch.count_nonzero(p_rope_inv_freq(128, 0.1)) == 6  # ⌊0.1 · 128 // 2⌋，和论文代码的取整一样
     assert torch.count_nonzero(p_rope_inv_freq(128, 0.4)) == 25  # 0.4 · 128 / 2 = 25.6，向下取整，不是四舍五入
+    # 每个 head 64 维、p = 0.5：保留 64 维上原来的第 0 到 15 对，不是 128 维的
+    assert torch.equal(p_rope_inv_freq(64, 0.5), torch.cat((inv_freq(64)[:16], torch.zeros(16, dtype=torch.float64))))
     g = torch.Generator().manual_seed(2)  # 固定种子
     x = torch.randn(1, 2, 5, 128, generator=g, dtype=torch.float64)
     pos = torch.arange(5) + 3
@@ -96,6 +98,10 @@ def test_p_rope_keeps_the_highest_frequencies_and_leaves_the_lowest_pairs_unrota
     # rotate_half 配对：第 48 到 63 对是第 48–63 维和第 112–127 维，原样不动
     for sl in (slice(48, 64), slice(112, 128)):
         assert torch.equal(out[..., sl], x[..., sl])
+    out64 = p_rope(x[..., :64], pos, 0.5)
+    for sl in (slice(16, 32), slice(48, 64)):
+        assert torch.equal(out64[..., sl], x[..., sl])
+    torch.testing.assert_close(out64[..., :16], rotate(x[..., :64], pos, inv_freq(64))[..., :16], rtol=0, atol=ATOL)
     assert not torch.allclose(out[..., :48], x[..., :48], rtol=0, atol=1e-3)
     # 去掉的是最低频：留下的最低频是第 47 对，比去掉的高
     assert th[47] == inv_freq(128)[47] and th[47] > inv_freq(128)[48]
@@ -116,6 +122,7 @@ def test_mla_shares_one_rope_key_across_heads_and_only_the_rope_part_sees_the_of
     pos = torch.arange(T)
     q, k = mla_decoupled(q_c, k_c, q_r, k_r, pos)
     assert q.shape == k.shape == (H, T, d_h + d_r)
+    assert mla_decoupled(q_c[:3], k_c[:3], q_r[:3], k_r, pos)[1].shape == (3, T, d_h + d_r)
     # 不带位置的部分原样拼在前面
     assert torch.equal(q[..., :d_h], q_c) and torch.equal(k[..., :d_h], k_c)
     # RoPE 部分的 key 每个 head 都一样
@@ -139,7 +146,10 @@ def test_mla_shares_one_rope_key_across_heads_and_only_the_rope_part_sees_the_of
     # DeepSeek-V2：128 个 head，每个 128 维；每个 token、每层缓存 512 + 64 = 576 个数，MHA 是 32768
     assert kv_per_token(128, 128) == 32768
     assert kv_per_token(128, 128, d_c=512, d_r=64) == 576
-    assert round(576 / 32768 * 100, 2) == 1.76
+    assert round(kv_per_token(128, 128, d_c=512, d_r=64) / kv_per_token(128, 128) * 100, 2) == 1.76
+    # head 数和每个 head 的维数不同时：32 个 head、每个 64 维；latent 256、RoPE 部分 16 维
+    assert kv_per_token(32, 64) == 4096
+    assert kv_per_token(32, 64, d_c=256, d_r=16) == 272
 
 
 def test_pairs_that_never_finish_a_turn_in_4096_are_4_for_neox_25_percent_2_for_p_rope_and_9_for_the_mla_part():
@@ -178,6 +188,7 @@ def test_the_cos_sin_table_shrinks_with_the_rotated_dims():
     # 两边都是同一个有理数 32/3 舍入一次，所以可以直接比相等
     assert full / rope_table_bytes(4096, 12) == 128 / 12
     assert rope_table_bytes(4096, 128, bytes_per=2) == full // 2
+    assert rope_table_bytes(2048, 128) == full // 2
     assert rope_table_bytes(1, 0) == 0
     # 守卫的两侧：L_max = 1、rot_dims = 0 能过（上面），L_max 是 0 或浮点数、rot_dims 是负数或浮点数报错
     for bad in (0, 4096.0):

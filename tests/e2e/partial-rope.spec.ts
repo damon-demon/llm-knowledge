@@ -17,12 +17,13 @@ test('the table compares seven ways to add positions on four dimensions, which d
   expect(await column(page, 0)).toEqual(['全部维度', '每个 head 的前 25%', '去掉最低频的几对', '另加的 64 维', '按贡献挑的几对', '每个 head 的一半', '不转']);
   expect(await column(page, 1)).toEqual(['在全部维度上排开', '在被转的维上排开', '原来的高频', '在 64 维上排开', '原来的那几对', '32 到 2048 一圈', '没有']);
   expect(await column(page, 2)).toEqual(['整个 key', 'key 的前 25%', 'key 里留下的对', '共享的 64 维 key', '每个 head 留的对', 'key 的一半', '没有']);
-  expect(await column(page, 3)).toEqual(['对照组', '约 10% 就能收敛', '困惑度略低', '缓存是 MHA 的 1.8%', '0.6% 到 1% 的数据', '不微调，和 YaRN 相当', '可能有 loss 尖峰']);
+  expect(await column(page, 3)).toEqual(['对照组', '约 10% 就和全量一样', '困惑度略低', '缓存是 MHA 的 1.8%', '0.6% 到 1% 的数据', '不微调，和 YaRN 相当', '可能有 loss 尖峰']);
   await expect(fig.locator('.cmp__panel')).toHaveCount(0);
   await expect(fig.locator('.cmp__board')).toBeHidden();
   const cap = fig.locator('figcaption');
   await expect(cap).toContainText('NeoX 式的 25% 是 GPT-NeoX-20B 的设置（2204.06745），MLA 的 64 维是 DeepSeek-V2 的设置（2405.04434）。');
   await expect(cap).toContainText('在 Wiki 上的验证困惑度 4.4414，RoPE 是 4.4627（2410.06205 表 2）');
+  await expect(cap).toContainText('MLA 是 DeepSeek-V2 每个 token、每层缓存的 576 个数，128 个 head、每个 128 维的 MHA 要 32,768 个（2405.04434 表 1、§3.1.2）');
   await expect(cap).toContainText('微调用的 token 约是预训练的 0.6% 到 1%（arXiv 摘要页和 v1 写的是 0.3% 到 0.6%）');
   await expect(cap).toContainText('加按长度调的温度以后是 30.83，预先知道长度的 YaRN 是 30.25，原来的 RoPE 是 0.03（表 1）');
   // 图注和格子里没有 2026 年 6 月以后的论文
@@ -41,12 +42,12 @@ test('the page has five questions without a 手撕 one, shows the optional solut
   await expect(cmp.locator('.qi__q')).toContainText(/^对照本页「图示」一节，/);
   const body = cmp.locator('.answer__body');
   await expect(body).toContainText('在图上看。');
-  for (const s of ['「转哪些维度」那一列分三种', '只有 RoPE-ID 换成了一套高频', '只有 MLA 是所有 head 共享的一份'])
+  for (const s of ['NeoX 式和 RoPE-ID 是每个 head 固定的一部分，p-RoPE 和 MHA2MLA 是从原来的对里去掉一些，MLA 是另加的 64 维', '「频率」那一列里，NeoX 式和 MLA 在被转的维上重新排开，p-RoPE 和 MHA2MLA 沿用原来的那几对', '「转哪些维度」那一列分三种', '只有 RoPE-ID 换成了一套高频', '只有 MLA 是所有 head 共享的一份'])
     await expect(body, s).toContainText(s);
   await expect(body).toContainText('K 和 V 怎样只存一份，见「PagedAttention：分页的 KV cache、块表与写时复制」那一页「面试追问」一节里算每个 token 的 KV 占多少的那道题。');
   await expect(body).toContainText('为什么要解耦，见「MHA / MQA / GQA / MLA」那一页「面试追问」一节里讲 MLA 为什么要单独处理 RoPE 的那道题。');
   const calc = page.locator('#interview .qi[data-qid="partrope-calc"]');
-  for (const s of ['是第 12 到 15 对，共 4 对', '只有第 46、47 对，共 2 对', '的第 23 到 31 对共 9 对', '第 8 到 11 对转不满一圈', '转 32 维是 512 KiB，是原来的 1/4'])
+  for (const s of ['是第 12 到 15 对，共 4 对', '只有第 46、47 对，共 2 对', '的第 23 到 31 对共 9 对', '第 8 到 11 对转不满一圈', '转 32 维是 512 KiB，是原来的 1/4', '约 5,441', '约 47,117', '全转 128 维是 2 MiB', '35,333'])
     await expect(calc, s).toContainText(s);
   await expect(page.locator('#interview .qi[data-qid="partrope-lowfreq"]')).toContainText('QK-norm 本身见「QK-norm 与 attention logit 增长」那一页。');
   await expect(page.locator('#interview .qi[data-qid="partrope-design"]')).toContainText('见本页「面试追问」一节里算转不满一圈的对的那道题');
@@ -66,6 +67,7 @@ test('the page has five questions without a 手撕 one, shows the optional solut
   for (const id of ['2606.21249', '2607.19363', '2611.23035']) {
     await expect(prose, id).not.toContainText(id);
     await expect(page.locator('#interview'), id).toContainText(id);
+    await expect(page.locator('ul.keypoints'), id).not.toContainText(id);
   }
 });
 

@@ -1,6 +1,6 @@
 """partial RoPE（partial-rope 的解法，可选）：只给 q、k 的一部分维度加位置。NeoX 式、p-RoPE 和 MLA 的解耦三种做法，在训练长度内转不满一圈的对，cos/sin 表和 KV cache 的大小（PyTorch，CPU）。
 
-NeoX 式照 GPT-NeoX 和 transformers 的 GPT-NeoX：每个 head 的前 rot_dims 维按 rotate_half 配对，频率按 rot_dims 重新排开；
+NeoX 式照 GPT-NeoX v2.0 和 transformers v5.27.1 的 GPT-NeoX：每个 head 的前 rot_dims 维按 rotate_half 配对，频率按 rot_dims 重新排开；
 p-RoPE 照 2410.06205 附录里的代码：整个 head 按 rotate_half 配对，保留原来最高的一部分频率，最低频的那几对不转；
 MLA 的 RoPE 部分复用 rope.py 的 apply_rope（相邻两维配对）。
 """
@@ -19,7 +19,7 @@ def _check_rot(D, rot_dims):
 
 
 def rotate_half(x):
-    """第 j 维和第 j + n/2 维配对（GPT-NeoX、transformers 的写法）：(x1, x2) → (−x2, x1)。"""
+    """第 j 维和第 j + n/2 维配对（GPT-NeoX v2.0、transformers v5.27.1 的写法）：(x1, x2) → (−x2, x1)。"""
     h = x.shape[-1] // 2
     return torch.cat((-x[..., h:], x[..., :h]), dim=-1)
 
