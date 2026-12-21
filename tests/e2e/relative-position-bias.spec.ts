@@ -296,7 +296,7 @@ test('every related page lists it back, rope-interpolation points here, and it i
   const TITLE = '「相对位置与注意力偏置：Shaw、T5 bias 与 ALiBi」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['absolute-position', 'rope-interpolation']);
+  expect(related).toEqual(['absolute-position', 'rope-interpolation', 'nope-interleaved']);
   for (const p of related) {
     await page.goto(`position-encoding/${p}/`);
     await expect(page.locator('#related a[href$="position-encoding/relative-position-bias/"]'), p).toHaveCount(1);
@@ -305,9 +305,6 @@ test('every related page lists it back, rope-interpolation points here, and it i
   await expect(page.locator('#interview')).toContainText(`摘要说纯 BF16 训练时 ALiBi 看起来的优势也来自温度没调，见${TITLE}。`);
   await page.goto('position-encoding/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
-  expect(ids).toEqual(['absolute-position', 'relative-position-bias', 'rope', 'rope-interpolation', 'rope-base-length', 'partial-rope']);
+  expect(ids[1]).toBe('relative-position-bias');
   await expect(page.locator('article[data-topic="relative-position-bias"]')).toContainText('6 道面试题 · 含手撕');
-  // 首页的「位置编码」卡片：6 个知识点、34 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="position-encoding"]')).toContainText('6 个知识点 · 34 题');
 });

@@ -21,7 +21,7 @@ questions:
       - **排列等变。** 不带 mask 的 self-attention 里，每个位置的输出是所有 value 的加权和，权重只看 query 和 key 的内容。把输入的 token 打乱，输出就按同样的方式打乱，每个 token 自己得到的结果不变；前馈层、LayerNorm 都逐个位置算，也不看顺序。所以没有位置信息时，「狗咬人」和「人咬狗」里每个词的表示一样。
       - **原始 Transformer 的做法。** 1706.03762 §3.5 说模型没有循环、也没有卷积，要用到顺序就得注入相对或绝对位置的信息；做法是把位置编码加到编码器和解码器最底层的输入嵌入上，位置编码和嵌入一样是 $d_{\text{model}}$ 维，才能相加。
       - **因果 mask 本身会泄露顺序。** 位置 $m$（从 0 数）只能看前 $m + 1$ 个 token，同样的内容在不同的位置上可以算出不一样的结果。最简单的例子是所有 key 都一样、只有开头的 `<bos>` 的 value 和别的不同：位置 $m$ 的注意力平均分给 $m + 1$ 个 token，输出里来自 `<bos>` 的那一份是 $1/(m+1)$，随位置变（如果 value 也全一样，输出就和位置无关）。Kazemnejad 等（2305.19466）§5.1 的定理 1 是存在性的结论：输入以 `<bos>` 开头时，存在一组第一层的权重，让不加位置编码的模型在第一层的隐状态里写出绝对位置，附录 C.1 的构造用的就是上面这个例子，再靠足够宽的前馈层从 $1/(m+1)$ 读出位置；论文说这表明 SGD「有可能」学会恢复绝对位置。不带 mask 的 encoder 没有这种不对称，只能靠显式的位置编码。
-      - **还要不要加。** 同一篇论文在 10 个合成任务上比较（复制、反转这类基本任务，加法、排序这类数学和推理任务，再加两个经典的长度泛化数据集；约 1.07 亿参数的 decoder，每个任务从头训练，看答案完全对上的比例；自己生成的 8 个任务训练时实例长度最多 20、测到 40），10 个任务汇总的排名里不加位置编码的模型长度泛化反而最好、T5 的相对偏置第二（图 1），论文说 ALiBi、RoPE 和 sinusoidal 都不太适合这些任务上的长度泛化。这是小模型、合成任务上的结论。
+      - **还要不要加。** 同一篇论文在 10 个合成任务上比较（复制、反转这类基本任务，加法、排序这类数学和推理任务，再加两个经典的长度泛化数据集；约 1.07 亿参数的 decoder，每个任务从头训练，看答案完全对上的比例；自己生成的 8 个任务训练时实例长度最多 20、测到 40），10 个任务汇总的排名里不加位置编码的模型长度泛化反而最好、T5 的相对偏置第二（图 1），论文说 ALiBi、RoPE 和 sinusoidal 都不太适合这些任务上的长度泛化。这是小模型、合成任务上的结论。不加位置编码的层怎样工作，见「NoPE 与交错 NoPE（iRoPE）：不加位置编码的层」那一页。
   - id: abspos-shift
     type: 概念
     q: 推导 sinusoidal 的平移性质 $PE_{m+\Delta} = M_\Delta PE_m$，为什么两个位置编码的点积只看 $m - n$？加到输入上、过了 $W_Q$、$W_K$ 以后还是这样吗？
@@ -109,7 +109,7 @@ papers:
   - { title: "Train Short, Test Long: Attention with Linear Biases Enables Input Length Extrapolation", arxiv: "2108.12409", year: 2021 }
   - { title: "The Impact of Positional Encoding on Length Generalization in Transformers", arxiv: "2305.19466", year: 2023 }
   - { title: "Relative Positions Generalize, Absolute Positions Memorize: An Implicit-Bias Account of Length Generalization in Attention", arxiv: "2607.18759", year: 2026 }
-related: [rope, relative-position-bias]
+related: [rope, relative-position-bias, nope-interleaved]
 reviewed: false
 updated: 2026-12-20
 ---

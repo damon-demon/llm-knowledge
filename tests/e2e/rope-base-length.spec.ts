@@ -310,7 +310,7 @@ test('rope-interpolation and mid-training-annealing point here and list it as re
   const TITLE = '「RoPE 的 base 与训练长度：调大 base、base 的下界与 PoSE」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['rope-interpolation', 'mid-training-annealing']);
+  expect(related).toEqual(['rope-interpolation', 'mid-training-annealing', 'nope-interleaved']);
   const CASES = [
     ['position-encoding/rope-interpolation/', '#interview .qi[data-qid="ropeinterp-ntk"]', `Code Llama 的论文自己写的是调大 base period，ABF 这个名字出自 Llama 2 Long 的论文，见${TITLE}。`],
     ['pretraining/mid-training-annealing/', '.prose', `mid-training 里的长上下文扩展（调大 RoPE 的 base、在更长的序列上接着训），见${TITLE}。`],

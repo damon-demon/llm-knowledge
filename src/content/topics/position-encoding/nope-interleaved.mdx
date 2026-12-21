@@ -1,0 +1,146 @@
+---
+title: NoPE 与交错 NoPE（iRoPE）：不加位置编码的层
+module: position-encoding
+order: 7
+summary: 不加任何位置编码的因果语言模型也能工作。一种解释是因果 mask 让每个位置看到的 key 数不同，均匀的注意力就能数出前面有几个 token；双向的模型做不到。它能比 RoPE 多外推一点，但上下文变长时注意力被摊薄，要放大 softmax 前的 logit。Llama 4 每 4 层的第 4 层不加位置编码、看全部的上文，其余的层用 RoPE、按 8192 个 token 分块（transformers v5.27.1 的默认设置），不加的层的 query 随位置乘上一级一级变大的温度；另外两篇论文按 1 比 3 交错全局 NoPE 层和滑动窗口 RoPE 层。
+keyPoints:
+  - '2203.16634 训练了不加位置编码的因果语言模型（论文叫 NoPos），the Pile 上从 125M 到 1.3B 参数，困惑度和加了位置编码的接近；摘要猜想因果注意力让模型能推断每个 token 前面有多少个 token。同样不加位置编码的掩码语言模型训练失败，困惑度 147.18，加了的在 4 左右（表 4）。'
+  - '2305.19466 §5.1 的定理 1 说，不加位置编码时第一层就能恢复绝对位置：附录 C.1 的构造里只有 `<bos>` 的 value 是 1，所有 key 一样时位置 $t$ 均匀地看 $t$ 个 key，输出 $1/t$。定理 2 说后面的层能在此基础上实现相对位置。两个都是存在性的结论。'
+  - '2404.12224：1.1B 参数、训练长度 2048 的 NoPE 模型能延长 20%（RoPE 只有 10%）；把 logit 的缩放统一乘上 1.2 就能到 4K，给 704 个头各在 18K 上微调一个缩放以后，`PG19` 上 16K 的困惑度是 30.4，不调时超过 1000（表 2），但论文说仍不如 YaRN。'
+  - 'Llama 4（`transformers` v5.27.1）：48 层里每 4 层的第 4 层不加位置编码、看全部的上文，共 12 层；其余 36 层用 RoPE、只看自己所在的 8192 个 token 一块，Scout 还在这些层对 q、k 做归一化（同一版的 `modeling_llama4.py` 注释说 128 个专家的 Maverick 不用）。不加的层里位置 $p$ 的 query 乘上 $1 + 0.1\ln(1 + \lfloor (p+1)/8192 \rfloor)$。'
+  - '`RNope-SWA`（2501.18795）和 `SWAN-GPT`（2504.08719）都是 1 层看全部上文的 NoPE 配 3 层滑动窗口的 RoPE，窗口分别是 4096 和 512；后者推理时给 logits 乘上 $\log_a(a + p)$，$p$ 是位置，$a = 362$ 是在训练长度 1K 的模型上拟合的（图 5）。Gemma 3（2503.19786）也交错局部和全局层，但所有层都用 RoPE。'
+stats:
+  - { value: "12 / 48", label: "Llama 4 Scout 不加位置编码的层数和总层数（transformers v5.27.1 的默认，每 4 层的第 4 层）" }
+  - { value: "8192", label: "Llama 4 的 RoPE 层分块的大小，也是温度每跳一级经过的位置数（transformers v5.27.1 的默认）" }
+  - { value: "1 : 3", label: "2501.18795 和 2504.08719 里看全部上文的 NoPE 层和滑动窗口 RoPE 层的配比，窗口 4096 和 512" }
+questions:
+  - id: nope-why
+    type: 概念
+    q: 不加任何位置编码，因果语言模型为什么还能知道 token 的顺序？双向的模型呢？
+    a: |
+      - **实验上能用。** 2203.16634（v2）在 `WikiText-103` 和 the Pile 上训练不加位置编码的因果语言模型，论文叫 NoPos，the Pile 上从 125M 到 1.3B 参数。1.3B、长度 1024 时验证困惑度是 13.10，可学习的位置嵌入是 13.05，ALiBi 是 12.51（表 1）。摘要说它们仍然有竞争力，探针显示网络里学到了绝对位置的隐式概念；§5 说这个模型四层以内就带上了位置信息。
+      - **因果 mask 让它能数前面有几个 token。** 摘要的猜想是，因果注意力让模型能推断每个 token 能看到多少个前面的 token，从而近似出绝对位置。2305.19466 §5.1 的定理 1 把它做成了构造：附录 C.1 里只有 `<bos>` 的 value 是 1，所有 key 的内容一样，位置 $t$（论文从 1 数）均匀地看 $t$ 个 key，输出 $1/t$，前馈层再从 $1/t$ 读出 $t$。定理 2 说后面的层可以在此基础上实现相对位置。两个定理都只说存在这样的参数，论文说 SGD 实际学到哪一种并不清楚，§5.2 的标题说实践中学到的是相对位置，依据是在 `SCAN` 上比较约 107M 参数的模型的注意力分布，不加位置编码的和 T5 的相对位置编码最像，论文说这可能说明它学到的和 T5 的相对位置编码相近。
+      - **双向的模型不行。** 没有因果 mask 时，每个位置看到的 key 一样多，注意力对顺序不变。2203.16634 §6 用 `RoBERTa` large 的结构在 the Pile 上训练掩码语言模型（每条 128 个 token），不加位置编码的困惑度是 147.18，加了的都在 4 左右（表 4），论文说它训练失败。
+      - **别的解释。** 2501.00073 提出另一个假说，不加位置编码时相邻位置的嵌入比远处的更相似，模型有可能据此重建位置。它的实验是在合成任务上训练的小模型，作者也说这些观察不一定推广到别的结构。
+      - **追问：因果 mask 还会带来什么？** 2026 年的 2609.09085（9 位作者，只看了摘要）：摘要说，大模型常在序列的第一个位置出现注意力汇聚（attention sink）和巨大的激活，不管那里是什么 token。摘要说，他们根据实验认为，因果 mask 造成的注意力自我集中，以及随后注意力输出里 value 不混合，促成了这两个现象。
+  - id: nope-extrap
+    type: 概念
+    q: 不加位置编码的模型能用到比训练更长的序列吗？为什么还要放大 softmax 前的 logit？
+    a: |
+      - **能多走一点，但有上限。** 2404.12224 用 `TinyLlama` 的代码训练了一个 1.1B 参数、不加位置编码的模型，训练长度 2048，约 100B token。§1 说它能把训练长度延长 20%（到 2.4K）而困惑度不明显上升，同样设置的 RoPE 只能延长 10%。再长就不行了，`PG19` 上 4K 的困惑度是 326.9（表 2）。
+      - **失败和注意力被分散有关。** 摘要说，NoPE 泛化失败和注意力分布的分散有关。§2.4 说把 softmax 前的缩放从 $1/\sqrt d$ 统一放大到 $1.2/\sqrt d$、参数都不动，就能到 4K；长度是训练长度的 2 倍时缩放约要乘上 1.2，4 倍时约 1.5，8 倍时约 1.8。论文把这叫调温度，乘在 logit 上的数越大，注意力越集中。只在训练长度以外放大、或者随位置增大，论文说都没有更好。
+      - **每个头一个缩放。** §3.2 给每个头一个 $\lambda^{(h)}$（22 层、每层 32 个头，共 704 个参数），冻结模型、只在长序列上微调这些数，约束 $\lambda^{(h)} \ge 1/\sqrt d$。在 18K 上找好以后，`PG19` 上 16K 的困惑度是 30.4，不调时超过 1000（表 2）。§4.2 说它比 NTK 略好，但还是不如 YaRN，近距离的困惑度尤其差一些。
+      - **追问：不加位置编码的模型会不会也记住了训练窗口里的位置？** 2026 年的 2611.40623（4 位作者，只看了摘要）：摘要说，他们根据探针认为，不加显式位置编码的模型仍可能过拟合训练窗口里学到的绝对位置模式。摘要说，用同一种位置编码的结构可以保持相似的注意力熵，却在把需要的证据排得多靠前上差别很大。摘要没有给模型的规模。
+  - id: nope-llama4-calc
+    type: 计算
+    q: Llama 4 Scout 的 48 层里哪些层不加位置编码？这些层的 query 在位置 8191、131071 和 $2^{20} - 1$ 上各乘多少？
+    a: |
+      - **哪些层。** Meta 的博客（2025 年 4 月 5 日）说，Llama 4 的一个关键创新是交错的、不加位置嵌入的注意力层，再加上推理时对注意力的温度缩放，合起来叫 iRoPE，i 指交错（interleaved）的注意力层，博客说这个名字也点出了支持「无限」上下文的长远目标，RoPE 指大多数层用的旋转位置编码；博客没有给层的比例。`transformers` v5.27.1 的 `Llama4TextConfig` 默认 `no_rope_layer_interval = 4`，第 $l$ 层（从 0 数）在 $l + 1$ 是 4 的倍数时不加位置编码。48 层里是第 3、7、…、47 层，共 12 层，其余 36 层用 RoPE。
+      - **两种层的区别。** RoPE 层按 `attention_chunk_size = 8192` 分块，query 只看自己所在的那 8192 个 token 里的 key，是分块不是滑动窗口；它们还对旋转后的 q、k 做不带权重的 RMS 归一化。不加位置编码的层用普通的因果 mask，看全部的上文，不做这个归一化。
+      - **温度。** 不加位置编码的层里，位置 $p$（从 0 数）的 query 乘上 $1 + 0.1\ln\big(1 + \lfloor (p+1)/8192 \rfloor\big)$，key 不变，$p + 1 < 8192$ 时是 1。$p = 8191$ 时是 $1 + 0.1\ln 2 \approx 1.069$；$p = 131071$ 时 $\lfloor 131072/8192 \rfloor = 16$，是 $1 + 0.1\ln 17 \approx 1.283$；$p = 2^{20} - 1$ 时是 $1 + 0.1\ln 129 \approx 1.486$。每 8192 个位置跳一级，一级里不变。
+      - **和 YaRN 的温度比。** YaRN 给 q 和 k 各乘一个数，logits 乘上它的平方，所有位置一样；Llama 4 只乘 q，logits 只乘一次，只在不加位置编码的层、随位置变。Meta 的参考实现（`llama-models` v0.2.0 的 `models/llama4/model.py`）的注释说，这是 2501.19399 的温度调节，改成了不影响短上下文、只在很长的上下文起作用。
+      - **配置里的长度。** `unsloth` 镜像的 Scout Instruct 配置（commit afd8e49）里 `max_position_embeddings` 是 10485760（约 10M），`rope_scaling` 的 factor 是 16；base 版本（commit 62d69dc）是 262144（256K），factor 是 8。博客说 Scout 预训练和后训练都用 256K 的长度，支持 10M 的上下文；到 10M 时 query 乘上约 1.716。
+  - id: nope-compare
+    type: 对比
+    q: 对照本页「图示」一节，Llama 4、`RNope-SWA` 和 `SWAN-GPT` 怎样交错不加位置编码的层？上下文变长时，它们怎样让目标不被摊薄？
+    a: |
+      - **Llama 4。** `transformers` v5.27.1 的默认设置里，每 4 层的第 4 层不加位置编码、看全部的上文，其余的层用 RoPE、按 8192 个 token 分块。不加位置编码的层的 query 乘上随位置一级一级变大的温度，见本页「面试追问」一节里算 Llama 4 温度的那道题。
+      - **`RNope-SWA`。** 2501.18795（v2，NeurIPS 2025）在 `Command R+` 的结构上做了三处改动，去掉 QK-norm，加入看全部上文的 NoPE 层，RoPE 层用 4096 的滑动窗口。看全部上文的层和窗口层按 1 : 3 交错，前者放在每组的最后，32 层里有 8 层。8B 的模型训练到 128k，`NIAH` 在 256k 上是 9.97，全注意力、RoPE 的 base 调到 800 万的基线是 8.25（表 5）。`SWAN-GPT` 的论文说它没有动态的注意力缩放。
+      - **`SWAN-GPT`。** 2504.08719 也是 1 层看全部上文的 NoPE 配 3 层滑动窗口的 RoPE，窗口 512，每组先放 NoPE 层。推理时给 logits 乘上 $\log_a(a + p)$，$p$ 是位置，$a = 362$ 是用一个训练长度 1K 的模型在 32K 的上下文里每 128 个 token 一段找最好的缩放、再拟合出来的（§2.2、图 5），$p = 0$ 时是 1、不会小于 1；论文说主要是全局的 NoPE 层需要它。在附录 A 训练长度 1K 的 0.5B 消融模型（每组先放 NoPE 层的那一种）上，缩放让 8K 上的 `NIAH` 从 0.171 升到 0.957，16K 上从 0.005 升到 0.907（表 5）。
+      - **为什么这样分工。** 2501.18795 v2 §2.2.3 在 NoPE 层和 RoPE 层一层隔一层、都看全部上文的变体上看注意力落在哪里：NoPE 层的注意力集中在要找的那一段上，RoPE 层几乎不看那一段，比全用 RoPE 的基线更偏向最近的 token。论文把这叫「分工」，说它是训练中自己出现的；§5.1 说 `RNope-SWA` 去掉了 25% 的层的位置编码，位置信息由交错的注意力范围和前面的 RoPE 层保留下来。2504.08719 §2.1 的假设是，交错的滑动窗口 RoPE 层让 NoPE 层不必自己学一过训练长度就失效的位置编码，它在训练长度 1024 的模型上用位置探针和注意力图检验了这一点。
+      - **在图上看。** 顶上一行是 Llama 4 Scout 的 48 层，主色的 12 格是不加位置编码的层。右边默认「不调」，$T = 8192$ 时目标的权重是 0.497，$2^{20}$ 时 0.008，$2^{24}$ 时 0.000。切到「Llama 4」，$T$ 到 4096 两条线重合，因为 $p + 1 < 8192$ 时温度是 1；从 8192 起实线高出来，8192 时 0.649，$2^{20}$ 时 0.380（query 乘上 1.486），$2^{24}$ 时 0.316。实线还在往下走。$T$ 远大于 8192 时温度约是 $0.1\ln T + 0.1$，也随 $\ln T$ 长，但 $\ln T$ 每加 1 只加上 0.1，目标的 logit 只高 9，要加上 $1/9$ 或更多，$w$ 才不会趋于 0，见本页「推导」一节（这一步是按式子推的）。
+      - **追问：只有看全部上文的层不加位置编码，位置信息从哪里来？** 2026 年的 2609.38109（4 位作者，只看了摘要）：摘要说，他们的核心论点是滑动窗口注意力和门控线性注意力在残差流里造成近因偏好，这种偏好传到全局注意力的 logits 上、被它选用。摘要说，和只有全局 NoPE 注意力、位置信息只来自因果 mask 的模型不同，混合模型里的近因偏好能在长序列上保持。
+  - id: nope-scale
+    type: 计算
+    q: 一个目标 key 的 logit 比其余 $T - 1$ 个高 9，其余的都一样。$T = 8192$ 和 $2^{20}$ 时它分到多少权重？SSMax 怎样让它不被摊薄？
+    a: |
+      - **摊薄。** 目标的权重是 $w = e^9/(e^9 + T - 1) = 1/\big(1 + (T - 1)e^{-9}\big)$，$e^9 \approx 8103$。$T = 8192$ 时 $w \approx 0.497$，$T = 2^{20}$ 时 $w \approx 0.008$。logit 的差不变，key 多了目标就分得少，$T$ 远大于 $e^9$ 时大约按 $e^9/T$ 往下掉。
+      - **SSMax。** 2501.19399 把 softmax 的底 $e$ 换成 $T^s$，$z_i \mapsto T^{s z_i}/\sum_j T^{s z_j}$（式 2），等于 logit 乘上 $s\ln T$；实现时给 query 乘上 $s\ln T$（式 11），$s$ 每层每个头学一个。目标的权重变成 $1/\big(1 + (T - 1)T^{-9s}\big)$，$9s \ge 1$ 时 $(T - 1)T^{-9s} < 1$，不管 $T$ 多大 $w$ 都大于 1/2。论文 §2.2 的说法是，比其余的高出约 $1/s$ 的元素会得到集中的注意力。
+      - **设置。** SSMax 的实验都是 162M 参数、用 RoPE 的模型，训练长度 1024，评估长上下文时还把 RoPE 的 base 从 1 万调到 50 万、不再训练。论文说一开始就用 SSMax 的模型在长度约是训练长度 10 倍的序列上损失更低、检索更好，已经开始预训练的模型在预训练中途或结束以后换成 SSMax，也能得到一部分。所以这不是在 NoPE 模型上的结果。
+      - **Llama 4 和 `SWAN-GPT`。** Llama 4（`transformers` v5.27.1 的默认设置）乘的数在 $p + 1 < 8192$ 时正好是 1，到 $p + 1 = 2^{20}$ 是 1.486，$w$ 从 0.008 回到 0.380；$p + 1$ 远大于 8192 时它约是 $0.1\ln(p + 1) + 0.1$，$\ln T$ 每加 1 只加上 0.1，比 $g = 9$ 时要的 $1/9$ 小，$w$ 还在往下走。`SWAN-GPT` 的 $\log_{362}(362 + p)$ 在 $p = 0$ 时是 1，$p = 1024$（拟合 $a$ 的模型的训练长度）时已经约 1.228，$p = 32768$ 时约 1.767；$p$ 远大于 362 时约是 $\ln p/\ln 362$，$\ln p$ 每加 1 约加上 0.17，比 $1/9$ 大，这个设定下 $T = 2^{10}$ 到 $2^{24}$ 时 $w$ 都在 0.98 以上。所以 $p$ 很大时两个都和 $s\ln T$ 一样随 $\ln T$ 长，$w$ 会不会趋于 0，看这个系数和 $1/g$ 谁大（这一步是按式子推的）。
+  - id: nope-when
+    type: 开放
+    q: 要做长上下文，该不该在模型里放不加位置编码的层？从头训练和改造现成的 RoPE 模型各要注意什么？
+    a: |
+      - **不是都这样做。** Gemma 3（2503.19786）也交错局部和全局层，5 层局部（窗口 1024）配 1 层全局，但所有层都用 RoPE，全局层的 base 从 1 万调到 100 万，局部层保持 1 万。
+      - **从头训练。** `RNope-SWA` 和 `SWAN-GPT` 都是从头训练的交错结构，长度外推比全用 RoPE 的基线好，见本页「面试追问」一节里对比三种交错的那道题。完全不加位置编码可能训练不稳，NoPE 出现降不回去的 loss 尖峰、加 QK-norm 以后消失的例子，见「partial RoPE：只给一部分维度加位置」那一页。
+      - **改造现成的模型。** `SWAN-GPT` 把一个在 8K 长度上预训练了 15T token 的 8B RoPE 模型改成 1 : 3 的结构，从原来的权重初始化，全局层去掉位置编码、局部层改成 512 的窗口，再在 32K 长度上继续预训练 315B token，约原来算力的 2%。在 `RULER` 上，32K 以内它比 `Llama 3.1 8B` 和两个 `Qwen2.5-7B-Instruct`（128K 和 1M）都低一些；64K、128K、256K 是它训练长度的 2、4、8 倍，分数是 80.5、77.8、73.2，128K 上和训练到 128K 的 `Llama 3.1 8B`（77.0）相当（表 4）。
+      - **混合架构。** 线性层和 attention 层混合时，有的模型的 attention 层直接不加位置编码，位置交给线性层，见「混合架构：线性层与 attention 层怎么配比」那一页。
+      - **追问：把现成的 Transformer 改成混合模型时，RoPE 能去掉吗？** 2026 年的 2612.18111（6 位作者，只看了摘要）：摘要说，从头预训练的混合模型可以不要位置编码，但从预训练好的 Transformer 改造出来的混合模型会继承 RoPE 和它在训练长度上的限制。摘要说，蒸馏后期才去掉 RoPE 会损失 7.3 分、再也补不回来，早期在随机的步上去掉则损失很小。摘要说，在 4 个基座、8 个混合模型上，他们的模型在训练窗口以内 24 格里有 22 格和保留 RoPE 的版本相差不到 3 分，在 256k（训练长度的 4 倍）上持平或更好。
+      - **追问：只在局部层放位置编码，检索方式会变吗？** 2026 年的 2609.38530（2 位作者，只看了摘要）：摘要说，在 8 个家族的 22 个开放权重模型上，标准的 RoPE 模型主要靠位置检索，位置编码的混合结构转向语义检索。摘要说，长上下文上报告的提升掩盖了一个取舍，局部层用 RoPE、全局层不加的结构在多目标检索和问答上比 RoPE 好，但在区分相互竞争的 key 时变差。
+papers:
+  - { title: "Transformer Language Models without Positional Encodings Still Learn Positional Information", arxiv: "2203.16634", year: 2022 }
+  - { title: "The Impact of Positional Encoding on Length Generalization in Transformers", arxiv: "2305.19466", year: 2023 }
+  - { title: "Length Generalization of Causal Transformers without Position Encoding", arxiv: "2404.12224", year: 2024 }
+  - { title: "Position Information Emerges in Causal Transformers Without Positional Encodings via Similarity of Nearby Embeddings", arxiv: "2501.00073", year: 2025 }
+  - { title: "Rope to Nope and Back Again: A New Hybrid Attention Strategy", arxiv: "2501.18795", year: 2025 }
+  - { title: "Scalable-Softmax Is Superior for Attention", arxiv: "2501.19399", year: 2025 }
+  - { title: "Gemma 3 Technical Report", arxiv: "2503.19786", year: 2025 }
+  - { title: "SWAN-GPT: An Efficient and Scalable Approach for Long-Context Language Modeling", arxiv: "2504.08719", year: 2025 }
+  - { title: "It's Not RoPE that Creates Sinks: The Role of Self-Concentration and Value-Non-Mixing in Attention", arxiv: "2609.09085", year: 2026 }
+  - { title: "How Local Mixing Encodes Relative Position in Global NoPE Attention", arxiv: "2609.38109", year: 2026 }
+  - { title: "Shifting Mechanisms: How Positional Encoding Choice Shapes In-Context Retrieval", arxiv: "2609.38530", year: 2026 }
+  - { title: "Explaining Length Extrapolation Across Attention Architectures", arxiv: "2611.40623", year: 2026 }
+  - { title: "Gordian: Cutting the Knot to Upcycle Transformers into Position-Free Long-Context Hybrids", arxiv: "2612.18111", year: 2026 }
+related: [absolute-position, relative-position-bias, rope-base-length, partial-rope]
+reviewed: false
+updated: 2026-12-21
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import NopeExplorer from '@/components/viz/NopeExplorer';
+
+## 直觉
+
+不加任何位置编码，注意力对 key 的顺序是不变的，打乱上文的顺序，每个 query 的输出不变。但 decoder 有因果 mask：位置 $m$ 只看 $m + 1$ 个 key，每个位置看到的 key 数都不同。即使所有 key 的内容一样，均匀的注意力也会给出和 $m$ 有关的输出，模型就能由此数出前面有几个 token。
+
+<mark>不加位置编码的层靠因果 mask 得到位置，没有一个按训练长度设定的频率或表，所以训练时没见过的长度也有定义；代价是上下文变长时注意力被摊薄，要把 logit 放大。</mark>Llama 4 只让每 4 层里的一层这样做，其余的层用 RoPE、只看自己所在的 8192 个 token 一块（`transformers` v5.27.1 的默认设置）；这样交错时，位置信息也可以来自前面的 RoPE 层，见本页「面试追问」一节里对比三种交错的那道题。RoPE 本身见「RoPE 旋转位置编码」那一页；只给一部分维度加 RoPE 是另一种折中，见「partial RoPE：只给一部分维度加位置」那一页。
+
+## 图示
+
+<NopeExplorer client:visible />
+
+顶上一行是 Llama 4 Scout 的 48 层（`transformers` v5.27.1 的默认），主色的 12 格是不加位置编码的层，其余 36 格用 RoPE。左边按 2305.19466 附录 C.1 的构造算出：所有 key 的内容一样、只有位置 0 的 `<bos>` 的 value 是 1，位置 $m$ 均匀地看 $m + 1$ 个 key，这一层的输出就是 $1/(m + 1)$。默认框出位置 8，输出 $1/9$；拖动「位置 m」，框跟着移到那一根；柱子一根比一根矮，但两两不同，后面的层能从它读出位置。右边是一个目标 key 的 logit 比其余的高 9 时它分到的权重，默认「不调」，$T = 8192$ 时 0.497，$2^{20}$ 时 0.008。切到「Llama 4」，到 4096 两条线重合，从 8192 起实线高出来，$2^{20}$ 时 0.380。
+
+<Callout type="warn">
+
+左边的输出是精确算出的，但那组参数是论文为了说明能做到而构造的，不是训练出来的模型。右边是示意：logit 的差固定为 9、其余的 key 都一样，只说明 key 变多时目标怎样被摊薄、温度怎样把它拉回来；Llama 4 那条按最后一个 query 的位置 $p = T - 1$ 乘上温度。
+
+</Callout>
+
+## 推导
+
+**记号。** $m$ 是 query 的位置，从 0 数，位置 0 是 `<bos>`，2305.19466 从 1 数，记作 $t = m + 1$；$\alpha_{mj}$ 是位置 $m$ 给位置 $j$ 的权重，$v_j$ 是 value，$o_m$ 是这一层在位置 $m$ 的输出。$T$ 是一行里的 key 数（因果 mask 下，最后一个 query 那一行的 key 数就是序列的长度），目标的 logit 比其余的高 $g$，$\lambda$ 是乘在 logit 上的数，$w$ 是目标分到的权重，$z_i$ 是一行里第 $i$ 个 logit（SSMax 的式子照原文的下标）；$d$ 是每个头的维数，$h$ 是头的下标；$s$ 是 SSMax 每层每个头学的数，$a$ 是 `SWAN-GPT` 拟合的常数，$p$ 是 query 的位置（Llama 4 和 `SWAN-GPT` 的式子用它），$l$ 是层号，从 0 数。
+
+**均匀注意力给出位置。** 所有 logit 一样时，因果 mask 下 $\alpha_{mj} = 1/(m + 1)$（$j \le m$）。取 $v_0 = 1$、其余的 $v_j = 0$，
+
+$$
+o_m = \sum_{j=0}^{m} \alpha_{mj}\, v_j = \frac{1}{m + 1}
+$$
+
+它随 $m$ 单调地变小，前馈层能把它解码成 $m$。没有因果 mask 时，长度 $T$ 的序列里每个位置都看全部 $T$ 个 key，输出都是 $1/T$，位置就丢了。
+
+**目标被摊薄。** 一个目标比其余 $T - 1$ 个高 $g$，logit 乘上 $\lambda$ 以后
+
+$$
+w = \frac{e^{\lambda g}}{e^{\lambda g} + T - 1} = \frac{1}{1 + (T - 1)\,e^{-\lambda g}}
+$$
+
+$\lambda$ 不变时，$T$ 变大，$w$ 趋于 0。要让 $w$ 不趋于 0，$(T - 1)e^{-\lambda g}$ 不能无限变大，$\lambda g$ 要跟上 $\ln(T - 1)$，$T$ 很大时 $\ln T$ 每加 1，$\lambda$ 平均要加上 $1/g$ 或更多（这一步是按式子推的）。SSMax 取 $\lambda = s\ln T$，$sg \ge 1$ 时 $w$ 总大于 1/2；`SWAN-GPT` 取 $\lambda = \log_a(a + p)$；Llama 4（`transformers` v5.27.1 的默认设置）取
+
+$$
+\lambda(p) = 1 + 0.1\,\ln\Big(1 + \Big\lfloor \frac{p + 1}{8192} \Big\rfloor\Big)
+$$
+
+只乘 query，只在不加位置编码的层。$p$ 远大于 $a$ 时 $\log_a(a + p) \approx \ln p/\ln a$，$p + 1$ 远大于 8192 时 $\lambda(p) \approx 0.1\ln(p + 1) + 0.1$，两个也都随 $\ln p$ 长，系数是 $1/\ln a$ 和 0.1。最后一个 query 的 $p + 1 = T$，Llama 4 的 0.1 比 $g = 9$ 时要的 $1/9$ 小，所以本页「图示」一节里那条实线还在往下走（这一步是按式子推的）。
+
+**Llama 4 的层。** 第 $l$ 层（从 0 数）在 $(l + 1) \bmod 4 = 0$ 时不加位置编码（`transformers` v5.27.1 的 `no_rope_layer_interval = 4`），48 层里是 12 层。
+
+## 手撕
+
+NumPy，本页可选，没有手撕题：`nope_layers` 选出 Llama 4 里不加位置编码的层，`uniform_output` 是因果 mask 下的均匀注意力，`llama4_scale` 是 Llama 4 的温度，`ssmax` 是 SSMax，`swan_scale` 是 `SWAN-GPT` 的放大，`target_weight` 是目标被摊薄后的权重，只用 `numpy`。
+
+<AnnotatedCode src="position-encoding/nope_interleaved.py" region="main" />
+
+测试（`solutions/position-encoding/test_nope_interleaved.py`）核对：48 层里第 3、7、…、47 层不加位置编码，换层数和间隔也对；均匀注意力的输出是 $1/(m + 1)$，从它能读回 $m$；Llama 4 的温度在 $p + 1 < 8192$ 时是 1，每 8192 个位置跳一级，$p = 2^{20} - 1$ 和 10485759 时是 1.486 和 1.716，跳的地方和幅度跟着两个常数变；SSMax 等于 logit 乘上 $s\ln T$，$T$ 是这一行的 key 数，$s = 1/\ln T$ 时就是普通的 softmax，目标比其余的高 $g$、$sg = 1$ 时目标的权重是 $1/(2 - 1/T)$；`SWAN-GPT` 的放大从 1 开始、单调地长，$p = 1024$ 和 32768 时是 1.228 和 1.767，换一个 $a$ 也对；目标的权重和直接算 softmax 一样，logit 乘上大于 1 的数时目标分到的变多；守卫的两侧；图里的曲线和读数和 `src/lib/nope.ts` 逐个对上，$T \le 4096$ 时两条曲线一样，从 8192 起 Llama 4 那条更高。

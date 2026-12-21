@@ -281,7 +281,7 @@ test('every related page lists it back, rope and chat-template point here, and i
   const TITLE = '「绝对位置编码：sinusoidal 与可学习的位置嵌入」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['rope', 'relative-position-bias']);
+  expect(related).toEqual(['rope', 'relative-position-bias', 'nope-interleaved']);
   for (const p of related) {
     await page.goto(`position-encoding/${p}/`);
     await expect(page.locator('#related a[href$="position-encoding/absolute-position/"]'), p).toHaveCount(1);

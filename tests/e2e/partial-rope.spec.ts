@@ -74,7 +74,7 @@ test('the page has five questions without a 手撕 one, shows the optional solut
 test('rope and rope-interpolation list it as related both ways, rope-interpolation points here, and it is the page after rope-base-length in the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['rope', 'rope-interpolation']);
+  expect(related).toEqual(['rope', 'rope-interpolation', 'nope-interleaved']);
   for (const p of ['position-encoding/rope/', 'position-encoding/rope-interpolation/']) {
     await page.goto(p);
     await expect(page.locator('#related a[href$="position-encoding/partial-rope/"]'), p).toHaveCount(1);
