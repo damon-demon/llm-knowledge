@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import RopeBaseExplorer, { BasePlot, RB_PARAMS } from '../../src/components/viz/RopeBaseExplorer';
 import { ropeWavelength } from '../../src/lib/rope';
@@ -376,5 +377,23 @@ describe('D231: what the markup says, whole', () => {
     // 在 [2^k, 2^(k+1)) 里的数，包括刚过 2 的幂的数
     for (let k = -10; k <= 40; k++) expect(floorLog2(2 ** k * (1 + 2 ** -52))).toBe(k);
     expect([fpSpacing(1, 24), fpSpacing(0.75, 8), fpSpacing(1e6, 11), fpSpacing(1e6, 2)]).toEqual([2 ** -23, 2 ** -8, 2 ** 9, 2 ** 18]);
+  });
+});
+
+describe('D234: each slider drives its own axis, and the groups keep their order', () => {
+  it('the explorer hands the base slider to bIdx and the length slider to lIdx (both start at 1, so the initial render cannot tell them apart)', () => {
+    const kids = (RopeBaseExplorer() as unknown as { props: { children: (v: Record<string, number>) => ReactElement } }).props.children;
+    for (const [b, l] of [[0, 4], [4, 0], [2, 3]]) {
+      const html = renderToStaticMarkup(kids({ b, l }));
+      expect(html).toContain(`data-base="${RB_BASES[b]}" data-l="${RB_LS[l]}"`);
+    }
+  });
+  it('the bars and their hit rectangle come before the dashed line, so the line and its hit line lie on top and take the pointer; the readout rows go ladder, incomplete, bf16', () => {
+    const html = render(1, 1);
+    const at = (s: string) => html.indexOf(s);
+    expect(at('<g class="rbl__bars"')).toBeGreaterThan(-1);
+    expect(at('<g class="rbl__bars"')).toBeLessThan(at('<g class="rbl__limit"'));
+    expect(at('<g class="rbl__limit"')).toBeLessThan(at('<g class="rbl__key"'));
+    expect([...html.matchAll(/<p class="rbl__row-read" data-hl="(\w+)"/g)].map((m) => m[1])).toEqual(['ladder', 'incomplete', 'bf16']);
   });
 });
