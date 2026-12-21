@@ -34,7 +34,8 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # E2E 在 CI 上约 20 分钟（1700 个测试），慢的 runner 上整个 job 到过 27 分钟；30 分钟的上限在 f3439dd 上把 E2E 截断了
+    timeout-minutes: 45
     env:
       SITE_URL: https://${{ github.repository_owner }}.github.io
       # 仓库名就是 <owner>.github.io 时，把这一行改成 SITE_BASE: /
