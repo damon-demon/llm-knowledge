@@ -112,6 +112,7 @@ describe('the quadratic and the two update rules', () => {
     expect(a.v[0]).toBeCloseTo(0.004, 15);
     // 不修正（bc = 1）、ε = 0：第 1 步是 η(1 − β₁)/√(1 − β₂) = 3.16η 乘上 sign(g)
     const b = opAdamStep([0, 0], [2, -0.5], [0, 0], [0, 0], 1, 0.1, 0.9, 0.999, 0, 1);
+    // toBeCloseTo(…, 12)：|差| < 5 × 10⁻¹³；实测差 1.8 × 10⁻¹⁵（约 4 个末位）：1 − 0.999 在双精度里不正好是 0.001，开方、乘 η 再除以 η 又各进一次位
     expect(b.theta[0] / -0.1).toBeCloseTo(0.1 / Math.sqrt(0.001), 12);
     expect(b.theta[1] / 0.1).toBeCloseTo(0.1 / Math.sqrt(0.001), 12);
     // 第 2 步：v 来自 g²（用 |g| 的话第二维不一样），β₁、β₂ 对调的话也不一样
@@ -127,10 +128,12 @@ describe('the quadratic and the two update rules', () => {
     expect(Math.abs(opAdamStep(a.theta, [-1, 3], a.m, a.v, 1, 0.1, 0.9, 0.999, 0, 0).theta[1] - c.theta[1])).toBeGreaterThan(1e-3);
     // β₁、β₂、ε 和学习率各换一个值
     const d = opAdamStep([1], [4], [0], [0], 1, 0.5, 0.5, 0.75, 1, 0);
+    // toBeCloseTo(…, 14)：|差| < 5 × 10⁻¹⁵；这组数（0.5、0.75、4）在双精度里都是精确的，实测差是 0，14 位是给 (1 − β)g 再除以 1 − β 留的末位余量
     expect(d.theta[0]).toBeCloseTo(1 - 0.5 * (4 / 5), 14);
     expect(d.m).toEqual([2]);
     expect(d.v).toEqual([4]);
     const e = opAdamStep([1], [4], [0], [0], 1, 0.5, 0.5, 0.75, 1, 1);
+    // toBeCloseTo(…, 14)：|差| < 5 × 10⁻¹⁵；不修正时 m = 2、√v = 2 都是精确的，唯一的舍入是 2/3 的一次除法，实测差是 0
     expect(e.theta[0]).toBeCloseTo(1 - 0.5 * (2 / (2 + 1)), 14);
   });
 
@@ -215,7 +218,8 @@ describe('the paths', () => {
         }
         maxRatio = Math.max(maxRatio, ...opLossRatios(m, k, e, bc));
       }
-    // 最大的是动量在 κ = 1、η = 0.15 时冲过头的 1.21
+    // 最大的是动量在 κ = 1、η = 0.15 时冲过头的 1.21：第 2 步两个坐标都是起点的 −1.1 倍（ηh = 1.5：θ₁ = −0.5 θ₀，b₂ = 0.9·10θ₀ + 10θ₁ = 4θ₀，θ₂ = θ₁ − 0.15 b₂ = −1.1 θ₀），loss 就是 1.1² = 1.21
+    // toBeCloseTo(…, 12)：|差| < 5 × 10⁻¹³；实际是 1.2100000000000002，差 2.2 × 10⁻¹⁶（一个末位），因为 0.15 和 0.9 在双精度里都不精确
     expect(maxRatio).toBeCloseTo(1.21, 12);
   });
 });
@@ -382,14 +386,18 @@ describe('PathPlot', () => {
     expect(sgd).toContain(`<p class="opx__row-read">SGD（同样的 κ、η，虚线）：50 步后是起点的 <b data-v="sgd">1.6${NB}×${NB}10⁻³</b></p>`);
     expect(sgd).toContain('<p class="opx__row-read">第 1 步：x 走了 <b data-v="dx">0.038</b>，y 走了 <b data-v="dy">0.950</b>（η 乘上起点的梯度）</p>');
     expect(sgd).toContain(`aria-label="SGD、κ = 50、η = 0.19：50 步后 loss 是起点的 1.6${NB}×${NB}10⁻³，第一次低于 1% 在第 29 步"`);
+    // 三行的次序：第一行带方法的 key，第二行没有 key，第三行只在 Adam 时带 bias
+    const rows = (html: string) => [...html.matchAll(/<p class="opx__row-read"(?: data-hl="(\w+)")?>([^<]*)</g)].map((m) => [m[1] ?? null, m[2]]);
+    expect(rows(sgd)).toEqual([['momentum', 'SGD：50 步后 loss 是起点的 '], [null, 'SGD（同样的 κ、η，虚线）：50 步后是起点的 '], [null, '第 1 步：x 走了 ']]);
+    expect(rows(render(2, 6, 2, 1))).toEqual([['adam', 'Adam：50 步后 loss 是起点的 '], [null, 'SGD（同样的 κ、η，虚线）：50 步后是起点的 '], ['bias', '第 1 步：x 走了 ']]);
     const none = render(0, 6, 0, 0);
-    expect(none).toContain(`<p class="opx__row-read" data-hl="momentum">SGD：50 步后 loss 是起点的 <b data-v="ratio">3.5${NB}×${NB}10⁻²</b>，<b data-v="first">50 步内都没有</b>低于 1%</p>`);
+    expect(none).toContain(`<p class="opx__row-read" data-hl="momentum">SGD：50 步后 loss 是起点的 <b data-v="ratio">3.5${NB}×${NB}10⁻²</b>，<b data-v="first">50${NB}步内都没有</b>低于 1%</p>`);
     expect(none).toContain('aria-label="SGD、κ = 100、η = 0.01：50 步后 loss 是起点的 3.5\u00a0×\u00a010⁻²，50 步内都没有低于 1%"');
     const adam = render(2, 6, 2, 1);
     expect(adam).toContain(`<p class="opx__row-read" data-hl="adam">Adam：50 步后 loss 是起点的 <b data-v="ratio">1.9${NB}×${NB}10⁻³</b>，第一次低于 1% 在 <b data-v="first">第${NB}17${NB}步</b></p>`);
-    expect(adam).toContain('<p class="opx__row-read" data-hl="bias">第 1 步：x 走了 <b data-v="dx">0.158</b>，y 走了 <b data-v="dy">0.158</b>（都是 η 的 3.16 倍）</p>');
+    expect(adam).toContain('<p class="opx__row-read" data-hl="bias">第 1 步：x 走了 <b data-v="dx">0.158</b>，y 走了 <b data-v="dy">0.158</b>（都是 η 的 3.16\u00a0倍）</p>');
     expect(adam).toContain(`aria-label="Adam、κ = 100、η = 0.05、偏差修正关：50 步后 loss 是起点的 1.9${NB}×${NB}10⁻³，第一次低于 1% 在第 17 步"`);
-    expect(render(2, 6, 2, 0)).toContain('（都是 η 的 1.00 倍）');
+    expect(render(2, 6, 2, 0)).toContain('（都是 η 的 1.00\u00a0倍）');
     expect(render(1, 0, 3, 0)).toContain(`<b data-v="ratio">2.5${NB}×${NB}10⁻³</b>`);
     expect(render(0, 0, 3, 0)).toContain('<b data-v="ratio">0</b>');
   });
@@ -416,7 +424,7 @@ describe('PathPlot', () => {
     const html = renderToStaticMarkup(<OptPathExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="病态二次上的 SGD、动量和 Adam：换方法、拖动 κ 和学习率 η、开关 Adam 的偏差修正，看轨迹、loss 曲线和读数">');
     expect(html).toContain(
-      '<p class="opx__note">设定：f(x, y) = ½(h_x x² + h_y y²)，陡的 y 方向曲率 h_y = 10，平的 x 方向 h_x = 10/κ，条件数就是 κ；从 (−1, 0.5) 出发，用精确的梯度（不加噪声）走 50 步。SGD 是 θ ← θ − η g，要 η &lt; 2/h_y = 0.2 才不发散；动量照 torch 2.15.0 里 SGD 的写法 b ← 0.9 b + g、θ ← θ − η b，梯度不变时步长趋向 η/(1 − 0.9) = 10η；Adam 用 torch 2.15.0 的默认 β₁ = 0.9、β₂ = 0.999、ε = 10⁻⁸，「偏差修正」只对 Adam 起作用。左边的三个椭圆是等高线，x 方向的半轴是 y 方向的 √κ 倍。右边的纵轴是对数的，低于 10⁻⁸（包括正好是 0）的画在底边；这些设定下 loss 比没有超过 10 的。这是一个玩具二次，图里的数都由这个设定精确算出，不是在真实模型上测的。</p>',
+      '<p class="opx__note">设定：f(x, y) = ½(h_x x² + h_y y²)，陡的 y 方向曲率 h_y = 10，平的 x 方向 h_x = 10/κ，条件数就是 κ；从 (−1, 0.5) 出发，用精确的梯度（不加噪声）走 50 步。SGD 是 θ ← θ − η g，要 η &lt; 2/h_y = 0.2 才不发散；动量照 torch 2.12.0、2.15.0 里 SGD 的写法 b ← 0.9 b + g、θ ← θ − η b，梯度不变时步长趋向 η/(1 − 0.9) = 10η；Adam 用同样两个版本的默认 β₁ = 0.9、β₂ = 0.999、ε = 10⁻⁸，「偏差修正」只对 Adam 起作用。左边的三个椭圆是等高线，x 方向的半轴是 y 方向的 √κ 倍。右边的纵轴是对数的，低于 10⁻⁸（包括正好是 0）的画在底边；这些设定下 loss 比没有超过 10 的。这是一个玩具二次，图里的数都由这个设定精确算出，不是在真实模型上测的。</p>',
     );
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['方法', 'κ', '学习率 η', '偏差修正']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['SGD', '100', '0.19', '开']);

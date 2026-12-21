@@ -143,7 +143,7 @@ export function PathPlot({ method, ki, ei, bc }: { method: number; ki: number; e
           {`${rd.name}：${OP_STEPS} 步后 loss 是起点的 `}
           <b data-v="ratio">{rd.ratio}</b>
           {rd.first === null ? '，' : '，第一次低于 1% 在 '}
-          <b data-v="first">{rd.first === null ? `${OP_STEPS} 步内都没有` : `第\u00a0${rd.first}\u00a0步`}</b>
+          <b data-v="first">{rd.first === null ? `${OP_STEPS}\u00a0步内都没有` : `第\u00a0${rd.first}\u00a0步`}</b>
           {rd.first === null ? '低于 1%' : ''}
         </p>
         <p className="opx__row-read">
@@ -155,7 +155,7 @@ export function PathPlot({ method, ki, ei, bc }: { method: number; ki: number; e
           <b data-v="dx">{rd.dx}</b>
           {'，y 走了 '}
           <b data-v="dy">{rd.dy}</b>
-          {adam ? `（都是 η 的 ${rd.times} 倍）` : '（η 乘上起点的梯度）'}
+          {adam ? `（都是 η 的 ${rd.times}\u00a0倍）` : '（η 乘上起点的梯度）'}
         </p>
       </div>
     </div>
@@ -177,7 +177,7 @@ export default function OptPathExplorer() {
         <>
           <PathPlot method={method} ki={k} ei={e} bc={bc} />
           <p className="opx__note">
-            {`设定：f(x, y) = ½(h_x x² + h_y y²)，陡的 y 方向曲率 h_y = ${OP_H}，平的 x 方向 h_x = ${OP_H}/κ，条件数就是 κ；从 (${OP_X0 < 0 ? '−' : ''}${Math.abs(OP_X0)}, ${OP_Y0}) 出发，用精确的梯度（不加噪声）走 ${OP_STEPS} 步。SGD 是 θ ← θ − η g，要 η < 2/h_y = 0.2 才不发散；动量照 torch 2.15.0 里 SGD 的写法 b ← ${OP_BETA} b + g、θ ← θ − η b，梯度不变时步长趋向 η/(1 − ${OP_BETA}) = 10η；Adam 用 torch 2.15.0 的默认 β₁ = 0.9、β₂ = 0.999、ε = 10⁻⁸，「偏差修正」只对 Adam 起作用。左边的三个椭圆是等高线，x 方向的半轴是 y 方向的 √κ 倍。右边的纵轴是对数的，低于 10⁻⁸（包括正好是 0）的画在底边；这些设定下 loss 比没有超过 10 的。这是一个玩具二次，图里的数都由这个设定精确算出，不是在真实模型上测的。`}
+            {`设定：f(x, y) = ½(h_x x² + h_y y²)，陡的 y 方向曲率 h_y = ${OP_H}，平的 x 方向 h_x = ${OP_H}/κ，条件数就是 κ；从 (${OP_X0 < 0 ? '−' : ''}${Math.abs(OP_X0)}, ${OP_Y0}) 出发，用精确的梯度（不加噪声）走 ${OP_STEPS} 步。SGD 是 θ ← θ − η g，要 η < 2/h_y = 0.2 才不发散；动量照 torch 2.12.0、2.15.0 里 SGD 的写法 b ← ${OP_BETA} b + g、θ ← θ − η b，梯度不变时步长趋向 η/(1 − ${OP_BETA}) = 10η；Adam 用同样两个版本的默认 β₁ = 0.9、β₂ = 0.999、ε = 10⁻⁸，「偏差修正」只对 Adam 起作用。左边的三个椭圆是等高线，x 方向的半轴是 y 方向的 √κ 倍。右边的纵轴是对数的，低于 10⁻⁸（包括正好是 0）的画在底边；这些设定下 loss 比没有超过 10 的。这是一个玩具二次，图里的数都由这个设定精确算出，不是在真实模型上测的。`}
           </p>
         </>
       )}
