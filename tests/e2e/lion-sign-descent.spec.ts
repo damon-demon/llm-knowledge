@@ -170,11 +170,15 @@ test('the code is the 手撕 of the page, the page has five questions, and the c
     '是 1.00 和 0°',
     '45° 时最高',
     '各坐标一样大时是',
+    '一档的 2 倍',
+    '的曲线平在 1',
   ])
     await expect(body, s).toContainText(s);
+  // 答案里用 KaTeX 写的图上的数：ℓ∞ 曲线的式子和它在 45° 的最高值
+  for (const s of ['\\cos\\varphi + \\sin\\varphi', '\\sqrt2']) await tex(body, s);
   const calc = page.locator('#interview .qi[data-qid="lion-calc"]');
-  for (const s of ['是 33333 步（本页算的）', '框是 3.33，换成 1 时是 1（本页算的）', 'AdamW 的学习率都是 Lion 的 10 倍', '这是经验，不是定理', '最优的 weight decay 约 0.6，AdamW 约 0.1']) await expect(calc, s).toContainText(s);
-  for (const s of ['6.4\\times10^{-3}', '1.92\\times10^{-3}', '\\eta\\sqrt n']) await tex(calc, s);
+  for (const s of ['是 33333 步（本页算的）', '框是 3.33，换成 1 时是 1（本页算的）', 'AdamW 的学习率都是 Lion 的 10 倍', '这是经验，不是定理', '最优的 weight decay 约 0.6，AdamW 约 0.1', '相应取 0.3 到 1']) await expect(calc, s).toContainText(s);
+  for (const s of ['6.4\\times10^{-3}', '1.92\\times10^{-3}', '\\eta\\sqrt n', '1 - 3\\times10^{-5}', '8\\times10^{-3}']) await tex(calc, s);
   const what = page.locator('#interview .qi[data-qid="lion-what"]');
   for (const s of ['调成 0.95、0.98', '低约 2 个百分点', 'AdamW 最优的 batch 是 256、Lion 是 4096', '高 2.5 个百分点（77.9% 对 75.4%）', '差距最多 5%，有时还更好', '加速是 1.07 倍', '是 1.32 倍', '是否同样通不过这个检验，摘要没有说']) await expect(what, s).toContainText(s);
   const steep = page.locator('#interview .qi[data-qid="lion-steepest"]');
@@ -183,7 +187,8 @@ test('the code is the 手撕 of the page, the page has five questions, and the c
   await expect(article).toContainText('见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。');
   await expect(article).toContainText('weight decay 乘学习率时每步的衰减和时间尺度，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。');
   await expect(article).toContainText('用 LionW 做 LoRA 和全量微调时最好的学习率差多少，见「LoRA：低秩更新、α/r 与合并回去」那一页。');
-  for (const s of ['一步的长度 1.00', '跳到正方形的角 (1.00, 1.00)', '差 15°，一步的长度变成 1.93；拖到 45°，长度 2.00', '落在正方形一条边的中点，和', '它走的方向不会跟着转']) await expect(article, s).toContainText(s);
+  for (const s of ['默认在 30°', '一步的长度 1.00', '跳到正方形的角 (1.00, 1.00)', '差 15°，一步的长度变成 1.93；拖到 45°，长度 2.00', '落在正方形一条边的中点，和', '它走的方向不会跟着转', '平在 1，', '盖住），末端带圆点的点线是锐度', '是两个因子']) await expect(article, s).toContainText(s);
+  await tex(article, '\\cos\\varphi + \\sin\\varphi');
   // 速览的三个数
   await expect(page.locator('#overview .stat__v')).toHaveText(['3–10', '4096', '0.6']);
   // 2026 年 6 月以后的论文只在答案里，速览、正文和图里都没有
@@ -320,7 +325,7 @@ test('sgd-momentum-adam and adamw-weight-decay list it as related both ways and 
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
   expect(related).toEqual(['sgd-momentum-adam', 'adamw-weight-decay']);
   const CASES = [
-    ['optimization/sgd-momentum-adam/', `只看梯度符号的 signSGD 和 Lion，见${TITLE}。`],
+    ['optimization/sgd-momentum-adam/', `按坐标取符号更新的 signSGD 和 Lion，见${TITLE}。`],
     ['optimization/adamw-weight-decay/', `换成 Lion 时学习率和 weight decay 怎样换算，见${TITLE}。`],
   ] as const;
   for (const [p, text] of CASES) {

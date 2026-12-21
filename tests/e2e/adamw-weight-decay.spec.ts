@@ -69,6 +69,10 @@ test('every slider track is wider than 100px and every name is one line; η, λ 
   const n3 = await norm();
   await slider(fig, '学习率 η').press('Home');
   await expect(slider(fig, '学习率 η')).toHaveAttribute('aria-valuetext', `2.5${NB}×${NB}10⁻⁴`);
+  // 最宽的两个取值都在：η 的「2.5 × 10⁻⁴」不放宽取值列时伸出格子，1280px 下压到 λ 的名字上
+  const over = await fig.locator('.viz-slider__value').evaluateAll((els) => els.map((el) => el.scrollWidth - el.clientWidth));
+  expect(over).toHaveLength(3);
+  for (const o of over) expect(o, 'value inside its column').toBeLessThanOrEqual(0);
   expect(await share()).toBe(free);
   expect(await norm()).not.toBe(n3);
   expect(await reads(fig)).toEqual([steps(10000), '1.00', '9.5%', '36.8%', '0.018', '0.018']);

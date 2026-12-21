@@ -70,7 +70,7 @@ def test_lion_matches_algorithm_2_and_program_1_for_20_steps():
     grads = _grads()
     for lr, b1, b2, wd in SETS:
         for got, a, p in zip(_ours(theta0, grads, lr, b1, b2, wd), _algorithm2(theta0, grads, lr, b1, b2, wd), _program1(theta0, grads, lr, b1, b2, wd)):
-            # atol 1e-15：Program 1 先乘 λ 再乘学习率，和算法 2 的次序差在末位
+            # atol 1e-15：三份做的是同样的逐元素乘法和加法（乘法、加法可交换，换了写法的次序也不改舍入），实测差 0；1e-15 是 θ ≈ 2 的几个末位
             np.testing.assert_allclose(got, a, rtol=0, atol=1e-15)
             np.testing.assert_allclose(got, p, rtol=0, atol=1e-15)
     # 默认的 β₁ = 0.9、β₂ = 0.99（v4 Program 1 的说明），weight decay 默认 0
@@ -92,6 +92,7 @@ def test_beta1_interpolates_the_update_and_beta2_updates_the_momentum():
     for g in grads:
         _, m = lion_step(np.zeros(6), g, m, 0.01, 0.9, 0.99)
     want = sum((1 - 0.99) * 0.99 ** (20 - s) * g for s, g in enumerate(grads, 1))
+    # atol 1e-15：递推和展开的和次序不同，m 在 0.04 以内，实测差 9.5 × 10⁻¹⁸
     np.testing.assert_allclose(m, want, rtol=0, atol=1e-15)
     # 一步里取 c = β₁m + (1 − β₁)g 的符号。m = 1 和 g = −2 方向相反：β₁ = 0.9 时 c = 0.7，听 m 的，一步走 −1；β₁ = 0.1 时 c = −1.7，听 g 的，一步走 +1
     m0, g0 = np.array([1.0]), np.array([-2.0])
@@ -108,17 +109,21 @@ def test_every_coordinate_moves_by_exactly_the_learning_rate_and_sign_zero_leave
     lr, wd = 0.01, 0.5
     new, _ = lion_step(theta, g, m, lr, 0.9, 0.99, wd)
     # c = 0.9m + 0.1g = (0, −0.23, −0.09, 0.2)：第一个坐标 sign(0) = 0，只乘 1 − ηλ；别的都是 ±η 再加衰减
+    # atol 1e-15：右边的加减次序和 lion_step 不同，3 的末位是 4.4 × 10⁻¹⁶，实测差正好一个末位
     np.testing.assert_allclose(new, [0.5 * (1 - lr * wd), -2.0 + lr - lr * wd * -2.0, 3.0 + lr - lr * wd * 3.0, -lr], rtol=0, atol=1e-15)
     # 不带衰减时每个坐标正好走 η（c ≠ 0 的坐标），ℓ∞ 长度是 η、ℓ2 长度是 η√(非零的个数)
     # atol 1e-15：步长是两个 3 左右的数相减得来的，3 的末位是 4.4 × 10⁻¹⁶
     step = lion_step(theta, g, m, lr, 0.9, 0.99)[0] - theta
     np.testing.assert_allclose(np.abs(step), [0, lr, lr, lr], rtol=0, atol=1e-15)
+    # rel_tol 1e-12：每个坐标的 η 带着上面 ≤ 4.4 × 10⁻¹⁶ 的绝对误差，相对 η = 0.01 是 4.4 × 10⁻¹⁴，实测 6.8 × 10⁻¹⁵
     assert math.isclose(float(np.linalg.norm(step)), lr * math.sqrt(3), rel_tol=1e-12)
-    # 梯度一直是 0、动量从 0 起：c 一直是 0，权重正好是 (1 − ηλ)ᵗθ₀，和 AdamW 一样；2302.06675 v4 §5 的 ViT 例子 η = 10⁻⁴、λ = 10 和 AdamW 的 10⁻³、1 每步衰减一样
+    # 梯度一直是 0、动量从 0 起：c 一直是 0，权重正好是 (1 − ηλ)ᵗθ₀，和 torch 2.12.0、2.15.0 的 AdamW 一样；2302.06675 v4 §5 的 ViT 例子 η = 10⁻⁴、λ = 10 和 AdamW 的 10⁻³、1 每步衰减一样
     th, mm = theta.copy(), np.zeros(4)
     for _ in range(100):
         th, mm = lion_step(th, np.zeros(4), mm, 1e-4, weight_decay=10.0)
+    # atol 1e-14：100 步逐元素的减法各舍入一次（θ 在 3 以内，每次最多 2.2 × 10⁻¹⁶），不经过 BLAS，实测 1.3 × 10⁻¹⁵；右边的幂经过 libm，差一个末位也只有 3 × 10⁻¹⁶
     np.testing.assert_allclose(th, (1 - 1e-4 * 10.0) ** 100 * theta, rtol=0, atol=1e-14)
+    # rel_tol 1e-12：两个乘积各舍入一次，实测相等
     assert math.isclose(1e-4 * 10.0, 1e-3 * 1.0, rel_tol=1e-12)
     # 返回新的状态，不改调用者的数组
     assert theta.tolist() == [0.5, -2.0, 3.0, 0.0] and m.tolist() == [0.0, 0.3, -0.1, 0.0]
@@ -128,6 +133,7 @@ def test_special_cases_signsgd_and_signum():
     grads = _grads(seed=2)
     theta0 = np.array([0.3, -1.2, 2.0, 0.7, -0.4, 0.05])
     # β₁ = 0：更新只看当前梯度，就是 1802.04434 的 signSGD（算法 1）：θ ← θ − η sign(g)
+    # 这里和下面 Signum 的 atol 1e-15：两边是同样的逐元素运算（λ = 0 时 sign + 0·θ 就是 sign），实测差 0
     th = theta0.copy()
     for got, g in zip(_ours(theta0, grads, 0.01, 0.0, 0.99, 0.0), grads):
         th = th - 0.01 * np.sign(g)
@@ -149,17 +155,20 @@ def test_the_lion_update_is_the_linf_steepest_direction_of_c_with_the_step_fixed
         theta, g, m = rng.standard_normal(7), rng.standard_normal(7), rng.standard_normal(7)
         c = 0.9 * m + 0.1 * g
         new, _ = lion_step(theta, g, m, 1e-3)
+        # atol 1e-15：new − θ 带着 θ（3 以内）的半个末位 2.2 × 10⁻¹⁶，‖c‖₁ 的两种加法次序只在 10⁻³ 上差几个末位，实测 1.1 × 10⁻¹⁶
         np.testing.assert_allclose(new - theta, steepest_step(c, 'linf', float(np.abs(c).sum()) / 1e-3), rtol=0, atol=1e-15)
 
 
 def test_steepest_step_in_closed_form_with_the_sharpness_varied():
     g = np.array([0.6, -0.25, 0.0, 2.0])
+    # atol 1e-15：ℓ2 那一步先除以 ‖g‖₂ 再乘回来，h = 0.5 时最大的坐标是 4，实测差它的一个末位 8.9 × 10⁻¹⁶（四个数的点积换成顺序、两两、两路、倒序求和，带不带 FMA，都不超过这一个末位）；
+    # ℓ∞ 那一步 ‖g‖₁ = 2.85 和右边的 2.85 一样，实测差 0
     for h in (1.0, 2.0, 0.5):
         # ℓ2：u = g/‖g‖₂、gᵀu = ‖g‖₂，一步是 −g/h
         np.testing.assert_allclose(steepest_step(g, 'l2', h), -g / h, rtol=0, atol=1e-15)
         # ℓ∞（2409.20325 v2 命题 2）：−(‖g‖₁/h) sign(g)，sign(0) = 0
         np.testing.assert_allclose(steepest_step(g, 'linf', h), -(2.85 / h) * np.array([1.0, -1.0, 0.0, 1.0]), rtol=0, atol=1e-15)
-    # 丢掉对偶范数的话只剩 −sign(g)/h：差 2.85 倍
+    # 丢掉对偶范数的话只剩 −sign(g)/h：差 2.85 倍（这里和下面两行的 rel 1e-15 是几个末位，实测相等）
     assert steepest_step(g, 'linf', 1.0)[0] == pytest.approx(-2.85, rel=1e-15, abs=0)
     # ℓ∞ 的方向不再除以 ℓ2 范数：每个坐标的长度都是 ‖g‖₁/h
     assert np.abs(steepest_step(g, 'linf')).tolist() == pytest.approx([2.85, 2.85, 0.0, 2.85], rel=1e-15, abs=0)
@@ -192,8 +201,9 @@ def test_steepest_step_minimises_the_quadratic_model_and_the_dual_norm_is_the_la
             for h in (1.0, 3.0):
                 q = lambda x: float(g @ x) + h / 2 * nrm(x) ** 2  # noqa: E731
                 s = steepest_step(g, norm, h)
+                # rel 1e-12：两边的范数和点积求和次序不同，六维以内差几个末位，实测 4.4 × 10⁻¹⁶
                 assert q(s) == pytest.approx(-dual**2 / (2 * h), rel=1e-12, abs=0)
-                # 固定种子的 3000 个随机的 Δ（各种长度），没有一个比它低
+                # 固定种子的 3000 个随机的 Δ（各种长度），没有一个比它低（1e-12 留给 q(s) 的舍入；实测最接近的候选也高出 9 × 10⁻⁴）
                 for x in rng.standard_normal((3000, d)) * rng.uniform(0, 3, (3000, 1)):
                     assert q(x) >= q(s) - 1e-12
     # 对偶范数：ℓ∞ 单位球的 2^d 个顶点里 gᵀu 最大的就是 ‖g‖₁（d 从 1 到 8），取到它的顶点就是 sign(g)
@@ -201,6 +211,7 @@ def test_steepest_step_minimises_the_quadratic_model_and_the_dual_norm_is_the_la
         g = rng.standard_normal(d)
         best = max(itertools.product((-1.0, 1.0), repeat=d), key=lambda t: float(g @ np.array(t)))
         assert np.array(best).tolist() == np.sign(g).tolist()
+        # rel 1e-14：八个数的两种加法次序，实测 2.2 × 10⁻¹⁶
         assert float(g @ np.array(best)) == pytest.approx(float(np.abs(g).sum()), rel=1e-14, abs=0)
         # atol 1e-15：gᵀu 和 np.abs(g).sum() 的加法次序不同，末位可以差一点
         np.testing.assert_allclose(-steepest_step(g, 'linf') / np.abs(g).sum(), np.sign(g), rtol=0, atol=1e-15)
@@ -227,6 +238,7 @@ def test_with_weight_decay_lion_ends_inside_the_box_of_2310_05898():
 
 def test_the_numbers_of_the_calc_answer_from_adamw_to_lion():
     # 计算题：AdamW 的 η = 3 × 10⁻⁴、λ = 0.1 换成 Lion 的 η = 10⁻⁴、λ = 0.3 或 η = 3 × 10⁻⁵、λ = 1，每步的衰减 ηλ 都是 3 × 10⁻⁵，时间尺度 33333 步
+    # 这里和 §5 那三个例子的 rel 1e-15：一次乘法或除法的舍入，实测最多 2.2 × 10⁻¹⁶
     for lr, wd in ((3e-4, 0.1), (1e-4, 0.3), (3e-5, 1.0)):
         assert lr * wd == pytest.approx(3e-5, rel=1e-15, abs=0) and int(1 / (lr * wd)) == 33333
     for lr, wd in ((1e-4, 0.3), (3e-5, 1.0)):
@@ -244,6 +256,7 @@ def test_the_numbers_of_the_calc_answer_from_adamw_to_lion():
         # 1e-9：离不动点还差 (1/λ)(1 − ηλ)^10000，λ = 0.3 时约 3 × 10⁻¹³
         assert abs(theta[0] - 1 / wd) <= 1e-9 and round(1 / wd, 2) == box
         fixed, _ = lion_step(np.array([1 / wd]), np.array([-1.0]), np.array([-1.0]), 1e-4, weight_decay=wd)
+        # 1e-15：λ·(1/λ) 舍入后离 1 最多一个末位，再乘 η = 10⁻⁴ 就远小于 3.33 的末位，实测不动
         assert abs(fixed[0] - 1 / wd) <= 1e-15
     # 一行 n = 4096 个数、c 没有 0 时一步的 ℓ2 范数是 η√n = 64η：η = 10⁻⁴ 时 6.4 × 10⁻³，3 × 10⁻⁵ 时 1.92 × 10⁻³
     g = np.random.default_rng(11).standard_normal(4096)
@@ -280,6 +293,8 @@ def test_the_guards_on_both_sides_with_typescript_number_printing():
 
 def test_the_figure_twins_guards_match_src_lib_steepest_ts():
     # TS 的 stGrad、stArgmax、stStep 报同样的话；开关接受 1.0（TS 的 number），不接受 True
+    # 这个测试里 rel 1e-15 的几处：cos 45° 和 ℓ∞ 曲线最高的 √2 经过 libm 的 cos、sin（各一个末位的余地），‖(3, −4)‖₂ = 5 是 hypot 和两次乘加，实测最多 1.1 × 10⁻¹⁶；
+    # 夹角的 rel 1e-12 给 libm 的 acos、atan2，实测 2.2 × 10⁻¹⁶；ℓ2 曲线的 1e-15 是 g₀(g₀/n) + g₁(g₁/n) 的五次舍入（最坏约 6.7 × 10⁻¹⁶），实测 2.2 × 10⁻¹⁶
     assert figure_grad(0) == (1.0, 0.0) and figure_grad(90) == (0.0, 1.0) and figure_grad(np.int64(45))[0] == pytest.approx(math.sqrt(0.5), rel=1e-15, abs=0)
     assert math.cos(math.pi / 2) > 0  # 不归零的话 sign 会给 1
     for bad, s in ((-1, '-1'), (91, '91'), (math.nan, 'NaN'), (True, 'True')):
