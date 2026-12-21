@@ -1,0 +1,199 @@
+---
+title: RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE
+module: position-encoding
+order: 4
+summary: RoPE 最低频的几对维度在训练长度里转不满一圈，推理位置一超过训练长度，它们就转到没见过的角度。改频率的扩展办法有几种：PI 把位置按比例压回训练范围，等于每一对的频率都除以扩展的倍数；NTK-aware 改大 base，最高频的一对不动、最低频的一对正好除以倍数；YaRN 按每一对在训练长度里转的圈数分三段，转很多圈的不动、转不满一圈的整个插值、中间线性过渡，再给注意力 logits 乘一个温度；LongRoPE 用搜索代替公式，给每一对找各自的缩放。倍数也可以在推理时按当前长度动态地取。
+keyPoints:
+  - 'PI（Position Interpolation，位置插值，2306.15595）把位置 $m$ 换成 $mL/L''$（论文式 4），等于每一对的 $\theta_i$ 都除以 $s = L''/L$。论文在 `Pile` 上微调 1000 步，把 `LLaMA` 7B 和 13B 从 2048 扩到 32768（33B 到 16384，65B 到 8192）；它的理论分析说，外推时分数的上界是插值时误差上界的 600 倍以上（`LLaMA` 7B 的设定）'
+  - 'NTK-aware（NTK 是 Neural Tangent Kernel，神经正切核）不动位置，把 base 换成 $b'' = b\,s^{d/(d-2)}$：第 0 对不动，最后一对正好除以 $s$，中间按几何级数过渡；$d = 128$、$s = 8$ 时 $b'' \approx 8.27\times10^4$。YaRN 的论文（2309.00071）说它有些维度会稍微外推到「越界」的值，所以用它微调不如 PI，$s$ 也要设得比想扩的倍数大'
+  - 'YaRN（Yet another RoPE extensioN method，2309.00071）按 $r_i = L/\lambda_i$ 分段：$r_i > \beta$ 的对不动，$r_i < \alpha$ 的对除以 $s$，中间按 $r_i$ 线性过渡，$\alpha$、$\beta$ 要按模型调，Llama 系列取 $\alpha = 1$、$\beta = 32$；再让 logits 乘上 $1/t$，$\sqrt{1/t} = 0.1\ln s + 1$ 是在 `LLaMA` 7B 到 65B 上不微调拟合出来的（v3 式 15），$s = 8$ 时 $1/t \approx 1.459$'
+  - 'dynamic 缩放（2309.00071 v3 §3.4）每次前向按当前长度 $T$ 取 $s = \max(1, T/L)$，不到训练长度时什么都不改；和 NTK-aware 合起来叫 dynamic NTK，论文说它在没有微调过的模型上效果特别好。$s$ 一变，每个 token 的旋转都跟着变，所以 KV cache 要存旋转以前的 $k$'
+  - 'LongRoPE（2402.13753）用进化搜索给每一对找缩放，开头的若干个 token 不插值，不微调就能把 `LLaMA2-7B` 从 4k 扩到 32k；先微调到 256k（400 步加 600 步），再搜一次扩到 2048k。LongRoPE2（2502.20082）把 `LLaMA3-8B` 扩到 128K 的有效长度，短上下文的表现保留 98.5% 以上，只用了 10B token，是 Meta 的做法的 1/80'
+stats:
+  - { value: "8.27 × 10⁴", label: "d = 128、s = 8 时 NTK-aware 的新 base（原来是 10⁴）" }
+  - { value: "21 / 25 / 18", label: "d = 128、b = 10⁴、L = 4096 时 YaRN 不动、过渡、除以 s 的对数（α = 1、β = 32）" }
+  - { value: "1.459", label: "s = 8 时 YaRN 给注意力 logits 乘上的 1/t（2309.00071 v3 式 15）" }
+questions:
+  - id: ropeinterp-why
+    type: 概念
+    q: 直接外推为什么会失败？PI 怎么做，为什么插值比外推稳？
+    a: |
+      - **直接外推。** 第 $i$ 对维度每隔一个位置转 $\theta_i$。$d = 128$、$b = 10^4$、$L = 4096$ 时，$i \ge 46$ 的 18 对波长超过 $L$，训练时只见过一段弧（见「RoPE 旋转位置编码」那一页「面试追问」一节里讲波长的那道题）。位置超过 $L$ 以后，这些对转到没见过的角度。PI 的摘要说，外推可能带来「灾难性的高 attention 分数」，把 self-attention 完全搞坏；论文的解释是，维数 $d$ 足够大时，三角函数这一族基函数什么函数都拟合得出来，总有一些 $q$、$k$ 让分数在 $[0, 2048]$ 里很小、出了这个范围很大（§2.2）。直接在长数据上微调也很慢，`LLaMA` 7B 直接在 8192 长的序列上微调 10000 步以后，passkey 检索的有效窗口（到这个距离为止成功率都不低于 20%）只从 2048 长到 2560（2306.15595 表 4）。
+      - **PI 的做法。** 把位置按比例压回训练范围，$f'(x, m) = f(x, mL/L')$（式 4），任意两个 token 的最大相对距离从 $L'$ 变回 $L$。第 $i$ 对转的角度是 $m\theta_i/s$，等于每一对的频率都除以 $s$（论文只写了位置的形式，`transformers` v5.27.1 的 `linear` 缩放写成频率的形式）。论文在 `Pile` 上微调 1000 步，把 `LLaMA` 7B、13B 从 2048 扩到 32768，33B 到 16384，65B 到 8192；passkey 检索微调 200 步就到了目标长度（表 4，测了 7B 和 33B）。论文说扩到 8192 的 7B 和 33B 在原来 2048 长的几项基准上最多降 2%（§3.4）；表 5 的注释说 `BoolQ` 是例外，在 `Pile` 上扩到 8192 的 7B 从 76.1 降到 73.2，扩到 32768 的降到 64.7。
+      - **为什么插值稳。** 插值以后每个角度都落在训练时见过的范围里。论文说基函数是光滑的，所以在整数位置之间插值很稳（§2.3）。定理 2.1 给出插值时分数和两端的线性插值之间的误差上界，RoPE 论文 §3.4.3 给的是外推时分数本身的上界，后者是前者的 600 倍以上（`LLaMA` 7B 的设定，$d = 128$、$b = 10^4$）。这是两个上界之间的比较，不是测出来的分数。
+      - **代价。** 高频的对也除以了 $s$，相邻两个 token 的角度差变成原来的 $1/s$。YaRN 的论文说，PI 把每一对都同样地拉长，去掉了 RoPE 的高频成分，$s$ 越大越严重，之前用 PI 微调的模型大约到 $s = 8$ 输出就开始变差（v3 §3.1）；v1、v2 的说法是丢掉了网络分辨挨得很近、又很相似的 token 所需的高频细节，并「假设」PI 微调以后短上下文的困惑度略升和这有关。PI 的论文自己没讲高频。
+      - **追问：把频率整体除以 $s$ 为什么在自然语言上还算管用？** 2026 年的 2607.07678（3 位作者，只看了摘要）：摘要说，把每个频率看成一个看位置的镜头，数据里依赖关系的宽度是 $W$ 时，最合适的频率和 $1/W$ 成正比。摘要说，频率除以 $s$ 让看得到的范围变大、分辨率变低，长上下文里的依赖大致是训练时的依赖按比例拉伸时这样有帮助，依赖不随长度变化时可能失败。摘要说，自然语言在不同的位置尺度上近似自相似，这解释了推理时缩放频率为什么能帮上忙。摘要没有给模型的大小和数字。
+  - id: ropeinterp-ntk
+    type: 概念
+    q: 推导 NTK-aware 的 $b' = b\,s^{d/(d-2)}$：为什么最高频不变、最低频正好除以 $s$？它的问题是什么？
+    a: |
+      - **要求。** NTK-aware 不动位置，只换 base。YaRN 的论文写的设计目标是最低频要和 PI 一样除以 $s$，最高频不变（2309.00071 v3 附录 A.2）。第 $i$ 对的频率是 $b'^{-2i/d}$，$i = 0$ 时不管 $b'$ 是多少都是 1，最高频自动不变；最后一对 $i = d/2 - 1$ 的指数是 $-(d-2)/d$，要求
+
+        $$
+        b'^{-(d-2)/d} = \frac{b^{-(d-2)/d}}{s}
+        $$
+
+        两边取 $-d/(d-2)$ 次方，得到 $b' = b\,s^{d/(d-2)}$（v3 式 22，v2 式 24）。
+      - **中间的对。** 第 $i$ 对的频率变成原来的
+
+        $$
+        \frac{\theta_i'}{\theta_i} = \Big(\frac{b'}{b}\Big)^{-2i/d} = s^{-2i/(d-2)}
+        $$
+
+        从 1 按几何级数过渡到 $1/s$，高频几乎是外推，低频是插值。$d = 128$、$s = 8$ 时 $b' = 10^4 \times 8^{128/126} \approx 8.27\times10^4$。
+      - **名字。** YaRN 的论文说，Tancik 等人用 NTK（神经正切核）理论说明，输入的维度低、嵌入里又缺高频成分时，深度网络很难学到高频的信息；位置是一维的，RoPE 很像一维的 Fourier feature，PI 把每一对都同样地拉长，正好去掉了高频（v3 §3.1）。NTK-aware 因此高频少缩、低频多缩。它最早出现在 reddit 的 `r/LocalLLaMA` 上的一个帖子里，作者 bloc97 就是 YaRN 的第一作者（YaRN v1、v2 的作者脚注和参考文献）。
+      - **问题。** YaRN 的论文说，NTK-aware 不只是插值，有些维度会稍微外推到「越界」的值，所以用它微调的结果不如 PI；也因为这些越界的值，$s$ 不再准确地对应扩展的倍数，实际要设得比想扩的倍数大，最合适的 base 往往只能靠试（v3 §3.1、附录 A.2）。论文没有说是哪些维度。按本页的定义，在本页「图示」一节里看得到的是这些对：在 $L$ 里转不满一圈的 18 对里，有 17 对的频率没有除够 $s$ 倍，扩到 $sL$ 时转过的角度超出训练时最大的 $L\theta_i$。
+      - **追问：Code Llama 调大 base 算不算 NTK-aware？** YaRN v3 的一个脚注说，Code Llama 把 base 手动调到 $10^6$，相当于 NTK-aware，并说 Code Llama 管这叫 `ABF`（adjusted base frequency）。其实 Code Llama 的论文自己写的是调大 base period，`ABF` 这个名字出自 Llama 2 Long 的论文。区别在于 NTK-aware 按公式换 base、可以不训练，Code Llama 调大 base 以后在长数据上接着训练。
+  - id: ropeinterp-yarn-calc
+    type: 计算
+    q: $d = 128$、$b = 10^4$、$L = 4096$、$\alpha = 1$、$\beta = 32$ 时，YaRN 的三段各有几对？$s = 8$ 时注意力 logits 乘上多少？
+    a: |
+      - **每一对转几圈。** $r_i = L/\lambda_i = \frac{L}{2\pi}\,b^{-2i/d}$，$L/(2\pi) \approx 651.9$，$b^{-2i/d} = 10^{-i/16}$，所以每隔 16 对圈数少一个数量级，$r_0 \approx 652$、$r_{16} \approx 65.2$、$r_{32} \approx 6.52$、$r_{48} \approx 0.652$。
+      - **不动的对。** $r_i > 32$ 即 $10^{-i/16} > 32/651.9$，$i < 16\log_{10}(651.9/32) \approx 20.94$，是 $i = 0, \dots, 20$，共 21 对。
+      - **整个除以 $s$ 的对。** $r_i < 1$ 即 $i > 16\log_{10} 651.9 \approx 45.03$，是 $i = 46, \dots, 63$，共 18 对，和波长超过 $L$ 的对正好一样（$r_i < 1$ 就是 $\lambda_i > L$）。
+      - **过渡的对。** 剩下的 $i = 21, \dots, 45$，共 25 对。例如第 32 对，$\gamma = (6.52 - 1)/31 \approx 0.178$，$s = 8$ 时频率乘上 $(1-\gamma)/8 + \gamma \approx 0.281$。
+      - **温度。** $\sqrt{1/t} = 0.1\ln 8 + 1 \approx 1.208$，$q$ 和 $k$ 各乘上它，logits 就乘上 $1/t = 1.208^2 \approx 1.459$（v3 附录 A.3 的式 23 给的是 1.208）。$s = 4$ 时 logits 乘上 1.296，$s = 32$ 时乘上 1.813。这个式子是在 `LLaMA` 7B 到 65B 上不微调、用 NTK-by-parts（YaRN 去掉温度的那一半）找困惑度最低的 $t$ 拟合出来的，论文说对 `Llama 2` 也大致适用（v3 §3.3）。v3 只给了困惑度上的实验，没有讲温度为什么起作用。
+      - **实现里不一样的地方。** 论文的斜坡在 $r$ 上线性（v3 式 11）。`transformers` v5.27.1 的 `_compute_yarn_parameters` 先把两端换算成对的下标、取整到第 20 对和第 46 对，再在下标上线性过渡；两端以外和论文一样，中间差得不少，$s = 8$ 时第 32 对按论文乘上 0.281，按这个实现乘上 0.596。YaRN 作者放出的代码（`jquesnelle/yarn`，2024-04-17 的版本）和 DeepSeek-V2 的模型代码（2024-06-08 的版本）也是这样取整、在下标上过渡的。温度在 `transformers` 里是 `attention_factor`，乘在 $\cos$、$\sin$ 的表上，$q$、$k$ 各乘一次。
+      - **追问：所有 head 都用同一套缩放合理吗？** 2026 年的 2607.19363（7 位作者，只看了摘要）：摘要说，在简化的检索任务和长度泛化的设定里，功能不同的 head 需要不同的频率范围和注意力缩放。摘要说，它给每个 head 可学习的频率和缩放，并说 YaRN 这类统一的频率和注意力缩放在扩展上下文时不是最优的；摘要说，按 head 缩放在外推和长上下文继续预训练两种设定下都扩得更好，短上下文的表现也保留得更多。摘要没有给模型的大小和数字。
+      - **追问：拿不微调的长上下文效果比较两种注意力做法时，温度要不要先调？** 2026 年的 2611.31113（1 位作者，只看了摘要）：摘要说，比较一个训练时的注意力改动和稠密注意力的基线在超过训练长度的地方谁好（不微调，温度取默认的 1），结论取决于基线在那里有多不准，也就是把它的 logits 乘上一个标量、让分布变尖以后，困惑度能挽回的比例。摘要说，标准做法（FP32 的主权重）下，在 8k 上训练、在 30k 上评估的三对 365M 模型里，基线不准 8% 到 15%，其中一对里用分块稀疏训练的那个因此看起来好 7%，调好温度以后就没有了。摘要说，不带 FP32 主权重、纯 BF16 训练时基线不准的程度大好几倍，每个模型、每个长度调一次温度以后，作为对照的 NTK-aware 还保留一部分收益；它建议报告扩展结果时用调好的温度。
+  - id: ropeinterp-compare
+    type: 对比
+    q: 对照本页「图示」一节，PI、NTK-aware、YaRN 分别怎样改 64 对维度的频率？各自的代价是什么？
+    a: |
+      - **PI。** 每一对都除以 $s$。所有角度都落回训练范围，代价是高频也被压了，相邻 token 的角度差变成原来的 $1/s$，要微调来适应。
+      - **NTK-aware。** 第 0 对不动、最后一对除以 $s$，中间按几何级数。不训练就能用，代价是低频那一端有些对除得不够（按本页的算法是第 46 到 62 对）、转到训练时没见过的角度，微调的效果不如 PI，$s$ 也要设得偏大（2309.00071 v3 附录 A.2）。
+      - **YaRN。** 按 $r_i$ 分段，转很多圈的对不动、转不满一圈的对插值、中间线性过渡，再加温度。YaRN 的论文说，波长比 $L$ 短很多的对不用插值，波长不比 $L$ 短的对只插值、不外推（v3 §3.2）。`Llama 2` 7B 和 13B 用它扩到 128k，$s = 16$ 时在切成 64k 一段的 `PG19` 上训 400 步，$s = 32$ 时从 $s = 16$ 的检查点再训 200 步、数据也还是 64k 一段，论文说它能用到 128k（v3 §4.1）。论文的摘要说，它用的 token 是之前的方法的 1/10、训练步数是 1/2.5（v1、v2 的 §4 写明 token 是和 Code Llama 比、步数是和 PI 比，400 步对 1000 步）。
+      - **在图上看。** 默认是 PI、$s = 8$，64 根柱子一样长，都到 ×1/8，三段的读数是 0、64、0 对。换到 NTK-aware，柱子从第 0 对的 0 往右越来越长，第 63 对到 ×1/8；第 46 到 62 对是警示色，读数是「有 17 对」转过训练时没见过的角度，把 $s$ 从 2 拖到 32 一直是 17 对。把 $s$ 拖回 8、换到 YaRN，左边那条虚线左边的 21 对不动，右边那条虚线右边的 18 对都到 ×1/8，中间 25 对在两条虚线之间往下过渡，没有警示色的柱子，温度一行是 1.208 和 1.459。三种方法的最低频一对都乘上 $1/s$；转不满一圈的另外 17 对，PI 和 YaRN 都整个除以 $s$，NTK-aware 都没有除够，所以差别不只在高频和中频，NTK-aware 和另外两种在低频这一端也不一样。
+      - **Llama 3.1 的做法。** Meta 的参考实现（`llama-models` v0.2.0 的 `apply_scaling`）也按波长分段，原长 8192，波长短于 $8192/4 = 2048$ 的对不动，长于 8192 的除以 8，中间按 $8192/\lambda_i$ 线性过渡，注释说这些值来自网格搜索；没有温度。`transformers` v5.27.1 里它是 `llama3` 这一种，和 `yarn` 分开。按 YaRN 的写法，它分段的两端是 $r_i = 1$ 和 $r_i = 4$。
+      - **DeepSeek-V2 的做法。** 把上下文从 4K 扩到 128K。论文说 YaRN 专门用在解耦出来的、所有 head 共享的 RoPE key 上（放出的模型代码 2024-06-08 的版本里，每个 head 的 RoPE query 也按同一套频率转），$s = 40$、$\alpha = 1$、$\beta = 32$，目标 160K；长度缩放的系数改成 $\sqrt t = 0.0707\ln s + 1$（它写的 $\sqrt t$ 相当于 YaRN v3 的 $\sqrt{1/t}$，代码里这个系数的平方乘在整个 logits 的缩放上，不只是 RoPE 那一部分）；在 32K 长的序列上再训 1000 步、每批 576 条，大海捞针的测试做到 128K（2405.04434 §3.1.4）。
+  - id: ropeinterp-dynamic
+    type: 概念
+    q: dynamic NTK 和固定的缩放有什么区别、坑在哪？LongRoPE 的搜索解决了什么？
+    a: |
+      - **固定的缩放。** 部署时 $s = L'/L$ 定死。YaRN 的论文说，这样在短于 $L$ 的长度上性能可能打折扣，超过 $L'$ 又会突然变差（v3 §3.4）。`Qwen3-8B` 的模型卡（2025-07-26 的版本）也提醒，主流的开源框架实现的都是固定的 YaRN，可能影响短文本上的表现，建议只在要处理长文本时才加 `rope_scaling`。
+      - **dynamic 缩放。** 每次前向按当前长度 $T$ 取 $s = \max(1, T/L)$，不到训练长度时什么都不改；论文说，长度到了训练过的上限 $L'$ 以后，它让模型慢慢变差、不会一下子坏掉。和 NTK-aware 合起来叫 dynamic NTK，最早也出现在 reddit 的一个帖子里，作者 emozilla 是 YaRN 的第二作者；论文说它在没有微调过的模型上效果特别好（v3 §3.4）。`transformers` v5.27.1 的 `_compute_dynamic_ntk_parameters` 不直接取 $T/L$，而是把 base 乘上 $(\text{factor}\cdot T/L - (\text{factor}-1))^{d/(d-2)}$，$L$ 取配置里的 `max_position_embeddings`，$T \le L$ 时同样不改。
+      - **坑在 KV cache。** $s$ 一变，每个 token 的旋转都变了，缓存里按旧的 $s$ 转过的 $k$ 和按新的 $s$ 转的 $q$ 对不上。论文说正确的实现应该缓存旋转以前的 $k$、$v$（v3 §3.4），每一步再按当前的 $s$ 转。`transformers` v5.27.1 的 Llama 是先给 $q$、$k$ 加 RoPE、再把 $k$ 存进缓存（这是读代码看到的），所以用 `dynamic` 生成到超过 `max_position_embeddings` 以后，缓存里的 $k$ 和新的 $q$ 就对不上。KV cache 本身见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页。
+      - **LongRoPE 的搜索。** 2402.13753 认为插值里有两种不均匀，一是不同的维度，二是不同的 token 位置。低的维度（高频）和开头的 token 应该插值得轻一些，最好的做法还取决于目标长度（§1、§2.2；开头的 token 那一条论文写的是「我们假设」，理由是它们分到很大的 attention）。它用进化搜索给每一对找缩放因子，要求从高频到低频不减，开头的若干个 token（个数也在搜）用原来的 RoPE，按几个长文本样本上的困惑度挑（§2.2、§3.2、§3.3）。不微调时它把 `LLaMA2-7B` 从 4k 扩到 32k，同样设定下 PI、NTK、YaRN 扩到 2 倍以后困惑度就上去了；先用 128k 的因子微调 400 步、换成 256k 的因子再训 600 步，在这个 256k 的模型上再搜一次，扩到 2048k；最后在 4k 和 8k 上重新搜短上下文用的因子，推理时按长度切换（§3.3）。
+      - **LongRoPE2。** 2502.20082 假设高的维度（低频）训练得不够，是现有方法一直有分布外问题的一个原因，用「needle 驱动」的困惑度做进化搜索，再用长短混合的窗口训练，长序列用缩放后的 RoPE、短序列用原来的 RoPE。`LLaMA3-8B` 扩到 128K 的有效长度，短上下文的表现保留 98.5% 以上，只用了 10B token，是 Meta 给 `LLaMA3.1-8B` 用的 800B 的 1/80（摘要、§1）；摘要说 Meta 的做法没有达到目标的有效长度。
+      - **追问：Qwen3 怎么做？** Qwen3 的技术报告（2505.09388 §3.2）说，在 32,768 长的阶段用 `ABF` 把 base 从 $10^4$ 调到 $10^6$，推理时再用 YaRN（附录 A.1.1 写明倍数是 4）和 Dual Chunk Attention，把能处理的长度扩到 4 倍。调大 base 在长数据上接着训，和 NTK-aware 改的是同一个参数，但不是不训练的插值。
+  - id: ropeinterp-code
+    type: 手撕
+    q: 用 NumPy 写 PI、NTK-aware、YaRN 三种缩放以后的频率，YaRN 的温度和 dynamic 缩放。
+    a: |
+      - **代码。** 返回的都是 $d/2$ 个频率，第 $i$ 个是 $\theta_i'$：
+
+        ```python
+        import math
+        import numpy as np
+
+        def inv_freq(d, base):
+            return base ** (-np.arange(0, d, 2) / d)
+
+        def pi_freq(d, base, s):
+            return inv_freq(d, base) / s
+
+        def ntk_freq(d, base, s):
+            return inv_freq(d, base * s ** (d / (d - 2)))
+
+        def yarn_freq(d, base, s, L, alpha=1.0, beta=32.0):
+            th = inv_freq(d, base)
+            r = L * th / (2 * math.pi)
+            g = np.clip((r - alpha) / (beta - alpha), 0.0, 1.0)
+            return (1 - g) * th / s + g * th
+
+        def yarn_mscale(s):
+            # q、k 各乘上它，logits 乘上它的平方
+            return 1.0 if s <= 1 else 0.1 * math.log(s) + 1
+
+        def dynamic_scale(T, L):
+            return max(1.0, T / L)
+        ```
+
+      - **要点。** PI 改频率和改位置是一回事，$m\cdot(\theta_i/s) = (m/s)\cdot\theta_i$；NTK-aware 的指数是 $d/(d-2)$，只把 base 乘上 $s$ 的话最后一对不是 $\theta/s$；YaRN 的斜坡按圈数 $r = L\theta/(2\pi)$ 算，不是按波长，$r < \alpha$ 的一端为 0（整个插值）；$0.1\ln s + 1$ 是 $\sqrt{1/t}$，logits 乘的是它的平方；dynamic 缩放在 $T \le L$ 时返回 1。
+      - **怎样验证。** $s = 1$ 时三种频率都等于原来的；NTK-aware 的第 0 对是 1、最后一对是 $\theta/s$；YaRN 在 $d = 128$、$b = 10^4$、$L = 4096$ 时不动 21 对、除以 $s$ 18 对；把 $\alpha$、$\beta$ 推到很大时 YaRN 就是 PI，推到很小时就是原来的频率。
+papers:
+  - { title: "Extending Context Window of Large Language Models via Positional Interpolation", arxiv: "2306.15595", year: 2023 }
+  - { title: "YaRN: Efficient Context Window Extension of Large Language Models", arxiv: "2309.00071", year: 2023 }
+  - { title: "LongRoPE: Extending LLM Context Window Beyond 2 Million Tokens", arxiv: "2402.13753", year: 2024 }
+  - { title: "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model", arxiv: "2405.04434", year: 2024 }
+  - { title: "LongRoPE2: Near-Lossless LLM Context Window Scaling", arxiv: "2502.20082", year: 2025 }
+  - { title: "Qwen3 Technical Report", arxiv: "2505.09388", year: 2025 }
+  - { title: "How Data Shapes RoPE Frequency Usage: From Positional Scale Matching to Length Generalization", arxiv: "2607.07678", year: 2026 }
+  - { title: "AdaRoPE: Not All Attention Heads Should Rotate and Scale Equally", arxiv: "2607.19363", year: 2026 }
+  - { title: "Attention Temperature Confounds Zero-Shot Context Extension", arxiv: "2611.31113", year: 2026 }
+related: [rope]
+reviewed: false
+updated: 2026-12-20
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RopeScaleExplorer from '@/components/viz/RopeScaleExplorer';
+
+## 直觉
+
+RoPE 的第 $i$ 对维度每隔一个位置转 $\theta_i$。最高频的几对在训练长度 $L$ 里转了几百圈，每个角度都见过；最低频的几对转不满一圈，只见过一段弧，$d = 128$、$b = 10^4$、$L = 4096$ 时这样的对有 18 个。推理位置一超过 $L$，它们就转到训练时没见过的角度，attention 分数可能变得很离谱。
+
+本页讲改频率的一类办法，目标都是让模型在 $L' = sL$ 的长度上还能用。PI 把所有位置按比例压回训练范围，等于每一对的频率都除以 $s$。NTK-aware 改大 base，最高频的一对不动，最低频的一对正好除以 $s$。YaRN 按每一对在训练长度里转的圈数分三段，转很多圈的不动，转不满一圈的整个除以 $s$，中间线性过渡，再给 attention 的 logits 乘一个温度。LongRoPE 不用公式，直接搜索每一对的缩放。
+
+<mark>几种办法的区别都在怎样对待不同的频段。转了很多圈的对外推也没关系，训练时每个角度都见过；没转满一圈的对必须插值，否则就会转到没见过的角度。PI 把高频也一起压了，NTK-aware 对没转满一圈的对大多压得不够，YaRN 按圈数分开处理。</mark>
+
+RoPE 本身、波长和为什么只转 $q$、$k$，见「RoPE 旋转位置编码」那一页。
+
+## 图示
+
+<RopeScaleExplorer client:visible />
+
+每根柱子是一对维度，往下越长，这一对的频率除得越多。默认是 PI、$s = 8$，64 根柱子一样长。换到 NTK-aware，柱子从左往右越来越长，右边有 17 根变成警示色，它们在训练长度里转不满一圈，频率又没除够 $s$ 倍，到长度 $sL$ 时转过的角度超出了训练时见过的范围。换到 YaRN，左边那条虚线左边的 21 对不动，右边那条虚线右边的 18 对整个除以 $s$，中间按 $r_i$ 过渡；拖动「倍数 s」，柱子的长度和温度一行在变，三段的对数不变。
+
+<Callout type="warn">
+
+图里的数按每个头 $d = 128$ 维、$b = 10^4$、$L = 4096$ 精确算出，$\alpha = 1$、$\beta = 32$ 是 YaRN 的论文给 Llama 系列的值（论文说要按模型调）。斜坡按论文的式子在 $r_i$ 上线性；`transformers` v5.27.1 的实现在对的下标上线性（YaRN 作者放出的代码 2024-04-17 的版本也是这样），中间 25 对的值和图里的不一样，见本页「面试追问」一节里讲 YaRN 三段各几对的那道题。
+
+</Callout>
+
+## 推导
+
+**记号。** 每个注意力头有 $d$ 维，全部参与旋转，拆成 $d/2$ 对，$i = 0, \dots, d/2 - 1$ 是对的下标。$b$ 是 base，第 $i$ 对的角频率 $\theta_i = b^{-2i/d}$，波长 $\lambda_i = 2\pi/\theta_i$。$m$、$n$ 是 query 和 key 的位置，$q$、$k$、$v$ 是一个 token 还没加 RoPE 的 query、key 和 value，$q_m$、$k_n$ 是它们在位置 $m$、$n$ 上加了 RoPE 以后的向量。$x$ 是一个 token 的输入，$f(x, m)$ 是它在位置 $m$ 上加了 RoPE 的 query 或 key。$L$ 是训练长度，$L' = sL$ 是要扩到的长度，$s$ 是扩展的倍数；$r_i = L/\lambda_i$ 是第 $i$ 对在训练长度里转的圈数。改过以后的频率写 $\theta_i'$，NTK-aware 的新 base 写 $b'$。YaRN 的斜坡是 $\gamma(r)$，两端是 $\alpha < \beta$，温度是 $t$。dynamic 缩放里的 $T$ 是当前序列的长度。
+
+**PI。** 位置按比例压回 $[0, L)$（2306.15595 式 4）：
+
+$$
+f'(x, m) = f\big(x,\; mL/L'\big)
+$$
+
+第 $i$ 对转的角度是 $(m/s)\,\theta_i = m\,(\theta_i/s)$，所以 PI 就是 $\theta_i' = \theta_i/s$。
+
+**NTK-aware。** 换 base，第 $i$ 对的频率是 $b'^{-2i/d}$。要最后一对正好除以 $s$：
+
+$$
+b'^{-(d-2)/d} = \frac{b^{-(d-2)/d}}{s}
+$$
+
+解出 $b' = b\,s^{d/(d-2)}$（2309.00071 v3 式 22）。第 $i$ 对的频率变成原来的 $s^{-2i/(d-2)}$，$i = 0$ 时是 1，$i = d/2 - 1$ 时是 $1/s$。
+
+**YaRN。** 先算每一对转的圈数 $r_i = L/\lambda_i$（v3 式 10），再用斜坡
+
+$$
+\gamma(r) = \begin{cases} 0, & r < \alpha \\ 1, & r > \beta \\ \dfrac{r - \alpha}{\beta - \alpha}, & \text{其他} \end{cases}
+$$
+
+在除以 $s$ 和不动之间插值（v3 式 11、13）：
+
+$$
+\theta_i' = \big(1 - \gamma(r_i)\big)\frac{\theta_i}{s} + \gamma(r_i)\,\theta_i
+$$
+
+注意力改成 $\mathrm{softmax}\big(q_m^\top k_n / (t\sqrt d)\big)$（v3 式 14），对 `LLaMA` 和 `Llama 2` 推荐 $\sqrt{1/t} = 0.1\ln s + 1$（v3 式 15）。实现时不改 attention 的代码，把 $\cos$、$\sin$ 的表乘上 $\sqrt{1/t}$，$q$ 和 $k$ 各被乘一次，logits 就乘上了 $1/t$。
+
+**dynamic 缩放。** 每次前向取 $s = \max(1, T/L)$（v3 §3.4），用在上面任意一种方法里。
+
+**LongRoPE。** 不给公式，给每一对一个缩放因子（从高频到低频不减），开头的若干个 token 不缩放，用进化搜索按困惑度挑（2402.13753 §3）。
+
+## 手撕
+
+NumPy，本页的手撕题。`inv_freq` 是原来的频率，`pi_inv_freq`、`ntk_inv_freq`、`yarn_inv_freq` 是三种缩放以后的频率，`yarn_ramp` 是 YaRN 的斜坡，`yarn_mscale` 是 $\sqrt{1/t}$，`dynamic_scale` 按当前长度取 $s$。下面的代码用到的 `_check_d`、`_check_s`、`_check_len`（参数不合法时报错）在文件开头；文件末尾的 `dynamic_ntk_inv_freq`、`yarn_logits`、`yarn_inv_freq_index_ramp`（`transformers` 在下标上线性的写法）和 `figure_readouts`（图里的读数）不在下面显示的部分。带琥珀色竖线的代码行和「图示」联动：三种方法的 return 各对应图里选中那种方法时的柱子和第一行读数，`yarn_ramp` 的 return 对应两条虚线，`yarn_mscale` 的 return 对应温度一行。⚠️ 是易错点，💡 是面试追问，点开看说明。
+
+<AnnotatedCode src="position-encoding/rope_interpolation.py" region="main" />
+
+测试（`solutions/position-encoding/test_rope_interpolation.py`）核对：频率是 $b^{-2i/d}$；PI 把位置除以 $s$ 和把频率除以 $s$ 转出的角度一样；NTK-aware 第 0 对不动、最后一对是 $\theta/s$、中间是 $s^{-2i/(d-2)}$，只把 base 乘上 $s$ 不对；斜坡在 $\alpha$、$\beta$ 两边的值和在 $r$ 上线性；YaRN 不动 21 对、除以 $s$ 18 对，换 $d$、$b$、$L$、$\alpha$、$\beta$ 以后的对数，$\alpha$、$\beta$ 推到两头时变成 PI 或原来的频率；$s = 1$ 时什么都不改；温度乘在 $q$、$k$ 上、logits 乘上它的平方；dynamic 缩放在 $T \le L$ 时是 1，长度变了以后缓存里的旋转对不上；`transformers` 的写法只在两端和论文一样；图里的读数和 `src/lib/rope-scaling.ts` 逐个对上。

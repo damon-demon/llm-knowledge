@@ -107,7 +107,7 @@ questions:
       4. **验证。** 看 perplexity 随位置的曲线在 4K 之后是否上翘；做大海捞针类的检索测试；做长文档问答和多跳推理；同时回归短上下文的 benchmark，确认没有退化。
 
       追问「为什么不一开始就训 32K」：长序列的 attention 成本按平方增长，高质量长文本又少，所以通常先在短序列上训练大部分 token，最后再扩展长度。
-related: [attention-variants, attention-basics]
+related: [attention-variants, attention-basics, rope-interpolation]
 papers:
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
   - { title: "RoFormer: Enhanced Transformer with Rotary Position Embedding", arxiv: "2104.09864", year: 2021 }
