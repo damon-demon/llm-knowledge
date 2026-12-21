@@ -37,8 +37,10 @@ def test_the_wavelength_is_2pi_over_theta_and_ten_times_longer_every_16_pairs():
     np.testing.assert_allclose(lam[63], 2 * math.pi * 1e4 ** (126 / 128), rtol=0, atol=1e-8)
     assert 4096 / lam[0] == pytest.approx(651.9, abs=0.05)
     for bad in (3, 0, 4.0):
-        with pytest.raises(ValueError, match=f'd must be a positive even integer, got {bad}'):
+        with pytest.raises(ValueError, match=rf'^d must be a positive even integer, got {bad}$'):
             wavelengths(bad, 1e4)
+    with pytest.raises(ValueError, match='^d must be a positive even integer, got 3$'):
+        incomplete_pairs(3, 1e4, 4096)
     # 守卫的两侧：d = 2、比 1 大一点的 base 能过，base = 1 报错
     assert wavelengths(2, 1.5).tolist() == [2 * math.pi]
     with pytest.raises(ValueError, match='the base b must be greater than 1, got 1'):
@@ -78,6 +80,13 @@ def test_the_critical_dimension_is_92_for_llama2_and_counts_the_pairs_that_finis
     assert critical_dim(128, 1e4, 1.0) == 0
     with pytest.raises(ValueError, match='the training length L must be positive, got -1'):
         critical_dim(128, 1e4, -1)
+    # d 也换一次：d = 64 时转得满一圈的是 23 对，46 维；d 和 base 不合法时报的错和 wavelengths 一样
+    assert critical_dim(64, 1e4, 4096) == 46 == 2 * (32 - len(incomplete_pairs(64, 1e4, 4096)))
+    assert critical_dim(64, 500.0, 131072) == 64
+    with pytest.raises(ValueError, match='^d must be a positive even integer, got 3$'):
+        critical_dim(3, 1e4, 4096)
+    with pytest.raises(ValueError, match='^the base b must be greater than 1, got 1$'):
+        critical_dim(128, 1, 4096)
 
 
 def test_the_extrapolation_bound_of_a_larger_base_uses_the_critical_dimension_of_the_old_one():
@@ -92,6 +101,12 @@ def test_the_extrapolation_bound_of_a_larger_base_uses_the_critical_dimension_of
     assert extrapolation_bound(128, 1.5e4, 4096) == 2 * math.pi * 1.5e4 ** (92 / 128)
     with pytest.raises(ValueError, match='the new base must be larger than 10000.0, got 10000.0'):
         extrapolation_bound(128, 1e4, 4096)
+    # d、L 和原来的 base 各换一次（同样的式子、同样的运算顺序，所以逐位相等）：d = 64 时 d_extra = 46，L = 8192 时 100，原来的 base 是 500 时 128
+    assert extrapolation_bound(64, 1e6, 4096) == 2 * math.pi * 1e6 ** (46 / 64)
+    assert extrapolation_bound(128, 1e6, 8192) == 2 * math.pi * 1e6 ** (100 / 128)
+    assert extrapolation_bound(128, 1e4, 4096, base_train=500.0) == 2 * math.pi * 1e4
+    with pytest.raises(ValueError, match='the new base must be larger than 500.0, got 500.0'):
+        extrapolation_bound(128, 500.0, 4096, base_train=500.0)
 
 
 def test_bf16_keeps_8_significant_bits_fp16_11_and_fp32_24():
@@ -112,6 +127,9 @@ def test_bf16_keeps_8_significant_bits_fp16_11_and_fp32_24():
     # 守卫的两侧，和 TS 的 fpSpacing 报一样的话：1 位有效位能过（3 在 [2, 4) 里，间隔是 2），0 位、8.5 位报错；
     # 正数能过，0 和无穷大报错（无穷大 Python 写 inf，TS 写 Infinity）
     assert spacing(3.0, 1) == 2.0
+    # 刚好在 2 的幂下面的数（math.log2 在这里会进位成 k）：间隔是下一档的一半
+    for k in (1, 12, 24, 40):
+        assert spacing(float(np.nextafter(2.0**k, 0)), 24) == 2.0 ** (k - 24)
     for bad in (0, 8.5):
         with pytest.raises(ValueError, match=f'the number of significant bits must be a positive integer, got {bad}'):
             spacing(4095, bad)
@@ -139,6 +157,8 @@ def test_bf16_rounding_matches_torch_and_rounds_ties_to_even():
     assert float(np.float32(2**24 + 1)) == 2**24
     with pytest.raises(ValueError, match='bf16_round needs finite numbers'):
         bf16_round(np.array([1.0, np.inf]))
+    with pytest.raises(ValueError, match='bf16_round needs finite numbers'):
+        bf16_round(np.array([1.0, np.nan]))
 
 
 def test_the_figure_readouts_match_the_typescript_figure():

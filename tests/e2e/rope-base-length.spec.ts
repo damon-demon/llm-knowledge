@@ -182,6 +182,7 @@ test('the code is the optional solution of the page, the page has five questions
   // 2026 年 6 月以后的论文只在答案里
   for (const id of ['2606.23687', '2611.37952']) {
     await expect(article, id).not.toContainText(id);
+    await expect(page.locator('#overview'), id).not.toContainText(id);
     await expect(page.locator('#interview'), id).toContainText(id);
   }
   // 缩写表的 ABF 指向本页：本页的弹出框没有链接，rope-interpolation 那一页的链到这里

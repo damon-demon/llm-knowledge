@@ -14,8 +14,14 @@ export const BF16_BITS = 8;
 export const FP16_BITS = 11;
 export const FP32_BITS = 24;
 
+/** d 要是正偶数：和 Python 的 _check 报一样的错（rope.ts 的 ropeTheta 自己的错带着「ropeTheta: 」，所以这里先查） */
+function checkD(d: number): void {
+  if (!Number.isInteger(d) || d < 2 || d % 2 !== 0) throw new Error(`d must be a positive even integer, got ${d}`);
+}
+
 /** 在训练长度 L 内转不满一圈的对：λᵢ > L（λᵢ = L 时正好转满一圈，不算） */
 export function rbIncomplete(d: number, base: number, L: number): number[] {
+  checkD(d);
   if (!(base > 1)) throw new Error(`the base b must be greater than 1, got ${base}`);
   if (!(L > 0)) throw new Error(`the training length L must be positive, got ${L}`);
   ropeWavelength(0, d, base);

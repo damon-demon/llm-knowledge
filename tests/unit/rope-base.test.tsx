@@ -83,8 +83,8 @@ describe('the wavelengths and the pairs that never finish a turn within L', () =
     expect(() => rbIncomplete(128, 1, 4096)).toThrow('the base b must be greater than 1, got 1');
     expect(() => rbIncomplete(128, 1e4, 0)).toThrow('the training length L must be positive, got 0');
     expect(() => rbIncomplete(128, 1e4, NaN)).toThrow('the training length L must be positive, got NaN');
-    expect(() => rbIncomplete(3, 1e4, 4096)).toThrow('ropeTheta: d must be a positive even integer, got 3');
-    expect(() => rbIncomplete(0, 1e4, 4096)).toThrow('ropeTheta: d must be a positive even integer, got 0');
+    expect(() => rbIncomplete(3, 1e4, 4096)).toThrow(/^d must be a positive even integer, got 3$/);
+    expect(() => rbIncomplete(0, 1e4, 4096)).toThrow(/^d must be a positive even integer, got 0$/);
   });
 });
 
