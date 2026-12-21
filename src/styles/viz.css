@@ -2421,3 +2421,33 @@ html[data-hl-active]:not(:has(.nox__layers[data-hl-on], .nox__curves[data-hl-on]
 .nox__read b { color: var(--accent); white-space: nowrap; }
 .nox__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .nox__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- OptPathExplorer（sgd-momentum-adam 的 Explorable；数据和几何在 src/lib/opt-path.ts） ---------- */
+/* 轨迹、loss 曲线和第 1 步那一段都细：各垫一条透明的粗线接指针，看得见的线、圆点、等高线、刻度自己不接 */
+/* 第 1 步那一段（只在 Adam 时有）画在轨迹上面，它的粗线也在轨迹的粗线上面，指得到 */
+/* 图例讲的是轨迹、两条 loss 曲线、起点和最低点：点亮轨迹或 loss 曲线时图例不变淡，点亮第 1 步那一段时才变淡 */
+.viz-svg .opx__name, .viz-svg .opx__title { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .opx__ytick, .viz-svg .opx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .opx__name, .viz-svg .opx__title, .viz-svg .opx__ytick, .viz-svg .opx__tick { pointer-events: none; }
+.opx__frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.opx__contour { fill: none; stroke: var(--viz-muted); stroke-width: 1; }
+.opx__min { stroke: var(--text); stroke-width: 1.5; }
+.opx__grid { stroke: var(--border); stroke-width: 1; }
+.opx__grid--1pc { stroke: var(--viz-muted); stroke-dasharray: 2 2; }
+.opx__path { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.opx__end { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+.opx__start { fill: var(--text-2); stroke: var(--surface); stroke-width: 1; }
+.opx__step1 { stroke: var(--text); stroke-width: 3; stroke-linecap: round; }
+.opx__loss { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.opx__loss--ref { stroke: var(--viz-muted); stroke-dasharray: 4 3; }
+.viz-svg .opx__frame, .viz-svg .opx__contour, .viz-svg .opx__min, .viz-svg .opx__grid, .viz-svg .opx__path, .viz-svg .opx__end, .viz-svg .opx__start, .viz-svg .opx__step1, .viz-svg .opx__loss, .viz-svg .opx__swatch { pointer-events: none; }
+.viz-svg .opx__hitline, .viz-svg [data-hl-on] .opx__hitline { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
+.viz-svg [data-hl-on] .opx__path, .viz-svg [data-hl-on] .opx__loss { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .opx__end { fill: var(--link-hl); stroke: var(--text); stroke-width: 1px; }
+.viz-svg [data-hl-on] .opx__step1 { stroke: var(--link-hl); stroke-width: 4px; }
+html[data-hl-active]:not(:has(.opx__walk[data-hl-on])):not(:has(.opx__curve[data-hl-on])) .viz-svg .opx__key { opacity: 0.25; }
+.opx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.opx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.opx__read b { color: var(--accent); white-space: nowrap; }
+.opx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.opx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
