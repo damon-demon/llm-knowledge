@@ -2362,3 +2362,30 @@ html[data-hl-active]:not(:has(.apx__curves[data-hl-on])) .viz-svg .apx__key { op
 .apx__read b { color: var(--accent); white-space: nowrap; }
 .apx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .apx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- RelBiasExplorer（relative-position-bias 的 Explorable；数据和几何在 src/lib/rel-bias.ts） ---------- */
+.viz-svg .pbx__rowname { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .pbx__ytick, .viz-svg .pbx__tick, .viz-svg .pbx__hlabel { font-size: 9px; fill: var(--text-2); }
+.viz-svg .pbx__rowname, .viz-svg .pbx__ytick, .viz-svg .pbx__tick, .viz-svg .pbx__hlabel { pointer-events: none; }
+.pbx__cell { fill: var(--accent); stroke: none; }
+.pbx__frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.pbx__row { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.pbx__grid { stroke: var(--border); stroke-width: 1; }
+.pbx__bar { fill: var(--accent); stroke: none; }
+.pbx__half { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.pbx__bstart { stroke: var(--text); stroke-width: 1; }
+/* 格子和柱子很小、虚线很细：矩阵和柱子各垫一块透明的大矩形，虚线垫一条透明的粗线接指针，别的都不接 */
+.viz-svg .pbx__cell, .viz-svg .pbx__frame, .viz-svg .pbx__row, .viz-svg .pbx__grid, .viz-svg .pbx__bar, .viz-svg .pbx__half, .viz-svg .pbx__bstart { pointer-events: none; }
+.viz-svg .pbx__hit, .viz-svg .pbx__bhit, .viz-svg [data-hl-on] .pbx__hit, .viz-svg [data-hl-on] .pbx__bhit { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg .pbx__hitline, .viz-svg [data-hl-on] .pbx__hitline { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
+.viz-svg [data-hl-on] .pbx__frame { stroke: var(--link-hl); stroke-width: 2.5px; }
+/* 全站的规则给点亮的组里每个矩形描 2.5px 的 --link-hl：格子 4.4 宽、柱子之间只隔 1.4，描了就连成一片，所以格子和柱子不描边 */
+.viz-svg [data-hl-on] .pbx__cell { stroke: none; }
+.viz-svg [data-hl-on] .pbx__bar { fill: var(--link-hl); stroke: none; }
+.viz-svg [data-hl-on] .pbx__half { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .pbx__bstart { stroke: var(--link-hl); stroke-width: 2px; }
+.pbx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.pbx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.pbx__read b { color: var(--accent); white-space: nowrap; }
+.pbx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.pbx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
