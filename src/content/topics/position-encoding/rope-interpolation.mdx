@@ -43,7 +43,7 @@ questions:
         从 1 按几何级数过渡到 $1/s$，高频几乎是外推，低频是插值。$d = 128$、$s = 8$ 时 $b' = 10^4 \times 8^{128/126} \approx 8.27\times10^4$。
       - **名字。** YaRN 的论文说，Tancik 等人用 NTK（神经正切核）理论说明，输入的维度低、嵌入里又缺高频成分时，深度网络很难学到高频的信息；位置是一维的，RoPE 很像一维的 Fourier feature，PI 把每一对都同样地拉长，正好去掉了高频（v3 §3.1）。NTK-aware 因此高频少缩、低频多缩。它最早出现在 reddit 的 `r/LocalLLaMA` 上的一个帖子里，作者 bloc97 就是 YaRN 的第一作者（YaRN v1、v2 的作者脚注和参考文献）。
       - **问题。** YaRN 的论文说，NTK-aware 不只是插值，有些维度会稍微外推到「越界」的值，所以用它微调的结果不如 PI；也因为这些越界的值，$s$ 不再准确地对应扩展的倍数，实际要设得比想扩的倍数大，最合适的 base 往往只能靠试（v3 §3.1、附录 A.2）。论文没有说是哪些维度。按本页的定义，在本页「图示」一节里看得到的是这些对：在 $L$ 里转不满一圈的 18 对里，有 17 对的频率没有除够 $s$ 倍，扩到 $sL$ 时转过的角度超出训练时最大的 $L\theta_i$。
-      - **追问：Code Llama 调大 base 算不算 NTK-aware？** YaRN v3 的一个脚注说，Code Llama 把 base 手动调到 $10^6$，相当于 NTK-aware，并说 Code Llama 管这叫 `ABF`（adjusted base frequency）。其实 Code Llama 的论文自己写的是调大 base period，`ABF` 这个名字出自 Llama 2 Long 的论文。区别在于 NTK-aware 按公式换 base、可以不训练，Code Llama 调大 base 以后在长数据上接着训练。
+      - **追问：Code Llama 调大 base 算不算 NTK-aware？** YaRN v3 的一个脚注说，Code Llama 把 base 手动调到 $10^6$，相当于 NTK-aware，并说 Code Llama 管这叫 ABF（adjusted base frequency）。其实 Code Llama 的论文自己写的是调大 base period，ABF 这个名字出自 Llama 2 Long 的论文，见「RoPE 的 base 与训练长度：调大 base、base 的下界与 PoSE」那一页。区别在于 NTK-aware 按公式换 base、可以不训练，Code Llama 调大 base 以后在长数据上接着训练。
   - id: ropeinterp-yarn-calc
     type: 计算
     q: $d = 128$、$b = 10^4$、$L = 4096$、$\alpha = 1$、$\beta = 32$ 时，YaRN 的三段各有几对？$s = 8$ 时注意力 logits 乘上多少？
@@ -75,7 +75,7 @@ questions:
       - **坑在 KV cache。** $s$ 一变，每个 token 的旋转都变了，缓存里按旧的 $s$ 转过的 $k$ 和按新的 $s$ 转的 $q$ 对不上。论文说正确的实现应该缓存旋转以前的 $k$、$v$（v3 §3.4），每一步再按当前的 $s$ 转。`transformers` v5.27.1 的 Llama 是先给 $q$、$k$ 加 RoPE、再把 $k$ 存进缓存（这是读代码看到的），所以用 `dynamic` 生成到超过 `max_position_embeddings` 以后，缓存里的 $k$ 和新的 $q$ 就对不上。KV cache 本身见「Prefill 与 decode：KV cache、算术强度与 TTFT / TPOT」那一页。
       - **LongRoPE 的搜索。** 2402.13753 认为插值里有两种不均匀，一是不同的维度，二是不同的 token 位置。低的维度（高频）和开头的 token 应该插值得轻一些，最好的做法还取决于目标长度（§1、§2.2；开头的 token 那一条论文写的是「我们假设」，理由是它们分到很大的 attention）。它用进化搜索给每一对找缩放因子，要求从高频到低频不减，开头的若干个 token（个数也在搜）用原来的 RoPE，按几个长文本样本上的困惑度挑（§2.2、§3.2、§3.3）。不微调时它把 `LLaMA2-7B` 从 4k 扩到 32k，同样设定下 PI、NTK、YaRN 扩到 2 倍以后困惑度就上去了；先用 128k 的因子微调 400 步、换成 256k 的因子再训 600 步，在这个 256k 的模型上再搜一次，扩到 2048k；最后在 4k 和 8k 上重新搜短上下文用的因子，推理时按长度切换（§3.3）。
       - **LongRoPE2。** 2502.20082 假设高的维度（低频）训练得不够，是现有方法一直有分布外问题的一个原因，用「needle 驱动」的困惑度做进化搜索，再用长短混合的窗口训练，长序列用缩放后的 RoPE、短序列用原来的 RoPE。`LLaMA3-8B` 扩到 128K 的有效长度，短上下文的表现保留 98.5% 以上，只用了 10B token，是 Meta 给 `LLaMA3.1-8B` 用的 800B 的 1/80（摘要、§1）；摘要说 Meta 的做法没有达到目标的有效长度。
-      - **追问：Qwen3 怎么做？** Qwen3 的技术报告（2505.09388 §3.2）说，在 32,768 长的阶段用 `ABF` 把 base 从 $10^4$ 调到 $10^6$，推理时再用 YaRN（附录 A.1.1 写明倍数是 4）和 Dual Chunk Attention，把能处理的长度扩到 4 倍。调大 base 在长数据上接着训，和 NTK-aware 改的是同一个参数，但不是不训练的插值。
+      - **追问：Qwen3 怎么做？** Qwen3 的技术报告（2505.09388 §3.2）说，在 32,768 长的阶段用 ABF 把 base 从 $10^4$ 调到 $10^6$，推理时再用 YaRN（附录 A.1.1 写明倍数是 4）和 Dual Chunk Attention，把能处理的长度扩到 4 倍。调大 base 在长数据上接着训，和 NTK-aware 改的是同一个参数，但不是不训练的插值。
   - id: ropeinterp-code
     type: 手撕
     q: 用 NumPy 写 PI、NTK-aware、YaRN 三种缩放以后的频率，YaRN 的温度和 dynamic 缩放。
@@ -121,7 +121,7 @@ papers:
   - { title: "How Data Shapes RoPE Frequency Usage: From Positional Scale Matching to Length Generalization", arxiv: "2607.07678", year: 2026 }
   - { title: "AdaRoPE: Not All Attention Heads Should Rotate and Scale Equally", arxiv: "2607.19363", year: 2026 }
   - { title: "Attention Temperature Confounds Zero-Shot Context Extension", arxiv: "2611.31113", year: 2026 }
-related: [rope]
+related: [rope, rope-base-length]
 reviewed: false
 updated: 2026-12-20
 ---

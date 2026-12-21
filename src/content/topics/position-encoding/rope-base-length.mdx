@@ -1,0 +1,155 @@
+---
+title: RoPE 的 base 与训练长度：调大 base、base 的下界与 PoSE
+module: position-encoding
+order: 5
+summary: 训练长度决定了哪些对维度在训练里转得满一圈，波长超过训练长度的低频对只见过一段弧，外推时最先出问题。调大 base（ABF）让第 0 对以外的每一对都转得更慢，再在更长的序列上接着训，是 Llama 2 Long、Code Llama 和 Qwen 扩上下文的做法，Llama 3 从预训练开始就用大的 base；Liu 等人用临界维度解释外推为什么失败、给出调大 base 以后外推的上界，Men 等人从注意力的长程衰减推出想要某个上下文长度时 base 的下界。位置本身的精度也有限，BF16 只有 8 位有效二进制位，2048 到 4096 之间相邻两个可表示的数差 16。PoSE 在短窗口里给位置编号加跳跃，不用全长的序列也能见到目标长度里的相对距离。
+keyPoints:
+  - 'Liu 等人（2310.05209 §3.2）的临界维度 $d_{\text{extra}} = 2\lceil (d/2)\log_{10000}(L/2\pi)\rceil$（式 4）：LLaMA2（训练长度 4096）是 92 维，前 92 维的周期在训练长度以内，后 36 维没见过完整的周期，论文认为这是 RoPE 外推出问题的来源；同一篇论文说，在原来的训练长度上用更大或更小的 base 微调都能改善外推'
+  - 'ABF（Adjusted Base Frequency，调整 base 频率，2309.16039 §4.1）把 base 从 10,000 调到 500,000，在 Llama 2 上接着预训练 400B token（7B、13B 用 32,768 长的序列，34B、70B 用 16,384）；论文的动机是减弱 RoPE 对远处 token 的衰减，在 7B 上各接着训 80B token 和 PI 比，32,768 长的验证集上困惑度略低。Llama 3 从预训练开始就用 500,000，Code Llama、Qwen2.5 和 Qwen3 调到 $10^6$'
+  - 'Men 等人（2405.14591，NeurIPS 2024）假设 query 和 key 的各分量独立同分布，推出相似的 key 比随机的 key 多得到的注意力正比于 $B_{m,\theta} = \sum_i \cos(m\theta_i)$，要它对所有 $m \le L$ 都不小于 0，base 就有下界（表 2：4k 是 2.7e4，32k 是 6.4e5，128k 是 7.8e6，论文说这个界不严，但和实验里的上下文长度差不多）；base 低于下界时模型可能只有「表面的」长上下文能力，困惑度低但检索不到'
+  - 'BF16 有 8 位有效二进制位，数在 $[2^t, 2^{t+1})$ 里时相邻两个可表示的数差 $2^{t-7}$，2048 到 4096 之间差 16；FP32 有 24 位，$2^{24}$ 以内的整数都精确，所以位置乘频率要用 FP32 算。2411.13476 说，旋转在 FP32 里做、$q \cdot k$ 在 FlashAttention-2 里用 BF16 算时，RoPE 也会偏离相对位置编码，在 `LLaMA-2-7B` 上序列越长越明显'
+  - 'PoSE（2309.10400）把训练窗口切成两块，给后一块的位置编号加一个随机的跳跃，短序列也见得到目标长度里的相对距离；`LLaMA-7B` 用 2k 的窗口、配合 YaRN 扩到 128k（`PG19` 和 `Books3` 上的困惑度）。SelfExtend（2401.01325）不训练，把邻域以外的位置除以组的大小取整，落回训练长度以内'
+stats:
+  - { value: "92 / 128", label: "Liu 等人给 LLaMA2（训练长度 4096）算的临界维度：前 92 维转得满一圈" }
+  - { value: "18 → 32", label: "d = 128、L = 4096 时转不满一圈的对：base 从 10⁴ 调到 5 × 10⁵" }
+  - { value: "16", label: "位置 4095 附近 BF16 相邻两个可表示的数的间隔（FP32 是 1/4096）" }
+questions:
+  - id: ropebase-critical
+    type: 概念
+    q: 训练长度内转不满一圈的对为什么是外推的瓶颈？临界维度怎么算？调小 base 为什么也能外推？
+    a: |
+      - **转不满一圈的对。** 第 $i$ 对的波长是 $\lambda_i = 2\pi/\theta_i = 2\pi\,b^{2i/d}$。$\lambda_i > L$ 的对在训练长度里转不满一圈，训练时只见过一段弧，位置一超过 $L$ 就转到没见过的角度。$d = 128$、$b = 10^4$、$L = 4096$ 时是第 46 到 63 对，共 18 对（见「RoPE 旋转位置编码」那一页「面试追问」一节里讲波长的那道题）。
+      - **临界维度。** Liu 等人（2310.05209 §3.2）把每个头的维度分成两部分，周期在训练长度以内的是外推可靠的部分，个数是 $d_{\text{extra}} = 2\lceil (d/2)\log_{10000}(L/2\pi)\rceil$（式 4）。LLaMA2 的训练长度是 4096，$d_{\text{extra}} = 92$：论文说只有前 92 维在预训练里见过完整的位置信息、训练得充分，后 36 维训练不足，是 RoPE 外推出问题的来源。92 维是 46 对，36 维是 18 对，和上面数的一样。
+      - **论文的证据。** 在 `LLaMA2 7B` 上，把后 36 维的位置截在 4096 以内，attention 分数的变化就小了（只有一个 head 是例外）；去掉后 36 维再微调，模型能外推到 20K 以上（§3.4）。
+      - **调小 base。** 同一篇论文发现，在原来的训练长度上用更大或更小的 base 微调都能改善外推，10000 是微调时外推最差的 base（§1）。论文说更小的 base 不设明确的外推上界，有可能外推到无限长的上下文；训练长度 4096 时 base 小到 2608、1304、652，每一维在训练长度里转过的角度就分别能到 $\pi/2$、$\pi$、$2\pi$，改善更明显（§3.1 定理 1）。`LLaMA2 7B` 用 base 500、在 16K 上微调，`Books3` 上的困惑度在 128K 是 9.49，到 1M 是 51.28（表 1）；这是困惑度，不是检索的结果。
+      - **表面的长上下文能力。** Men 等人（2405.14591 §3）按 Liu 等人的做法，用 base 500 把 `Llama2-7B` 微调到 32k：困惑度到 128k 都很低，但在只有 1k 长的上下文里就检索不到相关的信息，比预训练的长度还短。他们说这是「表面的」长上下文能力，只看位置有没有越出训练时的分布，解释不了这种情况（§5.5）。
+  - id: ropebase-abf
+    type: 概念
+    q: 调大 base 为什么能扩上下文？Llama 2 Long、Code Llama、Llama 3 和 Qwen 各怎么做？
+    a: |
+      - **做法。** 把 base $b$ 调大，$i \ge 1$ 的每一对的 $\theta_i = b^{-2i/d}$ 都变小、转得更慢（$\theta_0 = 1$ 不变，越低频的对慢得越多），再在更长的序列上接着训。2309.16039（Llama 2 Long）把它叫作 ABF（Adjusted Base Frequency，调整 base 频率），从 10,000 调到 500,000（§4.1），在 Llama 2 的检查点上接着预训练 400B token，7B 和 13B 用 32,768 长的序列，34B 和 70B 用 16,384（§1、§2.1）。论文说，reddit 的 `r/LocalLLaMA` 社区和 Code Llama 也同时提出了这个想法（§4.1）。
+      - **论文自己的解释。** 2309.16039 说，不改 Llama 2 的结构时，接着训了很多长数据，模型也只能有效地看到四千到六千个 token；他们猜瓶颈在 RoPE 让远处 token 的 attention 分数衰减得太厉害，调大 base 减小每一维的旋转角，减弱这种衰减（§4.1）。
+      - **Liu 等人的解释。** 2310.05209 §3.3 说，前 92 维的周期在训练长度以内、训练得好，调大 base 以后它们还能正确地表示位置；后 36 维换了 base 也看不全周期，只在见过的角度上可靠。于是临界维度那一维换了 base 以后的周期就是外推的上界，$T_{\text{extra}} = 2\pi\beta^{d_{\text{extra}}/d}$（式 5，$\beta$ 是新的 base，在原来的训练长度上微调）。
+      - **和 PI 比。** 2309.16039 在 7B 上各接着训 80B token、序列长 32,768，比较原来的 RoPE、PI 和 ABF：32,768 长的验证集上 ABF 的困惑度比 PI 略低（`Books` 6.323 对 6.341），短上下文的五项任务也都高于 PI，只有 ABF 在 `FIRST-SENTENCE-RETRIEVAL` 上撑到 32,768（§4.1 表 5、表 6、图 5b）。PI 见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页。
+      - **其他模型。** Code Llama（2308.12950 §2.4）在 16,384 长的序列上做长上下文微调，把 base 从 10,000 调到 1,000,000，论文说模型在最多 100,000 个 token 上表现稳定（看的是困惑度，超过 16K 以后检索变差）。Llama 3（2407.21783 §3.2）从预训练开始就把 base 设成 500,000，理由是 2309.16039 说明这个值在最多 32,768 的长度上有效；405B 的长上下文预训练分六段从 8K 扩到 128K，用了大约 800B token（§3.4.2）。Qwen2.5（2412.15115 §3.3）在最后一段预训练把长度从 4,096 扩到 32,768，同时用 ABF 把 base 从 10,000 调到 1,000,000，`Qwen2.5-Turbo` 用 10,000,000；Qwen3（2505.09388 §3.2）的长上下文阶段在 32,768 长的序列上训，也照这样调 base。
+      - **代价。** 2605.15514（预印本，投稿 NeurIPS 2026）在单个 head 的简化设定下证明，上下文变长时 RoPE 的 attention 越来越分不清远近和 token；它说调大 base 有助于分辨不同的 token，但必然牺牲分辨位置的能力。
+  - id: ropebase-bound
+    type: 计算
+    q: Men 等人怎样推出 base 的下界？想要 32k 的上下文，base 不能低于多少？Liu 等人的外推上界又是多少？
+    a: |
+      - **长程衰减的一个性质。** 2405.14591 假设 query $q$ 和 key $k$ 的各分量独立同分布，方差是 $\sigma^2$，$k^* = q + \varepsilon$ 是和 $q$ 相似的 key（$\varepsilon$ 是均值为 0 的随机向量），推出相对距离是 $m$ 时
+
+        $$
+        \begin{aligned}
+        &\frac{1}{2\sigma^2}\Big(\mathbb{E}\big[q^\top R_{m}k^*\big] - \mathbb{E}\big[q^\top R_{m}k\big]\Big) \\
+        &\quad = \sum_{i=0}^{d/2-1}\cos(m\theta_i)
+        \end{aligned}
+        $$
+
+        右边记作 $B_{m,\theta}$（§4.2 定理 1、式 9），$R_m$ 是转过 $m$ 个位置的旋转。它衡量相似的 token 比随机的 token 多得到多少注意力，总体上随 $m$ 变大而减小，中间会上下振荡（图 5）；$B_{m,\theta} < 0$ 时，相似的 token 得到的反而少。
+      - **下界。** 要在长度 $L$ 以内都有 $B_{m,\theta} \ge 0$，base 的下界是 $\inf\{b \mid B_{m,\theta} \ge 0,\ m = 0, 1, \dots, L\}$（式 11），论文数值求解。表 2 给的下界是 1k 4.3e3、4k 2.7e4、8k 8.4e4、32k 6.4e5、128k 7.8e6、1M 5.1e8。论文没说表 2 用的每个头是多少维；它也提醒这个界不严，层的堆叠能让模型看得比单层更远，但第 5 节发现推出的界和实际的上下文长度差不多（§4.3）。
+      - **算一算。** 想要 32k，按表 2 base 不能低于 6.4e5，Qwen2.5 和 Qwen3 在 32,768 上用的 $10^6$ 高于它。Llama 3 的 $5\times10^5$ 高于 8k 的 8.4e4，低于 32k 的 6.4e5，它的 128K 是在长上下文阶段接着训出来的。Meta 的参考实现给 Llama 3.1 开了 `use_scaled_rope`（`llama-models` v0.1.0），把波长长于 8192 的对的频率乘上 $1/8$，2407.21783 里没有写这一步，见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页「面试追问」一节里对比 PI、NTK-aware、YaRN 的那道题。按表 2，Llama 2 的 $10^4$ 也低于 4k 的 2.7e4。NTK-aware 从 4096 扩 8 倍到 32,768 时，按公式换的 base 只有约 $8.27\times10^4$（$d = 128$，见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页），低于 32k 的 6.4e5；2405.14591 §3 说，实践中大家常用比 NTK-aware 给的大得多的 base，这是它找另一个界的动机。
+      - **低于下界会怎样。** 2405.14591 在 `Llama2-7B-Base` 上用 6 个 base 各微调到 32k（1000 步）：不同 base 的困惑度差得很少，`Long-eval` 的准确率差得很多，低于下界时明显下降；base 2e5 的困惑度最好，`Long-eval` 的准确率却很低（§5.2 图 6）。论文说这表明用困惑度评长上下文能力有局限。
+      - **Liu 等人的上界。** 这是另一个问题：按原来的 base $10^4$ 和训练长度 4096 算出 $d_{\text{extra}} = 92$，把 base 调到 $\beta$、在 4096 上微调以后，外推的上界是 $T_{\text{extra}} = 2\pi\beta^{92/128}$（2310.05209 式 5）。$\beta = 10^6$ 时 $T_{\text{extra}} = 2\pi\cdot10^{4.3125} \approx 1.29\times10^5$，$\beta = 5\times10^5$ 时约 $7.84\times10^4$；论文说 base 取 1000000、在原来的训练长度上微调，外推能到 100K（§1）。
+  - id: ropebase-precision
+    type: 计算
+    q: 位置用 BF16 存会怎样？位置 4095 附近相邻两个 BF16 数差多少，FP32 呢？
+    a: |
+      - **有效位。** BF16 有 1 位符号、8 位指数和 7 位尾数，加上隐含的那一位是 8 位有效二进制位；FP32 有 23 位尾数，是 24 位。一个数在 $[2^t, 2^{t+1})$ 里时（$t$ 是整数），相邻两个可表示的数差 $2^{t-p+1}$，$p$ 是有效位数。
+      - **算一算。** 4095 在 $[2^{11}, 2^{12})$ 里，BF16 差 $2^{11-7} = 16$，FP32 差 $2^{11-23} = 1/4096$。BF16 精确表示得了 256 以内的每个整数，257 就不行（256 到 512 之间差 2）；2048 到 4096 之间每 16 个整数才有一个 BF16 数，整数位置离最近的 BF16 数最多差 8，4095 舍入成 4096。FP32 精确表示得了 $2^{24} = 16{,}777{,}216$ 以内的每个整数。
+      - **对角度的影响。** 第 0 对的 $\theta_0 = 1$，角度就是位置 $m$。如果 $m\theta_i$ 用 BF16 算，2048 到 4096 之间相邻的十几个位置会舍入成同一个角度，而第 0 对一个位置就转 1 弧度。所以位置乘频率要用 FP32 算；Meta 的参考实现（`llama` 仓库 v2 标签的 `model.py`）就是用 float32 算角度，在 float32 里旋转 $q$、$k$，再转回原来的类型。
+      - **注意力里的 BF16。** 2411.13476 说，它的设定里旋转本来就在 FP32 里做，问题出在 FlashAttention-2 里用 BF16 算的 $q\cdot k$（§2.1）。把所有位置平移同一个常数，attention 本来不该变；在 `LLaMA-2-7B` 上，BF16 下它变了，全用 FP32 时不变，序列越长差得越多，第一个 token 的贡献最大（§2.2）。论文的 AnchorAttention 把第一个 token 当作所有文档共享的锚点，给它固定的位置编号（摘要）。
+      - **追问：精度会不会给 base 一个上界？** 一篇 1 位作者的预印本（2602.10959，arXiv 页面没有写发表处）说，相邻位置之间的相位增量要大于机器精度 $\epsilon_{\text{mach}}$（FP32 是 $2^{-23} \approx 1.19\times10^{-7}$），所以 base 要小于 $1/\epsilon_{\text{mach}}$，FP32 时约 $8.4\times10^6$（定理 5、§4）。它说 §3.2 推出的几个下界是必要条件，不是充分条件（§3.2.4）；它的验证是把几个模型的配置和这些界对照，没有新的实验，而且按它的另一个界，`LLaMA2-7B` 在原来的 4k 上就是「不稳定」的（表 1）。
+  - id: ropebase-compare
+    type: 对比
+    q: 对照本页「图示」一节，调大 base、在更长的序列上训练、PoSE 和 SelfExtend 分别怎样对待在训练长度内转不满一圈的对？
+    a: |
+      - **调大 base。** 第 0 对以外的每一对都转得更慢，同一个 $L$ 下转不满一圈的对反而更多，所以要在更长的序列上接着训，让新的长度里的角度都训练过（2309.16039 的 ABF、Code Llama、Qwen2.5）。按 Liu 等人的解释，前 $d_{\text{extra}}$ 维换了 base 也还能正确地表示位置（2310.05209 §3.3）。
+      - **在更长的序列上训练。** 直接让更多的对在训练里转满一圈。代价是计算，Llama 3 因为 self-attention 的计算随长度平方增长，只在预训练的最后几段训长序列，405B 分六段从 8K 扩到 128K（2407.21783 §3.4.2）。
+      - **PoSE。** 2309.10400 不用长序列。它把训练窗口 $L_c$ 随机切成 $N$ 块（论文取 $N = 2$），第 $j$ 块的位置编号加上一个跳跃 $u_j$，$u_j$ 从 $\{u_{j-1}, \dots, L_t - L_c\}$ 里均匀地抽，$u_0 = 0$，每个样本重新抽块的长度和跳跃（v3 §3.2 式 4）；块内的位置连续，块之间的相对距离最大到 $L_t - 1$，多个样本合起来能覆盖目标长度里的每一个相对距离。它还要配合位置插值，默认是线性插值（§4.1）。`LLaMA-7B` 用 2k 的窗口，配合线性插值扩到 96k、配合 YaRN 扩到 128k，看的是 `PG19` 和 `Books3` 上的困惑度（§5.3 表 2）；论文在 4 个用 RoPE 的模型和 3 种插值上都试过（§5.2）。
+      - **RandPos。** PoSE 的论文把 RandPos（2305.16843）当作基线，它从 $\{0, \dots, L_t - 1\}$ 里抽 $L_c$ 个位置、按升序排好，当作新的位置编号（2309.10400 v3 §4.1）。RandPos 本身是在 15 个算法推理任务上、用只有编码器的小 Transformer 提出的，训练的序列最长 40、测到 500，摘要说测试准确率平均提高 12.0%。
+      - **SelfExtend。** 2401.01325 不训练。邻域 $w_n$ 以内照常算 attention，邻域以外把位置除以组的大小 $G_s$ 取整，让相对位置落回训练长度以内，两部分在 softmax 之前合并（v3 §3.1、§3.2）。理想情况下最长到 $(L - w_n)G_s + w_n$（式 4），$L = 4096$、$G_s = 8$、$w_n = 1024$ 时是 25,600；论文用这组参数在 `Llama-2-7b-chat` 上测 `PG19` 的困惑度，到 16,384 都在 8.8 到 9.5 之间，不用 SelfExtend 时从 6144 起就超过 1000（表 1）；附录 D.1 说这不是 `PG19` 上测困惑度的标准设定，数不能直接和别的论文比。
+      - **在图上看。** 默认是 base $10^4$、$L = 4096$，转不满一圈的是 18 对（第 46 到 63 对），虚线以上是警示色。把 base 拖到 $5\times10^5$（Llama 3 的值），变成 32 对；再把训练长度 $L$ 拖到 32768，还有 22 对，base 换回 $10^4$ 只剩 4 对。base 拖到 500 时，$L = 4096$ 就一对都没有，这是 Liu 等人调小 base 的方向。PoSE 相当于把图里的 $L$ 拖到目标长度，每个样本却仍然只有 $L_c$ 个 token；SelfExtend 不动 $L$，把远处的相对位置压回虚线以内。读数的最后一行，$L$ 拖到 32768 时，位置 32767 附近 BF16 相邻两个数差 128。
+      - **追问：训练时把 YaRN 的位置也随机化呢？** 2026 年的 2606.23687（3 位作者，只看了摘要，v3）：摘要说，它在短上下文的数据上训练时，从更大的位置范围里抽 YaRN 的位置编码，让模型在短输入上也见到分布外的位置表示，再配合随机的位置编码和长度课程。摘要说，在 `BABILong`、`MRCR` 和 `LongBench v2` 上，它在 16K 到 128K 的长度上一直比普通的微调好，收益最大的出现在离训练分布很远的长度上。摘要没有给模型的大小、训练长度和具体的数字。
+      - **追问：位置编号是推理时重编，还是训练时就重编？** 2026 年的 2611.37952（11 位作者，只看了摘要）：摘要说，稀疏 attention 通常沿用给稠密 attention 设计的位置编码，选中的 key 仍带着原序列里很大的距离，这些距离在训练里覆盖得很差，甚至没见过。摘要说，它在训练和推理时都把每个 query 选中的 token 按原来的顺序编成连续的位置，相对距离不超过 attention 的预算，用在 RoPE 上叫 RiRoPE；和 StreamingLLM 只在推理时重编不同，原生训练让模型适应这些随 query 变化的位置。摘要说，同样在 `OLMo-3-7B` 上接着预训练，64K 时它比用 RoPE 加 YaRN 的稀疏 attention 基线高 6.14 个 `RULER` 点（74.10 到 80.24）；在训练长度 8 倍的 512K 上不再训练、不调位置，还保留 64K 时约 90% 的 `RULER` 分数；在 256K 上，原生训练比只在推理时切换高 21.24 个 `RULER` 点。
+papers:
+  - { title: "Randomized Positional Encodings Boost Length Generalization of Transformers", arxiv: "2305.16843", year: 2023 }
+  - { title: "Code Llama: Open Foundation Models for Code", arxiv: "2308.12950", year: 2023 }
+  - { title: "PoSE: Efficient Context Window Extension of LLMs via Positional Skip-wise Training", arxiv: "2309.10400", year: 2023 }
+  - { title: "Effective Long-Context Scaling of Foundation Models", arxiv: "2309.16039", year: 2023 }
+  - { title: "Scaling Laws of RoPE-based Extrapolation", arxiv: "2310.05209", year: 2023 }
+  - { title: "meta-llama/llama: llama/model.py at tag v2", url: "https://github.com/meta-llama/llama/blob/v2/llama/model.py", year: 2023 }
+  - { title: "LLM Maybe LongLM: Self-Extend LLM Context Window Without Tuning", arxiv: "2401.01325", year: 2024 }
+  - { title: "Base of RoPE Bounds Context Length", arxiv: "2405.14591", year: 2024 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+  - { title: "When Precision Meets Position: BFloat16 Breaks Down RoPE in Long-Context Training", arxiv: "2411.13476", year: 2024 }
+  - { title: "Qwen2.5 Technical Report", arxiv: "2412.15115", year: 2024 }
+  - { title: "Qwen3 Technical Report", arxiv: "2505.09388", year: 2025 }
+  - { title: "Rotary Positional Embeddings as Phase Modulation: Theoretical Bounds on the RoPE Base for Long-Context Transformers", arxiv: "2602.10959", year: 2026 }
+  - { title: "RoPE Distinguishes Neither Positions Nor Tokens in Long Contexts, Provably", arxiv: "2605.15514", year: 2026 }
+  - { title: "Randomized YaRN Improves Length Generalization for Long-Context Reasoning", arxiv: "2606.23687", year: 2026 }
+  - { title: "Native Position Reindexing for Sparse Attention", arxiv: "2611.37952", year: 2026 }
+related: [rope-interpolation, mid-training-annealing]
+reviewed: false
+updated: 2026-12-20
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RopeBaseExplorer from '@/components/viz/RopeBaseExplorer';
+
+## 直觉
+
+RoPE 的第 $i$ 对维度每隔一个位置转 $\theta_i = b^{-2i/d}$，转一整圈要 $\lambda_i = 2\pi/\theta_i$ 个位置。训练长度 $L$ 以内，高频的对转了很多圈，每个角度都见过；低频的对波长比 $L$ 还长，只见过一段弧。推理时位置一超过 $L$，它们就转到没见过的角度。
+
+扩上下文有两个旋钮。一个是 base $b$，调大以后第 0 对以外的每一对都转得更慢（$\theta_0 = 1$ 不变），同样长的序列里转过的角度更小；另一个是训练长度 $L$，训得越长，转得满一圈的对越多。Llama 2 Long、Code Llama 和 Qwen 都是把 base 调大，再在更长的序列上接着训；Llama 3 从预训练开始就用大的 base，最后几段再训长序列。
+
+<mark>只调大 base 不加长训练，转不满一圈的对反而更多；base 要和训练长度一起定。Liu 等人用临界维度说明哪些维度在训练里见过完整的周期，Men 等人从注意力的长程衰减推出想要某个长度时 base 的下界。</mark>
+
+还有两件事和长度有关。位置本身是浮点数，BF16 只有 8 位有效二进制位，2048 到 4096 之间相邻两个可表示的数差 16，所以位置乘频率要用 FP32 算。PoSE 这类做法不用全长的序列，在短窗口里给位置编号加跳跃，让模型见到目标长度里的相对距离。改频率的插值办法（PI、NTK-aware、YaRN）见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页。
+
+## 图示
+
+<RopeBaseExplorer client:visible />
+
+每根柱子是一对维度的波长，纵轴是对数坐标，虚线是训练长度 $L$。默认是 base $10^4$、$L = 4096$，第 46 到 63 对的柱子比虚线高，是警示色。把 base 往大拖，除第 0 对以外的柱子都变高（$\theta_0 = 1$，第 0 对的波长总是 $2\pi$），转不满一圈的对变多，原来一对都没有时可能仍是 0 对；把 $L$ 往大拖，虚线升高，转得满一圈的对变多，直到 64 对都转得满一圈。读数的最后一行只看 $L$：位置 $L - 1$ 附近 BF16 相邻两个数的间隔，$L$ 每翻一倍，间隔也翻一倍。
+
+<Callout type="warn">
+
+图里的数按每个头 $d = 128$ 维精确算出。「在训练长度内转不满一圈」按 $\lambda_i > L$ 数，正好等于 $L$ 的算转满一圈。图里没有画 Men 等人的下界：它的表 2 没说每个头是多少维，论文也说这个界不严。
+
+</Callout>
+
+## 推导
+
+**记号。** 每个注意力头有 $d$ 维，全部参与旋转，拆成 $d/2$ 对，$i = 0, \dots, d/2 - 1$ 是对的下标。$b$ 是 base，第 $i$ 对的角频率 $\theta_i = b^{-2i/d}$，波长 $\lambda_i = 2\pi/\theta_i$。$L$ 是训练长度，$m$ 是位置或两个 token 之间的相对距离。临界维度 $d_{\text{extra}}$ 是周期在 $L$ 以内的维数，$\beta$ 是调大以后的 base，$T_{\text{extra}}$ 是 Liu 等人给的外推上界。$q$、$k$ 是 query 和 key，$\sigma^2$ 是它们每个分量的方差，$k^* = q + \varepsilon$ 是和 $q$ 相似的 key（$\varepsilon$ 是均值为 0 的随机向量），$R_m$ 是转过 $m$ 个位置的旋转，$B_{m,\theta}$ 是 Men 等人的长程衰减量。浮点数的有效二进制位数是 $p$，一个数在 $[2^t, 2^{t+1})$ 里（$t$ 是整数）。PoSE 的训练窗口是 $L_c$、目标长度是 $L_t$、块数是 $N$、第 $j$ 块的跳跃是 $u_j$；SelfExtend 的邻域是 $w_n$、组的大小是 $G_s$。
+
+**转不满一圈的对。** $\lambda_i > L$，即
+
+$$
+i > \frac{d}{2}\log_b\frac{L}{2\pi}
+$$
+
+$d = 128$、$b = 10^4$、$L = 4096$ 时右边是 $16\log_{10}651.9 \approx 45.03$，所以是第 46 到 63 对。
+
+**临界维度和外推的上界。** 周期在 $L$ 以内的维数（2310.05209 式 4，按原来的 base $10^4$ 算）是
+
+$$
+d_{\text{extra}} = 2\left\lceil \frac{d}{2}\log_{10000}\frac{L}{2\pi} \right\rceil
+$$
+
+把 base 调到 $\beta$、在 $L$ 上微调以后，外推的上界是 $T_{\text{extra}} = 2\pi\beta^{d_{\text{extra}}/d}$（式 5）。
+
+**base 的下界。** $B_{m,\theta} = \sum_{i=0}^{d/2-1}\cos(m\theta_i)$，要对 $m = 0, 1, \dots, L$ 都不小于 0（2405.14591 式 9、式 11）；论文说它是许多余弦的和，很难求出闭式解，所以数值求解。
+
+**浮点数的间隔。** 一个数在 $[2^t, 2^{t+1})$ 里时，相邻两个可表示的数差 $2^{t-p+1}$；BF16 的 $p = 8$，FP16 是 11，FP32 是 24。舍入到最近的数，正好在中间时取最后一位是偶数的那个。
+
+**PoSE。** 第 $j$ 块原来的位置是 $\{st_j, \dots, st_j + l_j - 1\}$，$st_j$ 是它前面各块长度之和，加上跳跃以后是 $\{u_j + st_j, \dots, u_j + st_j + l_j - 1\}$，$u_j \sim U(\{u_{j-1}, \dots, L_t - L_c\})$（2309.10400 v3 式 3、式 4），$l_j$ 是第 $j$ 块的长度，$U$ 是离散的均匀分布。
+
+**SelfExtend。** 邻域以外的位置改成 $\lfloor P/G_s \rfloor$（2401.01325 v3 式 3），$P$ 是原来的位置，最长到 $(L - w_n)G_s + w_n$（式 4）。
+
+## 手撕
+
+NumPy，本页可选：`wavelengths` 是每一对的波长，`incomplete_pairs` 是在 $L$ 内转不满一圈的对，`critical_dim` 是 Liu 等人的临界维度，`extrapolation_bound` 是调大 base 以后的外推上界，`spacing` 是有 $p$ 位有效二进制位的浮点数在某个数附近的间隔，`bf16_round` 把 FP32 的数按最近的偶数舍入到 BF16。下面的代码用到的 `_check`、`_check_len`（参数不合法时报错）在文件开头；文件末尾的 `num`、`pow2` 和 `figure_readouts` 算出图里的读数，不在下面显示的部分。带琥珀色竖线的代码行和「图示」联动：`wavelengths` 的 return 对应 64 根柱子和波长的读数，`incomplete_pairs` 的 return 对应虚线和转不满一圈的读数，`spacing` 的 return 对应最下面一行。测试核对波长是 $2\pi/\theta_i$、转不满一圈的对是严格的 $\lambda_i > L$、五个 base 和五个 $L$ 下的对数、临界维度在 LLaMA2 的设定下是 92、外推的上界按原来的 base 算临界维度、BF16 和 FP16、FP32 的间隔（BF16 的按位模式逐个数出来）、`bf16_round` 和 PyTorch 的 BF16 转换逐个一样、正好在中间时取偶数，以及图里的读数和 `src/lib/rope-base.ts` 逐个对上。本页的面试题里没有手撕题。
+
+<AnnotatedCode src="position-encoding/rope_base_length.py" region="main" />

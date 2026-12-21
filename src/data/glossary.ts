@@ -795,6 +795,13 @@ export const GLOSSARY: GlossaryData = {
       desc: '一种 on-policy 蒸馏：学生在自己生成的序列上训练，老师给出每个位置的分布；可以按比例混入固定的数据，散度也可以换成反向 KL。',
       topic: 'post-training-distillation',
     },
+    {
+      term: 'ABF',
+      full: 'Adjusted Base Frequency',
+      zh: '调整 base 频率',
+      desc: '把 RoPE 的 base 调大，让第 0 对以外的每一对维度都转得更慢，再在更长的序列上接着训，用来扩上下文长度。',
+      topic: 'rope-base-length',
+    },
   ],
   ignore: ['KB', 'MB', 'GB', 'TB'],
 };
