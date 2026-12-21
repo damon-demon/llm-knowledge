@@ -2333,3 +2333,32 @@ html[data-hl-active]:has(.rbl__limit[data-hl-on]) .viz-svg .rbl__bars .rbl__bar:
 .rbl__read b { color: var(--accent); white-space: nowrap; }
 .rbl__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .rbl__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- AbsPosExplorer（absolute-position 的 Explorable；数据和几何在 src/lib/abs-position.ts） ---------- */
+.viz-svg .apx__name, .viz-svg .apx__rowname { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .apx__ytick, .viz-svg .apx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .apx__mlabel { font-size: 9px; fill: var(--text); }
+.viz-svg .apx__name, .viz-svg .apx__rowname, .viz-svg .apx__ytick, .viz-svg .apx__tick, .viz-svg .apx__mlabel { pointer-events: none; }
+.apx__cell { fill: var(--accent); stroke: none; }
+.apx__frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.apx__row { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.apx__grid { stroke: var(--border); stroke-width: 1; }
+.apx__line { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.apx__line--ref { stroke: var(--viz-muted); stroke-dasharray: 4 3; }
+.apx__top { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+/* 格子很小、线很细：热图垫一块透明的大矩形，两条线各垫一条透明的粗线接指针，格子、框、线、圆点和网格线自己不接 */
+.viz-svg .apx__cell, .viz-svg .apx__frame, .viz-svg .apx__row, .viz-svg .apx__grid, .viz-svg .apx__line, .viz-svg .apx__top, .viz-svg .apx__swatch { pointer-events: none; }
+.viz-svg .apx__hit, .viz-svg [data-hl-on] .apx__hit { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg .apx__hitline, .viz-svg [data-hl-on] .apx__hitline { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
+/* 全站的规则给点亮的组里每个矩形描 2.5px 的 --link-hl：格子只有 10 × 3，描了就连成一片，所以格子不描边，框描 */
+.viz-svg [data-hl-on] .apx__cell { stroke: none; }
+.viz-svg [data-hl-on] .apx__frame { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .apx__line { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .apx__top { fill: var(--link-hl); }
+/* 图例讲的是两条曲线和圆点：曲线点亮时图例不变淡，点亮热图时才变淡 */
+html[data-hl-active]:not(:has(.apx__curves[data-hl-on])) .viz-svg .apx__key { opacity: 0.25; }
+.apx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.apx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.apx__read b { color: var(--accent); white-space: nowrap; }
+.apx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.apx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
