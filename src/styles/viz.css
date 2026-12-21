@@ -2389,3 +2389,33 @@ html[data-hl-active]:not(:has(.apx__curves[data-hl-on])) .viz-svg .apx__key { op
 .pbx__read b { color: var(--accent); white-space: nowrap; }
 .pbx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .pbx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- NopeExplorer（nope-interleaved 的 Explorable；数据和几何在 src/lib/nope.ts） ---------- */
+.viz-svg .nox__name, .viz-svg .nox__rowname { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .nox__ytick, .viz-svg .nox__tick, .viz-svg .nox__flabel { font-size: 9px; fill: var(--text-2); }
+.viz-svg .nox__name, .viz-svg .nox__rowname, .viz-svg .nox__ytick, .viz-svg .nox__tick, .viz-svg .nox__flabel { pointer-events: none; }
+.nox__layer { fill: var(--viz-muted); stroke: none; }
+.nox__layer--nope { fill: var(--accent); }
+.nox__bar { fill: var(--accent); stroke: none; }
+.nox__cur { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.nox__grid { stroke: var(--border); stroke-width: 1; }
+.nox__floor { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 2; }
+.nox__line { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.nox__line--ref { stroke: var(--viz-muted); stroke-dasharray: 4 3; }
+/* 格子和柱子很小、线很细：顶上一行和柱子各垫一块透明的大矩形，实线垫一条透明的粗线接指针，别的都不接 */
+.viz-svg .nox__layer, .viz-svg .nox__bar, .viz-svg .nox__cur, .viz-svg .nox__grid, .viz-svg .nox__floor, .viz-svg .nox__line, .viz-svg .nox__swatch { pointer-events: none; }
+.viz-svg .nox__hit, .viz-svg [data-hl-on] .nox__hit { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg .nox__hitline, .viz-svg [data-hl-on] .nox__hitline { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }
+/* 全站的规则给点亮的组里每个矩形描 2.5px 的 --link-hl：48 层的小格和 64 根柱子描了就连成一片，所以它们不描边 */
+.viz-svg [data-hl-on] .nox__layer, .viz-svg [data-hl-on] .nox__bar { stroke: none; }
+.viz-svg [data-hl-on] .nox__layer--nope { fill: var(--link-hl); }
+.viz-svg [data-hl-on] .nox__bar { fill: var(--link-hl); }
+.viz-svg [data-hl-on] .nox__cur { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .nox__line { stroke: var(--link-hl); stroke-width: 2.5px; }
+/* 图例讲的是顶上一行的两种层和右边的两条线：这两组点亮时图例不变淡，点亮左边的柱子时才变淡 */
+html[data-hl-active]:not(:has(.nox__layers[data-hl-on], .nox__curves[data-hl-on])) .viz-svg .nox__key { opacity: 0.25; }
+.nox__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.nox__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.nox__read b { color: var(--accent); white-space: nowrap; }
+.nox__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.nox__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
