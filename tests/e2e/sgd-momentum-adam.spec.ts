@@ -315,7 +315,7 @@ test('training-stability and mlp-backprop list it as related both ways and point
   const TITLE = '「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['training-stability', 'mlp-backprop', 'adamw-weight-decay']);
+  expect(related).toEqual(['training-stability', 'mlp-backprop', 'adamw-weight-decay', 'lion-sign-descent']);
   await expect(page.locator('#gl-sgd')).toHaveCount(1);
   await expect(page.locator('#gl-sgd .gl-pop__link')).toHaveCount(0); // 当前页就是详解
   const CASES = [

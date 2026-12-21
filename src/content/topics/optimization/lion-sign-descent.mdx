@@ -1,0 +1,160 @@
+---
+title: Lion 与符号更新：signSGD、Lion 与最速下降的范数视角
+module: optimization
+order: 3
+summary: 梯度方向稳定时，Adam 每步在每个坐标上大约走学习率那么远，梯度来回变时走得更短；只取梯度的符号，每个坐标就总是正好走这么远，这是 signSGD，先做动量再取符号是 Signum。Lion 是程序搜索找到的优化器，把当前梯度和动量按 β₁ 插值后取符号，动量按 β₂ 更新，只存一份动量，再加上和 torch 2.12.0、2.15.0 的 AdamW 一样乘学习率的解耦衰减。符号更新是 ℓ∞ 范数下的最速下降，和梯度内积最大的单位方向是 sign(g)，这个最大的内积是 ‖g‖₁；Lion 的一步每个坐标都是 ±η，范数比 AdamW 的大，学习率要相应调小、weight decay 调大。
+keyPoints:
+  - 'Lion 的一步（2302.06675 v4 附录 A 的算法 2）：$c_t = \beta_1 m_{t-1} + (1-\beta_1) g_t$，$\theta_t = \theta_{t-1} - \eta_t(\operatorname{sign}(c_t) + \lambda\theta_{t-1})$，$m_t = \beta_2 m_{t-1} + (1-\beta_2) g_t$，默认 $\beta_1 = 0.9$、$\beta_2 = 0.99$（Program 1 的说明）。$\beta_1$ 管这一步用多少当前梯度，$\beta_2$ 管动量记多久；只存一份动量，不算衰减时每个坐标走 $\pm\eta_t$ 或者不动，§3.1 说偏差修正不改变方向、不需要。'
+  - '从 AdamW 换过来（2302.06675 v4 §5）：论文的经验是 Lion 合适的学习率通常是 AdamW 的 1/10 到 1/3（v1 写的是通常 1/10，有时 1/3 可能略好），初值、峰值和终值按同一个比例改；有效的衰减是 $\eta\lambda$，所以 $\lambda$ 要取 AdamW 的 3 到 10 倍来保持差不多的强度。§5 的三个例子两边的 $\eta\lambda$ 都相等，比如 `ViT-B/16` 上 Lion 用 $10^{-4}$、10，AdamW 用 $10^{-3}$、1。'
+  - '最速下降（2409.20325 v2 命题 1、2）：在二次模型 $g^\top\Delta\theta + \tfrac{h}{2}\lVert\Delta\theta\rVert^2$ 下，最优的一步是 $-(\lVert g\rVert_\dagger/h)\arg\max_{\lVert u\rVert=1} g^\top u$，步长是对偶范数除以锐度 $h$（论文记作 $\lambda$），方向是单位球上和 $g$ 内积最大的方向。$\ell_2$ 下是 $-g/h$，$\ell_\infty$ 下是 $-(\lVert g\rVert_1/h)\operatorname{sign}(g)$，$\ell_\infty$ 的对偶范数是 $\ell_1$。Adam 的 $\beta_1$、$\beta_2$、$\epsilon$ 都取 0 时就是 signSGD（1802.04434 v3 §2）。'
+  - '约束的解释（2310.05898 v7）：带解耦 weight decay $\lambda$ 的 Lion 是在 $\lVert\theta\rVert_\infty \le 1/\lambda$ 的约束下最小化 loss，框的大小只由 $\lambda$ 决定。结论有条件：连续时间（常微分方程）的定理要求方程里两个系数的乘积不超过 1（离散成 Lion 时 $\beta_1$ 等于 1 减这个乘积，不是步长的条件），离散时间的定理要求 loss 的梯度 Lipschitz 连续、$0 < \beta_1 < \beta_2 < 1$，分析的是衰减写成隐式的变体；过程分两段，先进到框里，再在框里下降。'
+  - '效果和局限：2302.06675 v4 的摘要说 `ViT` 在 `ImageNet` 上的准确率最多高 2 个百分点，扩散模型的训练算力最多降为 1/2.3；§6 说数据大而干净的任务上和 AdamW 差不多，batch 小于 64 时可能不比 AdamW 好。2509.02046 v3 在 130M 到 520M 的语言模型上调好各自的超参以后（1.2B 上没有跑 Lion），按达到同样 loss 要的数据量算，Lion 和 AdamW 很接近（差距最多 5%），这几个规模里模型越大落后得越多；它的图 1 右上那次扫描里 Lion 最优的 weight decay 约 0.6，AdamW 约 0.1。'
+stats:
+  - { value: "3–10", label: "2302.06675 v4 §5 的经验：AdamW 的学习率是 Lion 的这么多倍，Lion 的 weight decay 是 AdamW 的这么多倍" }
+  - { value: "4096", label: "ViT-B/16 在 ImageNet 上训 300 个 epoch 时 Lion 最优的 batch 大小，AdamW 是 256（2302.06675 v4 §4.6）" }
+  - { value: "0.6", label: "2509.02046 v3 图 1 右上那次扫描里 Lion 最优的 weight decay，AdamW 约 0.1" }
+questions:
+  - id: lion-what
+    type: 概念
+    q: Lion 的一步怎样写？和 AdamW 比，它的状态、每个坐标的更新大小和两个 $\beta$ 各有什么不同？它在什么情况下占不到便宜？
+    a: |
+      - **更新式。** 2302.06675 v4 附录 A 的算法 2 先算 $c_t = \beta_1 m_{t-1} + (1-\beta_1)g_t$，参数走 $\theta_t = \theta_{t-1} - \eta_t(\operatorname{sign}(c_t) + \lambda\theta_{t-1})$，最后更新动量 $m_t = \beta_2 m_{t-1} + (1-\beta_2) g_t$，两处用的是同一个 $g_t$。默认 $\beta_1 = 0.9$、$\beta_2 = 0.99$（Program 1 的说明），§4.4 的语言任务上调成 0.95、0.98。它是程序搜索找到、再化简出来的（§3.1），论文说偏差修正不改变方向，所以不需要。
+      - **和 AdamW 的不同。** 状态上，Lion 只存一份动量，AdamW 存 $m_t$、$v_t$ 两份，摘要说它因此比 Adam 更节约显存。大小上，$\operatorname{sign}$ 给的是 $\pm1$，不算衰减时每个坐标正好走 $\eta_t$（$c_t$ 是 0 的坐标不动）；AdamW 的 $\hat m_t/(\sqrt{\hat v_t}+\epsilon)$ 随坐标变，§5 说 Lion 的更新范数比别的优化器大。两个 $\beta$ 分工不同，动量按 $\beta_2 = 0.99$ 记很长的历史，这一步却给当前梯度 $1-\beta_1 = 0.1$ 的权重；§3.2 说这是在动量里记住约 10 倍长的历史、在更新里给当前梯度更大权重之间的平衡。
+      - **两个特例。** $\beta_1 = 0$ 时只看当前梯度，就是 1802.04434 的 signSGD（算法 1）；$\beta_1 = \beta_2$ 时 $c_t$ 就是新的动量，是同一篇的 Signum（算法 2，动量取符号）。那篇论文在 `ImageNet` 的 `ResNet-50` 上看到 Signum 和 Adam 的表现很接近，两者的测试准确率都比 SGD 低约 2 个百分点（v3 图 3 的说明说的是比调好 weight decay 的 SGD 低，比不加 weight decay 的 SGD 好）。2302.06675 v4 §4.6 在 `ImageNet` 上试过只用一个 $\beta$ 的 Signum 式更新（$\beta$ 取 0.9 或 0.99，表 7），`ViT-S/16` 和 `ViT-B/16` 上都不如 Lion。本页的测试核对了这两个特例。
+      - **什么时候占不到便宜。** 2302.06675 v4 §6 说，`ResNet` 上 Lion、AdamW 和带动量的 SGD 差别很小，强数据增强时优势变小；数据大而干净的几个任务上和 AdamW 差不多（`Imagen` 的文生图基础模型、内部大数据集上自回归语言模型的困惑度、`C4` 上的掩码语言模型）；batch 小于 64 时可能不比 AdamW 好。§4.6 里 `ViT-B/16` 在 `ImageNet` 上固定训 300 个 epoch（用 `RandAug` 和 `Mixup`），AdamW 最优的 batch 是 256、Lion 是 4096，batch 小到 64 时 Lion 也稳；batch 到 32K 时只剩约 11K 步，Lion 的准确率高 2.5 个百分点（77.9% 对 75.4%）。2509.02046 v3 在 130M 到 520M 的语言模型上（数据是 `Chinchilla` 最优的 1 到 8 倍，1.2B 上没有跑 Lion）把各个优化器的超参都调好以后，按达到同样 loss 要的数据量算，Lion 和 AdamW 很接近（差距最多 5%，有时还更好），这几个规模里模型越大落后得越多。2602.07425 v2 在一种广义的重尾噪声假设下给出 signSGD 和 Lion 的收敛率（上界），它在 `C4` 上训 124M 的 `GPT2`（1 万步，token 数约是 `Chinchilla` 最优的 1 倍）的实验里，AdamW 和 Lion 用同一组学习率 $10^{-3}$ 和 weight decay 0.1（附录 E.3，Lion 没有按 2302.06675 v4 §5 的经验另调），`Muon` 的学习率是 AdamW 的 2 倍；这样比，Lion 相对 AdamW 的加速是 1.07 倍，`Muon` 是 1.32 倍。
+      - **追问：按坐标取符号依赖坐标基，这会有什么后果？** 2026 年的 2608.05136（1 位作者，只看了摘要）：摘要说，梯度下降对旋转是等变的，把分解的模型 $W = UV^\top$ 的两个因子同时乘上一个正交阵，loss 不变、解跟着旋转，Adam 却不是。摘要说，只用当前梯度、又尊重旋转对称的算法等于一个只依赖梯度 Gram 矩阵的左预条件，由此得到一个按范数的检验，`Muon` 的谱范数通过，Adam 的 $\ell_\infty$ 范数不通过。摘要说，在 Transformer 和 LoRA adapter 里，Adam 从第一步起就区分两个旋转等价的模型，学到秩更高的 attention 更新。摘要没有提 Lion；Lion 也按坐标取符号，但它用了动量，是否同样通不过这个检验，摘要没有说。
+  - id: lion-steepest
+    type: 概念
+    q: 为什么说 $\operatorname{sign}(g)$ 是 $\ell_\infty$ 范数下的最速下降？Adam 在什么情况下就是 signSGD，Lion 的一步又对应哪个锐度？
+    a: |
+      - **最速下降。** 2409.20325 v2 的最速下降是在 loss 的局部二次模型 $L(\theta) + g^\top\Delta\theta + \tfrac{h}{2}\lVert\Delta\theta\rVert^2$ 下选 $\Delta\theta$，范数和锐度 $h$ 事先选定（论文把锐度记作 $\lambda$，本页的 $\lambda$ 是 weight decay）。命题 1（式 (1)）说最优的一步是 $-(\lVert g\rVert_\dagger/h)\arg\max_{\lVert u\rVert=1} g^\top u$，步长是对偶范数除以锐度，方向是单位球上和 $g$ 内积最大的方向。思路是写 $\Delta\theta = -s\,u$、$\lVert u\rVert = 1$，目标变成 $-s\,g^\top u + \tfrac{h}{2}s^2$，先对 $u$ 取最大的 $g^\top u = \lVert g\rVert_\dagger$，再对 $s$ 求最小，$s = \lVert g\rVert_\dagger/h$，最小值 $-\lVert g\rVert_\dagger^2/(2h)$（证明在论文的附录 B）。
+      - **两种范数。** $\ell_2$ 下 $u = g/\lVert g\rVert_2$，对偶范数是 $\lVert g\rVert_2$，一步是 $-g/h$，就是学习率 $1/h$ 的梯度下降。$\ell_\infty$ 的单位球上 $\lvert u_i\rvert \le 1$，$g^\top u = \sum_i g_i u_i$ 每一项都取 $u_i = \operatorname{sign}(g_i)$ 时最大，最大值是 $\lVert g\rVert_1$，一步是 $-(\lVert g\rVert_1/h)\operatorname{sign}(g)$（命题 2、式 (8)），所以 $\ell_\infty$ 的对偶范数是 $\ell_1$。某个 $g_i = 0$ 时 $u_i$ 取 $[-1, 1]$ 里的哪个都一样，$\operatorname{sign}$ 取 0。
+      - **Adam 什么时候是 signSGD。** $\beta_1 = \beta_2 = 0$、$\epsilon = 0$ 时 $\hat m_t = g_t$、$\hat v_t = g_t^2$，一步是 $\eta\, g_t/\lvert g_t\rvert = \eta\operatorname{sign}(g_t)$。1802.04434 v3 §2 就这样说（两个移动平均的时间尺度取到 0），2409.20325 v2 的第一个故事也说，关掉指数移动平均，Adam 就是符号梯度下降，也就是 $\ell_\infty$ 下的最速下降。$\epsilon$ 不是 0 时梯度小的坐标走得比 $\eta$ 短，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。
+      - **Lion 对应的锐度。** Lion 每步沿 $-\operatorname{sign}(c_t)$ 走，方向是 $c_t$ 在 $\ell_\infty$ 下的最速下降方向，步长却固定是 $\eta_t$，不是 $\lVert c_t\rVert_1/h$。所以不算衰减时，Lion 的一步等于锐度取 $h = \lVert c_t\rVert_1/\eta_t$ 时 $c_t$ 的 $\ell_\infty$ 最速下降，锐度跟着 $c_t$ 变（本页的测试核对了）。这是本页的读法，不是那两篇论文的说法。
+      - **追问：两个 $\beta$ 不是 0 时，Adam 和符号更新还有什么关系？** 2026 年的 2609.35392（7 位作者，只看了摘要）：摘要说，它研究两个衰减系数相等（$\beta_1 = \beta_2$）的 Adam，自适应的动态可以用一个变换后的比值表示，实验里这个比值在任务、模型规模和训练阶段之间有稳定的重尾分布。摘要说，Adam 由此化成被这个比值调制的符号动量，把比值换成常数就得到 Signum 这个极限，还给出在两者之间迁移学习率的一条简单规则。摘要说，在它的实验里一个固定的 4 bit 码本不加额外的缩放就够存这个状态，效果可以和全精度的 Adam 相比。摘要说的是两个 $\beta$ 相等的 Adam，`torch` 默认的 0.9 和 0.999 不相等（2.12.0 和 2.15.0 的 `torch.optim.Adam`）。
+  - id: lion-calc
+    type: 计算
+    q: AdamW 用 $\eta = 3\times10^{-4}$、$\lambda = 0.1$，换成 Lion 时学习率和 weight decay 怎样取？换算前后每步的衰减和时间尺度各是多少，换算后 $\ell_\infty$ 的框是多少？一行 $n = 4096$ 个数的权重，Lion 一步的 $\ell_2$ 范数是多少？
+    a: |
+      - **论文的建议。** 2302.06675 v4 §5 说，按他们的经验，Lion 合适的学习率通常是 AdamW 的 1/10 到 1/3，学习率的初值、峰值和终值按同一个比例改，调度和裁剪不动；有效的衰减是 $\eta\lambda$，所以 Lion 的 $\lambda$ 要取 AdamW 的 3 到 10 倍来保持差不多的强度。这是经验，不是定理；v1 写的是通常 1/10（有时 1/3 可能略好）。
+      - **换算。** 学习率取 $10^{-4}$（AdamW 的 1/3）到 $3\times10^{-5}$（1/10），weight decay 相应取 0.3 到 1，$\eta\lambda$ 都是 $3\times10^{-5}$，和 AdamW 一样，每步把权重乘上 $1 - 3\times10^{-5}$，时间尺度 $1/(\eta\lambda)$ 是 33333 步（本页算的）。§5 的三个例子也是这样：`ViT-B/16` 上 Lion 用 $10^{-4}$、10，AdamW 用 $10^{-3}$、1；扩散模型 $3\times10^{-5}$、0.1 对 $3\times10^{-4}$、0.01；7.5B 的语言模型 $10^{-4}$、0.01 对 `Adafactor` 的 $10^{-3}$、0.001。三组两边的 $\eta\lambda$ 都相等，AdamW 的学习率都是 Lion 的 10 倍。
+      - **框。** 按 2310.05898 的读法（定理有条件，见本页「推导」一节），Lion 的权重最后停在 $\lVert\theta\rVert_\infty \le 1/\lambda$ 里，$\lambda$ 换成 0.3 时框是 3.33，换成 1 时是 1（本页算的）。$\eta\lambda$ 不变，框却跟着 $\lambda$ 变。道理是 $\lvert\theta_i\rvert = 1/\lambda$ 时衰减 $\eta\lambda\lvert\theta_i\rvert$ 正好等于符号的一步 $\eta$，再往外衰减就比符号的一步大，把 $\lvert\theta_i\rvert$ 拉回来（本页推的）。2310.05898 还说，框里已经包含不加约束时的最小点时，衰减不改变最后的解，主要是让权重更快进到框里；框把这个最小点排除在外时才改变解。
+      - **一步的大小。** 不算衰减、$c_t$ 没有 0 时，Lion 每个坐标都走 $\eta$，一行 $n$ 个数的 $\ell_2$ 范数是 $\eta\sqrt n$。$n = 4096$、$\eta = 10^{-4}$ 时是 $6.4\times10^{-3}$，$\eta = 3\times10^{-5}$ 时是 $1.92\times10^{-3}$（本页算的）。AdamW 每个坐标的 $\lvert\hat m_t\rvert/(\sqrt{\hat v_t}+\epsilon)$ 一般小于 1，梯度有噪声、方向来回变时 $\hat m_t$ 比 $\sqrt{\hat v_t}$ 小，同样的学习率下一步的范数比 Lion 的小；论文要小的学习率，说的就是这个原因（§3.2、§5）。
+      - **最优值不一定照搬。** 2509.02046 v3 图 1 右上那次扫描里 Lion 最优的 weight decay 约 0.6，AdamW 约 0.1，那篇论文借此说明一个优化器的最优超参放到另一个上可能不是最优的。图上没有写是哪个规模，附录里 130M、4 倍 `Chinchilla` 数据的两张表（AdamW 的表 38、Lion 的表 49）也是这两个最优值，同样的设置下 AdamW 最优的学习率是 $8\times10^{-3}$，Lion 是 $10^{-3}$，Lion 用 $8\times10^{-3}$ 时 loss 超过 10。
+  - id: lion-compare
+    type: 对比
+    q: 对照本页「图示」一节，同一个梯度在 $\ell_2$ 和 $\ell_\infty$ 范数下，最速下降的方向、对偶范数和一步的长度各有什么不同？为什么 $\ell_\infty$ 下的一步更长？
+    a: |
+      - **$\ell_2$。** 方向 $u = g/\lVert g\rVert_2$，和 $g$ 同向；对偶范数是 $\lVert g\rVert_2$；一步是 $-g/h$，长度 $\lVert g\rVert_2/h$。
+      - **$\ell_\infty$。** 方向 $u = \operatorname{sign}(g)$，$g$ 没有 0 坐标时是单位正方形（$n$ 维时是立方体）的一个顶点，一般和 $g$ 有夹角；对偶范数是 $\lVert g\rVert_1$，在 $\lVert g\rVert_2$ 和 $\sqrt k\,\lVert g\rVert_2$ 之间，$k$ 是 $g$ 不为 0 的坐标数；一步是 $-(\lVert g\rVert_1/h)\operatorname{sign}(g)$，$\ell_2$ 长度是 $\lVert g\rVert_1\sqrt k/h$。所以它的 $\ell_2$ 长度是 $\ell_2$ 那一步的 $\sqrt k$ 到 $k$ 倍，各坐标一样大时是 $k$ 倍（本页推的）。
+      - **在图上看。** 默认在 30°、$\ell_2$ 一档，方向是 (0.87, 0.50)，和梯度的夹角 0°，对偶范数 1.00，一步的长度 1.00。切到 $\ell_\infty$，方向变成 (1.00, 1.00)，长度 1.41，和梯度的夹角 15°，对偶范数 1.37，一步的长度 1.93。拖到 45°，夹角 0°，对偶范数 1.41，一步的长度 2.00，是 $\ell_2$ 一档的 2 倍；拖到 15°，夹角 30°，对偶范数 1.22，长度 1.73；拖到 0°，梯度的第二个坐标是 0，sign 取 0，方向是 (1.00, 0.00)，读数和 $\ell_2$ 一档一样，是 1.00 和 0°。右边 $\ell_2$ 的曲线平在 1，$\ell_\infty$ 的是 $\cos\varphi + \sin\varphi$，45° 时最高，是 $\sqrt2$。这些都是 $h = 1$、梯度的 $\ell_2$ 长度为 1 的示意。
+      - **和 Lion 的关系。** Lion 的方向就是 $\ell_\infty$ 这一档的 $-\operatorname{sign}$，步长却固定是 $\eta$，每个坐标都走 $\eta$，一行 $n$ 个数的 $\ell_2$ 范数是 $\eta\sqrt n$，和梯度本身的大小无关。学习率要比 AdamW 的小，原因就在这里，见本页「面试追问」一节里讲从 AdamW 换算学习率的那道题。
+  - id: lion-code
+    type: 手撕
+    q: 手撕：Lion 的一步和按范数（$\ell_2$、$\ell_\infty$）的最速下降；`torch` 没有 Lion，怎样验证？
+    a: |
+      - **代码。**
+
+        ```python
+        import numpy as np
+
+        def lion_step(theta, g, m, lr, beta1=0.9, beta2=0.99, weight_decay=0.0):
+            c = beta1 * m + (1 - beta1) * g
+            update = np.sign(c)
+            m = beta2 * m + (1 - beta2) * g
+            return theta - lr * (update + weight_decay * theta), m
+
+        def steepest_step(g, norm, sharpness=1.0):
+            if norm == 'l2':
+                n2 = np.linalg.norm(g)
+                u = g / n2 if n2 > 0 else 0 * g
+            else:
+                u = np.sign(g)
+            return -(g @ u / sharpness) * u
+        ```
+
+      - **要点。** 先用旧的动量插值、取符号，再更新动量，两个 $\beta$ 不能对调；$\operatorname{sign}(0) = 0$，那个坐标这一步只剩衰减；衰减和 `torch` 2.12.0、2.15.0 的 AdamW 一样乘学习率，写在括号里（2302.06675 v4 的算法 2 和 Program 1）。最速下降先求方向 $u$，再乘上对偶范数 $g^\top u$、除以锐度；$\ell_\infty$ 的方向是 $\operatorname{sign}(g)$，不能再除以它的 $\ell_2$ 范数，否则步长差一个 $\sqrt k$。
+      - **怎样验证。** `torch` 2.12.0 和 2.15.0 都没有 Lion，测试照论文的式子和性质写：和逐行照抄的算法 2、Program 1 走 20 步一样；$\beta_1 = 0$ 时是 signSGD，$\beta_1 = \beta_2$ 时是 Signum；不带衰减时每个坐标正好走 $\eta$；梯度一直为 0 时权重是 $(1-\eta\lambda)^t\theta_0$；最速下降的一步在随机的候选里让二次模型最低，$\ell_\infty$ 的对偶范数等于枚举立方体的 $2^d$ 个顶点得到的最大值。
+papers:
+  - { title: "signSGD: Compressed Optimisation for Non-Convex Problems", arxiv: "1802.04434", year: 2018 }
+  - { title: "Symbolic Discovery of Optimization Algorithms", arxiv: "2302.06675", year: 2023 }
+  - { title: "Lion Secretly Solves Constrained Optimization: As Lyapunov Predicts", arxiv: "2310.05898", year: 2023 }
+  - { title: "Old Optimizer, New Norm: An Anthology", arxiv: "2409.20325", year: 2024 }
+  - { title: "Fantastic Pretraining Optimizers and Where to Find Them", arxiv: "2509.02046", year: 2025 }
+  - { title: "Sign-Based Optimizers Are Effective Under Heavy-Tailed Noise", arxiv: "2602.07425", year: 2026 }
+  - { title: "The Loss Does Not See the Basis, but Adam Does", arxiv: "2608.05136", year: 2026 }
+  - { title: "The Hidden Ratio in Adam: Stable Structure, Compression, and Sign Dynamics", arxiv: "2609.35392", year: 2026 }
+related: [sgd-momentum-adam, adamw-weight-decay]
+reviewed: false
+updated: 2026-12-21
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import SteepestExplorer from '@/components/viz/SteepestExplorer';
+
+## 直觉
+
+Adam 给每个坐标除以它自己梯度大小的平均，梯度方向稳定时每步在每个坐标上大约走 $\eta$，梯度来回变时走得更短。把这件事做到底，就只看梯度的符号，每个坐标总是正好走 $\eta$，这是 signSGD；先做动量、再取符号，是 Signum。<mark>Lion 是程序搜索找到的优化器：先把当前梯度和动量按 $\beta_1$ 插值、取符号，每个坐标走 $\pm\eta$，再按 $\beta_2$ 更新动量；它只存一份动量，衰减和 `torch` 2.12.0、2.15.0 的 AdamW 一样乘学习率。</mark>每个坐标都走满 $\eta$，Lion 一步的范数比 AdamW 的大，学习率要调小，weight decay 相应调大。
+
+符号更新也是一种最速下降。在 loss 的二次模型里选一步，范数用 $\ell_2$ 时最陡的方向是负梯度，用 $\ell_\infty$ 时是 $-\operatorname{sign}(g)$，沿它走一个单位，loss 的一阶近似下降 $\lVert g\rVert_1$。范数选得不同，「最陡」的方向就不同；按坐标取符号的方法因此依赖坐标基，把参数空间转一个角度，它走的方向不会跟着转。
+
+Adam 的更新式、梯度不变且比 $\epsilon$ 大得多时它接近符号更新，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。weight decay 乘学习率时每步的衰减和时间尺度，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。用 LionW 做 LoRA 和全量微调时最好的学习率差多少，见「LoRA：低秩更新、α/r 与合并回去」那一页。
+
+## 图示
+
+<SteepestExplorer client:visible />
+
+左边是二维的梯度 $g = (\cos\varphi, \sin\varphi)$（$\ell_2$ 长度是 1），圆是 $\ell_2$ 的单位球，正方形是 $\ell_\infty$ 的。实线是当前范数下单位球上和 $g$ 内积最大的方向 $u$，虚线是另一个范数的，末端带圆点的线是锐度 $h = 1$ 时最速下降的一步 $\Delta\theta = -(g^\top u/h)\,u$。右边是 $\varphi$ 从 0° 到 90° 时的对偶范数 $g^\top u$，$\ell_2$ 平在 1，$\ell_\infty$ 是 $\cos\varphi + \sin\varphi$。默认 $\varphi = 30°$、$\ell_2$，$u$ 和 $g$ 重合，一步的长度 1.00。切到 $\ell_\infty$，$u$ 跳到正方形的角 (1.00, 1.00)，和 $g$ 差 15°，一步的长度变成 1.93；拖到 45°，长度 2.00；拖到 0° 或 90°，$g$ 有一个坐标是 0，$u$ 落在正方形一条边的中点，和 $\ell_2$ 一样。
+
+<Callout type="warn">
+
+图是示意：二维、梯度的 $\ell_2$ 长度固定为 1、锐度 $h = 1$，不是在真实模型上测的。真实网络有成千上万个坐标，$\ell_\infty$ 那一步的 $\ell_2$ 长度可以是 $\ell_2$ 那一步的很多倍（各坐标一样大时是坐标数那么多倍）。Lion 也不用 $\lVert c_t\rVert_1/h$ 当步长，而是固定走 $\eta$。
+
+</Callout>
+
+## 推导
+
+**记号。** $\theta$ 是参数，$\theta_i$ 是它的第 $i$ 个坐标，$\theta_0$ 是初始化，$L$ 是 loss。$g_t$ 是第 $t$ 步的梯度（不标步数时写 $g$，$g_i$ 是它的第 $i$ 个坐标），$\eta$ 是学习率（第 $t$ 步是 $\eta_t$），$\lambda$ 是 weight decay 的系数。Lion 的 $m_t$ 是动量，也是它唯一的状态，$c_t$ 是取符号之前的插值，$\beta_1$ 管插值，$\beta_2$ 管动量；Adam 的 $m_t$、$v_t$、$\hat m_t$、$\hat v_t$、$\epsilon$ 和「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页一样，它的 $\beta_1$、$\beta_2$ 是 $m_t$、$v_t$ 的衰减系数，和 Lion 的同名，意思不同。$\operatorname{sign}$ 按坐标取符号，$\operatorname{sign}(0) = 0$。$\Delta\theta$ 是一步，$\Delta\theta^\star$ 是最优的一步，$h$ 是锐度（2409.20325 记作 $\lambda$），$\lVert\cdot\rVert$ 是一个范数，$\lVert\cdot\rVert_\dagger$ 是它的对偶范数，$\lVert\cdot\rVert_1$、$\lVert\cdot\rVert_2$、$\lVert\cdot\rVert_\infty$ 是 $\ell_1$、$\ell_2$、$\ell_\infty$ 范数。$u$ 是单位球上的方向，$s$ 是步长，$n$ 是坐标数，$k$ 是不为 0 的坐标数。图里的 $\varphi$ 是梯度的方向角。
+
+**Lion 的一步。** 2302.06675 v4 附录 A 的算法 2：
+
+$$
+\begin{aligned}
+c_t &= \beta_1 m_{t-1} + (1-\beta_1)\, g_t \\
+\theta_t &= \theta_{t-1} - \eta_t\big(\operatorname{sign}(c_t) + \lambda\,\theta_{t-1}\big) \\
+m_t &= \beta_2 m_{t-1} + (1-\beta_2)\, g_t
+\end{aligned}
+$$
+
+$\beta_1 = 0$ 时 $c_t = g_t$，是 signSGD；$\beta_1 = \beta_2$ 时 $c_t = m_t$，是 Signum（1802.04434 的算法 1、2）。不算衰减时每个坐标走 $\eta_t$ 或者不动，一步的 $\ell_2$ 范数是 $\eta_t\sqrt k$。
+
+**最速下降。** 2409.20325 v2 的命题 1：
+
+$$
+\begin{aligned}
+\Delta\theta^\star &= \arg\min_{\Delta\theta}\ g^\top\Delta\theta + \tfrac{h}{2}\lVert\Delta\theta\rVert^2 \\
+&= -\frac{\lVert g\rVert_\dagger}{h}\ \arg\max_{\lVert u\rVert = 1} g^\top u
+\end{aligned}
+$$
+
+写 $\Delta\theta = -s\,u$、$\lVert u\rVert = 1$、$s \ge 0$，目标是 $-s\,g^\top u + \tfrac{h}{2}s^2$。对 $u$ 取最大是 $\lVert g\rVert_\dagger$（对偶范数的定义），再对 $s$ 求最小，$s = \lVert g\rVert_\dagger/h$，最小值是 $-\lVert g\rVert_\dagger^2/(2h)$。两种范数下：
+
+$$
+\begin{aligned}
+\lVert u\rVert_2 = 1 &:\quad \Delta\theta^\star = -g/h \\
+\lVert u\rVert_\infty = 1 &:\quad \Delta\theta^\star = -(\lVert g\rVert_1/h)\operatorname{sign}(g)
+\end{aligned}
+$$
+
+$\ell_\infty$ 的单位球上 $\lvert u_i\rvert \le 1$，$g^\top u = \sum_i g_i u_i$ 每一项都取 $u_i = \operatorname{sign}(g_i)$ 时最大，最大值 $\sum_i \lvert g_i\rvert = \lVert g\rVert_1$（命题 2）。$\lVert g\rVert_2 \le \lVert g\rVert_1 \le \sqrt k\,\lVert g\rVert_2$，所以 $\ell_\infty$ 这一步的 $\ell_2$ 长度 $\lVert g\rVert_1\sqrt k/h$ 是 $\ell_2$ 那一步的 $\sqrt k$ 到 $k$ 倍。Adam 的 $\beta_1 = \beta_2 = 0$、$\epsilon = 0$ 时一步是 $\eta\, g/\lvert g\rvert = \eta\operatorname{sign}(g)$，方向和 $\ell_\infty$ 的一样，步长固定是 $\eta$。Lion 不算衰减的一步是 $h = \lVert c_t\rVert_1/\eta_t$ 时 $c_t$ 的 $\ell_\infty$ 最速下降。
+
+**约束。** $\lvert\theta_i\rvert > 1/\lambda$ 时 $\lvert\lambda\theta_i\rvert > 1$，括号里的 $\operatorname{sign}(c_{t,i}) + \lambda\theta_i$ 和 $\theta_i$ 同号，这一步把 $\lvert\theta_i\rvert$ 往回拉（学习率小的时候）。2310.05898 v7 证明的是更强的结论，Lion 在 $\lVert\theta\rVert_\infty \le 1/\lambda$ 的约束下最小化 $L$，前提是连续时间（常微分方程）的定理里方程的两个系数的乘积不超过 1（论文把它离散成 Lion 时 $\beta_1$ 等于 1 减这个乘积，所以不是步长的条件），离散时间的定理要求 $L$ 的梯度 Lipschitz 连续、$0 < \beta_1 < \beta_2 < 1$，分析的是衰减项用 $\lambda\theta_t$ 代替 $\lambda\theta_{t-1}$ 的隐式写法。
+
+## 手撕
+
+NumPy，本页的手撕题。`lion_step` 是 Lion 的一步（2302.06675 v4 的算法 2），返回新的参数和动量；`steepest_step` 是锐度为 $h$ 时 `'l2'` 或 `'linf'` 范数下的最速下降（2409.20325 v2 的命题 1、2）。守卫用到文件开头的 `_check_lr`、`_check_betas`、`_check_wd`、`_check_norm`、`_check_sharpness`（学习率和锐度是正的有限数，$\beta_1$、$\beta_2$ 在 $[0, 1)$ 里，weight decay 是非负的有限数，范数只能是 `'l2'` 或 `'linf'`），锐度的报错和图的 `src/lib/steepest.ts` 一样（另外四个守卫图里没有对应的），只用 `numpy` 和 `math`。`torch` 2.12.0 和 2.15.0 都没有 Lion，测试按论文的式子和性质核对。
+
+<AnnotatedCode src="optimization/lion.py" region="main" />
+
+测试（`solutions/optimization/test_lion.py`）核对：和逐行照抄的 2302.06675 v4 算法 2、Program 1 走 20 步一样（固定种子的梯度，五组学习率、$\beta_1$、$\beta_2$、$\lambda$，含默认的 0.9、0.99，§4.4 的 0.95、0.98 和两个 $\beta$ 都是 0），默认值也对；两个 $\beta$ 对调以后第 1 步一样、之后分开，动量正好是 $\beta_2$ 的指数移动平均，一步里取的是插值的符号，不是新动量的符号；不带衰减时每个坐标正好走 $\eta$，$\operatorname{sign}(0)$ 的坐标只剩衰减，梯度一直为 0 时权重是 $(1-\eta\lambda)^t\theta_0$，§5 的 `ViT` 例子两边每步的衰减一样，不改调用者的数组；$\beta_1 = 0$ 时是 signSGD、$\beta_1 = \beta_2$ 时是 Signum；Lion 的一步是 $h = \lVert c_t\rVert_1/\eta$ 时 $c_t$ 的 $\ell_\infty$ 最速下降；最速下降的闭式（锐度取 1、2、0.5），零梯度和空的梯度；二维、三维和六维里最优的一步让二次模型最低、最小值是 $-\lVert g\rVert_\dagger^2/(2h)$（和固定种子的 3000 个随机候选比），$\ell_\infty$ 的对偶范数等于 1 到 8 维立方体顶点里最大的内积；带衰减的 Lion 在一个二次函数上停在 2310.05898 的框边上，不带衰减时走到最小点；守卫的两侧（报错里的数照 TypeScript 的 `String` 打印）；图的孪生函数的守卫和 `src/lib/steepest.ts` 一样，开关接受 1.0；图里每个角度、两种范数的读数和 `src/lib/steepest.ts` 逐个对上，没有读数挨着四舍五入的中点。
