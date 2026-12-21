@@ -84,6 +84,16 @@ test('the 对比 answer reads the four clocks at m = 48 and n = 0', async ({ pag
     '训练时只到 0.48 弧度',
     '频率乘上约 0.607',
     '有 21 对转了 32 圈以上',
+    '2^{-1/3} \\approx 0.79',
+    '转过约 0.60 弧度',
+    '时约 1.14）',
+    '（论文对 LLaMA 拟合的式子，',
+    '相邻两个位置的夹角从 1 弧度变成 0.5 弧度',
+    '最左边的钟转了 7.64 圈',
+    '后三个都没转满一圈',
+    '后三个都不到 1 圈',
+    'YaRN 的论文转述 2023 年 bloc97 的帖子，说不微调时它比 PI 扩得好得多（v3 附录 A.2）',
+    '用它微调反而不如 PI（它自己的表 5 里只在目标长度 32768 上是这样）',
   ])
     await expect(body, s).toContainText(s);
   await expect(body).toContainText('见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页。');
@@ -95,17 +105,31 @@ test('the answers and the derivation point to the new pages, prefix-caching and 
   const BASE = '「RoPE 的 base 与训练长度：调大 base、base 的下界与 PoSE」那一页';
   await expect(q('rope-wavelength')).toContainText(`调大以后能外推多远，见${BASE}。`);
   await expect(q('rope-relative-proof')).toContainText('分数不一定随距离衰减');
+  await expect(q('rope-relative-proof')).toContainText('整个模型的输出也不变（不算浮点舍入的差别）');
   await expect(q('rope-qk-not-v')).toContainText('见「Prefix caching：radix tree、前缀命中与驱逐」那一页「面试追问」一节里讲为什么只能是前缀的那道题。');
   await expect(q('rope-qk-not-v')).toContainText('见「KV 分层缓存与卸载：显存、主机内存与固态硬盘」那一页。');
   await expect(q('rope-qk-not-v')).toContainText('见「MHA / MQA / GQA / MLA」那一页「面试追问」一节里讲 MLA 为什么要单独处理 RoPE 的那道题');
+  await expect(q('rope-qk-not-v')).toContainText('哪些维度带位置、KV cache 里存的是什么，见「partial RoPE：只给一部分维度加位置」那一页。');
+  await expect(q('rope-partial')).toContainText('NeoX 式（只转一部分）。');
+  await expect(q('rope-partial')).toContainText('DeepSeek-V2 另加每个 head 64 维带 RoPE 的 query 和所有 head 共享的 64 维 key');
   await expect(q('rope-partial')).toContainText('KV cache 里带位置的是哪一部分，见「partial RoPE：只给一部分维度加位置」那一页。');
   await expect(q('rope-impl-layout')).toContainText(`见${BASE}「面试追问」一节里讲位置用 BF16 存的那道题。`);
+  await expect(q('rope-impl-layout')).toContainText('（v4.48.0 到 v5.27.1 的发布版本里没有这个脚本）');
+  await expect(q('rope-impl-layout')).toContainText('.transpose(1, 2).reshape(dim1, dim2)');
+  await expect(q('rope-impl-layout')).toContainText('NeoX 式的前后两半配对');
+  await expect(q('rope-long-context-plan')).toContainText(`2407.21783；见${BASE}）`);
+  await expect(q('rope-long-context-plan')).toContainText('从 4k 扩到 64k 和 128k');
+  await expect(q('rope-long-context-plan')).toContainText('PG19 上微调 400 步');
+  await expect(q('rope-long-context-plan')).toContainText('这四项短上下文的 benchmark 和原来的 Llama 2 相比掉得很少（2309.00071 v3 §4.1、§4.4 表 3；见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页）。');
   await expect(q('rope-long-context-plan')).toContainText('见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。');
   const prose = page.locator('.prose');
   for (const s of [
     '见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页。',
     `调大 base 再在更长的序列上训，见${BASE}。`,
     '只给一部分维度加 RoPE 的做法，见「partial RoPE：只给一部分维度加位置」那一页。',
+    '不一定随距离变小（2410.06205 命题 3.2）',
+    '检查八件事',
+    '是 value（不旋转），',
   ])
     await expect(prose, s).toContainText(s);
   await expect(prose).not.toContainText('第二阶段');
