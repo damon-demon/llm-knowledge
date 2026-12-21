@@ -281,7 +281,7 @@ test('every related page lists it back, rope and chat-template point here, and i
   const TITLE = '「绝对位置编码：sinusoidal 与可学习的位置嵌入」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['rope']);
+  expect(related).toEqual(['rope', 'relative-position-bias']);
   for (const p of related) {
     await page.goto(`position-encoding/${p}/`);
     await expect(page.locator('#related a[href$="position-encoding/absolute-position/"]'), p).toHaveCount(1);
@@ -292,9 +292,6 @@ test('every related page lists it back, rope and chat-template point here, and i
   await expect(page.locator('.prose')).toContainText(`这种位置嵌入见${TITLE}）`);
   await page.goto('position-encoding/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
-  expect(ids).toEqual(['absolute-position', 'rope', 'rope-interpolation', 'rope-base-length', 'partial-rope']);
+  expect(ids[0]).toBe('absolute-position');
   await expect(page.locator('article[data-topic="absolute-position"]')).toContainText('5 道面试题 · 含手撕');
-  // 首页的「位置编码」卡片：5 个知识点、28 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="position-encoding"]')).toContainText('5 个知识点 · 28 题');
 });

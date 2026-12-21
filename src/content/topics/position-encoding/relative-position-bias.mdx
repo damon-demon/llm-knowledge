@@ -1,0 +1,196 @@
+---
+title: 相对位置与注意力偏置：Shaw、T5 bias 与 ALiBi
+module: position-encoding
+order: 2
+summary: 相对位置的办法不给每个位置一个向量，而是在注意力里直接用两个位置隔多远。Shaw 等给 key 和 value 加一个按偏移查表的向量，偏移超过 k 就截断；Dai 等把分数的四项改写成只含相对位置；T5 给每个头、每个距离桶学一个标量加在 logit 上，32 个桶按对数分到 128；ALiBi 不学位置参数，第 h 个头减去一个固定斜率乘上距离。偏置只看距离，比训练更长的位置也有定义；代价是远处的权重被压得很小（ALiBi）或者都挤进同一个桶（T5）。
+keyPoints:
+  - 'Shaw 等（1803.02155 §3.2）：偏移 $j - i$ 截断到 $[-k, k]$，key 和 value 各学一张 $2k + 1$ 行的表，加到 $x_jW^K$、$x_jW^V$ 上；base 模型取 $k = 16$。论文假设远处精确的相对位置没有用，并说截断让模型能用到训练时没见过的长度。v2 §4.3 的表 2（base 模型、不加绝对位置，英德翻译的开发集 newstest2013）里 $k \ge 2$ 以后 `BLEU` 差别不大，论文说多层 encoder 可能把精确的相对位置传到截断距离以外。'
+  - '`Transformer-XL`（1901.02860 §3.3）要跨段复用隐状态，绝对位置会让两段的位置分不开；它把 query 和 key 的点积展开成四项，其中 key 的位置换成不学的 sinusoidal $R_{i-j}$，query 的位置换成两个可学的向量 $u$、$v$。'
+  - 'T5（1910.10683 §2.1）：每个头给每个距离桶学一个标量，加到 logit 上；32 个桶的宽度按对数增长、到 128 为止，再远的都在同一个桶，所有层共用这组标量。分桶的细节是 `transformers` v5.27.1 的代码：decoder 单向，32 个桶都给往回的距离，前 16 个一个距离一个桶，后 16 个按对数分到 128；encoder 双向，两边各分 16 个（每边前 8 个一个距离一个桶），偏移 0 算在往回的一边，key 在后面的一边只用到 15 个。'
+  - 'ALiBi（2108.12409 §3）：网络里不加任何位置嵌入，第 $h$ 个头给距离 $i - j$ 加 $-m_h(i - j)$，$H$ 个头时 $m_h = 2^{-8h/H}$，8 个头就是 $1/2$ 到 $1/256$；斜率固定不学。论文把这条规则写成对任意头数都适用，但只训练过 8 头和 16 头的模型；作者的代码（commit 4b92f28）只在头数是 2 的幂时照它算，别的头数另有补法（见本页「面试追问」一节里算斜率的那道题）。'
+  - 'ALiBi 的摘要说，1.3B 参数的模型在长度 1024 上训练、外推到 2048，困惑度和在 2048 上训练的 sinusoidal 模型一样，训练快 11%、显存省 11%。FlashAttention 从 v2.4 起接受 `alibi_slopes`，斜率由调用方给。'
+stats:
+  - { value: "33", label: "Shaw 等的 base 模型 k = 16 时每张相对位置表的行数 2k + 1" }
+  - { value: "32 / 128", label: "T5 的桶数和最远的距离，超过 128 的都落进最后一个桶" }
+  - { value: "1/2 … 1/256", label: "8 个头时 ALiBi 的斜率，每个是前一个的一半" }
+questions:
+  - id: relbias-ways
+    type: 概念
+    q: 相对位置有哪几种进到注意力里的方式？Shaw、`Transformer-XL`、T5 和 ALiBi 各加在哪里？
+    a: |
+      - **加在 key 和 value 上的向量。** Shaw 等（1803.02155 §3.1）给每对位置一条边 $a^K_{ij}$、$a^V_{ij}$，分数里用 $x_jW^K + a^K_{ij}$（式 4）、输出里用 $x_jW^V + a^V_{ij}$（式 3）。$a_{ij}$ 只看偏移 $j - i$，截断到 $[-k, k]$，每张表只有 $2k + 1$ 行。base 模型取 $k = 16$，每层每个头各一张；big 模型取 $k = 8$。
+      - **把分数的四项改写成相对的。** `Transformer-XL`（1901.02860 §3.3）把绝对位置时 query 和 key 的点积展开的四项里 key 的位置换成 $R_{i-j}$（不学的 sinusoidal），query 的位置换成可学的 $u$、$v$，内容和位置的 key 各用一个矩阵。论文说 Shaw 的写法只有其中两项。
+      - **logit 上加一个学出来的标量。** T5（1910.10683 §2.1）每个头给每个距离桶学一个数，加到算注意力权重的 logit 上；32 个桶按对数分到 128，论文说所有层共用这组参数。
+      - **logit 上加一个固定的线性偏置。** ALiBi（2108.12409 §3）不学，第 $h$ 个头加 $-m_h\cdot(i - j)$，网络里任何地方都不加位置嵌入。
+      - **乘一个旋转。** RoPE 不加东西，按位置旋转 query 和 key，分数里位置只以 $i - j$ 出现，见「RoPE 旋转位置编码」那一页。PaTH 的论文（2505.16381 §2.1）把 sinusoidal 和 ALiBi 归为加性的位置编码，RoPE 是乘性的。
+  - id: relbias-xl
+    type: 概念
+    q: 为什么 `Transformer-XL` 必须用相对位置？它改写后的四项各是什么意思？
+    a: |
+      - **跨段复用隐状态。** `Transformer-XL` 把上一段的隐状态缓存下来给下一段用。论文 §3.3 说，如果还用绝对位置编码，每一段的输入加的都是同一组位置编码，模型分不出上一段和这一段里同一个位置上的 token 差了一整段，性能会大幅下降。所以它只在每一层的注意力分数里放相对位置，不放在输入嵌入上；论文说绝对位置能从相对距离递归地恢复出来。
+      - **四项。** 记 $E_{x_i}$ 是第 $i$ 个 token 的嵌入，$W_q$ 是 query 的投影，$W_{k,E}$、$W_{k,R}$ 是内容和位置各自的 key 投影，改写后的分数是
+
+        $$
+        \begin{aligned}
+        A^{\text{rel}}_{i,j} ={}& E_{x_i}^\top W_q^\top W_{k,E}\, E_{x_j} \\
+        &+ E_{x_i}^\top W_q^\top W_{k,R}\, R_{i-j} \\
+        &+ u^\top W_{k,E}\, E_{x_j} \\
+        &+ v^\top W_{k,R}\, R_{i-j}
+        \end{aligned}
+        $$
+
+        论文说四项依次是按内容寻址、和内容有关的位置偏置、全局的内容偏置、全局的位置偏置。$u$、$v$ 换掉了原来第三、四项里 query 那一侧的位置；论文的理由是，换成 $u$ 以后这个 query 向量对所有 query 位置都一样，对不同词的注意偏好就不随 query 的位置变，$v$ 同理。
+      - **和 Shaw 的区别。** 论文说 Shaw 的写法只有前两项，而且把 $W_{k,R}R$ 合成一个可学的矩阵，丢掉了 sinusoidal 的归纳偏好；`Transformer-XL` 的 $R$ 用 sinusoidal，论文说这样在某个记忆长度上训练的模型，评估时用的记忆可以是训练时的好几倍。
+      - **代价。** 直接算要对每一对 $(i, j)$ 算 $W_{k,R}R_{i-j}$，和长度成平方；$i - j$ 只有 0 到序列长度这么多种取值，论文的附录 B 把它降到线性。
+  - id: relbias-alibi-calc
+    type: 计算
+    q: 8 个头的 ALiBi 斜率是多少？16 个头、12 个头呢？内容分数都一样时，第 1 个头和第 8 个头上距离 100 的 key 的权重是距离 0 的多少？
+    a: |
+      - **8 个和 16 个头。** 论文 §3 写的是 8 个头时 $1/2, 1/4, \dots, 1/256$；16 个头时把相邻两个取几何平均，从 $2^{-0.5}$ 开始、公比也是 $2^{-0.5}$，到 $2^{-8}$；$H$ 个头时从 $2^{-8/H}$ 开始、公比是它本身，最后一个头总是 $2^{-8}$。
+      - **12 个头。** 照论文 §3 的一般规则，12 个头时首项和公比都是 $2^{-2/3}$，12 个斜率从 $2^{-2/3}$ 到 $2^{-8}$。但论文只训练了 8 头和 16 头的模型，作者的代码（`ofirpress/attention_with_linear_biases`，commit 4b92f28）在头数不是 2 的幂时不用这条规则，注释说这个函数有些好性质只在头数是 2 的幂时成立。它和 `transformers` v5.27.1 的 `BLOOM` 实现先取不超过头数的最大的 2 的幂 $c = 8$ 的 8 个斜率，再从 16 个头的斜率里隔一个取一个，补上 4 个。结果是 $2^{-1}, \dots, 2^{-8}$ 后面接 $2^{-0.5}, 2^{-1.5}, 2^{-2.5}, 2^{-3.5}$，补的排在后面，不插在中间。
+      - **距离 100。** 偏置是 $-100\,m_h$，内容分数一样时两个 key 的权重之比是 $e^{-100m_h}$。第 1 个头 $m_1 = 1/2$，比是 $e^{-50} \approx 1.9\times10^{-22}$，几乎看不到；第 8 个头 $m_8 = 1/256$，比是 $e^{-0.39} \approx 0.68$，还看得很清楚。所以斜率大的头只看近处，斜率小的头看得远。
+      - **会不会下溢。** 内容分数都一样时，第 1 个头上距离 $n$ 和距离 0 的权重之比是 $e^{-n/2}$。FP32 能表示的最小正数是次正规数 $2^{-149} \approx 1.4\times10^{-45}$，$e^{-104}$ 已经不到它的一半，减去最大值再取指数时舍入成 0，所以距离 208 以后这个头的权重严格为 0（这一步是按式子推的，距离 208 本身也是 0）。如果 kernel 把次正规数清零，$e^{-n/2} < 2^{-126}$ 的距离就已经是 0，也就是从距离 175 起。
+      - **追问：线性偏置一直往下减，远处的 key 会不会完全看不见？** 2026 年的 2608.03994（5 位作者，只看了摘要）：摘要说，ALiBi 线性增长的偏置最终会在浮点精度下下溢，让很大一部分注意力权重变成 0，受影响的头部分地「失明」。摘要说，他们形式化了每个头失明的距离，在预训练好的 ALiBi 模型里确认了这个现象，还用改过的斜率和四种缓解办法（单独用和组合起来用）预训练了 1.48 亿参数的 decoder。摘要说，用截断防止下溢以后，下游基准和联想检索上的表现不变，说明下溢不一定让 ALiBi 模型变差；摘要说，换成对数距离加显式的斜率明显改善了联想检索，在训练长度以外尤其如此。上面摘要说的是 v2；v1 的摘要说，这种失效会明显损害 token 检索，对标准的 decoder 基准影响很小。
+  - id: relbias-compare
+    type: 对比
+    q: 对照本页「图示」一节，T5 的分桶偏置和 ALiBi 的线性偏置有什么不同？哪个更能用到比训练更长的序列？
+    a: |
+      - **T5。** 学出来的标量，每个头一组。论文只说 32 个桶的宽度按对数增长到 128、再远的都在同一个桶；`transformers` v5.27.1 的代码里，decoder 是单向的，32 个桶都给往回的距离，前一半一个距离一个桶，encoder 是双向的，两边各分 16 个，偏移 0 算在往回的一边。同一版代码的注释说，近处的桶小、远处的桶大、超过最远距离的都在同一个桶，这样应当能在比训练更长的序列上推广得更平滑。论文说一层对 128 以外的距离不敏感，但后面的层能组合前面层的局部信息，对更远的偏移变得敏感。`transformers` v5.27.1 的 T5 只在每个栈的第一层建这张表，后面的层复用算好的偏置，交叉注意力不加。
+      - **ALiBi。** 不学，偏置随距离线性下降，斜率按头固定。摘要说 1.3B 参数的模型在长度 1024 上训练、外推到 2048，困惑度和在 2048 上训练的 sinusoidal 模型一样。`BLOOM`（2211.05100 §3.2.3）说选它还因为它们的实验（Le Scao 等，2022）里，ALiBi 在原来的长度上也训练得更平稳、下游更好，胜过可学习的和 rotary 的位置嵌入；`MPT-7B` 的博客（2023 年 5 月 5 日）说它的 StoryWriter 版本在 books3 里的小说的 65k token 片段上微调了 2500 步，他们的测试里最多外推到 84k token。
+      - **外推的方式不同。** T5 在 128 以外偏置是一个常数，远处的 key 之间没有区别；ALiBi 把远处压得越来越小，`xPos` 的论文（2212.10554 v1 §2.3）说它像一个软的滑动窗口，缺了长距离的依赖。ALiBi 自己的附录 B.2（v2；v1 在 §5）在 WikiText-103 的开发集上改用步长 1 的滑动窗口评估，验证长度超过训练长度以后困惑度基本持平、不再下降，论文推测外推时的提升主要来自开头缺上下文的预测变少，而不是用上了更长的上下文。
+      - **在图上看。** 默认 ALiBi、第 4 个头：最后一行的柱子一根比一根矮，距离 0 的权重 0.070、距离 31 的 0.010，一半的权重落在距离 9 以内。切到「T5 分桶」：距离 0 到 15 的偏置和 ALiBi 一样（权重因为分母不同略有差别，第 4 个头距离 0 是 0.069），从 16 起矩阵最后一行里同一个桶的几格颜色一样，柱子 16 到 18 一样高，柱子下面的短线标出 16、19、21、24、27、31 这几个桶的起点。拖动第几个头（两种方法下这两个数一样）：第 1 个头一半的权重落在距离 1 以内，第 8 个头要到 15。
+      - **追问：调好温度以后，ALiBi 还比 RoPE 外推得好吗？** 2026 年的 2611.31113（1 位作者，只看了摘要）：摘要说，在没有 FP32 主权重的纯 BF16 训练里，基线在训练长度以外不准 37% 到 58%（摘要的「不准」是 logits 乘上一个标量变尖以后困惑度能挽回的比例），分块稀疏预训练、注意力 dropout 和 ALiBi 看起来好 6% 到 35%。摘要说，每个模型、每个长度调一次温度以后，这三种优势都没有了，ALiBi 落后 RoPE 5%。摘要没有直接说这组比较用的模型规模，也没有说 6% 到 35% 和 5% 是哪个指标上的差。温度怎样影响扩展方法的比较，见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页。
+  - id: relbias-content
+    type: 开放
+    q: 这些偏置只看距离、不看内容。想让位置也跟着内容变，或者让偏置随距离变化的形状更灵活，有哪些做法？
+    a: |
+      - **按内容数位置。** CoPE（2405.18719 §4）用门 $g_{ij} = \sigma(q_i^\top k_j)$（$\sigma$ 是 sigmoid）决定一个 key 算不算数，位置是门的累加 $p_{ij} = \sum_{t=j}^{i} g_{it}$，门全是 1 时就是普通的相对位置 $i - j + 1$。摘要说这样能按第几个词、名词或句子寻址，能做选择性复制、计数和 Flip-Flop 这些常见位置编码做不了的任务。v2 附录的式 10 还有一个 ALiBi 式的版本，把 $p_{ij}$ 乘上每个头训练前定好的斜率加在 logit 上；论文在 Wikitext-103 上用 ALiBi 推荐的斜率试了，结果变差，和绝对位置编码差不多。
+      - **按内容旋转。** PaTH（2505.16381 §2）把 RoPE 的固定旋转换成和输入有关的类 Householder 变换 $I - \beta_t w_t w_t^\top$（$w_t$ 是一个向量，$\beta_t = 2\,\mathrm{sigmoid}(\cdot) \in (0, 2)$，都由第 $t$ 个位置的输入算出），分数里乘上从 $j + 1$ 到 $i$ 这些矩阵的连乘。§2.1 把乘性的位置编码写成这种连乘，每一步都乘同一个固定的分块旋转时就是 RoPE；PaTH 的矩阵是单位阵加一个秩一项，不是 RoPE 那样的旋转。论文给了 FlashAttention 式的分块算法，v2 的摘要说能通过继续预训练把预训练好的 RoPE 模型转成 PaTH。
+      - **把偏置函数学出来。** `FIRE`（2310.04418 v2 §3.2 式 4）的偏置是 $f_\theta\big(\psi(i-j)/\psi(\max\{L, i\})\big)$，$f_\theta$ 是一个小 MLP，$\psi$ 单调递增，阈值 $L > 0$ 可学；主要实验取 $\psi(x) = \log(\kappa x + 1)$，$\kappa > 0$ 也可学（论文写作 $c$）。定理 3.1（v2 §3.3）是存在性的结果，对任意给定的长度 $L_0$，存在某种 $\psi$、$L$ 和 MLP 的取法，使它在 $0 < j \le i \le L_0$ 上和 T5、ALiBi、`KERPLE` 或 Sandwich 的偏置完全相等。
+      - **换一个核函数。** `KERPLE`（2205.09921 v2 §4）的对数变体是一个常数减去 $r_1\log(1 + r_2|i - j|)$（$r_1$、$r_2 > 0$ 是学的参数，常数在 softmax 里会消掉）；论文说偏置核取三角核（常数减去 $|i - j|$）时就退化成 ALiBi。
+      - **追问：上下文越来越长时，注意力会不会被摊薄？** 2026 年的 2611.01472（1 位作者，只看了摘要）：摘要说，他们研究一种只用当前和更早的行的非平衡最优传输算子，分数有界、平衡强度固定且小于 1 时，随着上下文变长，它的不动点分给任何固定窗口的权重趋于 0；他们按能不能防止这种摊薄给位置编码分类。摘要说，预注册的实验用 2500 万和 1 亿参数的语言模型，这个算子的损失外推比 softmax 好，探索性的比较则更偏向一个显式的距离偏置，代价小得多。
+  - id: relbias-code
+    type: 手撕
+    q: 手撕：ALiBi 的斜率（包括头数不是 2 的幂的情况）和带因果 mask 的偏置矩阵，再写 T5 的分桶。
+    a: |
+      - **代码。**
+
+        ```python
+        import math
+        import numpy as np
+
+        def alibi_slopes(n):
+            def pow2(n):
+                start = 2.0 ** (-8.0 / n)
+                return [start ** (k + 1) for k in range(n)]
+            if n & (n - 1) == 0:
+                return np.array(pow2(n))
+            c = 2 ** math.floor(math.log2(n))
+            return np.array(pow2(c) + pow2(2 * c)[0::2][: n - c])
+
+        def alibi_bias(T, slopes):
+            i, j = np.arange(T)[:, None], np.arange(T)[None, :]
+            bias = -np.asarray(slopes)[:, None, None] * (i - j)
+            return np.where(j <= i, bias, -np.inf)
+
+        def t5_bucket(rel, bidirectional, num_buckets=32, max_distance=128):
+            rel = np.asarray(rel)
+            out = np.zeros_like(rel)
+            if bidirectional:
+                num_buckets //= 2
+                out += (rel > 0) * num_buckets
+                n = np.abs(rel)
+            else:
+                n = np.maximum(-rel, 0)
+            me = num_buckets // 2
+            r = np.log(np.maximum(n, me) / me) / math.log(max_distance / me)
+            large = np.minimum(me + np.floor(r * (num_buckets - me)), num_buckets - 1)
+            return out + np.where(n < me, n, large.astype(n.dtype))
+        ```
+
+      - **要点。** 头数是 2 的幂时斜率从 $2^{-8/H}$ 开始、公比也是它；不是 2 的幂时先取不超过头数的最大的 2 的幂 $c$ 那一组，补的斜率来自 $2c$ 个头的那一组、隔一个取一个，接在后面。偏置是 $-m_h(i - j)$，距离越远减得越多，符号写反就成了越远越重要；$j > i$ 的位置是 $-\infty$。T5 的 `rel` 是 key 的位置减 query 的位置，单向时只看往回的距离 $\max(-\text{rel}, 0)$，一个距离一个桶的边界是桶数的一半，对数那一段要和最后一个桶取小。
+      - **怎样验证。** 8 个头的斜率是 $2^{-1}$ 到 $2^{-8}$，12 个头的最后四个是 $2^{-0.5}$ 到 $2^{-3.5}$；偏置矩阵的对角线是 0、对角线以上是 $-\infty$；decoder 的分桶在距离 0 到 15 是距离本身，16 到 18 是第 16 号桶，113 起都是第 31 号；encoder 里 key 在后面的偏移 1 到 7 是第 17 到 23 号桶，第 16 号桶在 encoder 里用不到（偏移 0 落进第 0 号）；内容分数一样时，ALiBi 一行的权重按 $e^{-m_h}$ 成等比。
+papers:
+  - { title: "Self-Attention with Relative Position Representations", arxiv: "1803.02155", year: 2018 }
+  - { title: "Transformer-XL: Attentive Language Models Beyond a Fixed-Length Context", arxiv: "1901.02860", year: 2019 }
+  - { title: "Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer", arxiv: "1910.10683", year: 2019 }
+  - { title: "Train Short, Test Long: Attention with Linear Biases Enables Input Length Extrapolation", arxiv: "2108.12409", year: 2021 }
+  - { title: "KERPLE: Kernelized Relative Positional Embedding for Length Extrapolation", arxiv: "2205.09921", year: 2022 }
+  - { title: "BLOOM: A 176B-Parameter Open-Access Multilingual Language Model", arxiv: "2211.05100", year: 2022 }
+  - { title: "A Length-Extrapolatable Transformer", arxiv: "2212.10554", year: 2022 }
+  - { title: "Functional Interpolation for Relative Positions Improves Long Context Transformers", arxiv: "2310.04418", year: 2023 }
+  - { title: "Contextual Position Encoding: Learning to Count What's Important", arxiv: "2405.18719", year: 2024 }
+  - { title: "PaTH Attention: Position Encoding via Accumulating Householder Transformations", arxiv: "2505.16381", year: 2025 }
+  - { title: "When Attention Goes Blind: Numerical Failure in ALiBi Positional Encodings", arxiv: "2608.03994", year: 2026 }
+  - { title: "Attention Temperature Confounds Zero-Shot Context Extension", arxiv: "2611.31113", year: 2026 }
+  - { title: "Causal Optimal-Transport Attention: Positional Priors and Length Extrapolation", arxiv: "2611.01472", year: 2026 }
+related: [absolute-position, rope-interpolation]
+reviewed: false
+updated: 2026-12-20
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RelBiasExplorer from '@/components/viz/RelBiasExplorer';
+
+## 直觉
+
+绝对位置编码给每个位置一个向量，加在输入上；相对位置的办法跳过这一步，在注意力里直接用 query 和 key 隔多远。最早的 Shaw 等给每个偏移学一个向量，加到 key 和 value 上；`Transformer-XL` 把分数拆成四项，只留相对的位置。后来越来越简单：T5 给每个距离桶学一个标量，加到 logit 上；ALiBi 连学都不学，按距离线性地往下减。
+
+<mark>偏置只看距离 $i - j$，不看绝对位置，训练时没见过的位置也有定义；代价是远处被压得很小（ALiBi）或者都挤进同一个桶（T5）。</mark>绝对位置编码见「绝对位置编码：sinusoidal 与可学习的位置嵌入」那一页。FlashAttention 从 v2.4.0 起接受调用方给的 `alibi_slopes`，按它的说明在分数上加 $-m_h$ 乘上 query 和 key 的距离；分块和 online softmax 本身见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。
+
+## 图示
+
+<RelBiasExplorer client:visible />
+
+左边是 32 个位置、8 个头的因果注意力里一个头的偏置矩阵，每格的填色比例是 $e^{\text{偏置}}$：对角线上偏置是 0，填满；离对角线越远填得越少（T5 分桶时同一个桶里的几格一样；填色比例取三位小数，斜率大的头远处会相同或是 0，ALiBi 第 1 个头从距离 16 起、第 2 个头在距离 31 已经不填）。默认 ALiBi、第 4 个头（斜率 $1/16$）：框出的最后一行在内容分数都一样时，距离 0 的权重是 0.070、距离 31 的是 0.010，一半的权重落在距离 9 以内。拖到第 1 个头，斜率 $1/2$，一半的权重落在距离 1 以内；第 8 个头斜率 $1/256$，要到距离 15。切到「T5 分桶」，距离 0 到 15 的偏置和 ALiBi 一样（权重因为分母不同略有差别），16 到 31 只分到 6 个桶，同一个桶里的柱子一样高。
+
+<Callout type="warn">
+
+ALiBi 的矩阵和柱子按 $m_h = 2^{-h}$ 精确算出。T5 每个桶的偏置是学出来的，图里取 $-m_h$ 乘上这个桶里最近的距离，只是示意：它只说明哪些距离共用一个偏置，不代表训练出来的值。
+
+</Callout>
+
+## 推导
+
+**记号。** $i$ 是 query 的位置，$j$ 是 key 的位置，因果注意力里 $j \le i$；$x_i$ 是第 $i$ 个位置的输入，$W^Q$、$W^K$、$W^V$ 是投影，$d_z$ 是每个头的维数；$q_i$ 是位置 $i$ 的 query，$k_j$ 是位置 $j$ 的 key，$K$ 是所有 key 排成的矩阵（不带下标的 $k$ 只表示 Shaw 的截断距离）。Shaw 的截断距离是 $k$，$w^K$、$w^V$ 是两张 $2k + 1$ 行的可学习的表，$a^K_{ij}$、$a^V_{ij}$ 是从表里按截断后的距离取出的向量。`Transformer-XL` 的 $R_{i-j}$ 是距离 $i - j$ 的 sinusoidal 编码，$u$、$v$ 是两个学出来的向量。T5 的桶数是 $N$（取 32），$n_e = N/2$，最远的距离是 $D$（取 128），$n$ 是距离（单向时只算往回的），$b(n)$ 是它落进的桶，$\rho(n)$ 是下面的式子里取整以前的那一项。ALiBi 有 $H$ 个头，第 $h$ 个头的斜率是 $m_h$。
+
+**Shaw 等。** 分数（1803.02155 式 4）是
+
+$$
+e_{ij} = \frac{x_i W^Q \big(x_j W^K + a^K_{ij}\big)^\top}{\sqrt{d_z}}
+$$
+
+其中 $a^K_{ij} = w^K_{\mathrm{clip}(j-i,\,k)}$，$\mathrm{clip}(x, k) = \max(-k, \min(k, x))$；value 那一侧的 $a^V_{ij}$ 一样。
+
+**`Transformer-XL`。** 四项里 key 的位置换成 sinusoidal 的 $R_{i-j}$，query 的位置换成 $u$、$v$，见本页「面试追问」一节里讲 `Transformer-XL` 为什么必须用相对位置的那道题。
+
+**T5 的分桶。** 1910.10683 §2.1 只给了桶数和 128，下面照 `transformers` v5.27.1 的 `_relative_position_bucket`。代码里的相对位置是 key 的位置减 query 的位置，即 $j - i$；单向时只看往回的距离 $n = \max(i - j, 0)$，$n < n_e$ 时桶号就是 $n$，否则
+
+$$
+\begin{aligned}
+b(n) &= \min\big(N - 1,\; n_e + \lfloor \rho(n) \rfloor\big),\\
+\rho(n) &= \frac{\ln(n/n_e)}{\ln(D/n_e)}\,(N - n_e)
+\end{aligned}
+$$
+
+双向时先把桶数减半（式子里的 $N$ 换成 $N/2$，$n_e$ 跟着是 $N/4$），距离取 $n = |i - j|$，key 在 query 后面（$j > i$）的桶号再加上原来的 $N/2$；所以 $N = 32$ 时偏移 0 是第 0 号桶，key 在后面的从第 17 号起。
+
+**ALiBi。** 2108.12409 v2 §3 写成（位置从 1 数起，论文把第 $h$ 个头的斜率写作 $m$；v1 把方括号里的顺序倒过来写）
+
+$$
+\begin{aligned}
+\mathrm{softmax}\big(&q_i K^\top + m \cdot {}\\
+&[-(i-1), \dots, -2, -1, 0]\big)
+\end{aligned}
+$$
+
+论文说 $H$ 个头时 $m_h = 2^{-8h/H}$，作者的代码只在 $H$ 是 2 的幂时这样取。v2 的脚注 10 说这个偏置不乘 $1/\sqrt{d_z}$。作者的代码（commit 4b92f28）给第 $j$ 列加 $m_h\,j$（每一行都一样），和 $-m_h(i - j)$ 只差每一行的常数 $m_h\,i$，softmax 不变。
+
+## 手撕
+
+NumPy，本页的手撕题。`alibi_slopes` 是 ALiBi 的斜率，`alibi_bias` 是带因果 mask 的偏置矩阵，`t5_bucket` 是 T5 的分桶（和 `transformers` v5.27.1 的 `_relative_position_bucket` 一样），`shaw_index` 是 Shaw 的截断查表，`causal_weights` 把内容分数和偏置加起来做 softmax，只用 `numpy`。`alibi_slopes` 调用的 `_pow2_slopes` 页面上没有显示，在同一个文件的开头，给出头数是 2 的幂时首项和公比都是 $2^{-8/H}$ 的那一组斜率。
+
+<AnnotatedCode src="position-encoding/relative_position_bias.py" region="main" />
+
+测试（`solutions/position-encoding/test_relative_position_bias.py`）核对：2 的幂个头的斜率是 $2^{-8h/H}$、公比是 $2^{-8/H}$、最后一个总是 $2^{-8}$；12、6、3 个头的斜率按代码的规则补在后面；偏置矩阵在对角线以下是 $-m_h(i - j)$、以上是 $-\infty$；decoder 的 32 个桶的边界、encoder 两边的桶、换桶数和最远距离以后的桶，按 `transformers` v5.27.1 那样用 float32 算到 2000 也一样；Shaw 的表有 $2k + 1$ 行；权重每行加起来是 1、被 mask 的是 0，内容分数一样时 ALiBi 的一行成等比；守卫的两侧；图里的读数和 `src/lib/rel-bias.ts` 逐个对上。
