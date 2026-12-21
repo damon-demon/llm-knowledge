@@ -44,6 +44,8 @@ test('every slider track is wider than 100px and every name is one line; η, λ 
   expect(await reads(fig)).toEqual([steps(10000), '1.00', '9.5%', '36.8%', '0.066', '0.071']);
   await expect(fig.locator('circle.wdx__dot:not(.wdx__swatch)')).toHaveAttribute('cx', '186');
   await expect(fig.locator('.wdx__row-read[data-hl="tau"]')).toContainText('时间尺度 τ = 1/(ηλ) = ');
+  // D263：第二行读数说的是指数移动平均里的份额，不是当前权重的
+  await expect(fig.locator('.wdx__row-read[data-hl="decay"]')).toContainText('的更新在指数移动平均里占 ');
   // 对比题：η 拖到 3 × 10⁻³（最右一档），再切到「不乘学习率」
   await slider(fig, '学习率 η').press('End');
   await expect(slider(fig, '学习率 η')).toHaveAttribute('aria-valuetext', `3${NB}×${NB}10⁻³`);
@@ -54,6 +56,10 @@ test('every slider track is wider than 100px and every name is one line; η, λ 
   await slider(fig, '衰减').press('End');
   await expect(slider(fig, '衰减')).toHaveAttribute('aria-valuetext', '不乘学习率');
   await expect(box).toHaveAttribute('data-mode', '1');
+  // 三个取值都在一行里：「不乘学习率」比默认的 4.5em 取值列宽，601px 以上不放宽会折成两行
+  const valueLines = await fig.locator('.viz-slider__value').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).fontSize)));
+  expect(valueLines).toHaveLength(3);
+  for (const h of valueLines) expect(h, 'one line').toBeLessThan(2);
   expect(await reads(fig)).toEqual([steps(10000), '1.00', '9.5%', '36.8%', '0.20', '0.21']);
   await expect(fig.locator('.wdx__row-read[data-hl="tau"]')).toContainText('时间尺度 τ = 1/(10⁻³λ) = ');
   // 「不乘学习率」时左边只看 λ：拖 η 左边不动、右边动
@@ -172,16 +178,24 @@ test('the code is the 手撕 of the page, the page has five questions, and the c
     '是 40000 步、训练的 4.00 倍，初始化还剩 77.9%，均方根 0.027 离平衡值 0.035 还远',
   ])
     await expect(body, s).toContainText(s);
+  // D263：衰减不乘学习率时仍乘日程的系数；一维的参数不动要有「梯度一直是 0」这个条件
+  await expect(body).toContainText('（有调度时是');
+  await expect(page.locator('#interview .qi[data-qid="wdecay-code"]')).toContainText('梯度一直是 0 时，矩阵每步乘上');
+  // KaTeX 写的数在 textContent 里出现三次，钉 TeX 注释：对比题里两个平衡值读数之比，计算题的范数和带动量的转角，图注里初始化剩下的份额
+  const tex = (loc: Locator, t: string) => loc.locator('annotation[encoding="application/x-tex"]', { hasText: t });
+  await expect(tex(body, '0.12/0.071')).toHaveCount(1);
   const calc = page.locator('#interview .qi[data-qid="wdecay-calc"]');
-  for (const s of ['4.53', '0.0707', '平衡值读数 0.071', '0.0141 弧度（约 0.81°）', '弧度（约 0.19°）', '（6.40）', '（3.20）', '（0.0200 弧度）', '10000 步变成 5000 步']) await expect(calc, s).toContainText(s);
+  for (const s of ['4.53', '0.0707', '平衡值读数 0.071', '0.0141 弧度（约 0.81°）', '弧度（约 0.19°）', '（6.40）', '（3.20）', '（0.0200 弧度）', '10000 步变成 5000 步', '偏差修正和动量']) await expect(calc, s).toContainText(s);
+  for (const t of ['\\sqrt{4.096/0.19999} \\approx 4.53', '3.24\\times10^{-3}']) await expect(tex(calc, t), t).toHaveCount(1);
   const l2 = page.locator('#interview .qi[data-qid="wdecay-l2"]');
   for (const s of ['差约 950 倍', '缩到 0.990 和 9.900', '各缩了 0.098 和 0.0998', '相对低 15%']) await expect(l2, s).toContainText(s);
   const ema = page.locator('#interview .qi[data-qid="wdecay-ema"]');
-  for (const s of ['是 33333 步（本页算的）', '约 4 个 epoch', '附录的文字写的是', '每个参数 80 个 token']) await expect(ema, s).toContainText(s);
+  for (const s of ['是 33333 步（本页算的）', '约 4 个 epoch', '附录的文字写的是', '每个参数 80 个 token', '仍乘日程的系数']) await expect(ema, s).toContainText(s);
   const article = page.locator('.prose');
   await expect(article).toContainText('Adam 的更新式和偏差修正见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。');
   await expect(article).toContainText('数据有限时 weight decay 取多大，见「数据受限的 scaling：重复的 token 值多少」那一页。');
-  for (const s of ['圆点落在左边面板的右边框上', '最后 1000 步的更新占了 63.2%，均方根很快停在 0.022', '圆点不见了，初始化还剩 90.5%', '左边不动，右边的平衡值和学习率成正比']) await expect(article, s).toContainText(s);
+  for (const s of ['圆点落在左边面板的右边框上', '最后 1000 步的更新占了 63.2%，均方根很快停在 0.022', '圆点不见了，初始化还剩 90.5%', '左边不动，右边的平衡值和学习率成正比', '在指数移动平均里一共占的份额', '梯度大的坐标受的正则小得多', '只乘日程的系数', '偏差修正和动量']) await expect(article, s).toContainText(s);
+  await expect(tex(article, '1/e \\approx 36.8\\%')).toHaveCount(1);
   // 速览的三个数
   await expect(page.locator('#overview .stat__v')).toHaveText(['10000', '0.21', '15%']);
   // 2026 年 6 月以后的论文只在答案里，速览、正文和图里都没有

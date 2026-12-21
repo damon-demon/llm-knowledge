@@ -106,6 +106,7 @@ def test_one_step_shrinks_first_then_takes_the_adam_step():
     lr, wd, eps = 0.1, 0.5, 0.25
     got = adamw_step(theta, g, np.zeros(2), np.zeros(2), 1, lr, 0.9, 0.999, eps, weight_decay=wd)[0]
     u = g / (np.abs(g) + eps)
+    # atol 1e-15（这一题的三处都是）：两边是同一个式子，只差运算次序，差不过末位（实测 0）
     np.testing.assert_allclose(got, (1 - lr * wd) * theta - lr * u, rtol=0, atol=1e-15)
     assert np.abs(got - (theta - lr * u) * (1 - lr * wd)).max() > 1e-3
     # 衰减乘的是学习率乘 λ：只乘 λ 的话差得很远
@@ -113,10 +114,11 @@ def test_one_step_shrinks_first_then_takes_the_adam_step():
     # L2：λθ 进了梯度，第 1 步按 (g + λθ)/(|g + λθ| + ε) 走，θ 不先乘 1 − ηλ
     g2 = g + wd * theta
     np.testing.assert_allclose(adamw_step(theta, g, np.zeros(2), np.zeros(2), 1, lr, 0.9, 0.999, eps, weight_decay=wd, decoupled=False)[0], theta - lr * g2 / (np.abs(g2) + eps), rtol=0, atol=1e-15)
-    # 返回新的状态，不改调用者的数组
+    # 返回新的状态，不改调用者的数组：两种写法都查，L2 的一档也不能在原地把 λθ 加进 g
     m, v = np.zeros(2), np.zeros(2)
-    adamw_step(theta, g, m, v, 1, lr, weight_decay=wd)
-    assert theta.tolist() == [2.0, -1.0] and m.tolist() == [0.0, 0.0] and v.tolist() == [0.0, 0.0]
+    for dec in (True, False):
+        adamw_step(theta, g, m, v, 1, lr, weight_decay=wd, decoupled=dec)
+        assert theta.tolist() == [2.0, -1.0] and g.tolist() == [0.5, 4.0] and m.tolist() == [0.0, 0.0] and v.tolist() == [0.0, 0.0]
 
 
 def test_l2_pulls_back_small_gradient_coordinates_much_harder_than_decoupled_decay():
@@ -151,10 +153,12 @@ def test_with_no_data_gradient_adamw_shrinks_by_a_factor_and_l2_by_about_lr_a_st
             for t in range(1, 101):
                 th, m, v = adamw_step(th, np.zeros(2), m, v, t, lr, weight_decay=wd, decoupled=dec)
             out[wd, dec] = th
+    # atol 1e-14：100 次连乘 1 − ηλ 和一次乘方差在末几位，10 的末位是 1.8e-15（实测 2.2e-16）
     np.testing.assert_allclose(out[0.1, True], (1 - lr * 0.1) ** 100 * np.array([1.0, 10.0]), rtol=0, atol=1e-14)
     assert [f'{x:.3f}' for x in out[0.1, True]] == ['0.990', '9.900']
     # 页面上说的 0.098 和 0.0998：100 步各缩了约 100η = 0.1；λ 换成 0.01 差不到 10⁻⁶
     shrink = np.array([1.0, 10.0]) - out[0.1, False]
+    # atol 1e-4：0.0983、0.0998 是四位小数，容一个末位
     np.testing.assert_allclose(shrink, [0.0983, 0.0998], rtol=0, atol=1e-4)
     np.testing.assert_allclose(np.array([1.0, 10.0]) - out[0.01, False], shrink, rtol=0, atol=1e-6)
 
@@ -173,6 +177,7 @@ def test_the_weights_are_an_exponential_average_of_minus_u_over_lambda():
     want = (1 - d) ** T * theta0 + sum(c * (-ut / wd) for c, ut in zip(coef, u))
     # atol 1e-12：两种求和次序差在最后几位
     np.testing.assert_allclose(_ours(grads, theta0, lr, 0.9, 0.999, 1e-8, wd, True)[-1], want, rtol=0, atol=1e-12)
+    # abs_tol 1e-14：201 项相加，每加一次差半个末位（实测 4.4e-16）
     assert math.isclose((1 - d) ** T + sum(coef), 1, rel_tol=0, abs_tol=1e-14)
 
 
@@ -198,12 +203,14 @@ def test_param_groups_decay_only_the_matrices_and_match_torch_with_two_groups():
             state[n] = tuple(s)
     for n in ours:
         np.testing.assert_allclose(ours[n], tp[n].detach().numpy(), rtol=0, atol=ATOL)
+    # atol 1e-15：10 次连乘 0.99 和一次乘方差在末位（实测 1.1e-16）
     np.testing.assert_allclose(ours['w'], 0.99**10 * np.ones((3, 2)), rtol=0, atol=1e-15)
     assert ours['b'].tolist() == [1.0, 1.0, 1.0]
 
 
 def test_timescale_is_one_over_lr_times_lambda_and_its_fraction_of_the_run():
     assert timescale(1e-3, 0.1, 10000) == (10000.0, 1.0)
+    # rel_tol 1e-15（这一题都是）：τ 是一次乘、一次除，比例再除一次，每次差半个末位（实测最多 1.7e-16）
     tau, frac = timescale(3e-4, 0.1, 50000)
     assert math.isclose(tau, 1 / 3e-5, rel_tol=1e-15) and math.isclose(frac, 1 / 1.5, rel_tol=1e-15)
     # 2505.13738 v2 式 (2)：τ = B/(ηλD)，步数是 D/B（这里 B 是 512 个 2048 token 的序列，D 约 1050 亿 token，走 10⁵ 步）
@@ -218,13 +225,16 @@ def test_timescale_is_one_over_lr_times_lambda_and_its_fraction_of_the_run():
 def test_equilibrium_rms_is_the_fixed_point_and_the_closed_form_of_2305_17212():
     for lr, d in ((1e-3, 1e-4), (3e-3, 3e-3), (0.1, 0.3)):
         q = equilibrium_rms(lr, d)
+        # rel_tol 1e-14：不动点代回递推，几次乘加的舍入（实测 1.8e-16）
         assert math.isclose((1 - d) ** 2 * q * q + lr * lr, q * q, rel_tol=1e-14)
         # 式 (16)：r_t² = aᵗ r₀² + η²(1 − aᵗ)/(1 − a)，a = (1 − d)²；1 − a = 2d − d²
         a = (1 - d) ** 2
         r = figure_norm(lr, d)
+        # rel_tol 1e-12：d = 10⁻⁴ 时 1 − a 只有 2 × 10⁻⁴，闭式里 1 − a 的相消和递推里按 a 衰减着累积的舍入都放大约 1/(2d) = 5000 倍，开方后各约 2.8e-13（实测 5.9e-14）
         for i in (1, 10, 100):
             assert math.isclose(r[i], math.sqrt(a ** (i * 100) * 0.0004 + lr * lr * (1 - a ** (i * 100)) / (1 - a)), rel_tol=1e-12)
     # d = ηλ 时是 √(η/(2λ − ηλ²))（式 (18)），比表 1 的 √(η/(2λ)) 大一点
+    # rel_tol 1e-14 和 1e-15：同一个数的两种写法，几次舍入（实测 1.8e-16 和 0）
     for lr, wd in ((1e-3, 0.1), (3e-3, 1), (0.1, 3)):
         assert math.isclose(equilibrium_rms(lr, lr * wd), math.sqrt(lr / (2 * wd - lr * wd * wd)), rel_tol=1e-14)
         assert equilibrium_rms(lr, lr * wd) > math.sqrt(lr / (2 * wd))
@@ -252,6 +262,7 @@ def test_the_numbers_of_the_calc_and_compare_answers():
     assert [round(math.sqrt(2 * d - d * d), 3) for d in (1e-4, 3e-4, 1e-4)] == [0.014, 0.024, 0.014]
     # 不乘学习率时平衡值是默认的 3 倍（d 不变，和 η 成正比），乘学习率时约 √3 倍（多出 √((2 − 10⁻⁴)/(2 − 3 × 10⁻⁴)) − 1 ≈ 5 × 10⁻⁵）
     base = equilibrium_rms(1e-3, 1e-4)
+    # rel_tol 1e-14：d 一样，比值就是 3η/η，只差几次舍入（实测 0）
     assert math.isclose(equilibrium_rms(3e-3, 1e-4) / base, 3, rel_tol=1e-14)
     assert math.isclose(equilibrium_rms(3e-3, 3e-4) / base, math.sqrt(3), rel_tol=1e-4)
 
@@ -273,6 +284,7 @@ def test_a_random_walk_of_sign_updates_reaches_the_equilibrium_rms():
     assert math.isclose(rms[50], math.sqrt(a**50 * 0.0004 + lr * lr * (1 - a**50) / (1 - a)), rel_tol=0.02)
     assert math.isclose(rms[3000], equilibrium_rms(lr, d), rel_tol=0.02)
     # 平衡值 0.071 离起点 0.02 和不衰减时的 √(0.0004 + 3000η²) = 0.55 都很远
+    # abs 5e-5：0.0709 是四位小数，半个末位
     assert equilibrium_rms(lr, d) == pytest.approx(0.0709, abs=5e-5)
 
 
@@ -299,6 +311,7 @@ def test_the_guards_on_both_sides_with_typescript_number_printing():
         with pytest.raises(ValueError, match=f'^the weight decay must be a non-negative finite number, got {s}$'):
             adamw_step(t=1, lr=0.1, weight_decay=bad, decoupled=False, **ok)
     # timescale：λ 要是正的，步数是正整数
+    # rel 1e-15：一次乘、一次除（实测 1.25e-16）
     assert timescale(1e-3, 1e-12, 1)[0] == pytest.approx(1e15, rel=1e-15, abs=0)
     for bad, s in ((0, '0'), (-0.1, '-0.1'), (math.inf, 'Infinity')):
         with pytest.raises(ValueError, match=f'^the weight decay must be a positive finite number, got {s}$'):
@@ -320,6 +333,7 @@ def test_the_guards_on_both_sides_with_typescript_number_printing():
 
 
 def test_the_figure_twins_guards_match_src_lib_weight_decay_ts():
+    # rel 1e-15：一次乘法（实测 0）
     assert figure_decay(0.5, 1.9, 0) == pytest.approx(0.95, rel=1e-15, abs=0)
     assert figure_decay(2e-3, 0.1, 1) == 1e-3 * 0.1
     for bad, s in ((0, '0'), (-1e-3, '-0.001'), (math.inf, 'Infinity'), (math.nan, 'NaN')):

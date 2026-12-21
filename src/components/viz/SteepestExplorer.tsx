@@ -62,12 +62,13 @@ export function SteepestPlot({ ai, norm }: { ai: number; norm: number }) {
         ))}
         <line className="stx__u stx__u--other" x1={ox} y1={oy} x2={qx} y2={qy} />
         <line className="stx__g" x1={ox} y1={oy} x2={gx} y2={gy} />
-        <circle className="stx__gtip" cx={gx} cy={gy} r={2} />
         <g className="stx__dir" data-hl="dir">
           <line className="stx__hitline" x1={ox} y1={oy} x2={ux} y2={uy} />
           <line className="stx__u" x1={ox} y1={oy} x2={ux} y2={uy} />
           <circle className="stx__utip" cx={ux} cy={uy} r={2.5} />
         </g>
+        {/* g 的末端画在 u 的上面：ℓ2 下 u 就是 g，盖住 g 的线以后还看得见它的末端 */}
+        <circle className="stx__gtip" cx={gx} cy={gy} r={2} />
         <g className="stx__step" data-hl="step">
           <line className="stx__hitline" x1={ox} y1={oy} x2={sx} y2={sy} />
           <line className="stx__stepline" x1={ox} y1={oy} x2={sx} y2={sy} />

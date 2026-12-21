@@ -68,9 +68,12 @@ def test_sgd_momentum_matches_torch_sgd_for_20_steps_with_and_without_nesterov()
     assert b1.tolist() == [1.0, -2.0] and b1 is not g
     np.testing.assert_array_equal(th1, [-0.1, 0.2])
     th2, b2 = sgd_momentum_step(th1, np.array([1.0, 1.0]), b1, 0.1, 0.9)
+    # 返回新的缓冲，传进来的 b1 不被原地改掉
+    assert b1.tolist() == [1.0, -2.0] and b2 is not b1
+    # atol 1e-15：实测误差 0（b2、θ₂ 都只做几次乘加），只留末位的余地
     np.testing.assert_allclose(b2, [1.9, -0.8], rtol=0, atol=1e-15)
     np.testing.assert_allclose(th2, [-0.1 - 0.19, 0.2 + 0.08], rtol=0, atol=1e-15)
-    # Nesterov 的第一步按 g + βg 走
+    # Nesterov 的第一步按 g + βg 走；atol 1e-15，实测误差 0
     np.testing.assert_allclose(sgd_momentum_step(np.zeros(1), [2.0], None, 0.5, 0.5, nesterov=True)[0], [-1.5], rtol=0, atol=1e-15)
 
 
@@ -80,6 +83,7 @@ def test_momentum_with_a_constant_gradient_steps_toward_lr_over_one_minus_beta()
         prev = theta
         theta, buf = sgd_momentum_step(theta, np.ones(1), buf, 0.01, 0.9)
     # 第 t 步走 η(1 − βᵗ)/(1 − β)，300 步时和 10η 只差 0.9³⁰⁰ 乘上 10η
+    # 阈值 1e-14：实测差 2.1e-15，其中 1.9e-15 是 0.9³⁰⁰ 乘上 10η，其余是累加的舍入
     assert abs((prev - theta)[0] - 0.1) < 1e-14
     # 指数移动平均的写法 m = βm + (1 − β)g 是 (1 − β) 乘上 torch 的缓冲：学习率取 η/(1 − β) 时轨迹一样
     grads = _grads(seed=3)
@@ -89,6 +93,7 @@ def test_momentum_with_a_constant_gradient_steps_toward_lr_over_one_minus_beta()
         a, buf = sgd_momentum_step(a, g, buf, 0.01, 0.9)
         m = 0.9 * m + 0.1 * g
         b = b - (0.01 / 0.1) * m
+    # atol 1e-13：实测差 0；两条路的乘加次序不同，留 20 步累积的余地
     np.testing.assert_allclose(a, b, rtol=0, atol=1e-13)
 
 
@@ -102,6 +107,7 @@ def test_heavy_ball_on_a_quadratic_contracts_by_sqrt_kappa_minus_one_over_sqrt_k
         # (θ, b) 的一步：b' = βb + hθ，θ' = θ − ηb'
         A = np.array([[1 - eta * h, -eta * beta], [h, beta]])
         rho = max(rho, max(abs(np.linalg.eigvals(A))))
+    # 阈值 1e-7：实测差 1.1e-16；h_min、h_max 上的矩阵有重根，求解器的误差最坏到 √ε ≈ 1.5e-8，所以不取得更紧
     assert abs(rho - 9 / 11) < 1e-7
     gd = max(abs(1 - 2 / (hmax + hmin) * h) for h in (hmin, hmax))
     assert abs(gd - 99 / 101) < 1e-15
@@ -123,12 +129,14 @@ def test_heavy_ball_on_a_quadratic_contracts_by_sqrt_kappa_minus_one_over_sqrt_k
         A = np.array([[1 - eta_h, -0.9], [eta_h, 0.9]])
         assert bool(max(abs(np.linalg.eigvals(A))) < 1) == ok
     A = np.array([[1 - 1.9, -0.9], [1.9, 0.9]])
+    # atol 1e-12：实测差 0；复特征值的模由求解器给出，留余地
     np.testing.assert_allclose(abs(np.linalg.eigvals(A)), [math.sqrt(0.9)] * 2, rtol=0, atol=1e-12)
 
 
 def test_torch_dampening_does_not_damp_the_first_step():
     # 页面说的：dampening 取 β 时以后各步是指数移动平均，可第一步的缓冲仍是整个 g（torch 的 sgd.py 里第一步直接拷贝梯度）
     out = _torch_steps(torch.optim.SGD, [np.array([2.0]), np.array([2.0])], np.zeros(1), lr=0.1, momentum=0.9, dampening=0.9)
+    # atol 1e-15：实测误差 0
     np.testing.assert_allclose(out[0], [-0.2], rtol=0, atol=1e-15)
     np.testing.assert_allclose(out[1], [-0.2 - 0.1 * (0.9 * 2 + 0.1 * 2)], rtol=0, atol=1e-15)
 
@@ -150,14 +158,26 @@ def test_adam_matches_torch_adam_for_20_steps():
 def test_the_first_adam_step_is_lr_g_over_abs_g_plus_eps_and_3_16_times_larger_without_the_correction():
     g = np.array([2.0, -0.5, 1e-9])
     th, m, v = adam_step(np.zeros(3), g, np.zeros(3), np.zeros(3), 1, 0.1, 0.9, 0.999, 0.1)
-    # ε = 0.1 时和「ε 放进根号里」「ε 加在修正以前」分得开
+    # ε = 0.1 时和「ε 放进根号里」「ε 加在修正以前」分得开；atol 1e-15：实测误差 0
     np.testing.assert_allclose(th, -0.1 * g / (np.abs(g) + 0.1), rtol=0, atol=1e-15)
     assert abs(th[0] + 0.1 * 2 / math.sqrt(4.1)) > 1e-3
+    # atol 1e-16：实测误差 5.6e-17（m）和 3.5e-18（v），0.1 乘 g 和 (1 − β₁)g 差在末位
     np.testing.assert_allclose(m, 0.1 * g, rtol=0, atol=1e-16)
     np.testing.assert_allclose(v, 0.001 * g * g, rtol=0, atol=1e-16)
+    # 传进来的 θ、m、v 不被原地改掉
+    th0, m0, v0 = np.zeros(3), np.zeros(3), np.zeros(3)
+    adam_step(th0, g, m0, v0, 1, 0.1, 0.9, 0.999, 0.1)
+    assert not (th0.any() or m0.any() or v0.any())
+    # β₁、β₂ 连修正一起写反时 m̂₁ = g、v̂₁ = g² 不变，修正后的第一步一样，第二步才分得开
+    sw1, msw, vsw = adam_step(np.zeros(3), g, np.zeros(3), np.zeros(3), 1, 0.1, 0.999, 0.9, 0.1)
+    # atol 1e-16：实测差 0，(1 − β)g/(1 − β) 和 g 本来可能差在末位，留出这一位
+    np.testing.assert_allclose(sw1, th, rtol=0, atol=1e-16)
+    g2 = np.array([-1.0, 0.3, 2.0])
+    assert np.abs(adam_step(sw1, g2, msw, vsw, 2, 0.1, 0.999, 0.9, 0.1)[0] - adam_step(th, g2, m, v, 2, 0.1, 0.9, 0.999, 0.1)[0]).max() > 1e-3
     for b1, b2 in ((0.9, 0.999), (0.9, 0.95), (0.5, 0.99)):
         on = adam_step(np.zeros(2), [3.0, -0.2], np.zeros(2), np.zeros(2), 1, 0.01, b1, b2, 0.0)[0]
         off = adam_step(np.zeros(2), [3.0, -0.2], np.zeros(2), np.zeros(2), 1, 0.01, b1, b2, 0.0, bias_correction=False)[0]
+        # on 的 atol 1e-17：实测误差 0（修正后的第一步是 η·sign(g)）；off / on 的 atol 1e-13：实测误差 4.4e-16，两次除法的末位
         np.testing.assert_allclose(on, [-0.01, 0.01], rtol=0, atol=1e-17)
         np.testing.assert_allclose(off / on, [(1 - b1) / math.sqrt(1 - b2)] * 2, rtol=0, atol=1e-13)
     assert f'{0.1 / math.sqrt(0.001):.2f}' == '3.16'
@@ -174,7 +194,7 @@ def test_adam_ignores_a_common_scale_of_the_gradients_and_a_per_coordinate_scale
     for t, g in enumerate(grads, start=1):
         a, ma, va = adam_step(a, g, ma, va, t, 0.01, eps=0.0)
         b, mb, vb = adam_step(b, 1000.0 * g, mb, vb, t, 0.01, eps=0.0)
-    # 所有步的梯度都乘 1000（比如裁剪的系数一直不变），m 乘 1000、√v 也乘 1000，ε = 0 时更新不变
+    # 所有步的梯度都乘 1000（比如裁剪的系数一直不变），m 乘 1000、√v 也乘 1000，ε = 0 时更新不变；atol 1e-14：实测差 0
     np.testing.assert_allclose(a, b, rtol=0, atol=1e-14)
 
     def run(Hm, n=50, lr=0.05):
@@ -183,7 +203,7 @@ def test_adam_ignores_a_common_scale_of_the_gradients_and_a_per_coordinate_scale
             th, m, v = adam_step(th, Hm @ th, m, v, t, lr, eps=0.0)
         return th
 
-    # 对角的曲率：x 方向的曲率从 10 换成 0.1，Adam 的轨迹不变
+    # 对角的曲率：x 方向的曲率从 10 换成 0.1，Adam 的轨迹不变；atol 1e-12：实测差 6.9e-18
     np.testing.assert_allclose(run(np.diag([10.0, 10.0])), run(np.diag([0.1, 10.0])), rtol=0, atol=1e-12)
     # 转 30°：曲率的方向和坐标轴不重合，逐坐标的缩放对不上，轨迹就变了
     c, s = math.cos(math.pi / 6), math.sin(math.pi / 6)
@@ -198,6 +218,7 @@ def test_beta2_half_life_memory_and_the_uncorrected_first_step_at_0_95():
     for b in (0.95, 0.999):
         k = np.arange(200_000)
         w = (1 - b) * b**k
+        # 实测：和 1 差 2.2e-16（0.95）和 0（0.999），加权的均值和 β₂/(1 − β₂) 差 0；阈值 1e-12、1e-8 留出 20 万项求和的累积
         assert abs(w.sum() - 1) < 1e-12 and abs((k * w).sum() - b / (1 - b)) < 1e-8
     # β₂ = 0.95 时 1 − β₁ 比 √(1 − β₂) 小，不修正的第一步反而只有修正后的 0.447
     assert f'{(1 - 0.9) / math.sqrt(1 - 0.95):.3f}' == '0.447'
@@ -214,6 +235,7 @@ def test_eps_decides_between_a_sign_like_step_and_sgd_with_lr_over_eps():
             prev = th
             th, m, v = adam_step(th, [gval], m, v, t, 1e-3)
         step = (prev - th)[0] / 1e-3
+        # 阈值 1e-9：实测差 7.8e-16（1e-6）和 2.4e-16（1e-9）
         assert abs(step - gval / (gval + 1e-8)) < 1e-9
         assert f'{step:.3f}' == f'{frac:.3f}'
     # |g| 比 ε 小得多时接近学习率 η/ε 的 SGD：差是 |g|/ε 的量级
@@ -333,14 +355,14 @@ def test_the_figure_path_its_shape_and_its_guards():
     assert max(np.abs(figure_path(m, k, e, bc)).max(axis=0).tolist()[0] for m, bc in ((0, 0), (1, 0), (2, 0), (2, 1)) for k, e in SETTINGS) <= 1.2
     assert figure_sci(0.0143) == '1.4\u00a0×\u00a010⁻²' and figure_sci(1.21) == '1.2' and figure_sci(123.0) == '1.2\u00a0×\u00a010²'
     figure_path(2, 1, 1e-9, 1)
-    # True == 1 在 Python 里成立，所以开关和方法都要另外挡掉 bool
-    for bad, shown in ((3, '3'), (-1, '-1'), (0.5, '0.5'), (True, 'True')):
+    # True == 1 在 Python 里成立，所以开关和方法都要另外挡掉 bool 和 NumPy 的 bool（`_num` 也挡）
+    for bad, shown in ((3, '3'), (-1, '-1'), (0.5, '0.5'), (True, 'True'), (np.True_, 'np.True_')):
         with pytest.raises(ValueError, match=re.escape(f'the method is 0, 1 or 2, got {shown}')):
             figure_path(bad, 10, 0.1, 0)
     for bad, shown in ((0.9, '0.9'), (math.inf, 'Infinity'), (math.nan, 'NaN')):
         with pytest.raises(ValueError, match=re.escape(f'kappa must be a finite number of at least 1, got {shown}')):
             figure_path(0, bad, 0.1, 0)
-    for bad, shown in ((2, '2'), (0.5, '0.5'), (True, 'True'), (False, 'False')):
+    for bad, shown in ((2, '2'), (0.5, '0.5'), (True, 'True'), (False, 'False'), (np.True_, 'np.True_'), (np.False_, 'np.False_')):
         with pytest.raises(ValueError, match=re.escape(f'the bias-correction switch is 0 or 1, got {shown}')):
             figure_path(0, 10, 0.1, bad)
     for bad, shown in ((-0.1, '-0.1'), (math.nan, 'NaN'), (math.inf, 'Infinity')):

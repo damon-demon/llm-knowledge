@@ -24,6 +24,7 @@ describe('the gradient, the two unit balls and the steepest-descent step', () =>
     expect(stGrad(90)).toEqual([0, 1]);
     expect(Math.cos(Math.PI / 2)).toBeGreaterThan(0); // 不归零的话 sign 会给 1
     const g = stGrad(30);
+    // cos、sin、Math.hypot 和 √3/2 末位各差不到 1 个 ulp（1 附近是 1.1 × 10⁻¹⁶），三条最坏约 2.7 × 10⁻¹⁶，15 位（5 × 10⁻¹⁶）够；实测 1.1 × 10⁻¹⁶、5.6 × 10⁻¹⁷、1.1 × 10⁻¹⁶
     expect(g[0]).toBeCloseTo(Math.sqrt(3) / 2, 15);
     expect(g[1]).toBeCloseTo(0.5, 15);
     expect(Math.hypot(...stGrad(75))).toBeCloseTo(1, 15);
@@ -39,7 +40,7 @@ describe('the gradient, the two unit balls and the steepest-descent step', () =>
     expect(Object.is(stArgmax([-0, 2], 1)[0], 0)).toBe(true);
     expect(stArgmax([0, 0], 0)).toEqual([0, 0]);
     expect(stArgmax([0, 0], 1)).toEqual([0, 0]);
-    // ℓ∞ 的方向不再除以 ℓ2 范数：长度是 √2，不是 1
+    // ℓ∞ 的方向不再除以 ℓ2 范数：长度是 √2，不是 1（hypot(1, 1) 和 Math.SQRT2 都是 √2 的舍入，实测差 0）
     expect(Math.hypot(...stArgmax([1, 2], 1))).toBeCloseTo(Math.SQRT2, 15);
     for (const bad of [2, -1, 0.5, NaN]) expect(() => stArgmax([1, 1], bad)).toThrow(`the norm switch is 0 or 1, got ${bad}`);
     expect(() => stArgmax([1], 0)).toThrow('a gradient of two finite numbers, got 1 numbers');
@@ -51,6 +52,7 @@ describe('the gradient, the two unit balls and the steepest-descent step', () =>
 
   it('the dual norm gᵀu: ‖g‖₂ for ℓ2 and ‖g‖₁ for ℓ∞, the largest inner product over each unit ball', () => {
     for (const g of [[3, 4], [-1, 2], [0.3, -0.7], [0, -5]]) {
+      // 几次乘除和一次加法的舍入，|g| ≤ 5 时最坏几个 10⁻¹⁵ 以内，14 位（5 × 10⁻¹⁵）够；实测 0
       expect(stDual(g, 0)).toBeCloseTo(Math.hypot(g[0], g[1]), 14);
       expect(stDual(g, 1)).toBeCloseTo(Math.abs(g[0]) + Math.abs(g[1]), 14);
       // 球面上 720 个方向（ℓ2）和正方形边上 800 个点（ℓ∞）里，内积最大的就是它
@@ -63,6 +65,7 @@ describe('the gradient, the two unit balls and the steepest-descent step', () =>
       }
       expect(b2).toBeLessThanOrEqual(stDual(g, 0) + 1e-12);
       expect(stDual(g, 0) - b2).toBeLessThan(1e-4 * Math.hypot(g[0], g[1]));
+      // 网格含正方形的四个角，最大值就在角上，只差一次加法的舍入（实测 0）
       expect(bi).toBeCloseTo(stDual(g, 1), 12);
     }
   });
@@ -72,6 +75,7 @@ describe('the gradient, the two unit balls and the steepest-descent step', () =>
     for (const h of [1, 2, 0.5]) {
       for (const norm of [0, 1]) {
         const s = stStep(g, norm, h);
+        // 和 lib 一样的乘除，只是先后不同，差不到 1 个 ulp（实测 0）
         const want = stArgmax(g, norm).map((x) => -(stDual(g, norm) / h) * x);
         expect(s[0]).toBeCloseTo(want[0], 15);
         expect(s[1]).toBeCloseTo(want[1], 15);
@@ -98,6 +102,7 @@ describe('the gradient, the two unit balls and the steepest-descent step', () =>
     expect(stStep([3, 4], 0, 2)).toEqual([-1.5, -2]);
     expect(stStep([0, 0], 1, 1)).toEqual([0, 0]);
     for (const bad of [0, -1, Infinity, NaN]) expect(() => stStep([1, 1], 0, bad)).toThrow(`the sharpness must be a positive finite number, got ${bad}`);
+    // 10⁹ 附近的 ulp 是 1.2 × 10⁻⁷，3 位（5 × 10⁻⁴）宽得多；实测 2.4 × 10⁻⁷
     expect(stStep([1, 1], 0, 1e-9)[0]).toBeCloseTo(-1e9, 3);
   });
 
@@ -109,6 +114,7 @@ describe('the gradient, the two unit balls and the steepest-descent step', () =>
     // 上面的循环里 15°、ℓ2 的 cos 在 V8 里是 1 + 4 × 10⁻¹⁶，不截的话读数是 NaN°；acos 在 1 附近只准到约 10⁻⁶ 度
     expect(stAngle([1, 1], 1)).toBeCloseTo(0, 5);
     expect(stAngle([1, -1], 1)).toBeCloseTo(0, 5);
+    // 这里 cos = 0.894，离 1 远，acos 只差末位，12 位（5 × 10⁻¹³ 度）够；实测 0
     expect(stAngle([3, 1], 1)).toBeCloseTo((Math.atan2(1, 1) - Math.atan2(1, 3)) * (180 / Math.PI), 12);
   });
 
@@ -117,7 +123,7 @@ describe('the gradient, the two unit balls and the steepest-descent step', () =>
     expect(ST_ANGLES.map((d) => line(stReadouts(d, 1))).join(' ')).toBe(LINF);
     expect(stReadouts(30, 1).norm).toBe('ℓ∞');
     expect(stReadouts(30, 0).norm).toBe('ℓ2');
-    // 两位小数的读数离 x.xx5 都在 3 × 10⁻⁴ 以外（最近的是 ℓ∞ 在 15° 的 ‖g‖₁ = 1.22474），角度离 x.5° 都远
+    // 两位小数的读数离 x.xx5 都在 2 × 10⁻⁴（末位的 0.02）以外（最近的是 ℓ∞ 在 15° 和 75° 的 ‖g‖₁ = 1.22474，离 1.225 差 2.6 × 10⁻⁴），角度离 x.5° 都远
     for (const norm of [0, 1])
       for (const d of ST_ANGLES) {
         const g = stGrad(d);
@@ -136,10 +142,13 @@ describe('the gradient, the two unit balls and the steepest-descent step', () =>
     const ci = stCurve(1);
     expect(c2).toHaveLength(91);
     expect(ci).toHaveLength(91);
+    // ℓ2 的 gᵀ(g/‖g‖₂)：g 的两个坐标、hypot 和几次乘除各带一点舍入，最坏约 6 × 10⁻¹⁶，比 15 位的 5 × 10⁻¹⁶ 大（实测 3.3 × 10⁻¹⁶），所以用 14 位；
+    // 错的曲线差在 10⁻³ 以上。ℓ∞ 的 gᵀsign(g) 和 |cos φ| + |sin φ| 是同一个式子（实测 0）
     for (let d = 0; d <= 90; d++) {
-      expect(c2[d]).toBeCloseTo(1, 15);
+      expect(c2[d]).toBeCloseTo(1, 14);
       expect(ci[d]).toBeCloseTo(Math.abs(stGrad(d)[0]) + Math.abs(stGrad(d)[1]), 15);
     }
+    // cos 45° 和 sin 45° 各差不到 1 个 ulp，加起来最坏 3.3 × 10⁻¹⁶，15 位够；实测 2.2 × 10⁻¹⁶
     expect(Math.max(...ci)).toBeCloseTo(Math.SQRT2, 15);
     expect(ci[45]).toBe(Math.max(...ci));
     // 开关由 stArgmax 查
@@ -195,17 +204,19 @@ describe('SteepestPlot', () => {
     const l2 = render(2, 0);
     const g = stGrad(30).map((x) => x);
     const [gx, gy] = stxPt(g[0], g[1]);
-    expect(l2).toContain(`<line class="stx__u stx__u--other" x1="96" y1="86" x2="136" y2="46"></line><line class="stx__g" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><circle class="stx__gtip" cx="${gx}" cy="${gy}" r="2"></circle>`);
-    expect(l2).toContain(`<g class="stx__dir" data-hl="dir"><line class="stx__hitline" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><line class="stx__u" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><circle class="stx__utip" cx="${gx}" cy="${gy}" r="2.5"></circle></g>`);
+    // g 的末端在 u 的组后面画（ℓ2 下 u 盖住 g 的线，末端的小圆点还看得见）
+    expect(l2).toContain(`<line class="stx__u stx__u--other" x1="96" y1="86" x2="136" y2="46"></line><line class="stx__g" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><g class="stx__dir" data-hl="dir"><line class="stx__hitline" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><line class="stx__u" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><circle class="stx__utip" cx="${gx}" cy="${gy}" r="2.5"></circle></g><circle class="stx__gtip" cx="${gx}" cy="${gy}" r="2"></circle>`);
     const [sx, sy] = stxPt(-g[0], -g[1]);
     expect(l2).toContain(`<g class="stx__step" data-hl="step"><line class="stx__hitline" x1="96" y1="86" x2="${sx}" y2="${sy}"></line><line class="stx__stepline" x1="96" y1="86" x2="${sx}" y2="${sy}"></line><circle class="stx__stepdot" cx="${sx}" cy="${sy}" r="3"></circle></g>`);
     expect([gx, gy, sx, sy]).toEqual([130.64, 66, 61.36, 106]);
     expect(l2).toContain(`<circle class="stx__dot" cx="${stxA(30)}" cy="${stxV(1)}" r="3"></circle>`);
     // 30°、ℓ∞：u 是 (1, 1)，另一个范数（ℓ2）的 u 是 g，一步是 −1.366 × (1, 1)，圆点在 cos 30° + sin 30° 上
     const li = render(2, 1);
-    expect(li).toContain(`<line class="stx__u stx__u--other" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><line class="stx__g" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><circle class="stx__gtip" cx="${gx}" cy="${gy}" r="2"></circle>`);
-    expect(li).toContain('<line class="stx__u" x1="96" y1="86" x2="136" y2="46"></line><circle class="stx__utip" cx="136" cy="46" r="2.5"></circle>');
-    expect(li).toContain('<circle class="stx__stepdot" cx="41.36" cy="140.64" r="3"></circle>');
+    expect(li).toContain(`<line class="stx__u stx__u--other" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><line class="stx__g" x1="96" y1="86" x2="${gx}" y2="${gy}"></line><g class="stx__dir" data-hl="dir">`);
+    expect(li).toContain(`</g><circle class="stx__gtip" cx="${gx}" cy="${gy}" r="2"></circle><g class="stx__step" data-hl="step">`);
+    // ℓ2 下 u 就是 g、一步就是 −g，粗线和点线指到 g、−g 上也查不出；ℓ∞ 下它们分开，整组钉住
+    expect(li).toContain('<g class="stx__dir" data-hl="dir"><line class="stx__hitline" x1="96" y1="86" x2="136" y2="46"></line><line class="stx__u" x1="96" y1="86" x2="136" y2="46"></line><circle class="stx__utip" cx="136" cy="46" r="2.5"></circle></g>');
+    expect(li).toContain('<g class="stx__step" data-hl="step"><line class="stx__hitline" x1="96" y1="86" x2="41.36" y2="140.64"></line><line class="stx__stepline" x1="96" y1="86" x2="41.36" y2="140.64"></line><circle class="stx__stepdot" cx="41.36" cy="140.64" r="3"></circle></g>');
     expect(li).toContain(`<circle class="stx__dot" cx="280" cy="${stxV((Math.sqrt(3) + 1) / 2)}" r="3"></circle>`);
     expect(stxV((Math.sqrt(3) + 1) / 2)).toBe(50.58);
     // 0°、ℓ∞：sign(0) = 0，u 是 (1, 0)，不是 (1, 1)

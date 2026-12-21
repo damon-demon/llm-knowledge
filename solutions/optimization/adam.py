@@ -9,7 +9,7 @@ import numbers
 import numpy as np
 
 H, X0, Y0, STEPS = 10.0, -1.0, 0.5, 50  # 图的设定：f = ½(h_x x² + h_y y²)，h_y = 10、h_x = 10/κ，从 (−1, 0.5) 走 50 步
-BETA, BETA1, BETA2, EPS = 0.9, 0.9, 0.999, 1e-8  # 动量的 β，Adam 的 β₁、β₂、ε（`torch.optim.Adam` 的默认）
+BETA, BETA1, BETA2, EPS = 0.9, 0.9, 0.999, 1e-8  # 动量的 β，Adam 的 β₁、β₂、ε（`torch.optim.Adam` 的默认，`torch` 2.12.0、2.15.0 里一样）
 KAPPAS = (1, 2, 5, 10, 20, 50, 100)
 ETAS = (0.01, 0.02, 0.05, 0.1, 0.15, 0.19)
 METHODS = ('SGD', '动量', 'Adam')
@@ -105,11 +105,11 @@ def _check_kappa(kappa):
 
 def figure_path(method, kappa, lr, bc):
     """图左边的轨迹：从 (−1, 0.5) 走 50 步（51 个点）；method 0 是 SGD、1 是动量（β = 0.9）、2 是 Adam，bc = 1 时 Adam 不做偏差修正。"""
-    if method not in (0, 1, 2) or isinstance(method, bool):
+    if method not in (0, 1, 2) or isinstance(method, (bool, np.bool_)):
         raise ValueError(f'the method is 0, 1 or 2, got {_js(method)}')
     _check_kappa(kappa)
     _check_lr(lr)
-    if bc not in (0, 1) or isinstance(bc, bool):
+    if bc not in (0, 1) or isinstance(bc, (bool, np.bool_)):
         raise ValueError(f'the bias-correction switch is 0 or 1, got {_js(bc)}')
     h = np.array([H / kappa, H])
     theta = np.array([X0, Y0])

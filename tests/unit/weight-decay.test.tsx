@@ -60,10 +60,11 @@ describe('the setting and the two decay rules', () => {
     expect(WD_LAMS).toEqual([0.01, 0.03, 0.1, 0.3, 1]);
     expect(WD_MODES).toEqual(['乘学习率', '不乘学习率']);
     expect(WD_INIT).toEqual({ eta: 2, lam: 2, mode: 0 });
+    // toBeCloseTo(…, 10)：字面量是 1 − 1/e 取 10 位小数，差 2.9 × 10⁻¹¹
     expect(WD_E).toBeCloseTo(0.6321205588, 10);
   });
 
-  it('the decay per step: ηλ the torch way, 10⁻³λ without the learning rate; the same at η = 10⁻³', () => {
+  it('the decay per step: ηλ the torch 2.12.0 and 2.15.0 way, 10⁻³λ without the learning rate; the same at η = 10⁻³', () => {
     expect(wdDecay(2e-3, 0.1, 0)).toBe(2e-3 * 0.1);
     expect(wdDecay(2e-3, 0.1, 1)).toBe(1e-3 * 0.1);
     expect(wdDecay(5e-4, 0.3, 1)).toBe(1e-3 * 0.3);
@@ -73,6 +74,7 @@ describe('the setting and the two decay rules', () => {
   });
 
   it('wdDecay’s guards on both sides', () => {
+    // 0.5 × 1.9 在浮点里就是 0.95（差 0），1e-12 × 1e-6 和 1e-18 差 2 × 10⁻³⁴：两处都只差舍入
     expect(wdDecay(0.5, 1.9, 0)).toBeCloseTo(0.95, 15);
     expect(wdDecay(1e-12, 1e-6, 0)).toBeCloseTo(1e-18, 30);
     for (const bad of [0, -1e-3, Infinity, NaN]) expect(() => wdDecay(bad, 0.1, 0)).toThrow(`the learning rate must be a positive finite number, got ${bad}`);
@@ -97,6 +99,7 @@ describe('the setting and the two decay rules', () => {
     expect(wdShare(1e-4)[100]).toBeCloseTo(WD_E, 4);
     expect(Math.abs(wdShare(1e-4)[100] - WD_E)).toBeGreaterThan(1e-5);
     // 每 100 步取一个点：第 1 个点是 100 步，不是 1 步
+    // toBeCloseTo(…, 12)：连乘 100 次和一次乘方差 6.7 × 10⁻¹⁶
     expect(wdShare(1e-3)[1]).toBeCloseTo(1 - 0.999 ** 100, 12);
     expect(wdShare(0.5)[1]).toBe(1);
     for (const bad of [0, 1, -0.1, NaN]) expect(() => wdShare(bad)).toThrow(`the decay per step must be in (0, 1), got ${bad}`);
@@ -111,19 +114,19 @@ describe('the setting and the two decay rules', () => {
       const a = (1 - d) ** 2;
       // r_t² = aᵗ r₀² + η²(1 − aᵗ)/(1 − a)；toBeCloseTo(…, 12)：递推和闭式差在末几位
       for (const i of [1, 10, 100]) expect(r[i]).toBeCloseTo(Math.sqrt(a ** (i * 100) * 0.0004 + (eta * eta * (1 - a ** (i * 100))) / (1 - a)), 12);
-      // 不动点：(1 − d)² q² + η² = q²
+      // 不动点：(1 − d)² q² + η² = q²；toBeCloseTo(…, 15)：q² 在 0.0015 到 0.02 之间，两边只差几次舍入（实测不到 4 × 10⁻¹⁸）
       const q = wdEquilibrium(eta, d);
       expect((1 - d) ** 2 * q * q + eta * eta).toBeCloseTo(q * q, 15);
     }
-    // d = ηλ 时平衡值是 √(η/(2λ − ηλ²))，比 √(η/(2λ)) 大一点
+    // d = ηλ 时平衡值是 √(η/(2λ − ηλ²))，比 √(η/(2λ)) 大一点；toBeCloseTo(…, 15)：同一个数的两种写法，只差几次舍入（实测不到 7 × 10⁻¹⁸，下面 0.51 那一行差 0）
     for (const [eta, lam] of [[1e-3, 0.1], [3e-3, 1], [0.1, 3]]) {
       expect(wdEquilibrium(eta, eta * lam)).toBeCloseTo(Math.sqrt(eta / (2 * lam - eta * lam * lam)), 15);
       expect(wdEquilibrium(eta, eta * lam)).toBeGreaterThan(Math.sqrt(eta / (2 * lam)));
     }
     expect(wdEquilibrium(0.1, 0.3)).toBeCloseTo(0.1 / Math.sqrt(0.51), 15);
-    // 衰减快时第 10000 步已经在平衡值上；η 进了递推（换成 1 的话不一样）
+    // 衰减快时第 10000 步已经在平衡值上；η 进了递推（换成 1 的话不一样）；toBeCloseTo(…, 12)：递推早就停在不动点上（实测差 0），12 位留出舍入的余地
     expect(wdNorm(1e-3, 0.1)[100]).toBeCloseTo(wdEquilibrium(1e-3, 0.1), 12);
-    // (1 − 10⁻⁴)² = 0.99980001
+    // (1 − 10⁻⁴)² = 0.99980001；toBeCloseTo(…, 12)：递推和闭式差 1.6 × 10⁻¹⁶
     expect(wdNorm(1e-3, 1e-4)[1]).toBeCloseTo(Math.sqrt(0.99980001 ** 100 * 0.0004 + (1e-6 * (1 - 0.99980001 ** 100)) / (1 - 0.99980001)), 12);
     for (const bad of [0, -1, Infinity, NaN]) {
       expect(() => wdNorm(bad, 0.1)).toThrow(`the learning rate must be a positive finite number, got ${bad}`);
@@ -177,7 +180,7 @@ describe('the readouts', () => {
       pct = Math.min(pct, mid(100 * s[10], 1), mid(100 * (1 - s[100]), 1));
       for (const x of [wdNorm(e, d)[100], wdEquilibrium(e, d)]) norm = Math.min(norm, mid(x, dec(x)));
     }
-    // 最近的一个：τ 和倍数离中点 1/6 个末位，百分比 0.003 个末位（3 × 10⁻⁶ 个百分点），范数 0.0075 个末位：都比连乘一万次的舍入误差大得多
+    // 最近的一个：τ 和倍数离中点 1/6 个末位，百分比 0.003 个末位（3 × 10⁻⁴ 个百分点），范数 0.0075 个末位：都比连乘一万次的舍入误差大得多
     expect(tau).toBeGreaterThan(0.1);
     expect(pct).toBeGreaterThan(0.002);
     expect(norm).toBeGreaterThan(0.005);
@@ -262,10 +265,14 @@ describe('DecayPlot', () => {
     const html = render(2, 2, 0);
     expect(['tau', 'ratio', 'last', 'init', 'end', 'eq'].map((k) => v(html, k))).toEqual([`10000${NB}步`, '1.00', '9.5%', '36.8%', '0.066', '0.071']);
     expect(html).toContain(`<p class="wdx__row-read" data-hl="tau">时间尺度 τ = 1/(ηλ) = <b data-v="tau">10000${NB}步</b>，是训练步数的 <b data-v="ratio">1.00</b>${NB}倍</p>`);
-    expect(html).toContain('<p class="wdx__row-read" data-hl="decay">最后 1000 步的更新占当前权重的 <b data-v="last">9.5%</b>，初始化还剩 <b data-v="init">36.8%</b></p>');
+    expect(html).toContain(`<p class="wdx__row-read" data-hl="decay">最后 1000${NB}步的更新在指数移动平均里占 <b data-v="last">9.5%</b>，初始化还剩 <b data-v="init">36.8%</b></p>`);
     expect(html).toContain('<p class="wdx__row-read" data-hl="norm">每个坐标的均方根从 0.020 走到 <b data-v="end">0.066</b>，平衡值是 <b data-v="eq">0.071</b></p>');
     expect(html).toContain('aria-label="衰减乘学习率、η = 10⁻³、λ = 0.1：τ = 10000 步，最后 1000 步的更新占 9.5%，初始化还剩 36.8%；每个坐标的均方根从 0.020 走到 0.066，平衡值 0.071"');
+    // 三行的次序：τ、份量、范数（README 和注释按第一、二、三行读数称呼它们；E2E 按 key 找行，查不出两行对调）
+    const rows = (h: string) => [...h.matchAll(/<p class="wdx__row-read" data-hl="(\w+)">([^<]*)</g)].map((m) => [m[1], m[2]]);
+    expect(rows(html)).toEqual([['tau', '时间尺度 τ = 1/(ηλ) = '], ['decay', `最后 1000${NB}步的更新在指数移动平均里占 `], ['norm', '每个坐标的均方根从 0.020 走到 ']]);
     const free = render(4, 4, 1);
+    expect(rows(free).map((r) => r[0])).toEqual(['tau', 'decay', 'norm']);
     expect(free).toContain(`<p class="wdx__row-read" data-hl="tau">时间尺度 τ = 1/(10⁻³λ) = <b data-v="tau">1000${NB}步</b>，是训练步数的 <b data-v="ratio">0.10</b>${NB}倍</p>`);
     expect(free).toContain(`aria-label="衰减不乘学习率、η = 3${NB}×${NB}10⁻³、λ = 1：τ = 1000 步，最后 1000 步的更新占 63.2%，初始化还剩 0.0%；每个坐标的均方根从 0.020 走到 0.067，平衡值 0.067"`);
     expect(v(render(0, 0, 0), 'tau')).toBe(`400000${NB}步`);
@@ -286,6 +293,7 @@ describe('DecayPlot', () => {
       }
     }
     // 最小的是 η = 2.5 × 10⁻⁴、λ = 1、不乘学习率时的平衡值 0.0056，最大的是 η = 3 × 10⁻³、λ = 0.01、不乘学习率时的 0.67
+    // toBeCloseTo(…, 15)：和 wdEquilibrium 是同一个式子，只是把 d 和 d² 写成了字面量（实测差 0）
     expect(lo).toBeCloseTo(2.5e-4 / Math.sqrt(2e-3 - 1e-6), 15);
     expect(hi).toBeCloseTo(3e-3 / Math.sqrt(2e-5 - 1e-10), 15);
   });
@@ -312,9 +320,9 @@ describe('DecayPlot', () => {
 
   it('the explorer starts at η = 10⁻³, λ = 0.1 with the decay multiplied by the learning rate, with the three slider labels and the note', () => {
     const html = renderToStaticMarkup(<WeightDecayExplorer />);
-    expect(html).toContain('<figure class="viz-explorable" aria-label="AdamW 的 weight decay：拖动学习率 η 和 λ、切换衰减乘不乘学习率，看过去的更新在权重里占多少、范数怎样走到平衡值">');
+    expect(html).toContain('<figure class="viz-explorable" aria-label="AdamW 的 weight decay：拖动学习率 η 和 λ、切换衰减乘不乘学习率，看过去的更新在指数移动平均里占多少、范数怎样走到平衡值">');
     expect(html).toContain(
-      '<p class="wdx__note">示意：学习率不变、没有 warmup，训练 10000 步。衰减照 torch 2.12.0、2.15.0 的 AdamW 写成每步先把权重乘上 1 − d：「乘学习率」时 d = ηλ；「不乘学习率」时 d = 10⁻³λ，像 1711.05101 的算法 2 那样衰减不乘学习率（那里只乘日程的系数，这里学习率不变），系数取成 η = 10⁻³ 时两种写法一样。照 2405.13698，权重可以看成初始化和过去每一步更新的指数加权平均，回看 k 步，这 k 步一共占 1 − (1 − d)ᵏ（左边的曲线），剩下的是初始化和更早的更新；横的虚线是 1 − 1/e ≈ 63.2%，曲线在 k = τ = 1/d 碰到它（圆点，τ 比训练步数长时不画）。右边照 2305.17212 的随机游走：每步的更新互不相关、和权重垂直（该文假设权重尺度不变），每个坐标的大小是 η（忽略 ε 和偏差修正），每个坐标的均方根从 0.02 起按 r² ← (1 − d)² r² + η² 走，横的虚线是平衡值 η/√(2d − d²)，d = ηλ 时就是 √(η/(2λ − ηλ²))。图里的数都由这个设定精确算出，不是在真实模型上测的。</p>',
+      '<p class="wdx__note">示意：学习率不变、没有 warmup，训练 10000 步。衰减照 torch 2.12.0、2.15.0 的 AdamW 写成每步先把权重乘上 1 − d：「乘学习率」时 d = ηλ；「不乘学习率」时 d = 10⁻³λ，像 1711.05101 的算法 2 那样衰减不乘学习率（那里只乘日程的系数，这里学习率不变），系数取成 η = 10⁻³ 时两种写法一样。照 2405.13698，权重可以看成初始化和过去每一步更新的指数加权平均，回看 k 步，这 k 步一共占 1 − (1 − d)ᵏ（左边的曲线），剩下的是初始化和更早的更新；横的虚线是 1 − 1/e ≈ 63.2%，曲线在 k = τ = 1/d 碰到它（圆点，τ 比训练步数长时不画）。右边照 2305.17212 的随机游走：每步的更新互不相关、和权重垂直（该文假设权重尺度不变），每个坐标的大小是 η（忽略 ε、偏差修正和动量），每个坐标的均方根从 0.02 起按 r² ← (1 − d)² r² + η² 走，横的虚线是平衡值 η/√(2d − d²)，d = ηλ 时就是 √(η/(2λ − ηλ²))。图里的数都由这个设定精确算出，不是在真实模型上测的。</p>',
     );
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['学习率 η', 'λ', '衰减']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['10⁻³', '0.1', '乘学习率']);

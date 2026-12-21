@@ -2475,6 +2475,10 @@ html[data-hl-active]:not(:has(.wdx__share[data-hl-on], .wdx__norm[data-hl-on])) 
 html[data-hl-active]:not(:has(.wdx__tau[data-hl-on], .wdx__norm[data-hl-on])) .viz-svg .wdx__pair--ref { opacity: 0.25; }
 html[data-hl-active]:not(:has(.wdx__tau[data-hl-on])) .viz-svg .wdx__pair--dot { opacity: 0.25; }
 .wdx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 衰减滑块的取值「不乘学习率」比默认的 4.5em 取值列宽，601px 以上会折成两行；只放宽这一条（它是最后一个滑块，名字短、轨道最宽），学习率 η 和 λ 的轨道不变。600px 以下取值和名字在一行，不用改 */
+@media (min-width: 601px) {
+  .viz-explorable:has(.wdx) .viz-slider:last-child { grid-template-columns: auto minmax(100px, 1fr) 6em; }
+}
 
 /* ---------- SteepestExplorer（lion-sign-descent 的 Explorable；数据和几何在 src/lib/steepest.ts） ---------- */
 /* 方向 u、一步 Δθ 和右边的曲线都细：各垫一条透明的粗线接指针，看得见的线、圆点、单位球和刻度自己不接 */

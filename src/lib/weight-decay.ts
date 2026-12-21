@@ -1,7 +1,7 @@
 /**
  * adamw-weight-decay 的图的设定（示意）：学习率不变、没有 warmup，训练 10000 步。
  * 衰减照 torch 2.12.0、2.15.0 的 AdamW 写成每步 θ ← (1 − d)θ − η u，「乘学习率」时 d = ηλ，「不乘学习率」时 d = η_ref λ（η_ref = 10⁻³，η = 10⁻³ 时两种写法一样）。
- * 范数照 2305.17212 的随机游走：每步的更新 u 互不相关、和权重垂直（该文假设权重尺度不变）、每个坐标的均方根是 1（忽略 ε 和偏差修正），每个坐标的均方根 r 满足 r² ← (1 − d)² r² + η²
+ * 范数照 2305.17212 的随机游走：每步的更新 u 互不相关、和权重垂直（该文假设权重尺度不变）、每个坐标的均方根是 1（忽略 ε、偏差修正和动量），每个坐标的均方根 r 满足 r² ← (1 − d)² r² + η²
  */
 export const WD_STEPS = 10000;
 export const WD_EVERY = 100;
@@ -40,7 +40,7 @@ export function wdDecay(eta: number, lam: number, mode: number): number {
   return d;
 }
 
-/** 回看 k 步（k = 0, 100, …, 10000）时，这 k 步的更新在当前权重里一共占多少：1 − (1 − d)^k，逐步连乘 */
+/** 回看 k 步（k = 0, 100, …, 10000）时，这 k 步的更新在指数移动平均里一共占多少：1 − (1 − d)^k，逐步连乘 */
 export function wdShare(d: number): number[] {
   checkD(d);
   const out = [0];
@@ -81,7 +81,7 @@ export function wdFix(x: number): string {
   return x.toFixed(1);
 }
 
-/** 图下面的读数：时间尺度 τ = 1/d（步，取整）和它是训练步数的几倍，最后 1000 步的更新和初始化在当前权重里各占多少，范数的终点和平衡值 */
+/** 图下面的读数：时间尺度 τ = 1/d（步，取整）和它是训练步数的几倍，最后 1000 步的更新和初始化在指数移动平均里各占多少，范数的终点和平衡值 */
 export function wdReadouts(eta: number, lam: number, mode: number) {
   const d = wdDecay(eta, lam, mode);
   const share = wdShare(d);

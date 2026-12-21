@@ -191,6 +191,15 @@ test('the code is the 手撕 of the page, the page has six questions, and the co
   for (const s of ['13.5 步', '69.0 步', '692.8 步', '0.990', '0.091']) await expect(calc, s).toContainText(s);
   const bias = page.locator('#interview .qi[data-qid="sgdadam-bias"]');
   for (const s of ['3.16 倍', '0.447 倍', '约 6.57', '1.258 倍']) await expect(bias, s).toContainText(s);
+  // KaTeX 写的读数在 textContent 里出现三次，钉 TeX 注释：对比题「在图上看」和「这是一个玩具」的 loss 比、Adam 的步长，偏差修正题的两个倍数
+  const tex = (loc: Locator, t: string) => loc.locator('annotation[encoding="application/x-tex"]', { hasText: t });
+  for (const t of ['5.7\\times10^{-3}', '5.2\\times10^{-3}', '3.2\\times10^{-3}', '2.3\\times10^{-2}', '4.8\\times10^{-3}', '7.8\\times10^{-5}', '7.9\\times10^{-31}', '1.2\\times10^{-3}', '4.2\\times10^{-2}', '3.7\\times10^{-4}', '0.8\\eta', '0.4\\eta'])
+    await expect(tex(body, t), t).toHaveCount(1);
+  for (const t of ['0.1/0.0316 \\approx 3.16', '0.1/0.224 \\approx 0.447']) await expect(tex(bias, t), t).toHaveCount(1);
+  // D263 改写的句子：对比题里动量振荡的方向比 SGD 还慢，半衰期那一条说 v 减半而 √v 只降到 1/√2，「记号」多了往回数的步数和只在个别回答里用的符号
+  for (const s of ['每步只缩到', '还慢，陡的方向要振荡很久']) await expect(body, s).toContainText(s);
+  for (const s of ['也要这么久才减半', '这时只降到原来的']) await expect(calc, s).toContainText(s);
+  for (const s of ['是往回数的步数', '只在个别回答里用的符号在那个回答里定义']) await expect(page.locator('.prose'), s).toContainText(s);
   for (const s of ['缩到 1% 只要约 23 步', '第 33 步和第 45 步']) await expect(page.locator('#interview .qi[data-qid="sgdadam-momentum"]'), s).toContainText(s);
   await expect(page.locator('#interview .qi[data-qid="sgdadam-why-adam"]')).toContainText('见「ZeRO-1/2/3 与 FSDP」那一页。');
   await expect(page.locator('#interview .qi[data-qid="sgdadam-calc"]')).toContainText('见「训练稳定性：loss spike、z-loss 与输出 logit 发散」那一页。');
