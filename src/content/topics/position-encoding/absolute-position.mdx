@@ -1,0 +1,172 @@
+---
+title: 绝对位置编码：sinusoidal 与可学习的位置嵌入
+module: position-encoding
+order: 1
+summary: 不带 mask 的 self-attention 看不出 token 的顺序。最早的办法是把一个只和位置有关的向量加到 token 嵌入上：原始 Transformer 用固定的 sinusoidal，GPT-2 一类的模型用学出来的位置表。sinusoidal 的两个位置之间只差一个按偏移旋转的矩阵，两个位置编码的点积只看偏移；可它加在投影之前，过了 query、key 的投影以后分数又和绝对位置有关，这是 RoPE 把旋转挪到投影之后的原因。学出来的表只有训练时的那么多行，更长的位置没有参数。
+keyPoints:
+  - 'sinusoidal（1706.03762 §3.5）：第 $2i$ 维是 $\sin(m\omega_i)$、第 $2i+1$ 维是 $\cos(m\omega_i)$，$\omega_i = 10000^{-2i/d}$，论文说波长从 $2\pi$ 到 $10000\cdot2\pi$ 成等比；和 token 嵌入相加，两者都是 $d$ 维。'
+  - '$PE_{m+\Delta} = M_\Delta PE_m$，$M_\Delta$ 按对分块、每块是转 $\Delta\omega_i$ 的旋转，只看偏移；所以 $PE_m^\top PE_n = \sum_i \cos\big((m-n)\omega_i\big)$ 只看 $m - n$。论文只说「假设」这能让模型容易学会按相对位置注意，没有给证明。'
+  - '位置加在输入上时，$q_m^\top k_n$ 展开成内容–内容、内容–位置、位置–内容、位置–位置四项，中间两项带着单个位置的编码，最后一项也只在 $W_Q^\top W_K$ 和所有 $M_\Delta$ 可交换时才只看 $m - n$；RoPE 把旋转放到 $W_Q$、$W_K$ 之后，分数里的位置才只以相对位置出现。'
+  - '可学习的位置表是 $L \times d$ 的参数（GPT-2 小模型是 $1024 \times 768 = 786{,}432$ 个），表外的位置没有参数：`transformers` v5.27.1 的 GPT-2 前向不检查长度，位置下标到 1024 时 CPU 上的 PyTorch（2.15.0）直接报 `IndexError`。'
+  - '1706.03762 从 v2 起写了两种做法的对比：Transformer base 换成学出来的位置表，newstest2013 英德开发集上困惑度一样是 4.92，`BLEU` 25.7 对 25.8（表 3 的 E 行）；选 sinusoidal 是因为它「可能」外推。ALiBi 的论文（2108.12409 v2 §2.1、§2.2）在 `WikiText-103` 上按 512 和 1024 训练语言模型，说 sinusoidal 在实际中只能外推到比训练长度多几十个 token。'
+stats:
+  - { value: "6.06 × 10⁴", label: "d = 512、base 10⁴ 时 sinusoidal 最长的波长 2π·10000^(510/512)" }
+  - { value: "786,432", label: "GPT-2 小模型的位置表 1024 × 768 的参数量" }
+  - { value: "4.92 / 4.92", label: "Transformer base 用 sinusoidal 和学出来的位置表时 newstest2013 开发集的困惑度（1706.03762 v7 表 3）" }
+questions:
+  - id: abspos-why
+    type: 概念
+    q: self-attention 为什么需要位置编码？decoder 有因果 mask 时还需要吗？
+    a: |
+      - **排列等变。** 不带 mask 的 self-attention 里，每个位置的输出是所有 value 的加权和，权重只看 query 和 key 的内容。把输入的 token 打乱，输出就按同样的方式打乱，每个 token 自己得到的结果不变；前馈层、LayerNorm 都逐个位置算，也不看顺序。所以没有位置信息时，「狗咬人」和「人咬狗」里每个词的表示一样。
+      - **原始 Transformer 的做法。** 1706.03762 §3.5 说模型没有循环、也没有卷积，要用到顺序就得注入相对或绝对位置的信息；做法是把位置编码加到编码器和解码器最底层的输入嵌入上，位置编码和嵌入一样是 $d_{\text{model}}$ 维，才能相加。
+      - **因果 mask 本身会泄露顺序。** 位置 $m$（从 0 数）只能看前 $m + 1$ 个 token，同样的内容在不同的位置上可以算出不一样的结果。最简单的例子是所有 key 都一样、只有开头的 `<bos>` 的 value 和别的不同：位置 $m$ 的注意力平均分给 $m + 1$ 个 token，输出里来自 `<bos>` 的那一份是 $1/(m+1)$，随位置变（如果 value 也全一样，输出就和位置无关）。Kazemnejad 等（2305.19466）§5.1 的定理 1 是存在性的结论：输入以 `<bos>` 开头时，存在一组第一层的权重，让不加位置编码的模型在第一层的隐状态里写出绝对位置，附录 C.1 的构造用的就是上面这个例子，再靠足够宽的前馈层从 $1/(m+1)$ 读出位置；论文说这表明 SGD「有可能」学会恢复绝对位置。不带 mask 的 encoder 没有这种不对称，只能靠显式的位置编码。
+      - **还要不要加。** 同一篇论文在 10 个合成任务上比较（复制、反转这类基本任务，加法、排序这类数学和推理任务，再加两个经典的长度泛化数据集；约 1.07 亿参数的 decoder，每个任务从头训练，看答案完全对上的比例；自己生成的 8 个任务训练时实例长度最多 20、测到 40），10 个任务汇总的排名里不加位置编码的模型长度泛化反而最好、T5 的相对偏置第二（图 1），论文说 ALiBi、RoPE 和 sinusoidal 都不太适合这些任务上的长度泛化。这是小模型、合成任务上的结论。
+  - id: abspos-shift
+    type: 概念
+    q: 推导 sinusoidal 的平移性质 $PE_{m+\Delta} = M_\Delta PE_m$，为什么两个位置编码的点积只看 $m - n$？加到输入上、过了 $W_Q$、$W_K$ 以后还是这样吗？
+    a: |
+      - **一对维度。** 第 $i$ 对是 $(\sin m\omega_i, \cos m\omega_i)$。记 $\alpha = m\omega_i$、$\delta = \Delta\omega_i$、$c = \cos\delta$、$s = \sin\delta$，和角公式给出
+
+        $$
+        \begin{aligned}
+        \sin(\alpha + \delta) &= c\sin\alpha + s\cos\alpha \\
+        \cos(\alpha + \delta) &= -s\sin\alpha + c\cos\alpha
+        \end{aligned}
+        $$
+
+        也就是乘上 $2\times2$ 的块 $\begin{pmatrix} c & s \\ -s & c \end{pmatrix}$，把 $d/2$ 个这样的块放在对角线上就是 $M_\Delta$。它只看 $\Delta$、不看 $m$，而且是正交矩阵：$M_\Delta^\top = M_{-\Delta}$，$M_\Delta M_{\Delta'} = M_{\Delta+\Delta'}$。1706.03762 §3.5 只说「假设」这能让模型容易学会按相对位置注意，因为对任意固定的偏移 $\Delta$，$PE_{m+\Delta}$ 能写成 $PE_m$ 的线性函数，没有写出这个矩阵。
+      - **点积。** 每一对贡献 $\sin m\omega_i \sin n\omega_i + \cos m\omega_i \cos n\omega_i = \cos\big((m-n)\omega_i\big)$，所以 $PE_m^\top PE_n = \sum_i \cos\big((m-n)\omega_i\big)$，只看 $m - n$；它对 $m - n$ 是偶函数，分不出谁在前面。
+      - **过了投影。** 输入是 $x_m = e_m + PE_m$（$e_m$ 是 token 嵌入）。记 $A = W_Q^\top W_K$，
+
+        $$
+        \begin{aligned}
+        q_m^\top k_n ={}& e_m^\top A\, e_n \\
+        &+ e_m^\top A\, PE_n \\
+        &+ PE_m^\top A\, e_n \\
+        &+ PE_m^\top A\, PE_n
+        \end{aligned}
+        $$
+
+        中间两项里只有一个位置的编码，和绝对位置有关。最后一项写成 $PE_0^\top M_m^\top A\, M_n PE_0$，只有 $A$ 和所有的 $M_\Delta$ 都可交换时（比如它也按对分块、每块是缩放加旋转）才等于 $PE_0^\top A\, M_{n-m} PE_0$、只看 $n - m$，一般的 $W_Q$、$W_K$ 做不到。本页「图示」一节打开「随机投影」时就是这种情况。
+      - **相加还是拼接。** 把 $PE_m$ 拼在 $e_m$ 后面再乘投影矩阵，等于内容和位置各乘矩阵的一半再相加，展开也是这四项，只是两部分各用自己的投影；相加相当于两部分共用同一个投影，输入的维数不变，投影矩阵也不用变大（这一步是按式子推的，1706.03762 没有比较拼接，只说两者维数相同才能相加）。
+      - **RoPE 的做法。** 输入不加 $PE_m$，每一层都在投影之后旋转：第一层是 $q_m = R_m W_Q e_m$、$k_n = R_n W_K e_n$，$q_m^\top k_n = e_m^\top W_Q^\top R_{n-m} W_K\, e_n$，不管 $W_Q$、$W_K$ 是什么，位置都只以 $n - m$ 的形式出现。绝对位置编码只在最底层加一次，RoPE 在每一层的 attention 里都转一次。RoPE 本身见「RoPE 旋转位置编码」那一页。
+  - id: abspos-compare
+    type: 对比
+    q: 对照本页「图示」一节，sinusoidal、可学习的位置表和 RoPE 三种做法，位置分别从哪里进来？$q^\top k$ 和什么有关？能不能用到训练时没见过的位置？
+    a: |
+      - **sinusoidal。** 固定的函数、没有参数，加在输入上。任何位置都算得出编码；两个位置编码本身的点积只看偏移，过了投影就不再只看偏移。算得出不等于能外推：ALiBi 的论文（2108.12409 v2 §2.1、§2.2 和附录表 2）用 Baevski 和 Auli 的 16 层、1024 维、8 个头的语言模型在 `WikiText-103` 上按 $L = 512$ 训练，验证集的困惑度在 $L + 20$ 以内还在变好、到 $L + 50$ 持平，再长就变差，长度 512 时 20.05，1012 时 43.54，15512 时 406.01。
+      - **可学习的位置表。** $L \times d$ 的参数，和模型一起训练。`BERT`（1810.04805）v2 的附录 A.2 说前 90% 的步数用长度 128 的序列、最后 10% 用 512，「为了学到位置嵌入」；GPT-2 把上下文从 512 加到 1024（论文 §2.3）。表外的位置没有参数，2108.12409 v2 §2.1 的脚注 4 说这种做法没有办法编码超出 $L$ 的位置、也就没有外推的能力。一种做法是给表加行再训练：`Longformer`（2004.05150 v2 §5）把 `RoBERTa` 的 512 个位置扩到 4,096，新的行拷贝原来的 512 行来初始化，再继续训练；它的表 5 里，还没继续训练时 base 模型在它的长文档语料开发集上的 `BPC` 拷贝是 1.957、随机初始化是 10.299（`RoBERTa` 在 512 上是 1.846），这个模型的注意力同时换成了 512 的滑动窗口。效果上，1706.03762 v2 起的表 3 E 行把 Transformer base 的 sinusoidal 换成学出来的表，newstest2013 英德开发集的困惑度一样是 4.92，`BLEU` 25.7 对 25.8，论文说结果几乎一样；表里每种只有一个数，没有给误差。
+      - **RoPE。** 不加在输入上，在投影之后按位置旋转 $q$、$k$，分数里的位置只以相对位置出现；任何位置都算得出，能外推多远是另一回事，见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页。
+      - **在图上看。** 「不投影」时曲线就是两个 sinusoidal 编码本身的余弦：把位置 $m$ 从 0 拖到 31，实线一直和虚线重合，读数一直是「最多相差 0.000」，最高点一直在 $\Delta = 0$。打开「随机投影」，$q$、$k$ 先乘上 $W_Q$、$W_K$ 再算余弦，相当于位置加在输入上以后过了投影；把 $m$ 拖回 8，实线和虚线最多相差 0.329，$\Delta = 0$ 处的余弦是 0.764，最高点跑到 $\Delta = 12$；$m$ 取 1 到 31 时最多相差 0.128 到 0.329。RoPE 在投影之后才转，内容不变时分数像「不投影」那样不随 $m$ 变。热图的每一行都是按公式算出来的，换成学出来的表，从位置 $L$ 那一行起就没有了。
+      - **追问：学出来的绝对位置为什么外推不了，除了表外没有参数？** 2026 年的 2607.18759（3 位作者，只看了摘要）：摘要说，相对位置编码「常常」能外推到比训练时更长的序列，可学习的绝对位置「通常」不能，以往的解释主要讲表达能力（存不存在能泛化的解），它给的是优化上的解释。摘要说，在一个只考按固定偏移取回 token 的小任务上，这个差别由训练出的 head 的隐式偏好决定，也就是在能拟合短序列的许多解里梯度下降选了哪一个。摘要说，它证明了 RoPE 让注意力的 logit 只是相对偏移的函数，训练长度上学到的选择规则在更长的长度上原样重现；摘要说学出来的绝对位置让训练范围外的位置不受约束，训练出的 head 钉在训练范围里的一个固定的绝对位置上。摘要还说这些现象能迁移到一个在完整的长度泛化任务上训练的多层多头 Transformer；摘要没有给模型的规模。
+  - id: abspos-calc
+    type: 计算
+    q: $d = 512$、base $10^4$ 时 sinusoidal 最短和最长的波长各是多少？GPT-2 小模型的位置表有多少参数？位置编码和 token 嵌入的量级怎样比？
+    a: |
+      - **波长。** 第 $i$ 对的波长 $\lambda_i = 2\pi/\omega_i = 2\pi\cdot10000^{2i/d}$。最短的是 $i = 0$：$2\pi \approx 6.28$。最长的是 $i = d/2 - 1 = 255$：$2\pi\cdot10000^{510/512} = 2\pi\cdot10^{3.984} \approx 6.06\times10^4$，比论文说的上限 $10000\cdot2\pi \approx 6.28\times10^4$ 小一点，因为指数最大是 $(d-2)/d$。论文的代码库 tensor2tensor（v1.15.7 的 `get_timing_signal_1d`）的频率从 1 到 $10^{-4}$ 按 $d/2 - 1$ 个间隔等比地排，最长的波长正好是 $2\pi\cdot10^4$，而且 sin 放前一半、cos 放后一半，不交错；代码注释说这和论文略有不同。
+      - **位置表的参数。** GPT-2 小模型有 1024 个位置、每个 768 维（`openai-community/gpt2` 的配置里 `n_positions` 是 1024、`n_embd` 是 768），位置表是 $1024\times768 = 786{,}432$ 个参数。整个模型的参数怎样逐项数，见「参数量与 FLOPs（6ND）」那一页。
+      - **量级。** sinusoidal 每一对的平方和是 $\sin^2 + \cos^2 = 1$，所以每个位置的编码平方和是 $d/2$、每维的均方根是 $1/\sqrt2$，不随位置变（本页「图示」一节的第三行读数，$d = 32$ 时总是 16）。原始 Transformer 把嵌入乘上 $\sqrt{d_{\text{model}}}$ 以后再加位置编码，两者的量级怎样对上，见「Weight Tying 与 Embedding 设计」那一页。
+  - id: abspos-code
+    type: 手撕
+    q: 手撕：sinusoidal 位置编码和平移矩阵 $M_\Delta$，再写一个查可学习位置表的函数，位置超出表的时候报错。
+    a: |
+      - **代码。**
+
+        ```python
+        import numpy as np
+
+        def sinusoidal(T, d, base=10000.0):
+            omega = base ** (-np.arange(0, d, 2) / d)
+            angle = np.arange(T)[:, None] * omega[None, :]
+            pe = np.empty((T, d))
+            pe[:, 0::2] = np.sin(angle)
+            pe[:, 1::2] = np.cos(angle)
+            return pe
+
+        def offset_matrix(delta, d, base=10000.0):
+            omega = base ** (-np.arange(0, d, 2) / d)
+            c, s = np.cos(delta * omega), np.sin(delta * omega)
+            M = np.zeros((d, d))
+            M[0::2, 0::2], M[0::2, 1::2] = np.diag(c), np.diag(s)
+            M[1::2, 0::2], M[1::2, 1::2] = np.diag(-s), np.diag(c)
+            return M
+
+        def learned_lookup(table, positions):
+            positions = np.asarray(positions)
+            bad = (positions < 0) | (positions >= len(table))
+            if bad.any():
+                raise IndexError('position outside the table')
+            return table[positions]
+        ```
+
+      - **要点。** 指数是 $-2i/d$，$i$ 是对的下标，`np.arange(0, d, 2)` 正好是 $2i$；偶数维放 $\sin$、奇数维放 $\cos$，一对挨着一对（这是论文的排法；tensor2tensor 把 sin、cos 各放一半，等于把维度固定地换个顺序，平移性质照样成立，这一步是按式子推的）；$M_\Delta$ 每块第一行是 $(c, s)$、第二行是 $(-s, c)$，写反了就是往回转；位置表不能把超出的位置裁到最后一行，那样所有更长的位置读到的是同一个向量；负的位置也要拦，NumPy 的负下标会悄悄读到表的最后几行。
+      - **怎样验证。** 位置 0 的编码是 $(0, 1, 0, 1, \dots)$；对多组 $m$、$\Delta$ 检查 $M_\Delta PE_m = PE_{m+\Delta}$，$M_\Delta$ 正交、$M_\Delta^\top = M_{-\Delta}$；两个位置编码的点积等于 $\sum_i\cos\big((m-n)\omega_i\big)$；每一行的平方和是 $d/2$；表的最后一行能读，再往后一行和负的位置报错。
+papers:
+  - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
+  - { title: "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding", arxiv: "1810.04805", year: 2018 }
+  - { title: "Longformer: The Long-Document Transformer", arxiv: "2004.05150", year: 2020 }
+  - { title: "Train Short, Test Long: Attention with Linear Biases Enables Input Length Extrapolation", arxiv: "2108.12409", year: 2021 }
+  - { title: "The Impact of Positional Encoding on Length Generalization in Transformers", arxiv: "2305.19466", year: 2023 }
+  - { title: "Relative Positions Generalize, Absolute Positions Memorize: An Implicit-Bias Account of Length Generalization in Attention", arxiv: "2607.18759", year: 2026 }
+related: [rope]
+reviewed: false
+updated: 2026-12-20
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import AbsPosExplorer from '@/components/viz/AbsPosExplorer';
+
+## 直觉
+
+不带 mask 的 self-attention 本身看不出顺序：每个位置的输出是 value 的加权和，权重只看 query 和 key 的内容，把输入的 token 打乱，输出也只是跟着打乱。最早的办法是给每个位置一个向量，加到这个位置的 token 嵌入上。一种是固定的 sinusoidal：每一对维度按一个频率转圈，第 0 对转得最快，往后的对频率成等比地变慢。另一种是可学习的位置表，每个位置一行参数，和模型一起训练。
+
+<mark>sinusoidal 的好处是两个位置之间只差一个旋转：$PE_{m+\Delta} = M_\Delta PE_m$，所以两个位置编码的点积只看偏移 $\Delta$。可是它加在 $W_Q$、$W_K$ 之前，投影一搅，注意力分数又和绝对位置有关；RoPE 把同一种旋转挪到投影之后，分数里的位置才只以相对位置出现。</mark>学出来的位置表没有这种结构，也只有训练时的那么多行。
+
+RoPE 本身见「RoPE 旋转位置编码」那一页；嵌入为什么要乘上 $\sqrt d$ 再和位置编码相加，见「Weight Tying 与 Embedding 设计」那一页。
+
+## 图示
+
+<AbsPosExplorer client:visible />
+
+上面的热图是位置 0 到 31 的编码，一行一个位置：左边几列（频率高的对）随位置一格一格地变，右边几列（频率低的对）在这 32 个位置里几乎不变，波长从第 0 对的 $2\pi$ 涨到第 15 对的 $2\pi\cdot10^{3.75} \approx 3.5\times10^4$。下面的实线是位置 $m$ 和 $m + \Delta$ 的余弦，默认 $m = 8$、不投影：曲线从 $\Delta = 0$ 的 1 起伏着往下走，拖动 $m$ 时它一动不动，始终和 $m = 0$ 的虚线重合。在 $m = 8$ 打开「随机投影」，$q$、$k$ 先各乘上一个固定的矩阵再算余弦，实线马上离开虚线（最多相差 0.329），最高点也跑到 $\Delta = 12$；换一个 $m$，两条线的差和最高点的位置也随着变（$m = 0$ 时实线就是虚线，$m = 3$ 时最高点仍在 $\Delta = 0$）。
+
+<Callout type="warn">
+
+热图和「不投影」的曲线按嵌入 $d = 32$ 维、$b = 10^4$ 精确算出。「随机投影」的 $W_Q$、$W_K$ 是单位阵加上 0.2 乘上 $[-1, 1)$ 里的随机数（固定种子），只是示意，不是训练出来的矩阵：这条曲线只说明一般的矩阵会让分数和 $m$ 有关，不说明真实的模型里差多少。
+
+</Callout>
+
+## 推导
+
+**记号。** $d$ 是嵌入的维数（偶数，1706.03762 记作 $d_{\text{model}}$），$i = 0, \dots, d/2 - 1$ 是对的下标；$m$、$n$ 是位置（从 0 数，1706.03762 记作 $pos$），$\Delta$、$\Delta'$ 是偏移；$b$ 是 base（原论文取 $10^4$），$\omega_i = b^{-2i/d}$ 是第 $i$ 对的角频率，$\lambda_i = 2\pi/\omega_i$ 是它的波长。$PE_m$ 是位置 $m$ 的 $d$ 维编码，$e_m$ 是位置 $m$ 上的 token 嵌入，$x_m$ 是第一层的输入，用 sinusoidal 时 $x_m = e_m + PE_m$（本页的式子只看第一层，不算 LayerNorm 和偏置）；$W_Q$、$W_K$ 是 query 和 key 的投影，$q_m = W_Q x_m$、$k_n = W_K x_n$，$A = W_Q^\top W_K$；$M_\Delta$ 是平移矩阵，$R_m$ 是 RoPE 在位置 $m$ 的旋转矩阵（用 RoPE 时输入不加 $PE_m$）。$L$ 是训练时的最大长度，可学习的位置表 $P$ 就有 $L$ 行（位置 0 到 $L - 1$），第 $m$ 行是 $P_m$。
+
+**sinusoidal。** 第 $i$ 对维度（1706.03762 §3.5，论文写作 $\sin(pos/10000^{2i/d_{\text{model}}})$）：
+
+$$
+\begin{aligned}
+PE_{m,2i} &= \sin(m\,\omega_i) \\
+PE_{m,2i+1} &= \cos(m\,\omega_i)
+\end{aligned}
+$$
+
+**平移。** 和角公式给出 $PE_{m+\Delta} = M_\Delta PE_m$，$M_\Delta$ 按对分块，第 $i$ 块是
+
+$$
+\begin{pmatrix} \cos\Delta\omega_i & \sin\Delta\omega_i \\ -\sin\Delta\omega_i & \cos\Delta\omega_i \end{pmatrix}
+$$
+
+**点积。** $PE_m^\top PE_n = \sum_i \cos\big((m-n)\,\omega_i\big)$，除以 $\lVert PE_m\rVert\,\lVert PE_n\rVert = d/2$ 就是图里「不投影」的余弦。
+
+**过了投影。** $q_m^\top k_n = x_m^\top A\, x_n$ 展开成内容–内容、内容–位置、位置–内容、位置–位置四项；位置–位置那一项是 $PE_0^\top M_m^\top A\, M_n PE_0$，$A$ 和 $M_\Delta$ 不可交换时就和 $m$ 有关。RoPE 不加 $PE_m$，换成 $q_m = R_m W_Q e_m$、$k_n = R_n W_K e_n$（第一层），得到 $q_m^\top k_n = e_m^\top W_Q^\top R_{n-m} W_K\, e_n$。
+
+**可学习的位置表。** $x_m = e_m + P_m$，$P \in \mathbb{R}^{L\times d}$；$m \ge L$ 时 $P_m$ 不存在。
+
+## 手撕
+
+NumPy，本页的手撕题。`sinusoidal` 是 $T$ 个位置（0 到 $T - 1$）的编码，`offset_matrix` 是平移矩阵 $M_\Delta$，`pe_cosine`、`projected_cosine` 是投影前、后两个位置的余弦，`learned_lookup` 查可学习的位置表。守卫用到文件开头的 `_check_d`、`_check_base`、`_check_pos`（$d$ 是正偶数、base 大于 1、位置是非负整数），只用 `numpy`。
+
+<AnnotatedCode src="position-encoding/absolute_position.py" region="main" />
+
+测试（`solutions/position-encoding/test_absolute_position.py`）核对：偶数维是 $\sin(m\omega_i)$、奇数维是 $\cos(m\omega_i)$，位置 0 是 $(0, 1, 0, 1, \dots)$，换 $d$ 和 base 也对；每一行的平方和是 $d/2$；$d = 512$ 时最长的波长是 $6.061\times10^4$；$M_\Delta PE_m = PE_{m+\Delta}$，$M_\Delta$ 正交、$M_0 = I$、$M_\Delta M_{\Delta'} = M_{\Delta+\Delta'}$、转置等于 $M_{-\Delta}$；两个位置编码的余弦等于 $\cos\big((m-n)\omega_i\big)$ 的平均、只看 $m - n$；投影矩阵和所有 $M_\Delta$ 可交换时余弦仍只看 $m - n$，随机投影时不是；位置表最后一行能读、再往后一行和负的位置报错、不是整数的位置报错；守卫的两侧；图里的读数和 `src/lib/abs-position.ts` 逐个对上。

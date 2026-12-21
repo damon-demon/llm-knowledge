@@ -111,7 +111,7 @@ questions:
       2. **数据、工程和验证。** 长文档（书、代码仓库、长对话）按比例混入，同时保留短数据，可以分几个阶段逐步加长；32K 下 attention 的计算随长度平方增长，激活显存也大，要用 FlashAttention、activation checkpointing 和按序列切分的并行（context parallel）；验证时看困惑度随位置的曲线在 4K 之后是否上翘，做大海捞针类的检索、长文档问答和多跳推理，同时回归短上下文的 benchmark。这几件事和位置编码无关，以后讲长上下文的模块会展开。FlashAttention 怎样分块算 attention，见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。
 
       追问「为什么不一开始就训 32K」：长序列的 attention 成本按平方增长，高质量长文本又少，所以通常先在短序列上训练大部分 token，最后再扩展长度。
-related: [attention-variants, attention-basics, rope-interpolation, partial-rope]
+related: [attention-variants, attention-basics, rope-interpolation, partial-rope, absolute-position]
 papers:
   - { title: "Attention Is All You Need", arxiv: "1706.03762", year: 2017 }
   - { title: "RoFormer: Enhanced Transformer with Rotary Position Embedding", arxiv: "2104.09864", year: 2021 }
@@ -133,7 +133,7 @@ import RopeExplorer from '@/components/viz/RopeExplorer';
 
 不加 mask 的 attention 对位置不敏感：把输入 token 打乱，每个 token 的输出只是跟着换了位置。所以位置信息必须另外放进模型。
 
-早期做法是把位置向量**加**到输入上（1706.03762 的 sinusoidal，或者可学习的位置嵌入）。这样位置和内容在 $q^\top k$ 里搅在一起，展开后有内容–内容、内容–位置、位置–位置几项。我们真正想要的是：位置 $m$ 的 query 和位置 $n$ 的 key 之间的分数，只取决于两者的内容和<mark>相对距离 $m-n$</mark>。
+早期做法是把位置向量**加**到输入上（1706.03762 的 sinusoidal，或者可学习的位置嵌入，见「绝对位置编码：sinusoidal 与可学习的位置嵌入」那一页）。这样位置和内容在 $q^\top k$ 里搅在一起，展开后有内容–内容、内容–位置、位置–位置几项。我们真正想要的是：位置 $m$ 的 query 和位置 $n$ 的 key 之间的分数，只取决于两者的内容和<mark>相对距离 $m-n$</mark>。
 
 RoPE 的出发点是平面上的一个事实：两个向量各自旋转 $\alpha$ 和 $\beta$ 之后，内积只取决于夹角的变化，也就是只依赖 $\alpha-\beta$。于是：
 
