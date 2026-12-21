@@ -175,12 +175,13 @@ test('the code is the 手撕 of the page, the page has six questions, and the co
     await expect(body, s).toContainText(s);
   await expect(body).toContainText('见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页。');
   const calc = page.locator('#interview .qi[data-qid="relbias-alibi-calc"]');
-  for (const s of ['补的排在后面，不插在中间', '距离 208 以后这个头的权重严格为 0']) await expect(calc.locator('.answer__body'), s).toContainText(s);
+  for (const s of ['补的排在后面，不插在中间', '距离 208 以后这个头的权重严格为 0', '（约 2.54），距离 206、207 的权重也舍入成 0', '也就是从距离 175 起，除以这一行的和以后从 173 起']) await expect(calc.locator('.answer__body'), s).toContainText(s);
   const article = page.locator('.prose');
   await expect(article).toContainText('绝对位置编码见「绝对位置编码：sinusoidal 与可学习的位置嵌入」那一页。');
   await expect(article).toContainText('见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。');
   // 速览的三个数
   await expect(page.locator('#overview .stat__v')).toHaveText(['33', '32 / 128', '1/2 … 1/256']);
+  await expect(page.locator('#overview')).toContainText('偏移 1 到 7 是第 17 到 23 号，这一边只用到第 17 到 31 号这 15 个桶。');
   // 2026 年 6 月以后的论文只在答案里，速览、正文和图里都没有
   for (const id of ['2608.03994', '2611.31113', '2611.01472']) {
     await expect(article, id).not.toContainText(id);

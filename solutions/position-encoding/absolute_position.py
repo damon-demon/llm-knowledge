@@ -29,6 +29,16 @@ def _check_pos(m):
         raise ValueError(f'the position must be a non-negative integer, got {m}')
 
 
+def _js(x):
+    """标量按 TypeScript 的写法打印（NaN、Infinity），错误信息和 src/lib/abs-position.ts 的一样"""
+    x = float(x)
+    if math.isnan(x):
+        return 'NaN'
+    if math.isinf(x):
+        return 'Infinity' if x > 0 else '-Infinity'
+    return str(int(x)) if x == int(x) else repr(x)
+
+
 # @region:main
 def sinusoidal(T, d, base=10000.0):
     # @step:1 第 i 对的角频率 ω_i = base^(−2i/d)，位置 0 到 T − 1 各转 m·ω_i
@@ -95,7 +105,7 @@ def projections(d=D, seed=SEED, eps=EPS):
     """W_Q、W_K = I + ε(2u − 1)，u 依次取自 mulberry32(seed)，先填 W_Q 再填 W_K，都按行；和 abs-position.ts 的 apProjections 一样。"""
     _check_d(d)
     if not (eps >= 0 and math.isfinite(eps)):
-        raise ValueError(f'the perturbation size must be a non-negative finite number, got {eps}')
+        raise ValueError(f'the perturbation size must be a non-negative finite number, got {_js(eps)}')
     rand = mulberry32(seed)
 
     def mat():
@@ -125,4 +135,4 @@ def figure_readouts(proj, m):
     top = int(np.argmax(c))
     gap = max(abs(x - y) for x, y in zip(c, ref))
     sq = float(np.sum(sinusoidal(m + 1, D, BASE)[m] ** 2))
-    return {'name': PROJ_NAMES[proj], 'key': KEYS[proj], 'm': m, 'c0': f'{c[0]:.3f}', 'top': top, 'gap': f'{gap:.3f}', 'sq': f'{sq:.3f}'}
+    return {'name': PROJ_NAMES[int(proj)], 'key': KEYS[int(proj)], 'm': m, 'c0': f'{c[0]:.3f}', 'top': top, 'gap': f'{gap:.3f}', 'sq': f'{sq:.3f}'}

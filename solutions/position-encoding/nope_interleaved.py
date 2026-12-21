@@ -6,8 +6,8 @@ import math
 
 import numpy as np
 
-LAYERS, INTERVAL, M, GAP = 48, 4, 64, 9.0  # 图的设定：Llama 4 Scout 的 48 层、每 4 层一层不加位置编码、64 个位置、目标的 logit 高 9
-FLOOR, ATTN_SCALE = 8192, 0.1  # Llama 4 的温度
+LAYERS, INTERVAL, M, GAP = 48, 4, 64, 9.0  # 图的设定：Llama 4 Scout 的 48 层（照 `transformers` v5.27.1 的配置）、每 4 层一层不加位置编码、64 个位置、目标的 logit 高 9
+FLOOR, ATTN_SCALE = 8192, 0.1  # Llama 4 的温度（照 `transformers` v5.27.1 的配置）
 KS = tuple(range(10, 25))  # 右边的横轴 T = 2^10 到 2^24
 TEMPS = ('不调', 'Llama 4')
 KEYS = ('plain', 'llama4')
@@ -110,8 +110,8 @@ def figure_readouts(temp, m):
         raise ValueError(f'position {m} out of range')
     at = lambda k: c[KS.index(k)]
     return {
-        'name': TEMPS[temp],
-        'key': KEYS[temp],
+        'name': TEMPS[int(temp)],
+        'key': KEYS[int(temp)],
         'm': m,
         'frac': f'1/{m + 1}',
         'w13': f'{at(13):.3f}',

@@ -167,8 +167,9 @@ def test_projections_are_identity_plus_eps_times_centred_mulberry32_draws_wq_fir
     i4, k4 = projections(4, 7, 0.0)
     assert i4.tolist() == np.eye(4).tolist() and k4.tolist() == np.eye(4).tolist()
     assert projections(2, 3, 1.0)[0][0, 0] == 2 * mulberry32(3)()
-    for bad in (-0.1, math.nan, math.inf):
-        with pytest.raises(ValueError, match='the perturbation size must be a non-negative finite number'):
+    # 和 abs-position.ts 的 apProjections 报一样的话（NaN、Infinity 照 TS 的写法）
+    for bad, shown in ((-0.1, '-0.1'), (math.nan, 'NaN'), (math.inf, 'Infinity')):
+        with pytest.raises(ValueError, match=f'^the perturbation size must be a non-negative finite number, got {shown}$'):
             projections(32, 2, bad)
     with pytest.raises(ValueError, match='d must be a positive even integer, got 3'):
         projections(3)
@@ -182,6 +183,8 @@ def test_figure_readouts_equal_the_typescript_ones():
     assert [r['top'] for r in on] == TOP
     assert [r['gap'] for r in on] == GAP
     assert (off[3]['name'], off[3]['key'], on[3]['name'], on[3]['key'], on[3]['m']) == ('不投影', 'dot', '随机投影', 'proj', 3)
+    # 和 TS 一样，1.0 就是 1
+    assert figure_readouts(1.0, 3) == on[3]
     # 不投影时每个 m 的曲线都一样：cos(Δ·ω_i) 对 16 对的平均
     w = omega(32, 1e4)
     for m in (0, 8, 31):

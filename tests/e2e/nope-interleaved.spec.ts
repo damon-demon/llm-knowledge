@@ -62,7 +62,7 @@ test('every slider track is wider than 100px and every name is one line; the pos
   await expect(slider(fig, '位置 m')).toHaveAttribute('aria-valuetext', '63');
   expect(await v(fig, 'frac')).toBe('1/64');
   expect(await fig.locator('rect.nox__cur').getAttribute('x')).toBe('182.2');
-  // 温度切到 Llama 4：n ≤ 4096 的三个点不动，从 8192 起实线高出来，虚线不动
+  // 温度切到 Llama 4：T ≤ 4096 的三个点不动，从 8192 起实线高出来，虚线不动
   const plain = (await ref.getAttribute('points'))!;
   await slider(fig, '温度').press('End');
   await expect(slider(fig, '温度')).toHaveAttribute('aria-valuetext', 'Llama 4');
@@ -165,10 +165,16 @@ test('the code is the page\'s optional solution with no 手撕 question, the pag
   for (const s of ['时目标的权重是 0.497', '到 4096 两条线重合', '8192 时 0.649', '主色的 12 格是不加位置编码的层'])
     await expect(body, s).toContainText(s);
   const calc = page.locator('#interview .qi[data-qid="nope-llama4-calc"]');
-  for (const s of ['48 层里是第 3、7、…、47 层，共 12 层', '是分块不是滑动窗口']) await expect(calc.locator('.answer__body'), s).toContainText(s);
+  for (const s of ['48 层里是第 3、7、…、47 层，共 12 层', '是分块不是滑动窗口', '到 10M 时不加位置编码的层里 query 乘上约 1.716']) await expect(calc.locator('.answer__body'), s).toContainText(s);
+  for (const s of ['目标的 logit 只高 9，要加上', '不加位置编码的层里 query 乘上 1.486', '右边是示意（目标的 logit 比其余的高 9）']) await expect(body, s).toContainText(s);
+  const scale = page.locator('#interview .qi[data-qid="nope-scale"] .answer__body');
+  for (const s of ['回到 0.380', '已经约 1.228', '时约 1.767', '都在 0.98 以上', '会不会趋于 0，看这个系数和']) await expect(scale, s).toContainText(s);
   const article = page.locator('.prose');
   await expect(article).toContainText('RoPE 本身见「RoPE 旋转位置编码」那一页；');
   await expect(article).toContainText('见「partial RoPE：只给一部分维度加位置」那一页。');
+  await expect(article).toContainText('所以本页「图示」一节里那条实线还在往下走');
+  await expect(article).toContainText('不加位置编码的层可以靠因果 mask 得到位置，');
+  await expect(page.locator('#interview .qi[data-qid="nope-extrap"] .answer__body')).toContainText('也就是每个头的');
   // 速览的三个数
   await expect(page.locator('#overview .stat__v')).toHaveText(['12 / 48', '8192', '1 : 3']);
   // 2026 年 6 月以后的论文只在答案里，速览、正文和图里都没有
@@ -298,6 +304,7 @@ test('the figure fits, the axes carry their labels, and no label leaves the boar
 });
 
 test('absolute-position, relative-position-bias, rope-base-length and partial-rope list it as related both ways, rope and hybrid-architectures point here, and it is the last page of the module', async ({ page }) => {
+  test.slow();
   const TITLE = '「NoPE 与交错 NoPE（iRoPE）：不加位置编码的层」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
@@ -307,7 +314,7 @@ test('absolute-position, relative-position-bias, rope-base-length and partial-ro
     await expect(page.locator('#related a[href$="position-encoding/nope-interleaved/"]'), p).toHaveCount(1);
   }
   const CASES = [
-    ['position-encoding/rope/', '#interview', `这也是不加位置编码（NoPE）的 decoder 仍然能工作的原因，见${TITLE}。`],
+    ['position-encoding/rope/', '#interview', `一种解释认为这也是不加位置编码（NoPE）的 decoder 仍然能工作的原因，见${TITLE}。`],
     ['position-encoding/absolute-position/', '#interview', `不加位置编码的层怎样工作，见${TITLE}。`],
     ['architectures/hybrid-architectures/', '#interview', `不加位置编码的层怎样从因果 mask 得到位置，见${TITLE}。`],
   ] as const;

@@ -4,6 +4,8 @@ import numpy as np
 import pytest
 
 from nope_interleaved import (
+    INTERVAL,
+    LAYERS,
     figure_curve,
     figure_readouts,
     llama4_scale,
@@ -21,8 +23,9 @@ LLAMA4 = [0.887904, 0.798327, 0.664292, 0.648634, 0.570711, 0.512826, 0.471821, 
 ATOL = 1e-15
 
 
-def test_nope_layers_are_every_fourth_layer_counting_from_one_and_twelve_of_forty_eight():
-    mask = nope_layers(48, 4)
+def test_nope_layers_are_layers_3_7_to_47_from_zero_and_twelve_of_forty_eight():
+    assert (LAYERS, INTERVAL) == (48, 4)
+    mask = nope_layers(LAYERS, INTERVAL)
     assert mask.shape == (48,) and mask.dtype == bool
     assert np.flatnonzero(mask).tolist() == list(range(3, 48, 4))
     assert int(mask.sum()) == 12
@@ -66,6 +69,8 @@ def test_llama4_scale_is_one_below_8192_then_steps_by_a_tenth_of_ln_every_8192_p
         assert abs(llama4_scale(q) - (1 + 0.1 * math.log(1 + (q + 1) // 8192))) < ATOL
     assert f'{float(llama4_scale(2 ** 20 - 1)):.3f}' == '1.486'
     assert f'{float(llama4_scale(10485759)):.3f}' == '1.716'
+    # 页面写的另外两个数
+    assert [f'{float(llama4_scale(p)):.3f}' for p in (8191, 131071)] == ['1.069', '1.283']
     # 两个常数换了，跳的地方和幅度跟着变
     assert abs(llama4_scale(1023, floor_scale=1024) - (1 + 0.1 * math.log(2))) < ATOL
     assert abs(llama4_scale(8191, attn_scale=0.2) - (1 + 0.2 * math.log(2))) < ATOL
@@ -89,6 +94,7 @@ def test_ssmax_multiplies_the_logits_by_s_ln_t_where_t_is_the_number_of_keys_in_
     for T in (10, 1000, 100000):
         z = np.zeros(T)
         z[0] = 2.0
+        # 1e-12：要和 1/(2 − 1/T) 比的是 T 项（最多 10 万项）求和以后的结果，舍入误差随项数累积，比 1e-15 大
         assert abs(ssmax(z, 0.5)[0] - 1 / (2 - 1 / T)) < 1e-12
 
 
@@ -111,10 +117,14 @@ def test_target_weight_equals_the_softmax_of_one_high_logit_among_equal_ones():
         z[0] = gap
         y = scale * z
         e = np.exp(y - y.max())
+        # 1e-12：直接算的 softmax 要对 T 项（最多 4096 项）求和，舍入误差随项数累积，比 1e-15 大
         assert abs(target_weight(T, gap, scale) - (e / e.sum())[0]) < 1e-12
     assert target_weight(1, 9.0) == 1.0
     w = target_weight(np.array([2 ** k for k in range(10, 25)]), 9.0)
     assert np.all(np.diff(w) < 0)
+    # 页面说的：SWAN-GPT 的放大乘在最后一个 query（p = T − 1）上时，T = 2^10 到 2^24 目标的权重都在 0.98 以上
+    T = np.array([2 ** k for k in range(10, 25)])
+    assert np.all(target_weight(T, 9.0, swan_scale(T - 1)) > 0.98)
     # logit 乘上大于 1 的数，目标分到的变多
     assert target_weight(2 ** 20, 9.0, 1.5) > target_weight(2 ** 20, 9.0)
     for bad in (0, -2, 2.5):
@@ -142,6 +152,11 @@ def test_figure_curves_and_readouts_equal_the_typescript_ones():
         'name': 'Llama 4', 'key': 'llama4', 'm': 63, 'frac': '1/64', 'w13': '0.649', 'w20': '0.380', 'w24': '0.316', 'scale20': '1.486',
     }
     assert figure_readouts(0, 0)['frac'] == '1/1'
+    # 和 TS 一样，1.0 就是 1
+    assert figure_readouts(1.0, 63) == figure_readouts(1, 63)
+    # 没有读数挨着四舍五入的中点：最近的是 T = 2^24 时不调的 0.000483，离中点 0.017 个末位
+    worst = min(abs((x * 1000) % 1 - 0.5) for t in (0, 1) for x in (*figure_curve(t)[[3, 10, 14]], float(llama4_scale(2 ** 20 - 1)) if t else 1.0))
+    assert worst > 0.01
     for t in (-1, 2, 0.5):
         with pytest.raises(ValueError, match=f'the temperature switch is 0 or 1, got {t}'):
             figure_readouts(t, 8)

@@ -111,8 +111,8 @@ def figure_readouts(method, h):
     half = int(np.searchsorted(np.cumsum(w), 0.5))
     mu = alibi_slopes(H)[h - 1]
     return {
-        'name': METHODS[method],
-        'key': KEYS[method],
+        'name': METHODS[int(method)],
+        'key': KEYS[int(method)],
         'h': h,
         'slope': f'1/{round(1 / mu)}',
         'far': f'−{T - 1}/{round(1 / mu)}',

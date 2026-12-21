@@ -84,6 +84,10 @@ describe('the layers, the uniform output and the temperature', () => {
     // 有限的那一半：Infinity 的差和缩放也报错
     expect(() => npTarget(8, Infinity, 1)).toThrow('the gap must be finite and the scale positive, got Infinity and 1');
     expect(() => npTarget(8, 9, Infinity)).toThrow('the gap must be finite and the scale positive, got 9 and Infinity');
+    // 和 Python 的守卫一样的另外三种坏值：-Infinity 的差、负的和 NaN 的缩放
+    expect(() => npTarget(8, -Infinity, 1)).toThrow('the gap must be finite and the scale positive, got -Infinity and 1');
+    expect(() => npTarget(8, 9, -1)).toThrow('the gap must be finite and the scale positive, got 9 and -1');
+    expect(() => npTarget(8, 9.5, NaN)).toThrow('the gap must be finite and the scale positive, got 9.5 and NaN');
   });
 
   it('the two curves: the same up to T = 2^12, then the scaled one keeps the target far above the plain one', () => {

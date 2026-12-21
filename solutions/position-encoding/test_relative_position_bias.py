@@ -169,6 +169,8 @@ def test_figure_readouts_equal_the_typescript_ones():
         assert [r['far'] for r in rs] == [f'−31/{2 ** h}' for h in range(1, 9)]
         assert [r['wide'] for r in rs] == [6] * 8
         assert (rs[2]['name'], rs[2]['key'], rs[2]['h']) == (('T5 分桶', 'ALiBi')[m], ('t5', 'alibi')[m], 3)
+        # 和 TS 一样，1.0 就是 1
+        assert figure_readouts(float(m), 3) == rs[2]
     # 没有读数挨着四舍五入的中点，累加的权重也不挨着 0.5
     worst, margin = 1.0, 1.0
     for m in (0, 1):
