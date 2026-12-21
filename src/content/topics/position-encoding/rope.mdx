@@ -30,7 +30,7 @@ questions:
 
       **$d$ 维。** $R_m = \mathrm{diag}\big(R(m\theta_0), \dots, R(m\theta_{d/2-1})\big)$ 是分块对角矩阵，每一块都满足上式，所以 $q_m^\top k_n = q^\top R_{n-m}\,k$。
 
-      **复数写法更短。** 把第 $i$ 对看成 $\tilde q_i = q_{2i} + \mathrm{i}\,q_{2i+1}$，RoPE 就是乘以 $e^{\mathrm{i}m\theta_i}$：$q_m^\top k_n = \mathrm{Re}\sum_i \tilde q_i\,\overline{\tilde k_i}\,e^{\mathrm{i}(m-n)\theta_i}$。
+      **复数写法更短。** 把第 $i$ 对看成 $\tilde q_i = q_{2i} + \mathrm{i}\,q_{2i+1}$，RoPE 就是乘上 $e^{\mathrm{i}m\theta_i}$：$q_m^\top k_n = \mathrm{Re}\sum_i \tilde q_i\,\overline{\tilde k_i}\,e^{\mathrm{i}(m-n)\theta_i}$。
 
       **绝对还是相对？** 实现方式是绝对的：每个 token 只按自己的位置旋转一次，不需要额外的相对位置偏置表。起作用的方式是相对的：分数里位置只以 $m-n$ 出现。正因为如此，它能直接配合 KV cache 使用。
 
@@ -179,7 +179,7 @@ $$
 
 每一块都满足上式，所以 $q_m^\top k_n = (R_m q)^\top (R_n k) = q^\top R_{n-m}\,k$：位置只以 $n-m$ 的形式出现。同样，$R_{n+\Delta} = R_\Delta R_n$：已经转到位置 $n$ 的向量再转 $\Delta$ 个位置的角度，就到了位置 $n+\Delta$。
 
-**复数形式。** 把第 $i$ 对看成复数 $\tilde x_i = x_{2i} + \mathrm{i}\,x_{2i+1}$，RoPE 就是乘以 $e^{\mathrm{i}m\theta_i}$：
+**复数形式。** 把第 $i$ 对看成复数 $\tilde x_i = x_{2i} + \mathrm{i}\,x_{2i+1}$，RoPE 就是乘上 $e^{\mathrm{i}m\theta_i}$：
 
 $$
 q_m^\top k_n = \mathrm{Re}\sum_{i=0}^{d/2-1} \tilde q_i\,\overline{\tilde k_i}\;e^{\mathrm{i}(m-n)\theta_i}
