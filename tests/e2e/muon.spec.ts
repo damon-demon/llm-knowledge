@@ -357,7 +357,7 @@ test('lion-sign-descent and adamw-weight-decay list it as related both ways and 
   const TITLE = '「Muon 与 MuonClip：Newton–Schulz 正交化」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['lion-sign-descent', 'shampoo-soap', 'adamw-weight-decay']);
+  expect(related).toEqual(['lion-sign-descent', 'shampoo-soap', 'adamw-weight-decay', 'hyperparameter-transfer']);
   const CASES = [
     ['optimization/lion-sign-descent/', `按奇异值而不是按坐标把更新拉平的 Muon，见${TITLE}。`, 1],
     ['optimization/adamw-weight-decay/', `Muon 怎样让更新的均方根对齐 AdamW、直接用 AdamW 调好的学习率和 weight decay，见${TITLE}。`, 1],

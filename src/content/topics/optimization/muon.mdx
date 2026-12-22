@@ -107,7 +107,7 @@ papers:
   - { title: "Muon with Finite Newton-Schulz: The Smoothing Benefit in Nonsmooth Nonconvex Optimization", arxiv: "2608.26288", year: 2026 }
   - { title: "Musec: MomentUm SpEctral Clipping for Stable Muon-type Training", arxiv: "2609.11655", year: 2026 }
   - { title: "A Quadratic Lens on Muon's Polar Update: Benefits, Pitfalls, and the Role of Newton-Schulz", arxiv: "2610.30280", year: 2026 }
-related: [lion-sign-descent, shampoo-soap, adamw-weight-decay]
+related: [lion-sign-descent, shampoo-soap, adamw-weight-decay, hyperparameter-transfer]
 reviewed: false
 updated: 2026-12-21
 ---
@@ -122,7 +122,7 @@ SGD 和 Adam 的更新对每个坐标分别处理，一个二维的权重矩阵�
 
 把奇异值都精确地换成 1，得到的 $UV^\top$ 是谱范数下的最速下降方向，就像 $\operatorname{sign}(g)$ 是 $\ell_\infty$ 下的；Muon 和 Lion 一样不按梯度的大小定步长。Newton–Schulz 迭代只做矩阵乘，可以在 bfloat16 里算，每一步按同一个奇数次多项式改每个奇异值。Muon 的五次多项式为了少走几步，让小的奇异值涨得很快，代价是停在 1 附近、不收敛到 1。
 
-符号更新和 $\ell_\infty$ 下的最速下降，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。不累积的 Shampoo 为什么正好是 $UV^\top$、要满足哪些条件，以及用两个 Kronecker 因子做预条件的 Shampoo、`SOAP` 和只存每行、每列二阶矩的 Adafactor，见「Shampoo 与 Adafactor：Kronecker 预条件与分解的二阶矩」那一页。Muon 的衰减和 `torch` 2.12.0、2.15.0 的 AdamW 一样乘学习率，每步的衰减和时间尺度见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。Kimi K2 的 QK-Clip 逐个 head 的式子，见「QK-norm 与 attention logit 增长」那一页；Newton–Schulz 要整块的矩阵，2502.16982 v1 §2.3 讲了参数按 ZeRO-1 切开时怎样做，切分本身见「ZeRO-1/2/3 与 FSDP」那一页。
+符号更新和 $\ell_\infty$ 下的最速下降，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。不累积的 Shampoo 为什么正好是 $UV^\top$、要满足哪些条件，以及用两个 Kronecker 因子做预条件的 Shampoo、`SOAP` 和只存每行、每列二阶矩的 Adafactor，见「Shampoo 与 Adafactor：Kronecker 预条件与分解的二阶矩」那一页。Muon 的衰减和 `torch` 2.12.0、2.15.0 的 AdamW 一样乘学习率，每步的衰减和时间尺度见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。更新的均方根对齐 AdamW 以后，学习率和 weight decay 怎样从小模型迁到大模型，见「超参怎样随规模迁移：μP、深度与 token 数」那一页。Kimi K2 的 QK-Clip 逐个 head 的式子，见「QK-norm 与 attention logit 增长」那一页；Newton–Schulz 要整块的矩阵，2502.16982 v1 §2.3 讲了参数按 ZeRO-1 切开时怎样做，切分本身见「ZeRO-1/2/3 与 FSDP」那一页。
 
 ## 图示
 

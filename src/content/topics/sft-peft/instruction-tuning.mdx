@@ -97,7 +97,7 @@ import Compare from '@/components/compare/Compare.astro';
 
 <mark>SFT 在示范的回答上做最大似然，等于最小化数据到模型的前向 KL；示范是人或别的模型写的，所以在 RL 的语言里它是行为克隆。它很擅长教格式和风格，`LIMA` 的作者先提出表面对齐假说，再用 1,000 条精选数据让 65B 的底座能对话来检验它；但模仿得像不等于学到了能力，要在模型自己的分布上改进，靠的是 RL。</mark>
 
-SFT 作为 RLHF 的第一步、后面两步怎样做，见「RLHF 流程、RLAIF 与 Constitutional AI」那一页。只在对的回答上做 SFT 和策略梯度是什么关系，见「策略梯度定理与 REINFORCE」那一页。指令和问答格式的数据混进预训练的最后阶段，见「Mid-training 与退火：最后阶段喂什么数据」那一页。对话数据怎样套上模板、只在回答上算损失、打包成训练样本，见「对话模板、loss mask 与 packing」那一页。SFT 的数据怎样挑、挑多少、训几遍，见「SFT 数据：质量、数量与怎样挑」那一页。数据怎样让模型自己造（Self-Instruct、拒绝采样），见「SFT 数据合成：Self-Instruct、Evol-Instruct、Magpie 与拒绝采样」那一页。指令遵循的评测和数据污染留给以后讲评测的模块，SFT 的学习率和调度留给以后讲优化的模块。
+SFT 作为 RLHF 的第一步、后面两步怎样做，见「RLHF 流程、RLAIF 与 Constitutional AI」那一页。只在对的回答上做 SFT 和策略梯度是什么关系，见「策略梯度定理与 REINFORCE」那一页。指令和问答格式的数据混进预训练的最后阶段，见「Mid-training 与退火：最后阶段喂什么数据」那一页。对话数据怎样套上模板、只在回答上算损失、打包成训练样本，见「对话模板、loss mask 与 packing」那一页。SFT 的数据怎样挑、挑多少、训几遍，见「SFT 数据：质量、数量与怎样挑」那一页。数据怎样让模型自己造（Self-Instruct、拒绝采样），见「SFT 数据合成：Self-Instruct、Evol-Instruct、Magpie 与拒绝采样」那一页。指令遵循的评测和数据污染留给以后讲评测的模块。SFT 的学习率为什么要另外搜、和预训练的差多少，见「超参怎样随规模迁移：μP、深度与 token 数」那一页。学习率的 warmup 和衰减怎样排，见「学习率调度：warmup、余弦、WSD 与 schedule-free」那一页。
 
 ## 图示
 

@@ -105,7 +105,7 @@ papers:
   - { title: "OpenGNS: An Open Dataset of the Gradient Noise Scale across Vision, Language, and Diffusion Models", arxiv: "2611.24331", year: 2026 }
   - { title: "Critical Sequence Length: A Note on How Document Structure Bounds Gradient-Noise Reduction", arxiv: "2612.03183", year: 2026 }
   - { title: "Critical Batch Size for LLM Policy Optimization", arxiv: "2612.07110", year: 2026 }
-related: [lr-schedules, adamw-weight-decay]
+related: [lr-schedules, adamw-weight-decay, hyperparameter-transfer]
 reviewed: false
 updated: 2026-12-22
 ---
@@ -120,7 +120,7 @@ import NoiseScaleExplorer from '@/components/viz/NoiseScaleExplorer';
 
 1812.06162 从一步 SGD 的二阶展开得到这个量，batch 为 $B$ 时最优步长和一步的下降都是 batch 无穷大时的 $1/(1 + B_{\text{noise}}/B)$。它的分子是噪声、分母是信号，噪声大致不变时梯度变小它就变大，所以训练往后、loss 降低时噪声尺度通常变大，临界 batch 在训练中常常涨一个数量级以上。它的简化版（假设 Hessian 是单位阵的倍数）几乎可以免费地测：数据并行时一张卡上的梯度是小 batch，所有卡平均以后是大 batch，两个范数平方就够了。
 
-换 batch 时别的超参也要跟着换。SGD 的最优步长在 batch 远小于噪声尺度时和 batch 成正比，这就是线性规则；Adam 的最优学习率涨得慢，常用平方根规则，实际有时更慢；Adam 的 $\beta_2$ 按 token 数固定半衰期；学习率和数据量不变、batch 不超过临界 batch 时，AdamW 的 weight decay 和 batch 成正比。学习率的预热和衰减见「学习率调度：warmup、余弦、WSD 与 schedule-free」那一页。weight decay 的时间尺度见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。Adam 的 $\beta_2$ 和 $\epsilon$ 见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。Kaplan 等按临界 batch 修正的算力见「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页。数据并行时梯度怎样跨卡做 all-reduce、累积多个 micro-batch 时每个 optimizer step 要通信多少，见「ZeRO-1/2/3 与 FSDP」那一页。
+换 batch 时别的超参也要跟着换。SGD 的最优步长在 batch 远小于噪声尺度时和 batch 成正比，这就是线性规则；Adam 的最优学习率涨得慢，常用平方根规则，实际有时更慢；Adam 的 $\beta_2$ 按 token 数固定半衰期；学习率和数据量不变、batch 不超过临界 batch 时，AdamW 的 weight decay 和 batch 成正比。学习率的预热和衰减见「学习率调度：warmup、余弦、WSD 与 schedule-free」那一页。weight decay 的时间尺度见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。Adam 的 $\beta_2$ 和 $\epsilon$ 见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。Kaplan 等按临界 batch 修正的算力见「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页。数据并行时梯度怎样跨卡做 all-reduce、累积多个 micro-batch 时每个 optimizer step 要通信多少，见「ZeRO-1/2/3 与 FSDP」那一页。模型变宽、变深时学习率怎样迁移，见「超参怎样随规模迁移：μP、深度与 token 数」那一页。
 
 ## 图示
 

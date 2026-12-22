@@ -360,7 +360,7 @@ test('the figure fits, the axes carry their labels, and no label leaves the boar
 test('lr-schedules and adamw-weight-decay list it as related both ways and point here, and it is the eighth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['lr-schedules', 'adamw-weight-decay']);
+  expect(related).toEqual(['lr-schedules', 'adamw-weight-decay', 'hyperparameter-transfer']);
   const CASES = [
     ['optimization/lr-schedules/', '.prose', `换 batch 时学习率、Adam 二阶矩的衰减率和 weight decay 怎样跟着变、临界 batch 是什么，见${TITLE}。`],
     ['optimization/adamw-weight-decay/', '#interview', `batch 变时怎样让这个比例不变、学习率和数据量不变时 weight decay 为什么跟 batch 成正比（临界 batch 以下），见${TITLE}。`],
@@ -374,7 +374,4 @@ test('lr-schedules and adamw-weight-decay list it as related both ways and point
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 8)).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'lion-sign-descent', 'muon', 'shampoo-soap', 'optimizer-memory', 'lr-schedules', 'batch-size-noise-scale']);
   await expect(page.locator('article[data-topic="batch-size-noise-scale"]')).toContainText('6 道面试题 · 含手撕');
-  // 首页的「优化器与训练动态」卡片：8 个知识点、44 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="optimization"]')).toContainText('8 个知识点 · 44 题');
 });

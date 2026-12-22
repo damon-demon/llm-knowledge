@@ -117,7 +117,7 @@ import ScalingLawExplorer from '@/components/viz/ScalingLawExplorer';
 
 <mark>算力最优的分配看 loss 里参数那一项和数据那一项各降得多快：Chinchilla 的式子下 $N_{\text{opt}} \propto C^{\beta/(\alpha+\beta)}$。Chinchilla 自己和后来的几篇工作把两套结论的差别归到实验设置上（学习率调度、模型多大、参数怎么数、warmup 和优化器的调参），说法各不相同；拟合的方法本身也会改变数字。</mark>
 
-每参数约 20 个 token 的来历和 Llama 的例子在「参数量与 FLOPs（6ND）」那一页；学习率和 batch 随规模怎么变，本页不展开（MoE 上的一个结果见本页「面试追问」一节里讲参数量算不算嵌入的那道题的追问）。把推理成本算进来、训得比算力最优更久时怎样选 $N$ 和 $D$，以及过训练以后 scaling law 还准不准，见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页。
+每参数约 20 个 token 的来历和 Llama 的例子在「参数量与 FLOPs（6ND）」那一页；最优学习率和 weight decay 怎样随规模迁移，见「超参怎样随规模迁移：μP、深度与 token 数」那一页。batch 多大合适、临界 batch 随数据量怎样变，见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页。MoE 上学习率和 batch 的一个结果，见本页「面试追问」一节里讲参数量算不算嵌入的那道题的追问。把推理成本算进来、训得比算力最优更久时怎样选 $N$ 和 $D$，以及过训练以后 scaling law 还准不准，见「超过 Chinchilla：推理成本、过训练与下游指标的预测」那一页。
 
 ## 图示
 

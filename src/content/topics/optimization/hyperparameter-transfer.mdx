@@ -1,0 +1,173 @@
+---
+title: 超参怎样随规模迁移：μP、深度与 token 数
+module: optimization
+order: 9
+summary: 在小模型上调好超参、直接用到大模型上，要求最优的超参不随规模漂移。用 Adam 时，一步更新每个坐标约动一个学习率，隐藏层把 fan-in 个坐标的变化加在一起，标准参数化下宽度翻倍时激活的变化也约翻倍，最优学习率跟着往小漂。μP 给隐藏层的 Adam 学习率和输出层的前向各乘上宽度倍数的倒数，嵌入的学习率不变，2203.03466 由此从 13M 的代理迁到 350M 的模型、从 40M 的代理迁到 6.7B 的 GPT-3，后者调参只花了预训练的 7%。深度上 CompleteP 再给每个残差分支乘上 1/L，2505.01618 在 2 到 128 层之间迁移了超参。正则化不随模型大小迁移；按 AdamW 的时间尺度，batch 翻倍时 weight decay 跟着翻倍，每个参数的 token 越多，最优的时间尺度占训练的比例越小。
+keyPoints:
+  - 'μTransfer（2203.03466 v2 算法 1）：模型按 μP 参数化，调一个窄一些（或浅一些）的代理，把调好的超参照搬到目标模型。从 13M 的代理迁到 `BERT`-large（350M），调参的总算力约等于训一次 `BERT`-large；从 40M 的代理（宽 256）迁到 6.7B 的 GPT-3（宽 4096、32 个残差块），调参只花了预训练的 7%。能迁的是和优化有关的超参、初始化和乘子，正则化（dropout、weight decay）不能，论文说它同时看模型和数据的大小（§6）。'
+  - 'μP 的宽度规则（2203.03466 v2 表 8 的写法，$m_w = d/d_0$ 是宽度倍数）：隐藏层的初始化方差和 Adam 学习率都按 $1/\text{fan-in}$，即乘上 $1/m_w$；输出层的前向乘上 $1/m_w$，初始化方差和学习率不变；嵌入的都不变。理由是 Adam 一步每个坐标约动 $\eta$，更新和输入对齐时隐藏层的 $\Delta Wx$ 按 fan-in 涨。表 3 是等价的另一种写法，输出层不乘，初始化方差 $1/\text{fan-in}^2$、Adam 学习率 $1/\text{fan-in}$。'
+  - 'CompleteP（2505.01618 v4 表 1，pre-LN 的 Transformer、AdamW）：每个残差分支乘上 $m_L^{-\alpha}$，$\alpha = 1$ 是 CompleteP（$1/L$），$\alpha = 0.5$ 是 $1/\sqrt L$；隐藏层的 Adam 学习率再乘 $m_L^{\alpha-1}$，CompleteP 的不随深度变。只有 $\alpha = 1$ 在深度上可靠地迁移超参、每层都不在懒惰区。1.5B 不算嵌入的参数、每个参数 20 个 token 时，它比 μP 的算力降低 11.8%（最优的宽深比）和 34.4%（179 层），$\alpha = 0.5$ 反而比 μP 差，这些都是按拟合的 loss 和算力的幂律算的。'
+  - 'weight decay：AdamW 的时间尺度 $\tau = 1/(\eta\lambda)$ 步，占总步数 $D/B$ 的比例是 $B/(\eta\lambda D)$。2505.13738 v2 在 610M、每个参数 20 个 token 时看到最优的比例在 batch 63 到 2016 个序列之间都约是 0.21，最优的 $\lambda$ 和 $B$ 成正比；跨每个参数的 token 数拟合出最优比例 $1.084\,(D/N)^{-0.527}$。比例不变时，学习率按 μP 乘上 $1/m_w$，$\lambda$ 就要乘上 $m_w$（2405.13698 v3 式 (15)、2505.01618 v4 表 1，2203.03466 的 `mup` 库 v1.0.0 给 `torch` 的 AdamW 也这样做），每步的衰减 $\eta\lambda$ 不随宽度变；$\lambda$ 不变时时间尺度随宽度变长，2405.13698 v3 在 `ResNet-18` 上看到最优的学习率随宽度变了很多。'
+  - '按算力外推、换优化器和后训练：2401.02954 v1 式 (1) 拟合出 $\eta_{\text{opt}} = 0.3118\,C^{-0.1250}$、$B_{\text{opt}} = 0.2920\,C^{0.3271}$（$C$ 从 $10^{17}$ 到 $2\times10^{19}$ 拟合，在 $10^{20}$ 上验证）。Muon 把更新的均方根缩放到 0.2，落在 AdamW 通常的 0.2 到 0.4 里，就能直接用 AdamW 调好的学习率和 weight decay（2502.16982 v1 §2.2、§3.2）。后训练的学习率要另外搜，2411.15124 v5 的 SFT 是 8B 用 $5\times10^{-6}$、70B 用 $2\times10^{-6}$。'
+stats:
+  - { value: "7%", label: "2203.03466 v2 从 40M 的代理迁到 6.7B 的 GPT-3 时，调参花的算力占预训练的比例" }
+  - { value: "1/L", label: "CompleteP 给每个残差分支乘的数（2505.01618 v4 式 (1) 取 α = 1，L 是层数）" }
+  - { value: "34.4%", label: "1.5B 不算嵌入的参数、每个参数 20 个 token、179 层时 CompleteP 比 μP 降低的算力（2505.01618 v4 表 2，按拟合的幂律算；最优的宽深比时是 11.8%）" }
+questions:
+  - id: hpxfer-drift
+    type: 概念
+    q: 标准参数化下用 Adam 训练，最优学习率为什么随宽度漂移？μTransfer 的流程是什么，它的两个例子各从多大迁到多大、花了多少？哪些超参能迁、哪些不能？
+    a: |
+      - **为什么漂移。** Adam 一步每个坐标的大小约是 $\eta$（第一步不算 $\epsilon$ 时正好是 $\eta$ 乘梯度的符号）。隐藏层的输出 $Wx$ 每个坐标是 $d$ 项的和，更新和输入对齐时 $\Delta Wx$ 的每个坐标约是 $\eta\lVert x\rVert_1$，随 fan-in 线性涨；2405.13698 v3 §2 用同一个论证说明 μP 为什么让 Adam 的学习率按 $1/\text{fan-in}$ 缩。所以学习率不变、宽度翻倍时，每一步隐藏激活的变化也约翻倍，最优的学习率只好跟着变小（本页的读法）。本页「手撕」一节的坐标检查（示意，固定种子 0）：三层的 MLP 走 3 步 Adam、学习率 $10^{-2}$，宽从 64 到 1024，标准参数化下中间那个 $d\times d$ 矩阵的输出（ReLU 之前）变化的均方根从 0.41 涨到 4.38，是 10.7 倍，每加宽一倍都变大；μP 下五个宽度都在 0.41 到 0.44 之间。
+      - **流程。** 2203.03466 v2 的算法 1 只有三步：目标模型按 μP 参数化；调一个窄一些（或浅一些）的版本；把调好的超参照搬过去。附录 A 说，按它的论证和实验，μP 是 abc 参数化里唯一能这样零样本迁移的；表 3、表 8、表 9 是同一个 μP 的几种写法。
+      - **两个例子。** `BERT` 的代理是 10 层、宽 256（8 个 head、每个 32 维）的 `BERT`-prototype，约 13M 参数；在它上面随机试 256 组超参、每组 $10^5$ 步，总算力约等于训一次 `BERT`-large 的 $10^6$ 步，一次给 `BERT`-base 和 `BERT`-large 都定了超参，这次宽度和深度都变了。`BERT`-large 的测试 loss 从 Megatron 默认超参的 1.731 降到 1.683，不用 μP 直接照搬时训练发散（表 6）。GPT-3 的目标是 32 个残差块、宽 4096 的 6.7B（用相对位置的 attention），代理只把宽度缩到 256、约 40M，目标是它的 168 倍；调参花了预训练的 7%，按附录 F.4 的式子算是 6.5%（本页算的）。验证 loss 是 1.98，重新训的 6.7B 是 2.03（表 7，分词是自定义的，和文献的数不能比），论文还说在它的评测上和两倍大的 13B 相当。论文自己指出的差别是，重新训的基线误用了绝对位置的 attention，μP 的模型用 FP32 训、原来的用 FP16，学习率的日程在代理上选了线性衰减、原来的是 cosine。
+      - **能迁和不能迁。** 表 1 说能迁的是和优化有关的超参（学习率、动量、Adam 的 $\beta$、学习率的日程）、每层的初始化方差和参数的乘子，不能迁的是正则化（dropout、weight decay 等）；§6 说控制过拟合要多少正则同时看模型和数据的大小，只按模型大小定的参数化不该指望它迁移。能跨的维度是宽度、深度、batch、训练时长、序列长度，除宽度以外都只在 Transformer 上做过实验验证。§6.1 说，在 Transformer 的语言模型上，宽、深、batch、序列长度、步数达到一定的下限（例如 256、4、32、128、5000），目标规模也在实验覆盖的范围里时，超参一般能迁；最好的初始化标准差在深度上迁不好，深度上的迁移只对 pre-LN 的 Transformer 成立。
+      - **追问：weight decay 能换成别的办法吗？** 2026 年的 2606.16899（5 位作者，只看了摘要）：摘要说，用常数、解耦的 weight decay 时，新优化器相对 AdamW 的优势随模型和数据变大而变小；Hyperball 给 Adam 或 Muon 这样的基础优化器，把权重矩阵和它的更新的 Frobenius 范数都固定成常数。摘要说，在 1.2B 以内的 `Qwen3` 风格的模型上，Muon 加 Hyperball 比用 weight decay 的基线有 20% 到 30% 的等效 token 加速，学习率在宽度和深度上也比用解耦的 weight decay 时迁移得好。
+  - id: hpxfer-derive
+    type: 概念
+    q: 用 Adam 时，μP 为什么让隐藏层的学习率按 $1/\text{fan-in}$ 缩、嵌入的不缩？输出层为什么要乘 $1/m_w$，2203.03466 的表 3 和表 8 为什么是同一个参数化？为什么常把输出层和 query 初始化成 0？
+    a: |
+      - **隐藏层。** Adam 第一步不算 $\epsilon$ 时是 $\Delta W = -\eta\operatorname{sign}(gx^\top)$，它的第 $(i, j)$ 个元素是 $-\eta\operatorname{sign}(g_i)\operatorname{sign}(x_j)$，所以 $(\Delta Wx)_i = -\eta\operatorname{sign}(g_i)\lVert x\rVert_1$（本页的推导）。$x$ 的每个坐标是 $\Theta(1)$ 时 $\lVert x\rVert_1$ 和 fan-in 成正比，要每个坐标的变化不随宽度变，$\eta$ 就要乘上 $1/m_w$。2405.13698 v3 §2 的说法是 $\Delta y_i$ 约是 fan-in 乘 $\Delta W_{ij}$，Adam 下 $\Delta W_{ij}$ 约是 $\eta$，所以 $\eta$ 按 $1/\text{fan-in}$ 缩；它也说 2203.03466 只看最初的更新相对随机初始权重的大小，没有说 weight decay 该怎样随模型大小变。
+      - **嵌入不缩。** 嵌入的输入是词表上的 one-hot，fan-in 是词表的大小，不随宽度变；一个 token 只取出一行，每个输出坐标只受一个参数的更新，变化约是 $\eta$，和宽度无关（本页的读法）。偏置也一样，2203.03466 v2 表 8 的说明把输入、输出的权重和偏置都算作向量类的参数，它们的初始化方差和学习率随宽度的缩放相同。附录 B 说，把无穷维映到有限维的权重要带一个 $1/\text{fan-in}$ 量级的乘子，输出层的 logit 和 attention 的 logit 都是这样，所以 attention 用 $q^\top k/d_k$ 而不是 $q^\top k/\sqrt{d_k}$（定义 4.1）。
+      - **输出层乘 $1/m_w$。** $f = c\,Wa$，$a$ 是 $d$ 维的。更新带来的部分是 $c\,\Delta Wa$，按上面的推导约是 $c\,\eta\lVert a\rVert_1$，要它不随宽度变就要 $c = 1/m_w$，这是表 8：乘子 $1/\text{fan-in}$，初始化方差和学习率都不变。表 3 不乘，直接把 $cW$ 当作参数：它的初始化方差是 $c^2\sigma_0^2 = \sigma_0^2/m_w^2$；Adam 的一步不看梯度的尺度（不算 $\epsilon$），$cW$ 每步动的是 $W$ 动的 $c$ 倍，所以学习率是 $c\,\eta_0 = \eta_0/m_w$。两种写法的输出每一步都一样（本页的测试核对了，表 3 和表 8 的输出层走 5 步 Adam 逐位一样）。论文说表 8 由表 3 经引理 J.1 推出，好处是输入和输出的权重可以共享。
+      - **初始化成 0。** 附录 D.2 说，μP 下初始化时的输出近似一个方差和宽度成反比的高斯过程，宽的模型上趋于 0，窄的代理上却不是，所以输出层的初始化方差取 0 时，大小模型的最优超参对得更齐。query 的矩阵初始化成 0，初始化时 $q = 0$，attention 的 logit 不管多宽都是 0（走一步梯度以后一般就不是 0 了）。论文说输出层这样改，实验里没有看到坏处。
+      - **算子范数的视角。** 2603.09952 v1 的摘要说，它把 AdamW、Muon 这些优化器看作某种矩阵算子范数下的最速下降，提出一族按均值归一化的算子范数，由此得到的随宽度调学习率的规则把 μP 当作特例（§2.4 的表里 Adam 对应 $1/d_{\text{in}}$）；摘要还说 Muon 的光滑常数在最坏情况下随宽度的平方根涨，它提出的按行归一化的优化器不随宽度涨。同一张表把 Muon 的两种学习率规则称为有争议的，本页不引它给 Muon 的规则。
+  - id: hpxfer-calc
+    type: 计算
+    q: 代理模型宽 256、2 层，Adam 的学习率调到 $10^{-2}$；目标模型宽 4096、32 层。按 μP 和 CompleteP，隐藏层、嵌入、输出层的学习率和残差分支的乘子各是什么，$\alpha = 0.5$ 呢？AdamW 的比例 $B/(\eta\lambda D)$ 不变时，宽度、batch、数据量变了，$\lambda$ 各要怎样改？按 2505.13738 拟合的最优比例，数据量翻倍时 $\lambda$ 要乘上什么数？
+    a: |
+      - **宽度。** $m_w = 4096/256 = 16$。μP 按表 8 的写法，隐藏层的 Adam 学习率是 $10^{-2}/16 = 6.25\times10^{-4}$，嵌入和输出层的都还是 $10^{-2}$，输出层的前向乘上 $1/16$，隐藏层的初始化方差是代理的 $1/16$。按表 3 的写法，输出层不乘，学习率也是 $6.25\times10^{-4}$，初始化方差是代理的 $1/256$。标准参数化下三层都用 $10^{-2}$（本页算的，测试核对了）。
+      - **深度。** $m_L = 32/2 = 16$，2505.01618 v4 的基准模型正是宽 256、2 层。CompleteP 给每个残差分支乘上 $1/16$，隐藏层的学习率不随深度变，仍是 $6.25\times10^{-4}$；$\alpha = 0.5$ 时分支乘上 $1/4$，隐藏层的学习率再乘 $1/4$，是 $1.5625\times10^{-4}$（本页算的）。μP 不改深度上的任何东西，2505.01618 v4 的发现 1 说，标准参数化、μP 和 $\alpha = 0.5$ 在层数变化时最优超参都不一样。
+      - **宽度和 weight decay。** 比例 $B/(\eta\lambda D)$ 不变而 $\eta$ 乘上 $1/16$ 时，$\lambda$ 要乘上 16（2405.13698 v3 式 (15)，2505.01618 v4 表 1 和 2203.03466 的 `mup` 库 v1.0.0 也这样取，每步的衰减 $\eta\lambda$ 不变）。$\lambda$ 不变时，时间尺度 $1/(\eta\lambda)$ 就是代理的 16 倍，2405.13698 v3 在 `ResNet-18` 上看到这时最优的学习率随宽度变了很多。
+      - **batch 和数据量。** 比例定了，$\lambda$ 就是 $B/(\eta D)$ 再除以这个比例，$B$ 翻倍时 $\lambda$ 翻倍，$D$ 翻倍时减半。2505.13738 v2 的图 2 说，610M、每个参数 20 个 token 时，batch 从 63 到 2016 个序列，最优的比例都稳定在 0.21 左右。照这个例子取 $D = 20\times610\text{M} = 1.22\times10^{10}$ 个 token、batch 128 个 2048 token 的序列（262144 个 token）、$\eta = 10^{-3}$（batch 和 $\eta$ 是本页的取法），比例 0.21 给出 $\lambda \approx 0.10$，batch 翻倍时约 0.20（本页算的）。
+      - **按拟合的比例。** 2505.13738 v2 拟合出最优比例 $1.084\,(D/N)^{-0.527}$，每个参数 1 个 token 时是 1.084，20 个时 0.224，1000 个时 0.028（本页按拟合算的；论文正文写的是从约 1.0 降到 0.01，本页用拟合的数）。$N$ 不变、$D$ 翻倍时比例乘上 $2^{-0.527}$，$B$、$\eta$ 也不变时 $\lambda$ 乘上 $2^{-1}\cdot2^{0.527} = 2^{-0.473}\approx 0.720$，不是比例固定时的 0.5（本页算的）。
+      - **追问：MoE 和更长的训练呢？** 2026 年的 2609.08690（6 位作者，只看了摘要）：摘要说，最优的学习率和 batch 随 MoE 的激活比例变，单看总参数或激活参数都解释不了；稀疏度固定时，最优 batch 是训练 token 数的幂律，最优学习率随算力变、对模型大小和数据量的分配不敏感，激活比例在两个关系里都是另乘的一个幂律因子。摘要说，它做了 1,800 次预训练，在一个留出的、总参数 12B、只激活 1/64 专家的极稀疏 MoE 上，预测的超参离实测的最优值很近。同年的 2608.20061（5 位作者，只看了摘要）：摘要说，它给带 MLA 和 Muon 的 MoE 写了 μP 的改编，最优学习率在宽度缩放的模型之间一致地迁移；再对小代理在有限预算上的最优值做线性回归，把理想的学习率外推到 10T token 这样的训练长度（$R^2 = 0.95$）。摘要说，它用这套方法从头预训练了总参数 155B、激活 17B 的模型。
+  - id: hpxfer-compare
+    type: 对比
+    q: 对照本页「图示」一节，标准参数化、μP、CompleteP 在宽度、深度变大时各改了什么？weight decay 呢？什么时候需要 CompleteP？
+    a: |
+      - **宽度。** 三种都让隐藏层的初始化方差按 $1/\text{fan-in}$ 缩。标准参数化的学习率都不变、输出层不乘；μP 和 CompleteP 给隐藏层的 Adam 学习率和输出层的前向各乘 $1/m_w$，输出层的初始化方差不变，嵌入和输出层的学习率不变。
+      - **在图上看。** $m_w$、$m_L$ 都是 16 时（宽从 256 到 4096、层数从 2 到 32），隐藏层的 Adam 学习率在标准参数化下是基准的 1 倍，μP 和 CompleteP 下是 $1/16$；输出层的初始化方差是 $1/16$、1 倍、1 倍；输出层的乘子是 1、$1/16$、$1/16$；残差分支的乘子是 1、1、$1/16$；隐藏层的 weight decay 是 1 倍、16 倍、16 倍（本页算的）。只有残差分支一列看 $m_L$。
+      - **深度。** μP 不改深度上的东西。2505.01618 v4 的发现 1、2 说，标准参数化、μP 和 $\alpha = 0.5$ 在层数变化时最优超参都不一样，只有 CompleteP 在深度上可靠地迁移（每个参数 20 个 token），它在 2 到 128 层之间迁移了超参（300M token、batch 128、$\lambda_0 = 0$）。$\alpha = 0.5$ 也能让初始化稳定，但层数变多时残差块渐近地变成线性的（懒惰区）；发现 7 说，只有 $\alpha = 1$ 同时做到稳定的训练、最大的更新和完全的特征学习。
+      - **weight decay。** 2405.13698 v3 式 (15) 和 2505.01618 v4 表 1 把 μP 和 CompleteP 的 $\lambda$ 乘上 $m_w$，让每步的衰减 $\eta\lambda$ 和时间尺度不变，后者的附录 D.4 说 CompleteP 不需要再按深度改 $\lambda$。2203.03466 v2 附录 B.3 说 AdamW 的 weight decay 不随宽度变，这篇论文的 `mup` 库（v1.0.0）给 `torch` 的 AdamW 把 $\lambda$ 乘上宽度倍数，本页把 B.3 读成每步的衰减不变。只缩学习率、$\lambda$ 不变时，时间尺度是代理的 $m_w$ 倍，2405.13698 v3 说这是最直接的做法，在 `ResNet-18` 上看到这时最优的学习率随宽度变了很多。
+      - **什么时候要 CompleteP。** 只在宽度上迁移时（像 2203.03466 的 GPT-3 例子，层数不变）μP 就够，层数也要从代理变到目标时用 CompleteP（本页的读法）。2505.01618 v4 在 1.5B 不算嵌入的参数、每个参数 20 个 token 时，CompleteP 比 μP 的算力降低 11.8%（最优的宽深比，宽 1984、32 层）和 34.4%（宽 832、179 层），$\alpha = 0.5$ 反而比 μP 差（表 2 写的是 −19.6% 和 −23.7%），这些都是按拟合的 loss 和算力的幂律算的。发现 6 说，CompleteP 让宽深比低到 11.8 时仍离算力最优不到 1%，μP 只能低到 38.7。
+  - id: hpxfer-plan
+    type: 开放
+    q: 只能在 1B 以下做实验，要给一个 70B 的稠密模型定学习率、batch 和 weight decay，怎样做、各要注意什么？换成 Muon、或者做后训练时呢？
+    a: |
+      - **宽度和深度。** 模型先按 μP 参数化，深度也要外推时用 CompleteP（pre-LN），在更窄、更浅的代理上扫学习率、初始化和乘子（本页的读法）。2203.03466 v2 §6.1 的条件是代理不能太小（宽 256、4 层、batch 32、序列 128、5000 步这样的量级），目标也要在实验覆盖的范围里；最好的初始化标准差在深度上迁不好，深度上的迁移只对 pre-LN 成立。实现以后先做坐标检查，几个宽度上各走几步，每层激活的变化不该随宽度涨，本页「手撕」一节的 `coord_check` 是一个示意。
+      - **token 数和 batch。** μP 只管宽度和深度，token 数和 batch 变了，学习率和 weight decay 还要再跟。2401.02954 v1 把最优学习率和 batch 拟合成算力的幂律 $\eta_{\text{opt}} = 0.3118\,C^{-0.1250}$、$B_{\text{opt}} = 0.2920\,C^{0.3271}$（$C$ 从 $10^{17}$ 到 $2\times10^{19}$ 拟合，在 $10^{20}$ 上验证），说很宽的一片 batch 和学习率上泛化误差都差不多，也说同样的算力下模型和数据的分配不同时最优值略有变化。按它式 (2) 的 $M$，7B（30 层、宽 4096、序列 4096、2.0T token）的 $C \approx 8.46\times10^{22}$，拟合给出学习率 $4.2\times10^{-4}$、batch 约 $9.2\times10^6$ 个 token（论文图 3 的纵轴按 token 计，7B 标的也是 9.2M），它的表 2 用的是 $4.2\times10^{-4}$ 和 $2304\times4096 = 9437184$ 个 token（本页算的）。weight decay 按比例 $B/(\eta\lambda D)$ 定，$\lambda$ 和 $B$ 成正比，每个参数的 token 越多比例越小（2505.13738 v2）。batch 本身多大合适、换 batch 时学习率怎样跟，见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页。2406.19146 说没有按规模调优化器是 Kaplan 和 Chinchilla 的结论不一致的原因之一，见「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页。
+      - **Muon。** 2502.16982 v1 §2.2 把 Muon 的更新乘上 $0.2\sqrt{\max(d_{\text{out}}, d_{\text{in}})}$，让更新的均方根和 AdamW 通常的 0.2 到 0.4 对齐，说这样可以直接用 AdamW 调好的学习率和 weight decay，§3.2 的比较就直接用了 AdamW 的最优超参。`torch` 2.12.0、2.15.0 的 `torch.optim.Muon` 用 `adjust_lr_fn='match_rms_adamw'` 做这件事，默认的 `original` 乘的是 $\sqrt{\max(1, d_{\text{out}}/d_{\text{in}})}$；2.15.0 还多了一种 `spectral_unclamped`，2.12.0 没有。细节见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。
+      - **后训练。** 2203.03466 v2 附录 F.3 微调 `BERT` 时没有迁移正则化一类的超参，说正则化是微调成功的关键。2411.15124 v5 的 SFT（`Llama 3.1` 的基座）搜过以后用 8B $5\times10^{-6}$、70B $2\times10^{-6}$，线性衰减，warmup 占 3%，2 个 epoch，batch 128（表 11、§4.3）；8B 的 $5\times10^{-6}$ 是上面 DeepSeek LLM 7B 预训练的 $4.2\times10^{-4}$ 的 1/84，但这是两个不同的模型族，只是一个例子（本页算的）。LoRA 的学习率怎样随秩变、比全量微调高多少，见「LoRA：低秩更新、α/r 与合并回去」那一页。学习率和遗忘，见「灾难性遗忘：怎样测、为什么 SFT 忘得多、怎样缓解」那一页。RL 后训练的超参能不能从小模型迁移，见「RL scaling：ProRL 与 ScaleRL」那一页。
+      - **追问：深度上的迁移对别的优化器、对后训练成立吗？** 2026 年的 2611.15291（4 位作者，只看了摘要）：摘要说，CompleteP 为 Adam 一族给出 $1/L$ 的残差缩放，它对 Frank-Wolfe 和投影的非欧归一化最速下降（更新由线性极小化 oracle 决定）推出缩放规则，确认 $1/L$ 同样适用，但论证不同。摘要说，在 `nanoGPT`（`FineWeb`）、`DeiT`（`ImageNet`）和 `MLP-Mixer`（`CIFAR-10`）上，残差缩放取得合适时看到了学习率在深度上的迁移和特征学习。同年的 2611.31166（3 位作者，只看了摘要）：摘要说，它只训最后几个块（实验里通常是 1 个）来搜学习率，再按规则预测训任意多个块（包括全部）时的最优学习率；在 1B 到 7B 的模型上，有 FP32 主参数时最优学习率约和训的块数成反比，直接更新 BF16 的权重时约和它的平方根成反比。
+papers:
+  - { title: "Tensor Programs V: Tuning Large Neural Networks via Zero-Shot Hyperparameter Transfer", arxiv: "2203.03466", year: 2022 }
+  - { title: "DeepSeek LLM: Scaling Open-Source Language Models with Longtermism", arxiv: "2401.02954", year: 2024 }
+  - { title: "How to set AdamW's weight decay as you scale model and dataset size", arxiv: "2405.13698", year: 2024 }
+  - { title: "Resolving Discrepancies in Compute-Optimal Scaling of Language Models", arxiv: "2406.19146", year: 2024 }
+  - { title: "Tulu 3: Pushing Frontiers in Open Language Model Post-Training", arxiv: "2411.15124", year: 2024 }
+  - { title: "Muon is Scalable for LLM Training", arxiv: "2502.16982", year: 2025 }
+  - { title: "Don't be lazy: CompleteP enables compute-efficient deep transformers", arxiv: "2505.01618", year: 2025 }
+  - { title: "Power Lines: Scaling Laws for Weight Decay and Batch Size in LLM Pre-training", arxiv: "2505.13738", year: 2025 }
+  - { title: "On the Width Scaling of Neural Optimizers Under Matrix Operator Norms I: Row/Column Normalization and Hyperparameter Transfer", arxiv: "2603.09952", year: 2026 }
+  - { title: "Fantastic Pretraining Optimizers and Where to Find Them II: Hyperball Optimization", arxiv: "2606.16899", year: 2026 }
+  - { title: "Let's Scale Step by Step: Compute-Efficient Hyperparameter Transfer for Large-Scale Mixture-of-Experts", arxiv: "2608.20061", year: 2026 }
+  - { title: "Hyperparameter Scaling Laws Across MoE Sparsity", arxiv: "2609.08690", year: 2026 }
+  - { title: "Learning Rate Transfer and Feature Learning Across Depth for Constrained Spectral Optimizers: Complete Scion", arxiv: "2611.15291", year: 2026 }
+  - { title: "Precision-Aware Learning Rate Transfer Across Block Count in LLM Post-Training", arxiv: "2611.31166", year: 2026 }
+related: [adamw-weight-decay, muon, lr-schedules, batch-size-noise-scale]
+reviewed: false
+updated: 2026-12-22
+---
+
+import Compare from '@/components/compare/Compare.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+
+## 直觉
+
+大模型上没法把每个超参都扫一遍，常用的办法是在小模型上调好，再搬到大模型上。这要求最优的超参不随模型变大而漂移。<mark>用 Adam 时，一步更新每个坐标约动一个学习率，隐藏层的矩阵把 fan-in 个坐标的变化加在一起，宽度翻倍时这一层输出的变化也约翻倍；标准参数化下最优学习率因此随宽度变小，μP 给隐藏层的 Adam 学习率和输出层的前向各乘上 $1/m_w$，让每层的变化不随宽度变。</mark>
+
+层数变多时，每个残差分支的贡献加起来也会变大，CompleteP 再给每个分支乘上 $1/L$，让深度也能迁移。weight decay 是正则化，2203.03466 说它不能只按模型大小迁移；AdamW 的 weight decay 由时间尺度占训练的比例决定，batch、数据量和学习率变了，它也要跟着变。
+
+AdamW 的时间尺度和它占训练的比例，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。Muon 把更新的均方根对齐到 AdamW、沿用它的超参，见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。学习率在训练中怎样变（warmup、衰减），见「学习率调度：warmup、余弦、WSD 与 schedule-free」那一页。batch 多大合适、换 batch 时学习率怎样跟，见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页。
+
+## 图示
+
+<Compare
+  label="标准参数化、μP、CompleteP 相对基准模型的取值：隐藏层的 Adam 学习率、输出层的初始化方差和乘子、残差分支的乘子、隐藏层的 weight decay"
+  corner="参数化"
+  columns={[
+    { label: '隐藏层的 Adam 学习率', key: true },
+    { label: '输出层的初始化方差' },
+    { label: '输出层的乘子' },
+    { label: '残差分支的乘子' },
+    { label: '隐藏层的 weight decay' },
+  ]}
+  rows={[
+    { name: '标准参数化', cells: ['$\\eta_0$', '$\\sigma_0^2/m_w$', '1', '1', '$\\lambda_0$'] },
+    { name: 'μP', cells: ['$\\eta_0/m_w$', '$\\sigma_0^2$', '$1/m_w$', '1', '$\\lambda_0 m_w$'] },
+    { name: 'CompleteP', cells: ['$\\eta_0/m_w$', '$\\sigma_0^2$', '$1/m_w$', '$1/m_L$', '$\\lambda_0 m_w$'] },
+  ]}
+>
+  <Fragment slot="caption">
+
+每一格是相对基准模型（宽 $d_0$、$L_0$ 层）的取值，$m_w = d/d_0$、$m_L = L/L_0$，$\eta_0$、$\sigma_0^2$、$\lambda_0$ 是这一层在基准模型上的学习率、初始化方差和 weight decay；$m_w = m_L = 1$ 时三行一样。底色突出的一列「隐藏层的 Adam 学习率」是标准参数化和 μP 的分别，标准参数化下它不随宽度变，最优学习率就随宽度漂移。
+
+标准参数化和 μP 两行照 2203.03466 v2 的表 8，标准参数化是表里括号中的那一种，隐藏层和输出层的初始化方差都按 $1/\text{fan-in}$；CompleteP 一行照 2505.01618 v4 的表 1（pre-LN 的 Transformer、AdamW，$\alpha = 1$）。2505.01618 v4 表 1 的 μP 一列，学习率、初始化方差和乘子都和表 8 一样，它的标准参数化连初始化方差也不随宽度变。2203.03466 v2 的表 3 是 μP 等价的另一种写法，输出层不乘，初始化方差 $1/\text{fan-in}^2$、Adam 学习率 $1/\text{fan-in}$。三行都一样、表里没有列出的是，隐藏层的初始化方差都乘上 $1/m_w$，嵌入的初始化方差和学习率、输出层的学习率都不变。2505.01618 v4 表 1 还按宽度（CompleteP 在残差块里也按深度）缩 AdamW 的 $\epsilon$，2203.03466 v2 的定义 4.1 把 attention 的 logit 换成 $q^\top k/d_k$。
+
+「隐藏层的 weight decay」一列照 2505.01618 v4 表 1，μP 和 CompleteP 都乘上 $m_w$，和 2405.13698 v3 式 (15) 一样，理由是学习率乘了 $1/m_w$，要每步的衰减 $\eta\lambda$ 和时间尺度不变，$\lambda$ 就得乘上 $m_w$。2203.03466 v2 附录 B.3 说 AdamW 的 weight decay 不随宽度变，本页读成每步的衰减 $\eta\lambda$ 不变：论文摘要里给的 `mup` 库（v1.0.0）给 `torch` 的 AdamW 把 $\lambda$ 乘上宽度倍数。只缩学习率、$\lambda$ 不变时（2405.13698 v3 式 (13)），时间尺度随宽度变长，2405.13698 v3 在 `ResNet-18` 上看到最优的学习率随宽度变了很多。
+
+代表结果是两篇论文各自报告的。2203.03466 v2 按 μP 从 40M 的代理迁到 6.7B 的 GPT-3，调参花了预训练的 7%。2505.01618 v4 在 1.5B 不算嵌入的参数、每个参数 20 个 token 时，CompleteP 比 μP 的算力降低 11.8%（最优的宽深比）和 34.4%（179 层），这是按拟合的 loss 和算力的幂律算的。本页「手撕」一节的 `rules` 算前四列，测试核对了每一格。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**记号。** $d$ 是模型的宽度，$d_0$ 是调超参的基准模型（代理）的宽度，$m_w = d/d_0$ 是宽度倍数（2505.01618 记作 $m_N$，2203.03466 记作 $\tilde n$）。$L$ 是层数，$L_0$ 是基准模型的层数，$m_L = L/L_0$ 是深度倍数，本页不用 $L$ 表示 loss。fan-in 是一个矩阵的输入维数，隐藏层的矩阵是 $d$，嵌入的输入是词表上的 one-hot，fan-in 不随宽度变；$\Theta(1)$ 表示不随宽度变的量级。$\eta$ 是 Adam 的学习率，$\epsilon$ 是它分母里的小常数，$\beta_1$、$\beta_2$ 是两个矩的衰减率；$\eta_0$、$\sigma_0^2$、$\lambda_0$ 是一层在基准模型上的学习率、初始化方差和 weight decay。$W$ 是一个隐藏层的矩阵，$x$ 是它的输入，$g$ 是这一层输出上的梯度，$\Delta$ 表示一步的变化，$\operatorname{sign}$ 逐元素取符号，$\lVert x\rVert_1$ 是各元素绝对值之和，$i$、$j$ 是下标，$\Delta y_i$、$\Delta W_{ij}$ 是 2405.13698 的写法（一层输出的一个坐标和矩阵的一个元素）。$f$ 是模型的输出，$a$ 是最后一个隐藏层的激活（$d$ 维），$c$ 是输出层前向乘的数。$h_\ell$ 是第 $\ell$ 个残差块的输入，$F_\ell$ 是这个块的分支（attention 或 MLP），$\alpha$ 是 2505.01618 的深度指数（0.5 到 1）。$q$、$k$ 是一个 head 的 query 和 key，$d_k$ 是它们的维数（2203.03466 记作 $d$）。$\lambda$ 是 weight decay，$B$ 是 batch 大小，$D$ 是训练的总 token 数（$B$、$D$ 用同一个单位，$D/B$ 是总步数），$N$ 是参数量，$D/N$ 是每个参数的 token 数；$\tau = 1/(\eta\lambda)$ 是 AdamW 按步计的时间尺度，和「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页一样，它占训练的比例 $B/(\eta\lambda D)$ 在 2505.13738 里也记作 $\tau$，本页写全；$\lambda_{\text{opt}}$ 是最优的 weight decay。$C$ 是训练的算力（浮点运算次数），$\eta_{\text{opt}}$、$B_{\text{opt}}$ 是 2401.02954 拟合的最优学习率和 batch（按 token 计，论文图 3 的纵轴就是这样标的），$M$ 是它的每个 token 不算嵌入的浮点运算，$n_{\text{layer}}$、$d_{\text{model}}$、$l_{\text{seq}}$ 是层数、宽度和序列长度；$R^2$ 是拟合的决定系数。$d_{\text{out}}\times d_{\text{in}}$ 是一个矩阵的形状，和「Muon 与 MuonClip：Newton–Schulz 正交化」那一页一样。
+
+**宽度。** Adam 第一步不算 $\epsilon$ 时，每个坐标的更新是 $\eta$ 乘梯度的符号。一个样本上隐藏层的梯度是 $gx^\top$，它的符号的第 $(i, j)$ 个元素是 $\operatorname{sign}(g_i)\operatorname{sign}(x_j)$，所以
+
+$$
+\begin{aligned}
+(\Delta Wx)_i &= -\eta\operatorname{sign}(g_i)\sum_j \operatorname{sign}(x_j)\,x_j \\
+&= -\eta\operatorname{sign}(g_i)\,\lVert x\rVert_1
+\end{aligned}
+$$
+
+$x$ 的每个坐标是 $\Theta(1)$ 时 $\lVert x\rVert_1$ 和 fan-in 成正比，$\eta$ 不变时一层输出的变化随宽度线性涨；$\eta = \eta_0/m_w$ 时它是 $\Theta(1)$。嵌入只取出一行，没有这个求和，学习率不缩。输出层 $f = c\,Wa$ 的更新带来 $c\,\Delta Wa$，同样的道理要 $c = 1/m_w$；把 $cW$ 当作参数时，初始化方差是 $\sigma_0^2/m_w^2$，学习率是 $\eta_0/m_w$，这是表 3 的写法。
+
+**深度。** 2505.01618 v4 的式 (1)：
+
+$$
+h_{\ell+1} = h_\ell + L^{-\alpha}F_\ell(h_\ell)
+$$
+
+表 1 相对基准写成 $m_L^{-\alpha}$，和 $L^{-\alpha}$ 差一个常数，并进基准模型的超参（本页的读法）。初始化时 $L$ 个分支加在一起，要残差流的大小不随层数涨，需要 $\alpha \ge 0.5$；要每个残差块的更新给特征的变化贡献 $1/L$ 量级、加起来是 $\Theta(1)$，需要 $\alpha \le 1$，隐藏层的学习率乘 $m_L^{\alpha-1}$。$\alpha = 1$ 时学习率不随深度变；论文说 $\alpha = 0.5$ 时层数趋于无穷，残差块渐近地变成线性的，处在懒惰区（层只学到接近线性化的特征）。
+
+**weight decay 和 token 数。** 总步数是 $D/B$，时间尺度占训练的比例是 $\tau B/D = B/(\eta\lambda D)$。2505.13738 v2 的式 (4) 用拟合的最优比例反过来定 $\lambda$：
+
+$$
+\lambda_{\text{opt}} = \frac{B}{\eta D\cdot 1.084\,(D/N)^{-0.527}}
+$$
+
+$\eta$ 取按 μP 调过的峰值学习率。比例不变时 $\lambda$ 和 $B$ 成正比；$\eta$ 乘上 $1/m_w$ 时 $\lambda$ 乘上 $m_w$，就是 2405.13698 v3 的式 (15)。$N$、$B$、$\eta$ 都不变时 $\lambda_{\text{opt}}$ 和 $D^{-0.473}$ 成正比。
+
+**按算力拟合。** 2401.02954 v1 的式 (1) 只看算力 $C$：
+
+$$
+\begin{aligned}
+\eta_{\text{opt}} &= 0.3118\,C^{-0.1250} \\
+B_{\text{opt}} &= 0.2920\,C^{0.3271}
+\end{aligned}
+$$
+
+$C = MD$，式 (2) 的 $M = 72\,n_{\text{layer}}d_{\text{model}}^2 + 12\,n_{\text{layer}}d_{\text{model}}l_{\text{seq}}$。它把误差不超过最小值 0.25% 的超参都算作接近最优，用 $10^{17}$ 到 $2\times10^{19}$ 的算力拟合。
+
+## 手撕
+
+NumPy，本页可选的解法，没有手撕题。`rules` 是本页「图示」一节的表，给出标准参数化、μP、CompleteP 相对基准模型的倍数；`depth_scaling` 是 2505.01618 v4 表 1 里一般的 $\alpha$；`weight_decay_for` 按比例 $B/(\eta\lambda D)$ 求 $\lambda$；`coord_check` 是坐标检查（示意，固定种子 0），一个输入 16 维、两个宽 $d$ 的隐藏层、输出 4 维的 MLP，8 个样本，loss 是均方误差的一半，每个宽度按 `rules` 初始化、给每层的 Adam 学习率（$\beta_1 = 0.9$、$\beta_2 = 0.999$、$\epsilon = 10^{-8}$，本页的取法），走几步以后看中间那个 $d\times d$ 矩阵的输出（ReLU 之前）和模型的输出变化的均方根。守卫用到文件开头的 `_check_pos`、`_check_int`、`_check_param`、`_check_alpha`（倍数、学习率、batch、数据量都是正的有限数，宽度、步数、基准的宽度是正整数，种子是非负整数，$\alpha$ 在 0.5 到 1 之间）；`adam_lrs`、`timescale_ratio`、`power_lines_ratio`、`deepseek_optimum`、`deepseek_flops_per_token` 在下面显示的部分之外，只用 `numpy`、`math` 和标准库的 `numbers`、`decimal`。
+
+<AnnotatedCode src="optimization/mup_lr.py" region="main" />
+
+测试（`solutions/optimization/test_mup_lr.py`）核对：`rules` 在 $m_w = 16$、$m_L = 4$ 时的三行，基准模型上三行一样，表的前四列每一格和它对上，weight decay 一列和 `weight_decay_for` 对上；`depth_scaling` 在 $\alpha$ 取 1、0.5、0.75 时的倍数；表 3 和表 8 的输出层走 5 步 Adam 逐位一样；比例和 $\lambda$ 的换算（$B$、$D$、$\eta$ 翻倍），2505.13738 拟合的 1.084、0.224、0.028 和 0.720，2401.02954 的式 (1)、(2) 和表 2 的两个模型；坐标检查在固定种子 0 下的二十个数，标准参数化每次加宽都变大、μP 下最大的不到最小的 1.1 倍，换成种子 1、2，学习率 $3\times10^{-3}$，走 5 步，宽 32 到 512 时也是这样；`coord_check` 和 float64 的 `torch.optim.Adam`（`torch` 2.12.0、2.15.0，默认的 $\beta$、$\epsilon$）走 1 步、3 步一样；守卫的两侧；计算题里的数。

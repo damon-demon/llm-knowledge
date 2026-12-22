@@ -319,7 +319,7 @@ test('the code is the 手撕 of the page, the page has six questions, and the an
 test('sgd-momentum-adam and adamw-weight-decay list it as related both ways and point here, mid-training-annealing points here twice, the glossary sends WSD here, and it is the seventh page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['adamw-weight-decay', 'batch-size-noise-scale', 'sgd-momentum-adam']);
+  expect(related).toEqual(['adamw-weight-decay', 'batch-size-noise-scale', 'hyperparameter-transfer', 'sgd-momentum-adam']);
   await expect(page.locator('#gl-wsd')).toHaveCount(1);
   await expect(page.locator('#gl-wsd .gl-pop__link')).toHaveCount(0); // 当前页就是详解
   const CASES = [
