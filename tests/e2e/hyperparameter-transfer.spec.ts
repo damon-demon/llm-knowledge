@@ -174,6 +174,13 @@ test('the page has five questions without a 手撕 question, shows the optional 
   ])
     await expect(cmp, t).toContainText(t);
   for (const s of ['1/16', '\\lambda_0 = 0', '\\alpha = 0.5', '\\eta\\lambda']) await tex(cmp, s);
+  // 「在图上看」读到的每一格（公式换回 $TeX$）
+  const look = await cmp.locator('li', { hasText: '在图上看。' }).evaluate((li) => {
+    const c = li.cloneNode(true) as HTMLElement;
+    for (const k of c.querySelectorAll('.katex')) k.replaceWith('$' + (k.querySelector('annotation')?.textContent ?? '') + '$');
+    return c.textContent?.replace(/\s+/g, ' ').trim();
+  });
+  expect(look).toContain('输出层的初始化方差是 $1/16$、1 倍、1 倍；输出层的乘子是 1、$1/16$、$1/16$；残差分支的乘子是 1、1、$1/16$；隐藏层的 weight decay 是 1 倍、16 倍、16 倍（本页算的）');
 
   const plan = page.locator('#interview .qi[data-qid="hpxfer-plan"]');
   for (const t of [
@@ -223,7 +230,7 @@ test('the page has five questions without a 手撕 question, shows the optional 
   await expect(code.locator('.ac__ln[data-hl]')).toHaveCount(0);
   for (const t of ['return m_L ** -alpha, m_L ** (alpha - 1)', "r.update(residual=res, hidden_lr=r['hidden_lr'] * lr)", 'lam = B / (eta * ratio * D)', 'W[i] = W[i] - lrs[i] * step'])
     await expect(code).toContainText(t);
-  for (const t of ['def adam_lrs', 'def timescale_ratio', 'def power_lines_ratio', 'def deepseek_optimum', 'def _check_pos', 'def _forward']) await expect(code).not.toContainText(t);
+  for (const t of ['def adam_lrs', 'def timescale_ratio', 'def power_lines_ratio', 'def deepseek_optimum', 'def _check_pos', 'def _forward', 'def _num', 'def _js', 'def _check_int', 'def _check_param', 'def _check_alpha', 'def _rms', 'def _grads', 'def deepseek_flops_per_token', 'ADAM = (', 'WIDTHS = (']) await expect(code).not.toContainText(t);
 
   const prose = page.locator('.prose');
   await expect(prose.locator('mark')).toHaveCount(1);

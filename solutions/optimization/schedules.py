@@ -3,7 +3,7 @@
 三种调度都返回第 t 步的学习率（t = 0, 1, …, total − 1 是训练的步，t = total 只是终点）。预热都是 t < warmup 时 peak·(t + 1)/warmup，
 第 warmup − 1 步到峰值，warmup = 0 时不预热；测试拿 `torch` 2.12.0、2.15.0 的 `LinearLR`、`CosineAnnealingLR`、`LambdaLR`、
 `SequentialLR` 拼出同样的调度逐步核对。WSD 的衰减段可以是线性的，也可以是 2405.18392 v3 第 3.2 节的 (1-sqrt)。
-schedule_free_sgd 照 2405.15682 v4 第 2 节的式 (3)–(5) 写，`torch` 里没有它，测试拿逐行照抄的式子和它的性质核对。
+schedule_free_sgd 照 2405.15682 v4 第 2 节的式 (3)–(5) 写，`torch` 2.12.0、2.15.0 里没有它，测试拿逐行照抄的式子和它的性质核对。
 nqm 是带噪声的二次函数上每个方向的均值和方差的逐步递推（本页自己推的）；figure_* 是图的孪生，和 src/lib/lr-schedule.ts 的读数逐个对上。
 """
 import decimal

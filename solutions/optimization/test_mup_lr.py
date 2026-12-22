@@ -128,6 +128,8 @@ def test_table_3_and_table_8_give_the_same_output_layer_under_adam():
                 W8 = W8 - step
             else:
                 W3 = W3 - step
+    # 第 5 步走完以后也一样
+    np.testing.assert_array_equal(c * a @ W8.T, a @ W3.T)
 
 
 def test_adam_lrs_and_the_calc_answer():
@@ -201,9 +203,9 @@ def test_deepseek_power_laws():
 # 固定种子 0、走 3 步、学习率 10⁻²，五个宽度上中间那个 d × d 矩阵的输出（ReLU 之前）变化的均方根，和走 1 步时模型输出的变化。
 # 两个 Python 环境（numpy 2.4.6 和 2.5.5）实测逐位一样；容差 10⁻¹²，给别的平台的矩阵乘留出末位的差别
 HIDDEN_SP = [0.41004931507485803, 0.6276336614329298, 1.104142825229995, 2.2172752507147315, 4.383095153617324]
-HIDDEN_MUP = [0.41004931507485803, 0.4439516478579463, 0.4231324415361843, 0.41633648376411353, 0.427558219277622]
-OUTPUT_SP = [0.42727420506047004, 1.0855464812593547, 2.7350618885755162, 6.989749394799607, 19.32504653115445]
-OUTPUT_MUP = [0.42727420506047004, 0.46541297746920823, 0.4740017556194734, 0.43612968647303507, 0.43992351723701656]
+HIDDEN_MUP = [0.41004931507485803, 0.4439516478579462, 0.42313244153618434, 0.41633648376411353, 0.427558219277622]
+OUTPUT_SP = [0.42727420506047004, 1.0855464812593545, 2.7350618885755162, 6.989749394799608, 19.32504653115445]
+OUTPUT_MUP = [0.42727420506047004, 0.4654129774692083, 0.4740017556194734, 0.436129686473035, 0.4399235172370165]
 
 
 def test_coord_check_grows_with_width_under_sp_and_stays_flat_under_mup():
@@ -238,7 +240,7 @@ def test_coord_check_holds_for_other_seeds_rates_steps_and_widths(kw):
 
 
 def _torch_coord_check(param, d, steps, lr=1e-2, seed=0, base=64):
-    """同一个初始化，用 float64 的 torch.optim.Adam（默认的 β、ε）和自动求导走同样几步"""
+    """同一个初始化，用 float64 的 torch.optim.Adam（`torch` 2.12.0、2.15.0 默认的 β、ε）和自动求导走同样几步"""
     r = rules(param, d / base)
     rng = np.random.default_rng(seed)
     X = torch.tensor(rng.standard_normal((N_SAMPLES, D_IN)))

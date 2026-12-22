@@ -204,6 +204,8 @@ def test_b_noise_reduces_to_b_simple_when_h_is_a_multiple_of_the_identity():
         with pytest.raises(ValueError, match=r'^needs a non-zero G, a square Σ and H of the same size, and GᵀHG > 0$'):
             b_noise(bad, Sig, np.eye(5))
     with pytest.raises(ValueError, match=r'^needs a non-zero G, a square Σ and H of the same size, and GᵀHG > 0$'):
+        b_noise(g, np.eye(4), np.eye(5))
+    with pytest.raises(ValueError, match=r'^needs a non-zero G, a square Σ and H of the same size, and GᵀHG > 0$'):
         b_noise(g, Sig, -np.eye(5))
 
 
@@ -251,7 +253,7 @@ def test_beta2_keeps_the_half_life_in_examples():
     for b_new in (1, 64, 4096):
         t_old = 512 * math.log(0.5) / math.log(0.95)
         t_new = b_new * math.log(0.5) / math.log(beta2_for_batch(0.95, 512, b_new))
-        # 半衰期约 6919 步，log 和除法各舍入几次：10⁻⁸（相对约 1.4 × 10⁻¹²）够，实测最多差 1.1 × 10⁻⁹（B = 1）
+        # 半衰期约 6919 个样本（B = 512 时约 13.5 步），log 和除法各舍入几次：10⁻⁸（相对约 1.4 × 10⁻¹²）够，实测最多差 1.1 × 10⁻⁹（B = 1）
         assert t_new == pytest.approx(t_old, rel=0, abs=1e-8)
     # 2205.10287 的 1 − κ(1 − β₂) 和它一阶相同：κ = 1/8 时 0.99375 对 0.99361；κ ≥ 20 时 1 − κ(1 − 0.95) 不再是正的，β₂^κ 一直在 (0, 1) 里
     assert 1 - (1 - 0.95) / 8 == 0.99375

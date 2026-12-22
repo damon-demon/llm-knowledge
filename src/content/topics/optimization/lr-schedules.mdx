@@ -99,7 +99,7 @@ questions:
         ```
 
       - **要点。** 预热的第 0 步是峰值的 $1/W$，第 $W - 1$ 步到峰值；余弦和线性降到 0 都从预热结束量起，终点是第 $T$ 步（不再训练）；WSD 第 $T - D$ 步还是峰值，终点正好是 0。schedule-free 的梯度在 $y$ 上算，$c$ 是 $1/(t+1)$，不是常数，返回的 $x$ 才是评估用的模型；常见的错误是把 $\beta$ 和 $1-\beta$ 写反，或者在 $x$、$z$ 上算梯度。
-      - **怎样验证。** `torch` 2.12.0、2.15.0 的 `LinearLR` 不收 0 作为起点的倍数，所以预热拼成 `LinearLR(1/W, 1, W − 1)`，再用 `SequentialLR` 在第 $W$ 步接上 `CosineAnnealingLR(T_max = T − W, eta_min)`、`LinearLR(1, 0, T − W)`，WSD 是恒定的 `LambdaLR` 再接 `LinearLR(1, 0, D)`；测试逐步比，差不到峰值的 $10^{-13}$。schedule-free 在 `torch` 里没有，测试和逐行照抄的式 (3)–(5) 逐个相等，再核对 $x$ 是 $z$ 的等权平均、$\beta = 0$ 时 $z$ 就是普通的 SGD。
+      - **怎样验证。** `torch` 2.12.0、2.15.0 的 `LinearLR` 不收 0 作为起点的倍数，所以预热拼成 `LinearLR(1/W, 1, W − 1)`，再用 `SequentialLR` 在第 $W$ 步接上 `CosineAnnealingLR(T_max = T − W, eta_min)`、`LinearLR(1, 0, T − W)`，WSD 是恒定的 `LambdaLR` 再接 `LinearLR(1, 0, D)`；测试逐步比，差不到峰值的 $10^{-13}$。schedule-free 在 `torch` 2.12.0、2.15.0 里没有，测试和逐行照抄的式 (3)–(5) 逐个相等，再核对 $x$ 是 $z$ 的等权平均、$\beta = 0$ 时 $z$ 就是普通的 SGD。
 papers:
   - { title: "SGDR: Stochastic Gradient Descent with Warm Restarts", arxiv: "1608.03983", year: 2016 }
   - { title: "Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour", arxiv: "1706.02677", year: 2017 }
@@ -152,7 +152,7 @@ import LrScheduleExplorer from '@/components/viz/LrScheduleExplorer';
 
 ## 推导
 
-**记号。** $t$ 是步数（$t = 0, 1, \dots, T-1$ 是训练的步，第 $T$ 步只是终点），$T$ 是总步数，$W$ 是预热的步数，$D$ 是 WSD 衰减段的步数（衰减的比例是 $D/T$）。$\eta_t$ 是第 $t$ 步的学习率，$\eta_{\max}$ 是峰值，$\eta_{\min}$ 是余弦的终点，$u$ 是预热结束以后走过的比例。二次函数里 $\theta_i$ 是第 $i$ 个方向的参数，$h_i$ 是这个方向的曲率（「Muon 与 MuonClip：Newton–Schulz 正交化」那一页的 $h$ 叫锐度，是最速下降的二次模型里范数平方前的系数，不是某一个方向的曲率），梯度噪声的方差是 $\sigma^2h_i$，$\mu_t$、$s_t$ 是第 $t$ 步以后 $\theta_i$ 的均值和方差（递推里不标 $i$；loss 的式子对方向求和，写成 $\mu_i$、$s_i$，不标 $t$）。schedule-free 的 $z_t$、$x_t$、$y_t$ 是三个序列，$\beta$ 是插值的系数（不是 Adam 的 $\beta_1$），$c_{t+1}$ 是平均的权重（「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页的 $c_t$ 是调度的系数，不是一回事）。$R$ 是起点到最小点的距离，$G$ 是梯度的上界。$\lambda$ 是 AdamW 的 weight decay，和「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页一样。$\beta_2$ 是 Adam 二阶矩的衰减率，和「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页一样。schedule-free 一节和定理 1 里的 $f$、$F$ 是一般的目标函数（论文里 $f$ 是一个样本上的 loss、$F$ 是它的期望），不是上面的二次函数，$x^\star$ 是最小点。
+**记号。** $t$ 是步数（$t = 0, 1, \dots, T-1$ 是训练的步，第 $T$ 步只是终点），$T$ 是总步数，$W$ 是预热的步数，$D$ 是 WSD 衰减段的步数（衰减的比例是 $D/T$）。$\eta_t$ 是第 $t$ 步的学习率，$\eta_{\max}$ 是峰值，$\eta_{\min}$ 是余弦的终点，$u$ 是预热结束以后走过的比例。二次函数里 $\theta_i$ 是第 $i$ 个方向的参数，$h_i$ 是这个方向的曲率（「Muon 与 MuonClip：Newton–Schulz 正交化」那一页的 $h$ 叫锐度，是最速下降的二次模型里范数平方前的系数，不是某一个方向的曲率），梯度噪声的方差是 $\sigma^2h_i$，$\mu_t$、$s_t$ 是第 $t$ 步以后 $\theta_i$ 的均值和方差（递推里不标 $i$；loss 的式子对方向求和，写成 $\mu_i$、$s_i$，不标 $t$）。schedule-free 的 $z_t$、$x_t$、$y_t$ 是三个序列，$\beta$ 是插值的系数（不是 Adam 的 $\beta_1$），$c_{t+1}$ 是平均的权重（「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页的 $c_t$ 是调度的系数，不是一回事）。$R$ 是起点到最小点的距离，$G$ 是梯度的上界（「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页的 $G$ 是真实的梯度，$D$ 是训练的总 token 数）。$\lambda$ 是 AdamW 的 weight decay，和「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页一样。$\beta_2$ 是 Adam 二阶矩的衰减率，和「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页一样。schedule-free 一节和定理 1 里的 $f$、$F$ 是一般的目标函数（论文里 $f$ 是一个样本上的 loss、$F$ 是它的期望），不是上面的二次函数，$x^\star$ 是最小点。$\eta$ 不带下标时是不随步数变的学习率，$\kappa$ 是 batch 变成原来的几倍，$\rho_\infty$、$\rho_t$ 是 RAdam 把二阶矩近似成简单平均时的长度（极限和第 $t$ 步），$\beta_t$ 是定理 2 里每一步的插值系数。
 
 **四种调度。** 预热都是 $\eta_t = \eta_{\max}(t+1)/W$（$t < W$），之后 $u = (t - W)/(T - W)$：
 
@@ -208,4 +208,4 @@ $c_{t+1} = 1/(t+1)$ 时 $x_{t+1} = (z_1 + \dots + z_{t+1})/(t+1)$，对每一个
 
 <AnnotatedCode src="optimization/schedules.py" region="main" />
 
-测试（`solutions/optimization/test_schedules.py`，随机的输入都用固定种子）核对：三种调度和 `torch` 2.12.0、2.15.0 的 `LinearLR`、`CosineAnnealingLR`、`LambdaLR`、`SequentialLR` 拼出来的调度逐步一样（几种总步数、预热和衰减的长度），`LinearLR` 不收 0 的起点；预热、余弦的中点和终点、WSD 衰减的那一步和终点、(1-sqrt) 的形状和三种调度的面积；三种调度、schedule-free、递推和不动点的守卫拒绝的几个值（包括非有限数和布尔值）、边界上收下的值和完整的报错；`schedule_free_sgd` 和逐行照抄的式 (3)–(5) 逐个相等，梯度在 $y$ 上算，每一个 $\beta$ 下 $x$ 都是 $z$ 的等权平均，$\beta = 0$ 是普通的 SGD 加 Polyak–Ruppert 平均，$\beta = 1$ 是 primal averaging，定理 1 的界，不改调用者的数组；二次函数的递推和 40 万条随机轨迹的平均一致，方差的不动点 $\eta\sigma^2/(2 - \eta h)$，最平的方向的进展夹在面积的两个界之间；图的设定从 `src/lib/anneal-recipes.ts` 读出来，图的读数和 `src/lib/lr-schedule.ts` 的逐个对上，守卫和错误信息一样；计算题里的数。
+测试（`solutions/optimization/test_schedules.py`，随机的输入都用固定种子）核对：三种调度和 `torch` 2.12.0、2.15.0 的 `LinearLR`、`CosineAnnealingLR`、`LambdaLR`、`SequentialLR` 拼出来的调度逐步一样（几种总步数、预热和衰减的长度），`LinearLR` 不收 0 的起点；预热、余弦的中点和终点、WSD 衰减的那一步和终点、(1-sqrt) 的形状和三种调度的面积；三种调度、schedule-free、递推和不动点的守卫拒绝的几个值（包括非有限数和布尔值）、边界上收下的值和完整的报错；`schedule_free_sgd` 和逐行照抄的式 (3)–(5) 逐个相等，梯度在 $y$ 上算，每一个 $\beta$ 下 $x$ 都是 $z$ 的等权平均，$\beta = 0$ 是普通的 SGD 加 Polyak–Ruppert 平均，$\beta = 1$ 是 primal averaging，定理 1 的界，不改调用者的数组；二次函数的递推和 40 万条随机轨迹的平均一致，方差的不动点 $\eta\sigma^2/(2 - \eta h)$，最平的方向的进展夹在面积的两个界之间；图的设定从 `src/lib/anneal-recipes.ts` 读出来，图的读数和 `src/lib/lr-schedule.ts` 的逐个对上，守卫和错误信息一样；计算题里的数，预热题里 RAdam 的 $\rho_t$ 从第 5 步起大于 4。

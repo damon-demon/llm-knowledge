@@ -300,7 +300,7 @@ def test_the_stationary_variance_and_the_flat_direction():
         bias, _ = nqm(lrs, np.array([h]), np.array([0.0]), np.array([1.0]))
         drop = -math.log(math.sqrt(bias[-1] / bias[0]))
         assert h * sum(lrs) <= drop <= h * sum(lrs) / (1 - h)
-    for bad in ((1.0, 0.5, -1), (1.0, 4.0, 0.1), (1.0, 2.0, 0.1), (0, 1.0, 0.1), (1.0, 0, 0.1), (1.0, 0.5, float('inf'))):
+    for bad in ((1.0, 0.5, -1), (1.0, 4.0, 0.1), (1.0, 2.0, 0.1), (0, 1.0, 0.1), (1.0, 0, 0.1), (1.0, 0.5, float('inf')), (True, 0.5, 0.02), (1.0, np.True_, 0.02), (1.0, 0.5, np.True_)):
         with pytest.raises(ValueError, match=rf'^needs lr > 0, h > 0, s2 ≥ 0 and lr·h < 2, got lr = {re.escape(_js(bad[0]))}, h = {re.escape(_js(bad[1]))}, s2 = {re.escape(_js(bad[2]))}$'):
             stationary_variance(*bad)
     # 边界的另一侧：ηh 刚好小于 2、s2 = 0 都收
@@ -316,9 +316,9 @@ def test_nqm_guards():
             nqm(bad, h, h, h)
     with pytest.raises(ValueError, match=r'^h, s2 and x0 must be 1-D arrays of the same length$'):
         nqm([0.1], h, np.array([0.1, 0.2]), h)
-    for bad_h, bad_s in ((np.array([0.0]), h), (h, np.array([-0.1])), (np.array([float('inf')]), h)):
+    for bad_h, bad_s, bad_x in ((np.array([0.0]), h, h), (h, np.array([-0.1]), h), (np.array([float('inf')]), h, h), (h, np.array([float('inf')]), h), (h, h, np.array([float('nan')]))):
         with pytest.raises(ValueError, match=r'^h must be positive, s2 non-negative, and all of them finite$'):
-            nqm([0.1], bad_h, bad_s, h)
+            nqm([0.1], bad_h, bad_s, bad_x)
     x0 = np.array([1.0])
     nqm([0.0, 0.5], h, np.array([0.0]), x0)
     assert x0[0] == 1.0
