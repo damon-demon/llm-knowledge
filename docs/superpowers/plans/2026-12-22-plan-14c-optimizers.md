@@ -3462,7 +3462,7 @@ Expected：`Tests  14 passed (14)`。
 .bnx__dot--lin { fill: var(--ok); }
 .viz-svg .bnx__frame, .viz-svg .bnx__grid, .viz-svg .bnx__opt, .viz-svg .bnx__twice, .viz-svg .bnx__now, .viz-svg .bnx__critline, .viz-svg .bnx__ring, .viz-svg .bnx__curve, .viz-svg .bnx__dot, .viz-svg .bnx__swatch { pointer-events: none; }
 .viz-svg .bnx__hitline, .viz-svg [data-hl-on] .bnx__hitline { fill: none; stroke: transparent; stroke-width: 12px; stroke-linecap: round; pointer-events: stroke; }
-.viz-svg .bnx__hitring { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg .bnx__hitring, .viz-svg [data-hl-on] .bnx__hitring { fill: transparent; stroke: none; pointer-events: all; }
 .viz-svg [data-hl-on] .bnx__curve, .viz-svg [data-hl-on] .bnx__ring, .viz-svg [data-hl-on] .bnx__critline { stroke: var(--link-hl); stroke-width: 2.5px; }
 .viz-svg [data-hl-on] .bnx__dot { fill: var(--link-hl); stroke: var(--text); stroke-width: 1px; }
 .bnx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
@@ -5076,7 +5076,7 @@ E2E 也要抓得住典型的错误。每次只做一处修改，`npm run build` 
 10. `.viz-svg [data-hl-on] .bnx__dot { fill: var(--link-hl); stroke: var(--text); stroke-width: 1px; }` 改成 `.viz-svg [data-hl-on] .bnx__dot { fill: var(--link-hl); stroke: var(--surface); stroke-width: 1px; }`（`src/styles/viz.css`，点亮的点描边不变）：`2 failed`
 11. `.viz-svg .bnx__hitline, .viz-svg [data-hl-on] .bnx__hitline { fill: none; stroke: transparent; stroke-width: 12px; stroke-linecap: round; pointer-events: stroke; }` 改成 `.viz-svg .bnx__hitline, .viz-svg [data-hl-on] .bnx__hitline { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }`（`src/styles/viz.css`，热区没有圆头）：`2 failed`
 12. `.viz-svg .bnx__hitline, .viz-svg [data-hl-on] .bnx__hitline { fill: none; stroke: transparent; stroke-width: 12px; stroke-linecap: round; pointer-events: stroke; }` 改成 `.viz-svg .bnx__hitline, .viz-svg [data-hl-on] .bnx__hitline { fill: none; stroke: transparent; stroke-width: 12px; stroke-linecap: round; pointer-events: none; }`（`src/styles/viz.css`，透明的粗线不接指针）：`4 failed`
-13. `.viz-svg .bnx__hitring { fill: transparent; stroke: none; pointer-events: all; }` 改成 `.viz-svg .bnx__hitring { fill: transparent; stroke: none; pointer-events: none; }`（`src/styles/viz.css`，临界点的圈不接指针）：`4 failed`
+13. `.viz-svg .bnx__hitring, .viz-svg [data-hl-on] .bnx__hitring { fill: transparent; stroke: none; pointer-events: all; }` 改成 `.viz-svg .bnx__hitring, .viz-svg [data-hl-on] .bnx__hitring { fill: transparent; stroke: none; pointer-events: none; }`（`src/styles/viz.css`，临界点的圈不接指针）：`4 failed`
 14. `.bnx__row-read[data-hl-on] { background:` 改成 `.bnx__row-read[data-hl-off] { background:`（`src/styles/viz.css`，读数行点亮时没有底色）：`2 failed`
 15. `.bnx__curve--sqrt { stroke: var(--viz-latent); stroke-dasharray: 4 3; }` 改成 `.bnx__curve--sqrt { stroke: var(--viz-latent); }`（`src/styles/viz.css`，平方根规则不是虚线，和样本数的线分不开）：`2 failed`
 16. `.bnx__curve--lin { stroke: var(--ok); }` 改成 `.bnx__curve--lin { stroke: var(--accent); }`（`src/styles/viz.css`，线性规则和步数同色）：`2 failed`

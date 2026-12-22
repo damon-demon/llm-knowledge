@@ -38,9 +38,10 @@ describe('the steps–examples trade-off and two learning-rate rules (1812.06162
       for (const b of [...BN_BATCHES, 1, 50, 777, 1e6]) {
         const s = bnSteps(b, bn);
         const e = bnSamples(b, bn);
-        // (S/S_min − 1)(E/E_min − 1) = 1；二的幂上是精确的，别的数有舍入：10⁻¹² 够，实测最多差 1.3 × 10⁻¹³（B = 10⁶、噪声尺度 100，1 + 10⁻⁴ 再减 1 丢掉了十几位）
+        // (S/S_min − 1)(E/E_min − 1) = 1；二的幂上是精确的，别的数有舍入：10⁻¹² 够，实测最多差 1.3 × 10⁻¹³（B = 10⁶、噪声尺度 256，1 + 2.56 × 10⁻⁴ 再减 1 丢掉了十几位）
         expect(Math.abs((s - 1) * (e - 1) - 1)).toBeLessThan(1e-12);
         // 样本数 E = B·S，最少的样本数 E_min = B_noise·S_min：E/E_min = (B/B_noise)·S/S_min
+        // 10 位（5 × 10⁻¹¹）够，实测最多差 1.1 × 10⁻¹³（B = 10⁶、噪声尺度 1024，b/bn 和 1 + bn/b 各舍入一次，乘出来约 10⁴）
         expect(e).toBeCloseTo((b / bn) * s, 10);
         expect(bnOpt(b, bn)).toBe(1 / s);
         expect(s).toBeGreaterThan(1);
@@ -87,11 +88,14 @@ describe('the steps–examples trade-off and two learning-rate rules (1812.06162
       expect(bnLin(bnCross(bn) - 1, bn)).toBeLessThan(2);
       expect(bnLin(bnCross(bn) + 1, bn)).toBeGreaterThan(2);
       // 平方根规则在对数轴上以 B_noise 为中心对称，最低点在 B_noise，值是 2√(64·B_noise)/(64 + B_noise)，回到 1 是在 B = B_noise²/64
+      // 噪声尺度是 2 的幂，两边的开方都是精确的，各只有一次除法，实测逐位相同；15 位（5 × 10⁻¹⁶）留几个 ulp
       expect(bnSqrt(bn, bn)).toBeCloseTo((2 * Math.sqrt(64 * bn)) / (64 + bn), 15);
       for (const b of [100, 300, 2000]) {
         expect(bnSqrt(b, bn)).toBeGreaterThan(bnSqrt(bn, bn));
+        // 13 位（5 × 10⁻¹⁴）够，实测最多差 2.2 × 10⁻¹⁶（对称的两点各算一遍，√ 和除法各舍入一次）
         expect(bnSqrt((bn * bn) / b, bn)).toBeCloseTo(bnSqrt(b, bn), 13);
       }
+      // B = B_noise²/64 也是 2 的幂，开方和 (B + B_noise)/(64 + B_noise) 都是精确的，实测差 0；14 位留几个 ulp
       expect(bnSqrt((bn * bn) / 64, bn)).toBeCloseTo(1, 14);
     }
     expect(bnSqrt(1024, 1024)).toBe(8 / 17);
@@ -146,6 +150,7 @@ describe('the steps–examples trade-off and two learning-rate rules (1812.06162
         expect(c[0]).toEqual([64, VAL[k](64, bn)]);
         expect(c[80]).toEqual([1024, VAL[k](1024, bn)]);
         expect(c[160]).toEqual([16384, VAL[k](16384, bn)]);
+        // 第二个点的 B 是 2 ** (6 + 1/20)，和 2 ** 6.05 是同一个数，实测差 0；12 位留余地
         expect(c[1][0]).toBeCloseTo(2 ** 6.05, 12);
         const ys = c.map(([, y]) => y);
         if (LEFT.includes(k)) {
@@ -238,10 +243,11 @@ describe('NoiseScalePlot', () => {
     expect(render(0, 0)).toContain(now(30, 230));
     expect(render(8, 2)).toContain(now(180, 380));
     expect(render(2, 1)).toContain(now(67.5, 267.5));
+    for (let bi = 0; bi < BN_BATCHES.length; bi++) for (let ni = 0; ni < BN_NOISES.length; ni++) expect(render(bi, ni)).toContain(now(bnxL(BN_BATCHES[bi]), bnxR(BN_BATCHES[bi])));
   });
 
   it('each curve is one group with its dot at the current B, drawn as steps, samples, lin, sqrt, and crit last', () => {
-    for (const [bi, ni] of [[4, 1], [0, 0], [8, 2], [2, 1], [6, 0]]) {
+    for (const [bi, ni] of BN_BATCHES.flatMap((_, bi) => BN_NOISES.map((_, ni) => [bi, ni]))) {
       const b = BN_BATCHES[bi];
       const bn = BN_NOISES[ni];
       const dot = (k: BnCurve) =>
@@ -309,7 +315,7 @@ describe('NoiseScalePlot', () => {
     const html = renderToStaticMarkup(<NoiseScaleExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="batch 和噪声尺度：拖动 batch、切换噪声尺度，看步数、样本数和两条学习率规则怎样变">');
     expect(html).toContain(
-      '<p class="bnx__note">示意：1812.06162 的模型。到同一个 loss，batch 为 B 时的步数是最少步数的 1 + 噪声尺度/B 倍，样本数是最少样本数的 1 + B/噪声尺度 倍；论文的临界 batch 是最少样本数除以最少步数，噪声尺度在训练中不变时它正好等于噪声尺度，这里就取成相等（真实训练里噪声尺度通常随 loss 下降而变大，论文说临界 batch 约等于它在训练中适当的平均）。右边是 SGD 在二次近似下的一步：最优步长是 batch 无穷大时的 1/(1 + 噪声尺度/B)，两条规则都从 B = 64、学习率取那里的最优步长起放大 batch；学习率是最优步长的 c 倍时，这一步 loss 期望的下降是最优的 c(2 − c)，过了 2 倍就不降反升。Adam 的最优学习率随 batch 涨得更慢，平方根规则是给 Adam 的（2205.10287），这张图只画 SGD。</p>',
+      '<p class="bnx__note">示意：1812.06162 的模型。到同一个 loss，batch 为 B 时的步数是最少步数的 1 + 噪声尺度/B 倍，样本数是最少样本数的 1 + B/噪声尺度 倍；论文的临界 batch 是最少样本数除以最少步数，噪声尺度在训练中不变时它正好等于噪声尺度，这里就取成相等（真实训练里噪声尺度通常随 loss 下降而变大，论文说临界 batch 约等于它在训练中适当的平均）。右边是 SGD 在二次近似下的一步：最优步长是 batch 无穷大时的 1/(1 + 噪声尺度/B)，两条规则都从 B = 64、学习率取那里的最优步长起放大 batch，竖的虚线在 B 等于噪声尺度（临界 batch）处；学习率是最优步长的 c 倍时，这一步 loss 期望的下降是最优的 c(2 − c)，过了 2 倍就不降反升。Adam 的最优学习率随 batch 涨得更慢，平方根规则是给 Adam 的（2205.10287），这张图只画 SGD。</p>',
     );
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['batch B', '噪声尺度']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['1024', '1024']);

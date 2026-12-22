@@ -1,11 +1,12 @@
 """noise_scale.py 的测试：两种 batch 的估计在精确的期望上正好解出 |G|² 和 tr Σ，在一个三个样本的总体上逐个枚举所有 batch 时期望正好无偏，
-固定种子的模拟（已知 G、Σ 的高斯梯度，线性回归上 8 张卡的数据并行）里均值落在标准误差以内，指数移动平均的比值收敛到 B_simple；
+固定种子的模拟（已知 G、Σ 的高斯梯度，线性回归上 8 张卡的数据并行）里均值落在标准误差以内，平均以后的比值接近 B_simple，高斯梯度上指数移动平均的比值也收敛到 B_simple；
 二次的逐样本 loss 上枚举出的期望 loss 就是式 (2.5)，最优步长是式 (2.6)，H ∝ I 时 B_noise 就是 B_simple；步数–样本数的权衡、两条规则、β₂ 的半衰期；
 守卫的两侧；图的孪生和 src/lib/noise-scale.ts、tests/unit/noise-scale.test.tsx 的读数逐个对上，守卫和错误信息一样；计算题里的数。"""
 import itertools
 import math
 import os
 import re
+from decimal import Decimal
 
 import numpy as np
 import pytest
@@ -100,6 +101,8 @@ def test_unbiased_in_a_seeded_gaussian_simulation_and_the_ema_ratio():
     # 两个指数移动平均（β = 0.999）的比值收敛到 100：最后一步容差 10，实测是 101.4；两万次平均的比值是 99.3；单次的比值不能直接平均
     r = ema_noise_scale(g2s, trs, 0.999)
     np.testing.assert_allclose(r[-1], 100, rtol=0, atol=10)
+    # 页面上印的固定种子的数：101.4 和约 5%（两个 numpy 版本上一样）
+    assert round(float(r[-1]), 1) == 101.4 and round(float(np.mean(g2s < 0)), 2) == 0.05
     np.testing.assert_allclose(np.mean(trs) / np.mean(g2s), 100, rtol=0, atol=10)
 
 
@@ -124,10 +127,12 @@ def test_a_linear_regression_on_eight_devices():
     # 这个 θ 上 |G|² 约 28.1、tr Σ 约 589，B_simple 约 20.9
     assert 28 < float(g @ g) < 28.3 and 588 < tr < 589 and 20.8 < truth < 21
     # 平均离真值不到 4 个标准误差（|G|² 的标准误差是 0.16、tr Σ 是 12.0），实测差 0.12 和 19.3；
-    # 比值的标准误差按两者的相对误差合起来约 0.44，容差取 4 倍，实测是 21.51、差 0.59
+    # 比值的标准误差按两者的相对误差合起来约 0.44（两个估计算自同一对 batch，相关系数约 −0.45，算上它是 0.49），容差 1.76 约是 3.6 个标准误差，实测是 21.51、差 0.59
     np.testing.assert_allclose(g2s.mean(), float(g @ g), rtol=0, atol=4 * 0.16)
     np.testing.assert_allclose(trs.mean(), tr, rtol=0, atol=4 * 12.0)
     np.testing.assert_allclose(trs.mean() / g2s.mean(), truth, rtol=0, atol=4 * 0.44)
+    # 页面上印的数：两个估计各自平均以后的比值 21.51，按整个数据集算是 20.92（两个指数移动平均的比值最后是 21.35，不是页面上的那个数）
+    assert round(trs.mean() / g2s.mean(), 2) == 21.51 and round(truth, 2) == 20.92
     # 逐样本的梯度在手时 b_simple 直接算（除以 n − 1），在整个数据集上和总体的值只差 N/(N − 1)；10⁻¹²，实测差 3.6 × 10⁻¹⁵
     np.testing.assert_allclose(b_simple(per), truth * N / (N - 1), rtol=0, atol=1e-12)
 
@@ -138,10 +143,11 @@ def test_b_simple_against_numpy_cov_and_bessel():
     m = X.mean(axis=0)
     # 和 np.cov 的迹（ddof = 1）除以均值的范数平方一样；10⁻¹²，实测差 0
     np.testing.assert_allclose(b_simple(X), np.trace(np.cov(X.T, ddof=1)) / (m @ m), rtol=0, atol=1e-12)
-    # 三个样本的样本协方差除以 n − 1 = 2：B_simple 是总体的 13/3 的 3/2 倍
+    # 三个样本的样本协方差除以 n − 1 = 2：B_simple 是总体的 13/3 的 3/2 倍；几个小整数的和与积，10⁻¹⁴ 够，实测差 0
     np.testing.assert_allclose(b_simple(POP), 13 / 3 * 3 / 2, rtol=0, atol=1e-14)
     # 附录 A.1 的脚注 11：b_small = 1、b_big = n 时 tr Σ 的估计是 (|x_i|² − |x̄|²)/(1 − 1/n)，对 i 平均就是除以 n − 1 的样本方差（Bessel 修正）
     trs = [noise_scale_two_batches(POP[i], G, 1, 3)[1] for i in range(len(POP))]
+    # 除以 1 − 1/3 有舍入：10⁻¹³ 够，实测最多差 3.6 × 10⁻¹⁵；平均和 np.cov 的迹差 1.8 × 10⁻¹⁵，迹本身和 13 差 0
     np.testing.assert_allclose(trs, [12, 4.5, 22.5], rtol=0, atol=1e-13)
     np.testing.assert_allclose(np.mean(trs), np.trace(np.cov(POP.T, ddof=1)), rtol=0, atol=1e-13)
     assert np.trace(np.cov(POP.T, ddof=1)) == pytest.approx(13, rel=0, abs=1e-13)
@@ -220,7 +226,7 @@ def test_steps_and_examples_from_equation_2_11():
 
 
 def test_the_two_rules_and_the_calc_answer():
-    # 1706.02677：参考学习率 0.1·B/256，B = 8192 时是 3.2；平方根规则是 0.1·√32
+    # 1706.02677：参考学习率 0.1·B/256，B = 8192 时是 3.2；平方根规则是 0.1·√32；一次乘除，10⁻¹⁵ 留几个 ulp，实测两个都差 0
     assert scale_lr(0.1, 256, 8192, 'linear') == pytest.approx(3.2, rel=0, abs=1e-15)
     assert scale_lr(0.1, 256, 8192, 'sqrt') == pytest.approx(0.1 * math.sqrt(32), rel=0, abs=1e-15)
     assert scale_lr(1, 1, 1024, 'sqrt') == 32
@@ -245,7 +251,8 @@ def test_beta2_keeps_the_half_life_in_examples():
     for b_new in (1, 64, 4096):
         t_old = 512 * math.log(0.5) / math.log(0.95)
         t_new = b_new * math.log(0.5) / math.log(beta2_for_batch(0.95, 512, b_new))
-        assert t_new == pytest.approx(t_old, rel=1e-12)
+        # 半衰期约 6919 步，log 和除法各舍入几次：10⁻⁸（相对约 1.4 × 10⁻¹²）够，实测最多差 1.1 × 10⁻⁹（B = 1）
+        assert t_new == pytest.approx(t_old, rel=0, abs=1e-8)
     # 2205.10287 的 1 − κ(1 − β₂) 和它一阶相同：κ = 1/8 时 0.99375 对 0.99361；κ ≥ 20 时 1 − κ(1 − 0.95) 不再是正的，β₂^κ 一直在 (0, 1) 里
     assert 1 - (1 - 0.95) / 8 == 0.99375
     assert 1 - 20 * (1 - 0.95) < 1e-15
@@ -278,12 +285,16 @@ def test_guards_on_both_sides():
             scale_lr(0.1, bad, 2, 'sqrt')
         with pytest.raises(ValueError, match=rf'^the new batch size must be a positive finite number, got {re.escape(_js(bad))}$'):
             beta2_for_batch(0.95, 2, bad)
-    for bad in (0, 1, -0.1, float('nan'), True, np.True_):
+        with pytest.raises(ValueError, match=rf'^the new batch size must be a positive finite number, got {re.escape(_js(bad))}$'):
+            scale_lr(0.1, 1, bad, 'linear')
+        with pytest.raises(ValueError, match=rf'^the old batch size must be a positive finite number, got {re.escape(_js(bad))}$'):
+            beta2_for_batch(0.95, bad, 2)
+    for bad in (0, 1, -0.1, float('nan'), float('inf'), True, np.True_):
         with pytest.raises(ValueError, match=rf'^beta2 must be in \(0, 1\), got {re.escape(_js(bad))}$'):
             beta2_for_batch(bad, 1, 2)
     with pytest.raises(ValueError, match=r"^the rule is 'linear' or 'sqrt', got 'square-root'$"):
         scale_lr(0.1, 1, 2, 'square-root')
-    for bs, bb in ((2, 2), (0, 4), (4, 2), (1.5, 4), (1, float('inf')), (True, 4), (1, np.True_)):
+    for bs, bb in ((2, 2), (0, 4), (4, 2), (1.5, 4), (1, float('inf')), (float('nan'), 4), (True, 4), (1, np.True_)):
         with pytest.raises(ValueError, match=rf'^needs integer batch sizes 1 ≤ b_small < b_big, got b_small = {re.escape(_js(bs))}, b_big = {re.escape(_js(bb))}$'):
             noise_scale_two_batches([1.0], [1.0], bs, bb)
     for gs, gb in (([1.0], [1.0, 2.0]), ([], []), ([np.nan], [1.0]), ([1.0], [np.inf])):
@@ -294,7 +305,7 @@ def test_guards_on_both_sides():
             b_simple(X)
     with pytest.raises(ValueError, match=r'^the mean gradient is zero, so B_simple is infinite$'):
         b_simple([[1.0, -2.0], [-1.0, 2.0]])
-    for bad in (1, -0.01, float('nan'), True, np.True_):
+    for bad in (1, -0.01, float('nan'), float('inf'), True, np.True_):
         with pytest.raises(ValueError, match=rf'^beta must be in \[0, 1\), got {re.escape(_js(bad))}$'):
             ema_noise_scale([1.0], [1.0], bad)
     for a, b in (([1.0], [1.0, 2.0]), ([], []), ([[1.0]], [[1.0]]), ([np.nan], [1.0])):
@@ -360,8 +371,9 @@ def test_figure_twins_match_the_typescript_readouts_with_the_same_guards():
     for bn in FIG_NOISES:
         for b in FIG_BATCHES:
             assert (figure_steps(b, bn), figure_samples(b, bn)) == steps_examples(b, bn)
-            assert figure_lin(b, bn) == pytest.approx(scale_lr(1, 64, b, 'linear') * (1 + bn / b) / (1 + bn / 64), rel=1e-15)
-            assert figure_sqrt(b, bn) == pytest.approx(scale_lr(1, 64, b, 'sqrt') * (1 + bn / b) / (1 + bn / 64), rel=1e-15)
+            # 两边的乘除次序不同；值最大是 52，10⁻¹³ 约是它的十几个 ulp，实测线性规则差 0、平方根规则最多差 1.1 × 10⁻¹⁶
+            assert figure_lin(b, bn) == pytest.approx(scale_lr(1, 64, b, 'linear') * (1 + bn / b) / (1 + bn / 64), rel=0, abs=1e-13)
+            assert figure_sqrt(b, bn) == pytest.approx(scale_lr(1, 64, b, 'sqrt') * (1 + bn / b) / (1 + bn / 64), rel=0, abs=1e-13)
             assert figure_sqrt(b, bn) >= figure_sqrt(bn, bn)
         assert figure_lin(figure_cross(bn), bn) == 2
     assert figure_sqrt(1024, 1024) == 8 / 17 and figure_lin(1024, 1024) == 32 / 17
@@ -388,3 +400,10 @@ def test_figure_twins_match_the_typescript_readouts_with_the_same_guards():
         with pytest.raises(ValueError, match=rf'^the noise switch is an integer in \[0, 2\], got {re.escape(_js(bad))}$'):
             figure_readouts(4, bad)
     assert _js(1.015625) == '1.015625' and _js(65.0) == '65' and _js(4224) == '4224'
+    # 三位有效数字的读数离进位的中点在末位的 0.02 以外（最近的是噪声尺度 256、B = 128 的平方根规则 0.848528…，0.0281）
+    for bn in FIG_NOISES:
+        for b in FIG_BATCHES:
+            for v in (figure_lin(b, bn), figure_sqrt(b, bn)):
+                d = Decimal(v)
+                r = d / Decimal(1).scaleb(d.adjusted() - 2)
+                assert r == int(r) or abs(r - int(r) - Decimal('0.5')) > Decimal('0.02')

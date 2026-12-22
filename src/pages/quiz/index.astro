@@ -107,4 +107,6 @@ const modulesWithQ = site.modules.filter((m) => all.some((q) => q.moduleId === m
   .pick-group legend { width: 100%; margin: 0.6rem 0 0.4rem; }
   .pick { font-size: 0.9rem; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
   .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
+  /* 随机模式揭晓的答案总是全文：最后一行的行内公式（求和的下标、根号）比行框低出 2 到 4px，底下留 0.3em，答案不溢出自己的框 */
+  [data-rand-slot] :global(.answer) { padding-bottom: 0.3em; }
 </style>

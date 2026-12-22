@@ -54,7 +54,7 @@ export function bnCross(bn: number): number {
   return bn + 2 * BN_REF;
 }
 
-/** 倍数的读数：三位有效数字（toPrecision(3)）；图里最大的是 52，到 100 以上 toPrecision 会写成指数，所以只收 [0.1, 100) */
+/** 倍数的读数：三位有效数字（toPrecision(3)）；图里的倍数在 0.246 到 52 之间，所以只收 [0.1, 100) */
 export function bnFmt(x: number): string {
   if (!(x >= 0.1 && x < 100)) throw new Error(`a ratio in [0.1, 100), got ${x}`);
   return x.toPrecision(3);

@@ -2624,7 +2624,7 @@ html[data-hl-active]:not(:has(.lsx__sched--lin[data-hl-on])) .viz-svg .lsx__pair
 .bnx__dot--lin { fill: var(--ok); }
 .viz-svg .bnx__frame, .viz-svg .bnx__grid, .viz-svg .bnx__opt, .viz-svg .bnx__twice, .viz-svg .bnx__now, .viz-svg .bnx__critline, .viz-svg .bnx__ring, .viz-svg .bnx__curve, .viz-svg .bnx__dot, .viz-svg .bnx__swatch { pointer-events: none; }
 .viz-svg .bnx__hitline, .viz-svg [data-hl-on] .bnx__hitline { fill: none; stroke: transparent; stroke-width: 12px; stroke-linecap: round; pointer-events: stroke; }
-.viz-svg .bnx__hitring { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg .bnx__hitring, .viz-svg [data-hl-on] .bnx__hitring { fill: transparent; stroke: none; pointer-events: all; }
 .viz-svg [data-hl-on] .bnx__curve, .viz-svg [data-hl-on] .bnx__ring, .viz-svg [data-hl-on] .bnx__critline { stroke: var(--link-hl); stroke-width: 2.5px; }
 .viz-svg [data-hl-on] .bnx__dot { fill: var(--link-hl); stroke: var(--text); stroke-width: 1px; }
 .bnx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import LrScheduleExplorer, { LS_PARAMS, LrSchedulePlot } from '../../src/components/viz/LrScheduleExplorer';
 import { AN_DECAY, AN_FLOOR, AN_WARMUP } from '../../src/lib/anneal-recipes';
-import { LS_CURV, LS_DECAYS, LS_FLOOR, LS_INIT, LS_KINDS, LS_NAMES, LS_NOISES, LS_T, LS_WARMUP, LSX, lsAreaFmt, lsCurveL, lsCurveR, lsDecayLabel, lsFmt, lsLr, lsNqm, lsReadouts, lsRun, lsxE, lsxL, lsxR, lsxY, type LsKind } from '../../src/lib/lr-schedule';
+import { LS_CURV, LS_DECAYS, LS_FLOOR, LS_INIT, LS_KINDS, LS_NAMES, LS_NOISES, LS_T, LS_WARMUP, LSX, lsAreaFmt, lsCurveL, lsCurveR, lsDecayLabel, lsFmt, lsLr, lsNqm, lsReadouts, lsRun, lsxCut, lsxE, lsxL, lsxR, lsxY, type LsKind } from '../../src/lib/lr-schedule';
 
 const render = (di: number, si: number) => renderToStaticMarkup(<LrSchedulePlot di={di} si={si} />);
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
@@ -67,6 +67,8 @@ describe('four learning-rate schedules on a noisy quadratic', () => {
     const m = await import('../../src/lib/lr-schedule');
     expect([m.LS_WARMUP, m.LS_FLOOR, m.LS_INIT.d]).toEqual([50, 0.25, 2]);
     expect([m.lsLr('cos', 0, 300), m.lsLr('cos', 49, 300), m.lsLr('cos', 1000, 300), m.lsLr('lin', 525, 300)]).toEqual([0.02, 1, 0.25, 0.5]);
+    const c = await import('../../src/components/viz/LrScheduleExplorer');
+    expect(c.LS_PARAMS[0].initial).toBe(2);
     vi.doUnmock('../../src/lib/anneal-recipes');
     vi.resetModules();
   });
@@ -121,6 +123,7 @@ describe('four learning-rate schedules on a noisy quadratic', () => {
     expect(r.loss[n]).toBe(r.bias + r.noise);
     expect(r.area).toBe(225);
     // 一步：每个方向的均值乘上 1 − ηh，方差是 η²σ²h
+    // 一步的递推和式子是同一串乘法，实测差 0
     const one = lsNqm([0.5], 0.1);
     expect(one.bias).toBeCloseTo(LS_CURV.reduce((s, h) => s + (h * (1 - 0.5 * h) ** 2) / 2, 0) / L0, 15);
     expect(one.noise).toBeCloseTo(LS_CURV.reduce((s, h) => s + (h * 0.025 * h) / 2, 0) / L0, 15);
@@ -154,7 +157,7 @@ describe('four learning-rate schedules on a noisy quadratic', () => {
       expect(() => lsReadouts(1, bad)).toThrow(`the noise switch is an integer in [0, 3], got ${bad}`);
     }
     for (const bad of [0.01, -0.02, NaN]) expect(() => lsRun('cos', 200, bad)).toThrow(`the noise is one of 0, 0.004, 0.02, 0.1, got ${bad}`);
-    // 三位有效数字：每个非零的读数离进位的中点都在末位的 0.02 以外（最近的是噪声 0.004、衰减 100 步时线性降到 0 的 5.3447 × 10⁻⁴，差末位的 0.026）
+    // 三位有效数字：每个非零的读数离进位的中点都在末位的 0.02 以外（最近的是噪声 0.004 时线性降到 0 的 5.3447 × 10⁻⁴，和衰减段无关，差末位的 0.026）
     for (const d of LS_DECAYS)
       for (const s2 of LS_NOISES)
         for (const k of LS_KINDS) {
@@ -169,7 +172,7 @@ describe('four learning-rate schedules on a noisy quadratic', () => {
   });
 
   it('which schedule ends lowest at each noise level (the orders the page quotes)', () => {
-    // 没有噪声时面积最大的常数最好；噪声 0.004 时 WSD 最好；0.02 时线性降到 0 最好，WSD 第二，衰减段到 500 步时 WSD 比它还低；0.1 时依次是线性降到 0、余弦、WSD
+    // 没有噪声时面积最大的常数最好；噪声 0.004 时 WSD 最好；0.02 时线性降到 0 最好（衰减段 100 步时余弦第二，200、300 步时 WSD 第二），衰减段到 500 步时 WSD 比它还低；0.1 时线性降到 0 最好，衰减段 100、200 步时余弦第二，300、500 步时 WSD 第二
     expect(order(200, 0)).toEqual(['const', 'wsd', 'cos', 'lin']);
     expect(order(200, 0.004)).toEqual(['wsd', 'lin', 'cos', 'const']);
     expect(order(200, 0.02)).toEqual(['lin', 'wsd', 'cos', 'const']);
@@ -187,7 +190,7 @@ describe('four learning-rate schedules on a noisy quadratic', () => {
         expect(Math.max(...b)).toBe(b[3]);
         expect(Math.min(...n)).toBe(n[3]);
       }
-    // 默认（衰减 200 步、噪声 0.02）：常数是线性降到 0 的 12.7 倍
+    // 默认（衰减 200 步、噪声 0.02）：常数是线性降到 0 的 12.7 倍；实测 12.709，三位有效数字是 12.7
     expect(final('const', 200, 0.02) / final('lin', 200, 0.02)).toBeCloseTo(12.7, 1);
   });
 
@@ -238,9 +241,25 @@ describe('LrSchedulePlot', () => {
     }
     for (const bad of [-0.01, 1.01, NaN]) expect(() => lsxY(bad)).toThrow(`a learning rate in [0, 1], got ${bad}`);
     for (const bad of [-5.01, 0.01, NaN]) expect(() => lsxE(bad)).toThrow(`an exponent in [-5, 0], got ${bad}`);
-    // 左边横轴的「1000」（9px，约宽 20）的右端离右边纵轴的「10⁻⁴」（约宽 15）的左端还有 10 以上；右边的「1000」离画板的右边还有 4
-    expect(LSX.LX + LSX.LW + 10 + 10 + 15 + 3).toBeLessThanOrEqual(LSX.RX);
-    expect(LSX.RX + LSX.RW + 10 + 4).toBeLessThanOrEqual(LSX.W);
+    // 热区的剪切多边形：两个横坐标上，常数和 WSD 重合（这两点归后画的那条），余弦、线性降到 0 在下面；每块上下到相邻那条线的正中间，最上、最下到 0 和 196，两头往外多 6
+    const two = (a: number, b: number) => [[10, a], [20, b]] as const;
+    const c4 = { const: two(10, 10), cos: two(20, 30), wsd: two(10, 10), lin: two(40, 34) };
+    expect(lsxCut(c4, ['const', 'cos', 'lin', 'wsd'])).toEqual({
+      const: '4,10 10,10 20,10 26,10 26,10 20,10 10,10 4,10',
+      cos: '4,15 10,15 20,20 26,20 26,32 20,32 10,30 4,30',
+      lin: '4,30 10,30 20,32 26,32 26,196 20,196 10,196 4,196',
+      wsd: '4,0 10,0 20,0 26,0 26,20 20,20 10,15 4,15',
+    });
+    const swap = lsxCut(c4, ['wsd', 'cos', 'lin', 'const']);
+    expect([swap.const, swap.wsd]).toEqual(['4,0 10,0 20,0 26,0 26,20 20,20 10,15 4,15', '4,10 10,10 20,10 26,10 26,10 20,10 10,10 4,10']);
+    expect(lsxCut({ const: [[10, 10]], cos: [[10, 20]], wsd: [[10, 30]], lin: [[10, 40]] }, ['const', 'cos', 'lin', 'wsd']).wsd).toBe('4,25 10,25 16,25 16,35 10,35 4,35');
+    for (const bad of [['const', 'cos', 'lin'], ['const', 'cos', 'lin', 'lin'], ['const', 'cos', 'lin', 'wsd', 'wsd']] as LsKind[][])
+      expect(() => lsxCut(c4, bad)).toThrow(`the drawing order has each of const, cos, wsd, lin once, got ${bad.join(', ')}`);
+    for (const bad of [{ ...c4, lin: [[10, 40], [21, 34]] as const }, { ...c4, cos: [[10, 20]] as const }, { const: [], cos: [], wsd: [], lin: [] }])
+      expect(() => lsxCut(bad, ['const', 'cos', 'lin', 'wsd'])).toThrow('the four curves need the same non-empty list of x coordinates');
+    // 左边横轴的「1000」（9px，实测宽 21.7）的右端离右边纵轴的「10⁻⁴」（实测宽 21.7）的左端还有 10 以上（实测 14.45）；右边的「1000」离画板的右边还有 3（实测 3.15）
+    expect(LSX.LX + LSX.LW + 11 + 10 + 22 + 3).toBeLessThanOrEqual(LSX.RX);
+    expect(LSX.RX + LSX.RW + 11 + 3).toBeLessThanOrEqual(LSX.W);
     // 刻度的字框（9px，约高 10.8）在框的下面；横轴的名字比刻度低 12；图例和横轴的名字隔 16 以上，图例的字框离画板的下边还要 2
     expect(LSX.TICK_Y - 9).toBeGreaterThan(LSX.PY + LSX.PH);
     expect(LSX.NAME_Y - LSX.TICK_Y).toBeGreaterThanOrEqual(12);
@@ -264,23 +283,57 @@ describe('LrSchedulePlot', () => {
       '步数 t@105,169',
       '步数 t@308,169',
     ]);
-    // 虚线在第 T − D 步：衰减 200 步时在第 800 步，500 步时在第 500 步
+    // 虚线在第 T − D 步：衰减 200 步时在第 800 步，500 步时在第 500 步，100 步时在第 900 步，300 步时在第 700 步
     expect(h).toContain('<line class="lsx__guide" x1="150" y1="22" x2="150" y2="146"></line><line class="lsx__guide" x1="354.8" y1="22" x2="354.8" y2="146"></line>');
     expect(render(3, 2)).toContain('<line class="lsx__guide" x1="105" y1="22" x2="105" y2="146"></line><line class="lsx__guide" x1="308" y1="22" x2="308" y2="146"></line>');
     expect(render(0, 0)).toContain('<line class="lsx__guide" x1="165" y1="22" x2="165" y2="146"></line><line class="lsx__guide" x1="370.4" y1="22" x2="370.4" y2="146"></line>');
+    expect(render(2, 1)).toContain('<line class="lsx__guide" x1="135" y1="22" x2="135" y2="146"></line><line class="lsx__guide" x1="339.2" y1="22" x2="339.2" y2="146"></line>');
   });
 
   it('each schedule is one group with its two curves, drawn as const, cos, lin, wsd', () => {
     const L = (k: LsKind, d: number) => lsCurveL(k, d).map(([t, y]) => `${lsxL(t)},${lsxY(y)}`).join(' ');
     const R = (k: LsKind, d: number, s2: number) => lsCurveR(k, d, s2).map(([t, e]) => `${lsxR(t)},${lsxE(e)}`).join(' ');
+    const P = (k: LsKind, d: number, s2: number) => lsCurveR(k, d, s2).map(([t, e]) => [lsxR(t), lsxE(e)] as const);
     for (const [di, si] of [[1, 2], [0, 0], [3, 3], [2, 1]]) {
       const d = LS_DECAYS[di];
       const s2 = LS_NOISES[si];
       const groups = (['const', 'cos', 'lin', 'wsd'] as const)
-        .map((k) => `<g class="lsx__sched lsx__sched--${k}" data-hl="${k}"><polyline class="lsx__hitline" points="${L(k, d)}"></polyline><polyline class="lsx__curve lsx__curve--${k}" points="${L(k, d)}"></polyline><polyline class="lsx__hitline" points="${R(k, d, s2)}"></polyline><polyline class="lsx__curve lsx__curve--${k}" points="${R(k, d, s2)}"></polyline></g>`)
+        .map((k) => `<g class="lsx__sched lsx__sched--${k}" data-hl="${k}"><polyline class="lsx__hitline" points="${L(k, d)}"></polyline><polyline class="lsx__curve lsx__curve--${k}" points="${L(k, d)}"></polyline><polyline class="lsx__hitline" points="${R(k, d, s2)}" clip-path="url(#lsx-cut-${k})"></polyline><polyline class="lsx__curve lsx__curve--${k}" points="${R(k, d, s2)}"></polyline></g>`)
         .join('');
       expect(render(di, si)).toContain(`></line>${groups}<g class="lsx__key">`);
+      // 右边的热区剪成四块，剪切多边形按画的次序放在最前面，id 带着各自的 key
+      const cut = lsxCut({ const: P('const', d, s2), cos: P('cos', d, s2), wsd: P('wsd', d, s2), lin: P('lin', d, s2) }, ['const', 'cos', 'lin', 'wsd']);
+      const defs = (['const', 'cos', 'lin', 'wsd'] as const).map((k) => `<clipPath id="lsx-cut-${k}"><polygon points="${cut[k]}"></polygon></clipPath>`).join('');
+      expect(render(di, si)).toContain(`"><defs>${defs}</defs><text class="lsx__title"`);
     }
+    // 每一档设定、右边每个横坐标上，四块从 0 到 196 首尾相接、不重叠，每条线落在自己那一块里；和后画的线重合的点上那条线没有热区（衰减以前常数和 WSD 重合，归 WSD）
+    for (const d of LS_DECAYS)
+      for (const s2 of LS_NOISES) {
+        const pts = { const: P('const', d, s2), cos: P('cos', d, s2), wsd: P('wsd', d, s2), lin: P('lin', d, s2) };
+        const order = ['const', 'cos', 'lin', 'wsd'] as const;
+        const cut = lsxCut(pts, order);
+        const cell = (k: LsKind) => {
+          const q = cut[k].split(' ').map((p) => p.split(',').map(Number));
+          expect(q).toHaveLength(2 * 201 + 4);
+          expect([q[0][0], q[1][0], q[201][0], q[202][0], q[203][0], q[405][0]]).toEqual([224, 230, 386, 392, 392, 224]);
+          return { top: q.slice(1, 202).map(([, y]) => y), bot: q.slice(204, 405).map(([, y]) => y).reverse() };
+        };
+        const cells = { const: cell('const'), cos: cell('cos'), wsd: cell('wsd'), lin: cell('lin') };
+        for (let i = 0; i < 201; i++) {
+          const spans = order.map((k) => [cells[k].top[i], cells[k].bot[i]]).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
+          expect([spans[0][0], spans.at(-1)![1]]).toEqual([0, LSX.H]);
+          for (let j = 1; j < spans.length; j++) expect(spans[j][0]).toBe(spans[j - 1][1]);
+          order.forEach((k, r) => {
+            const y = pts[k][i][1];
+            const later = order.slice(r + 1).some((j) => pts[j][i][1] === y);
+            expect(cells[k].top[i] <= y && y <= cells[k].bot[i], `${k} ${d} ${s2} ${i}`).toBe(true);
+            expect(cells[k].top[i] === cells[k].bot[i], `${k} ${d} ${s2} ${i}`).toBe(later);
+          });
+        }
+        // 常数和 WSD 的学习率到第 T − D 步都一样，loss 一直重合到那一步（常数在那里没有热区）；第 1000 步两条线分开了，各有一块
+        for (let i = 0; 5 * i <= 1000 - d; i++) expect(pts.const[i][1] === pts.wsd[i][1] && cells.const.top[i] === cells.const.bot[i], `${d} ${s2} ${i}`).toBe(true);
+        expect(cells.const.bot[200] - cells.const.top[200], `${d} ${s2}`).toBeGreaterThan(0.5);
+      }
     // 几个点：WSD 的第 900 步是 0.5，余弦的终点是 0.1；loss 从 1 出发，线性降到 0 在默认设定下终点是 9.99 × 10⁻⁴
     expect(L('wsd', 200).split(' ')).toContain('165,84');
     expect(L('cos', 200).split(' ').at(-1)).toBe('180,133.6');
@@ -325,7 +378,7 @@ describe('LrSchedulePlot', () => {
     const html = renderToStaticMarkup(<LrScheduleExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="学习率调度：拖动 WSD 的衰减段和梯度噪声，看四种调度的 loss 怎样变">');
     expect(html).toContain(
-      '<p class="lsx__note">示意：一个 5 维的二次函数，曲率从 1/2 到 1/512（每个方向是上一个的 1/4，峰值学习率取 1），起点每个方向都是 1；每一步的梯度带零均值的噪声，方差是 σ² 乘上这个方向的曲率。右边是 loss 的期望除以起点的 loss，由均值和方差的递推精确算出，不是随机跑出来的；偏差是均值离最低点的那一部分，噪声是方差的那一部分，面积是学习率曲线下的面积（相当于用峰值学习率走了多少步）。四种调度都先线性预热 20 步（2%），余弦降到峰值的 10%，WSD 在最后 D 步线性降到 0，「线性降到 0」从预热结束起一直线性地降，一共 1000 步。</p>',
+      '<p class="lsx__note">示意：一个 5 维的二次函数，曲率从 1/2 到 1/512（每个方向是上一个的 1/4，峰值学习率取 1），起点每个方向都是 1；每一步的梯度带零均值的噪声，方差是 σ² 乘上这个方向的曲率。右边是 loss 的期望除以起点的 loss，由均值和方差的递推精确算出，不是随机跑出来的；偏差是均值离最低点的那一部分，噪声是方差的那一部分，面积是学习率曲线下的面积（相当于用峰值学习率走了多少步）。四种调度都先线性预热 20 步（2%），余弦降到峰值的 10%，WSD 在最后 D 步线性降到 0，「线性降到 0」从预热结束起一直线性地降，一共 1000 步。四种调度的先后只在这个设定里成立。</p>',
     );
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['WSD 的衰减段', '梯度噪声 σ²']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['200\u00a0步（20%）', '0.02']);

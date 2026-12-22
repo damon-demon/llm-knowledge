@@ -184,3 +184,35 @@ export function lsCurveR(kind: LsKind, d: number, s2: number): [number, number][
   const { loss } = lsRun(kind, d, s2);
   return Array.from({ length: LS_T / 5 + 1 }, (_, i) => [5 * i, Math.log10(loss[5 * i])]);
 }
+/**
+ * 右边热区的剪切多边形：右边几条 loss 曲线挨得比热区（12 宽）还近，不剪的话后画的热区把先画的线整条盖住。
+ * 同一个横坐标上，一条线的热区只到它和上下相邻那条线的正中间（最上面、最下面那条到画板的边），指针落在竖直方向上离它最近的那条线上；
+ * 几条线在一个点上重合时，这一点归 order 里最后画的那条，别的线在这一点上没有热区。
+ * curves 是四条折线的画板坐标（横坐标都一样），返回每条线的多边形：上边从左到右，下边从右到左，两头各往外多 6（热区宽度的一半，盖住圆头）。
+ */
+export function lsxCut(curves: Record<LsKind, readonly (readonly [number, number])[]>, order: readonly LsKind[]): Record<LsKind, string> {
+  if (!(order.length === LS_KINDS.length && LS_KINDS.every((k) => order.includes(k)))) throw new Error(`the drawing order has each of const, cos, wsd, lin once, got ${order.join(', ')}`);
+  const xs = curves.const.map(([x]) => x);
+  if (xs.length === 0 || LS_KINDS.some((k) => curves[k].length !== xs.length || curves[k].some(([x], i) => x !== xs[i]))) throw new Error('the four curves need the same non-empty list of x coordinates');
+  const r3 = (v: number) => Number(v.toFixed(3));
+  const out = {} as Record<LsKind, string>;
+  order.forEach((k, r) => {
+    const top: number[] = [];
+    const bot: number[] = [];
+    xs.forEach((_, i) => {
+      const y = curves[k][i][1];
+      const ys = order.map((j) => curves[j][i][1]);
+      if (ys.slice(r + 1).includes(y)) {
+        top.push(y);
+        bot.push(y);
+        return;
+      }
+      top.push(r3(Math.max(0, ...ys.filter((v) => v < y).map((v) => (v + y) / 2))));
+      bot.push(r3(Math.min(LSX.H, ...ys.filter((v) => v > y).map((v) => (v + y) / 2))));
+    });
+    const n = xs.length - 1;
+    const pts = [[xs[0] - 6, top[0]], ...xs.map((x, i) => [x, top[i]]), [xs[n] + 6, top[n]], [xs[n] + 6, bot[n]], ...xs.map((x, i) => [x, bot[i]]).reverse(), [xs[0] - 6, bot[0]]];
+    out[k] = pts.map(([x, y]) => `${r3(x)},${y}`).join(' ');
+  });
+  return out;
+}

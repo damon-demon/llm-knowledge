@@ -153,6 +153,11 @@ test('each linked code line and readout row lights its schedule, and pointing at
   await expect(row).toHaveAttribute('data-hl', 'wsd');
   await expect(code).toContainText(LINES.wsd);
   await expect(row).toHaveCount(1);
+  // 右边挨得比热区还近的另外三条（默认设定）：指着每条线上离别的线最远的那个点（余弦第 975 步、线性降到 0 第 990 步、常数第 1000 步），亮的是它自己
+  for (const [k, n] of [['cos', 195], ['lin', 198], ['const', 200]] as const) {
+    await pointAtLine(page, hit(fig, k, 1), n, mobile);
+    await expect(row, `right ${k}`).toHaveAttribute('data-hl', k);
+  }
   // 框、网格、虚线、看得见的线、图例和字都不接指针
   const pe = (loc: Locator) => loc.evaluate((el) => getComputedStyle(el).pointerEvents);
   for (const sel of ['rect.lsx__frame', 'line.lsx__grid', 'line.lsx__guide', 'polyline.lsx__curve', 'line.lsx__swatch', 'text.lsx__name', 'text.lsx__title', 'text.lsx__tick', 'text.lsx__ytick'])
@@ -274,7 +279,7 @@ test('the code is the 手撕 of the page, the page has six questions, and the an
   for (const s of ['T = 10000', '3\\times10^{-4}', 'u = (t - 200)/9800', '3\\times10^{-5} + 2.7\\times10^{-4}', 'u = 1/2', '1.65\\times10^{-4}', 'u = 0.898', '3.69\\times10^{-5}', '1.5\\times10^{-7}', '1000/2000 = 1.5\\times10^{-4}', '(1 - \\sqrt{0.5})', '8.79\\times10^{-5}', '(10000 - t)/9800', '3.06\\times10^{-5}', '201/2 = 100.5', '0.1\\cdot9800 + 0.9\\cdot9801/2 = 5390.45', '7800 + 2001/2', '9801/2'])
     await tex(calc, s);
   const warm = qa('warmup');
-  for (const s of ['5 个 epoch 升到 3.2（8k 的 batch）', '256 的 batch 是 23.60%，8k 的不预热 24.84%，先用一段低的常数学习率 25.88%，逐步升 23.74%', '从 0.1 开始', '第 5 步开始（本页算的）', '都预热总步数的 10%（附录 A），本页的图预热 2%', '2609.33041（2 位作者，只看了摘要）'])
+  for (const s of ['5 个 epoch 升到 3.2（8k 的 batch）', '256 的 batch 是 23.60%，8k 的不预热 24.84%，先用一段低的常数学习率 25.88%，逐步升 23.74%', '从 0.1 开始', '第 5 步开始（本页算的）', '都预热总步数的 10%（附录 A），本页的图预热 2%', 'Post-LN 和 Pre-LN 的细节见「norm 的位置：Post-LN、Pre-LN、Sandwich、Peri-LN」那一页。', '2609.33041（2 位作者，只看了摘要）'])
     await expect(warm, s).toContainText(s);
   for (const s of ['2/\\eta', '\\rho_\\infty = 2/(1-\\beta_2) - 1', '\\rho_t > 4', '\\beta_2 = 0.999', '\\eta_t = \\eta\\sqrt{1-\\beta_2^t}']) await tex(warm, s);
   const shapes = qa('shapes');

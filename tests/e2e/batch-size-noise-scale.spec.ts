@@ -308,6 +308,7 @@ test('the curves, the ring and the reference lines take their colours, and point
     await expect(ring, scheme).toHaveCSS('stroke', hl);
     await expect(ring, scheme).toHaveCSS('stroke-width', '2.5px');
     await expect(critline, scheme).toHaveCSS('stroke', hl);
+    await expect(fig.locator('circle.bnx__hitring'), scheme).toHaveCSS('stroke', 'none');
     expect(await style(curve('steps'), 'stroke'), scheme).toBe(accent);
     expect(await style(curve('samples'), 'stroke'), scheme).toBe(latent);
     await expect(row('crit'), scheme).not.toHaveCSS('background-color', CLEAR);
