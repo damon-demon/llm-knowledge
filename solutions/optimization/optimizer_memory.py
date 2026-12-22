@@ -2,7 +2,7 @@
 
 blockwise_quantize 照 2110.02861 v2 第 2.1 节的按块量化（每块一个缩放 s_b = max|x_b|，论文记成 N_b），但用线性的 2·levels + 1 个整数，不做论文的动态量化；
 bf16_round 用 float32 的位截断加就近偶数舍入，测试拿 `torch`（2.12.0、2.15.0）的 float32 到 bfloat16 的转换逐个核对；
-galore_state 是 2403.03507 v2 第 4.4 节和表 1 的状态数（只用一个投影矩阵，放在短的一边）。
+galore_state 是 2403.03507 v2 第 4.2 节和表 1 的状态数（只用一个投影矩阵，放在短的一边）。
 bytes_per_param、figure_readouts 是图的 TypeScript 孪生，和 src/lib/opt-memory.ts 的 omBytes、omReadouts 逐个对上，守卫和错误信息一样。
 """
 import decimal
@@ -75,11 +75,11 @@ def blockwise_quantize(x, block=BLOCK, bits=8):
     levels = 2 ** (int(bits) - 1) - 1  # 8 bit 是 127
     pad = (-x.size) % int(block)
     xb = np.concatenate([x, np.zeros(pad)]).reshape(-1, int(block))
+    # 💡 一个异常值只放大它所在那一块的缩放，别的块的精度不受影响
     scales = np.abs(xb).max(axis=1)
     # @step:2 每块除以自己的缩放落进 [−1, 1]，再就近取一个整数；全是 0 的块缩放是 0，整数也都是 0
     safe = np.where(scales > 0, scales, 1.0)
     q = np.rint(xb / safe[:, None] * levels).astype(np.int8)
-    # 💡 一个异常值只放大它所在那一块的缩放，别的块的精度不受影响
     return q.ravel()[: x.size], scales
 
 
@@ -101,11 +101,11 @@ def bf16_round(x):
     x = np.asarray(x, dtype=np.float32)
     _check_values(x)
     b = x.view(np.uint32).astype(np.uint64)
+    # ⚠️ 1 附近 BF16 往上的间隔是 2⁻⁷、往下是 2⁻⁸：比间隔的一半还小的更新直接被舍掉
     b = (b + 0x7FFF + ((b >> 16) & 1)) & 0xFFFF0000
     y = b.astype(np.uint32).view(np.float32)
     if not np.all(np.isfinite(y)):
         raise ValueError('a value rounds past the largest BF16 number')
-    # ⚠️ 1 附近 BF16 往上的间隔是 2⁻⁷、往下是 2⁻⁸：比间隔的一半还小的更新直接被舍掉
     return y
 
 

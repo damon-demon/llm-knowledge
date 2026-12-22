@@ -2,7 +2,7 @@
 title: Shampoo 与 Adafactor：Kronecker 预条件与分解的二阶矩
 module: optimization
 order: 5
-summary: AdamW 只给每个元素一个二阶矩，全矩阵 AdaGrad 存所有元素两两之间的二阶矩，一个 4096 × 4096 的矩阵在 FP32 下就要 1 PiB。Shampoo 用两个小矩阵近似它：左因子累积梯度乘它的转置，右因子累积转置乘梯度，更新是 L^(−1/4) G R^(−1/4)，相当于用 L ⊗ R 的 −1/4 次幂做预条件，状态从参数个数的平方降到两条边的平方和。Adafactor 反过来只存每行、每列二阶矩的均值，用它们重建一个秩 1 的二阶矩，状态是两条边之和。次幂换成 −1/2、每层再乘一个标量、L 和 R 用整个数据上的平均时，Shampoo 等于在它的特征基里跑 Adafactor（2409.11321 v2 的 Claim 1）；在这个特征基里跑完整的 Adam、二阶矩每步更新、特征基隔几步才换，就是 2409.11321 的做法。Shampoo 只用这一步的梯度、不加 ε₀ 时，一步正好是 Muon 精确的方向。
+summary: AdamW 只给每个元素一个二阶矩，全矩阵 AdaGrad 存所有元素两两之间的二阶矩，一个 4096 × 4096 的矩阵在 FP32 下就要 1 PiB。Shampoo 用两个小矩阵近似它：左因子累积梯度乘它的转置，右因子累积转置乘梯度，更新是 L^(−1/4) G R^(−1/4)，相当于用 L ⊗ R 的 −1/4 次幂做预条件，状态从参数个数的平方降到两条边的平方和。Adafactor 反过来把二阶矩压成每行、每列各一个数，用它们重建一个秩 1 的二阶矩，状态是两条边之和。次幂换成 −1/2、每层再乘一个标量、L 和 R 用整个数据上的平均时，Shampoo 等于在它的特征基里跑 Adafactor（2409.11321 v2 的 Claim 1）；在这个特征基里跑完整的 Adam、二阶矩每步更新、特征基隔几步才换，就是 2409.11321 的做法。Shampoo 只用这一步的梯度、不加 ε₀ 时，一步正好是 Muon 精确的方向。
 keyPoints:
   - 'Shampoo（1802.09568 v2 算法 1）：$L_0 = \epsilon_0 I$、$R_0 = \epsilon_0 I$，$L_t = L_{t-1} + G_tG_t^\top$，$R_t = R_{t-1} + G_t^\top G_t$，$W_{t+1} = W_t - \eta L_t^{-1/4}G_tR_t^{-1/4}$。按行摊平时这一步就是用 $(L_t\otimes R_t)^{-1/4}$ 乘梯度，一个 $d_{\text{out}}d_{\text{in}}$ 阶的预条件只存 $d_{\text{out}}^2 + d_{\text{in}}^2$ 个数。$k$ 阶张量的每一维取 $-1/(2k)$ 次幂，矩阵是 $-1/4$；论文隔 20 到 100 步才重算一次矩阵的根。'
   - '不累积的 Shampoo（2409.20325 v2）：$L = GG^\top$、$R = G^\top G$ 时，$G = U\Sigma V^\top$ 的一步是 $U\Sigma^{-1/2}\Sigma\Sigma^{-1/2}V^\top = UV^\top$，就是 Muon 精确的方向。要只用这一步的梯度、两边都取 $-1/4$ 次幂、不加 $\epsilon_0$；长方形的 $G$ 有一边的 Gram 矩阵不满秩，$\epsilon_0 > 0$ 时每个奇异值变成 $\sigma/\sqrt{\sigma^2 + \epsilon_0}$。'
@@ -34,7 +34,7 @@ questions:
       - **追问：刷新放在哪些步重要吗？** 2026 年的 2610.18695（9 位作者，只看了摘要）：摘要说，Kronecker 预条件的优化器只定期重算缓存的特征分解，给定刷新的次数，刷新放在哪些步也会改变同样算力下的 held-out loss。摘要说，它在 `FineWeb` 上用 `Mousse` 优化器训 GPT 风格的模型，四次刷新固定第一次和最后一次、把中间两次往前或往后挪，两种放法的排名随学习率翻转（学习率低时晚的好，高时早的好），所以只在一个学习率上比较可能得出任意一种结论。摘要说的实验用的是 `Mousse` 优化器，摘要没有说 Shampoo 或 `SOAP` 上是否也这样。
   - id: shampoo-calc
     type: 计算
-    q: Adafactor 怎样只用每行、每列的均值重建二阶矩？一个 $4096\times4096$ 的矩阵，全矩阵 AdaGrad、AdamW、Adafactor、Shampoo、`SOAP`、Muon 的状态各是几个数，FP32 时多大？换成 $4096\times16384$，不切块的 Shampoo 是 AdamW 的几倍，切成 $1024\times1024$ 的块呢？
+    q: Adafactor 怎样只用每行、每列各一个数重建二阶矩？一个 $4096\times4096$ 的矩阵，全矩阵 AdaGrad、AdamW、Adafactor、Shampoo、`SOAP`、Muon 的状态各是几个数，FP32 时多大？换成 $4096\times16384$，不切块的 Shampoo 是 AdamW 的几倍，切成 $1024\times1024$ 的块呢？
     a: |
       - **分解的二阶矩。** 1804.04235 v1 §3：把二阶矩投影成秩 1 的矩阵，在广义 KL 散度下最优的解只用行和、列和就能写出来，就是行和乘列和、再除以所有元素的和；二阶矩本身是秩 1 时精确还原。`torch` 2.12.0、2.15.0 的 `torch.optim.Adafactor` 存的是 $G_t\odot G_t$ 每行、每列的均值的指数移动平均 $r_t$、$c_t$，$\hat V_t = r_tc_t/\operatorname{mean}(r_t)$，文档说和存和数学上一样、数值上更稳。本页的测试核对了两种写法一样，秩 1 的 $G$ 第一步就精确还原 $G\odot G$。
       - **其余的设置。** 1804.04235 v1 的算法 4 和算法 6：不存一阶矩；$\hat\beta_{2,t} = 1 - t^{-0.8}$，第 1 步是 0；相对步长 $\rho_t = \min(10^{-2}, 1/\sqrt t)$ 乘参数的均方根，均方根的下限是 $\epsilon_2 = 10^{-3}$，让从 0 初始化的参数也能动；更新的均方根超过 $d = 1$ 时缩回 1；$\epsilon_1 = 10^{-30}$。§4、§5 说，关掉动量时，有 warmup 的翻译质量差不多，没有 warmup 时训练不稳；论文把它归到二阶矩衰减得慢（$\beta_2 = 0.999$）时估计过时、更新偏大，说实验支持这个解释但没有证明，于是加了更新的裁剪（§6，没有 warmup 时 $d = 1$ 明显缓解，$d = 2$ 没有改善）和随步数变大的 $\hat\beta_{2,t}$（§7）。`torch` 2.12.0、2.15.0 的默认是 `lr=1e-2`、`beta2_decay=-0.8`、`eps=(None, 1e-3)`、`d=1.0`、`weight_decay=0.0`：`lr` 是 $\rho_t$ 的上限（论文写死 $10^{-2}$），$\epsilon_1$ 是 `None` 时取这个 dtype 的机器精度，只用作分母和 $\sqrt{\hat V_t}$ 的下限，不像论文那样加在 $G_t\odot G_t$ 上；文档写 `weight_decay` 默认 `1e-2`，代码是 `0.0`。测试拿 float64 的 `torch.optim.Adafactor` 核对了默认值和 20 步的更新。
@@ -44,7 +44,7 @@ questions:
     type: 对比
     q: 对照本页「图示」一节，AdamW、Adafactor、Shampoo、`SOAP`、Muon 的二阶矩怎样存、状态多大、每步多做什么？什么时候选哪一个？
     a: |
-      - **二阶矩。** AdamW 给每个元素存一个 $v$，是对角的预条件；Adafactor 只存每行、每列的均值，用它们重建一个秩 1 的 $v$；Shampoo 存左右两个因子，预条件是 $L\otimes R$ 的 $-1/4$ 次幂；`SOAP` 把坐标转进 $L$、$R$ 的特征基，在那里逐元素存 $v$；Muon 不存二阶矩，用 Newton–Schulz 把动量（Nesterov 时是它和梯度的插值）换成奇异值大都接近 1 的矩阵。
+      - **二阶矩。** AdamW 给每个元素存一个 $v$，是对角的预条件；Adafactor 只给每行、每列各存一个数（论文存和，`torch` 2.12.0、2.15.0 存均值），用它们重建一个秩 1 的 $v$；Shampoo 存左右两个因子，预条件是 $L\otimes R$ 的 $-1/4$ 次幂；`SOAP` 把坐标转进 $L$、$R$ 的特征基，在那里逐元素存 $v$；Muon 不存二阶矩，用 Newton–Schulz 把动量（Nesterov 时是它和梯度的插值）换成奇异值大都接近 1 的矩阵。
       - **在图上看。** 表里的状态是 $4096\times4096$ 的矩阵、FP32：AdamW 128 MiB，Adafactor 32 KiB，Shampoo 128 MiB（只算 $L$、$R$），`SOAP` 384 MiB，Muon 64 MiB。Adafactor 只有 AdamW 的 1/4096，Shampoo 在方阵上和 AdamW 一样大，`SOAP` 是 AdamW 的 3 倍。
       - **每步多做什么。** AdamW 和 Adafactor 都只做逐元素的运算（Adafactor 多一次外积）。Shampoo 每步把梯度左右各乘一个逆根，逆根隔一段才重算（1802.09568 v2 隔 20 到 100 步）；`SOAP` 每步把梯度和动量转进特征基、再把更新转回来，每 $f$ 步更新特征基（主要实验取 10）；Muon 每步 5 步 Newton–Schulz，见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。
       - **选哪一个。** 显存最紧时用 Adafactor，二阶矩只有行和列，也不存一阶矩；要按矩阵做预条件、又不想做特征分解时用 Muon，它只用于隐藏层的二维矩阵；能接受特征分解和 3 倍的状态时用 `SOAP`（本页的读法）。2509.02046 v3 在 0.1B 到 1.2B、数据是 `Chinchilla` 最优的 1 到 8 倍的设置下给每个优化器调好超参（1.2B 的超参按拟合出来的规律定）：按 AdamW 达到同样的 loss 要用的数据量算，Muon、`Soap` 这类矩阵类的方法在 520M 以下约快 1.3 倍，1.2B 时只剩约 1.1 倍（1.2B 是数据为 8 倍时的数，图 1 左下）；数据和参数之比小的时候 Muon 最好，到 8 倍以上时 `Kron` 和 `Soap` 超过它（§1）。
@@ -97,7 +97,7 @@ Muon 和 Newton–Schulz 迭代，见「Muon 与 MuonClip：Newton–Schulz 正�
   ]}
   rows={[
     { name: 'AdamW', cells: ['每个元素一个 $v$', '128 MiB', '无'] },
-    { name: 'Adafactor', cells: ['每行、每列一个均值', '32 KiB', '一次外积'] },
+    { name: 'Adafactor', cells: ['每行、每列一个数', '32 KiB', '一次外积'] },
     { name: 'Shampoo', cells: ['左右两个因子 $L$、$R$', '128 MiB', '隔几十步重算逆根'] },
     { name: 'SOAP', cells: ['特征基里的 $v$', '384 MiB', '每 $f$ 步换特征基'] },
     { name: 'Muon', cells: ['不存', '64 MiB', '5 步 Newton–Schulz'] },
@@ -105,7 +105,7 @@ Muon 和 Newton–Schulz 迭代，见「Muon 与 MuonClip：Newton–Schulz 正�
 >
   <Fragment slot="caption">
 
-底色突出的一列「二阶矩怎样存」决定了另外两列：只存行和列的 Adafactor 状态最小，AdamW 的 $m$、$v$ 和 Shampoo 的两个因子在方阵上一样大，$m$、$v$、两个因子和它们的特征基都存的 `SOAP` 最大；用矩阵做预条件，就要矩阵运算。状态按 FP32（每个数 4 字节）算，不算权重本身：AdamW 存 $m$、$v$；Adafactor 只存每行、每列的均值，不存一阶矩；Shampoo 只算 $L$、$R$ 两个 $4096\times4096$ 的因子，实际的实现还存动量、grafting 的状态和算好的逆根；`SOAP` 存 $m$、$v$、$L$、$R$ 和两个特征基；Muon 只存动量。本页「手撕」一节的 `state_floats` 算这一列，测试核对了。
+底色突出的一列「二阶矩怎样存」决定了另外两列：只存行和列的 Adafactor 状态最小，AdamW 的 $m$、$v$ 和 Shampoo 的两个因子在方阵上一样大，$m$、$v$、两个因子和它们的特征基都存的 `SOAP` 最大；用矩阵做预条件，就要矩阵运算。状态按 FP32（每个数 4 字节）算，不算权重本身：AdamW 存 $m$、$v$；Adafactor 每行、每列只存一个数，不存一阶矩；Shampoo 只算 $L$、$R$ 两个 $4096\times4096$ 的因子，实际的实现还存动量、grafting 的状态和算好的逆根；`SOAP` 存 $m$、$v$、$L$、$R$ 和两个特征基；Muon 只存动量。本页「手撕」一节的 `state_floats` 算这一列，测试核对了。
 
 「额外的计算」是比逐元素的 Adam 多做的。Shampoo 每步把梯度左右各乘一个逆根，1802.09568 v2 隔 20 到 100 步才重算逆根；`SOAP` 每步把梯度和动量转进特征基、再把更新转回来，$f$ 是它的预条件频率，2409.11321 v2 的主要实验取 10；Muon 的 5 步 Newton–Schulz 每步都做。
 

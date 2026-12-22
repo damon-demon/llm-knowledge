@@ -129,6 +129,9 @@ def test_dividing_by_the_frobenius_norm_and_where_eps_goes():
     tiny = G1 * 5e-8
     np.testing.assert_allclose(newton_schulz(tiny, steps=0), tiny / 1e-7, rtol=0, atol=1e-15)
     np.testing.assert_allclose(newton_schulz(tiny, steps=0, eps=1e-9), G1, rtol=0, atol=1e-15)
+    # muon_step 把 eps 交给 newton_schulz：动量 0、0 步时更新就是归一化的梯度，eps = 10⁻⁹ 时是 G1，默认的 10⁻⁷ 只有它的一半；容差 10⁻¹⁵，实测 0
+    W, _ = muon_step(np.zeros((3, 5)), tiny, np.zeros((3, 5)), 1.0, momentum=0.0, weight_decay=0.0, steps=0, eps=1e-9)
+    np.testing.assert_allclose(W, -G1, rtol=0, atol=1e-15)
     # 零矩阵：不出 NaN
     assert np.array_equal(newton_schulz(np.zeros((3, 4))), np.zeros((3, 4)))
 

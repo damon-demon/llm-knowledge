@@ -63,7 +63,7 @@ def test_an_outlier_only_moves_its_own_block():
     assert s2[1] == 1000.0
     others = np.delete(np.arange(BLOCK, 2 * BLOCK), 5)
     assert np.mean(q2[others] == 0) > 0.99
-    # 整个张量只用一个缩放（块就是整个张量）时，异常值把每一块的误差都放大：几乎所有的数都量化成 0，平均误差是没有异常值时的 100 倍以上，实测约 108 倍
+    # 整个张量只用一个缩放（块就是整个张量）时，异常值让每一块的误差都变大：几乎所有的数都量化成 0，平均误差是没有异常值时的 100 倍以上，实测约 108 倍
     e_block = np.abs(dequantize(q2, s2) - x2).mean()
     qa, sa = blockwise_quantize(x2, block=x2.size)
     e_tensor = np.abs(dequantize(qa, sa, block=x2.size) - x2).mean()
@@ -81,6 +81,8 @@ def test_zero_blocks_fewer_bits_shapes_and_the_bytes_of_the_state():
     # 4 bit 是 −7 到 7；二维的输入按行摊平
     q4, s4 = blockwise_quantize(np.array([[1.0, -0.5], [0.25, 0.0]]), block=2, bits=4)
     assert q4.tolist() == [7, -4, 7, 0] and s4.tolist() == [1.0, 0.25]
+    # 还原也按 4 bit：除以 7 再乘回各块的缩放（和量化是同样的运算，逐位一样）
+    assert dequantize(q4, s4, block=2, bits=4).tolist() == [1.0, -4 / 7, 0.25, 0.0]
     # n 个数存成 n 个字节加每块一个缩放（缩放按 FP32 存是本页的取法，论文没写）：2048 的倍数时每个数 1 + 4/2048 字节，m、v 两份共 2.00390625，正是图里 8-bit 那根条的状态
     n = 8 * BLOCK
     qn, sn = blockwise_quantize(np.random.default_rng(2).standard_normal(n))
@@ -110,6 +112,13 @@ def test_quantize_guards():
     with pytest.raises(ValueError, match=r'^one scale per block: 5 values in blocks of 2 need 3 scales, got 4$'):
         dequantize(q, np.ones(4), block=2)
     dequantize(q, s, block=2)
+    # dequantize 也查块大小和位数
+    for bad in (0, 2.5, True):
+        with pytest.raises(ValueError, match=rf'^the block size must be a positive integer, got {re.escape(_js(bad))}$'):
+            dequantize(q, s, block=bad)
+    for bad in (1, 9, np.True_):
+        with pytest.raises(ValueError, match=rf'^bits must be an integer in \[2, 8\], got {re.escape(_js(bad))}$'):
+            dequantize(q, s, block=2, bits=bad)
 
 
 def test_bf16_round_is_torch_bfloat16_bit_for_bit():
@@ -126,6 +135,8 @@ def test_bf16_round_is_torch_bfloat16_bit_for_bit():
     assert torch.tensor(np.finfo(np.float32).max).to(torch.bfloat16).isinf()
     with pytest.raises(ValueError, match='^a value rounds past the largest BF16 number$'):
         bf16_round(np.finfo(np.float32).max)
+    with pytest.raises(ValueError, match='^a value rounds past the largest BF16 number$'):
+        bf16_round(-np.finfo(np.float32).max)
     with pytest.raises(ValueError, match='^the values must be finite$'):
         bf16_round([1.0, float('inf')])
     with pytest.raises(ValueError, match='^at least one value$'):

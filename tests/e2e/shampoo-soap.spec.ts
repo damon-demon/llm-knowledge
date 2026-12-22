@@ -24,7 +24,7 @@ test('the table compares five optimizers on how they store the second moment, th
   await expect(fig.locator('tbody th')).toHaveText(['AdamW', 'Adafactor', 'Shampoo', 'SOAP', 'Muon']);
   await expect(fig.locator('thead th.cmp__key')).toHaveText('二阶矩怎样存');
   await expect(fig.locator('tbody td.cmp__key')).toHaveCount(5);
-  expect(await column(page, 0)).toEqual(['每个元素一个 $v$', '每行、每列一个均值', '左右两个因子 $L$、$R$', '特征基里的 $v$', '不存']);
+  expect(await column(page, 0)).toEqual(['每个元素一个 $v$', '每行、每列一个数', '左右两个因子 $L$、$R$', '特征基里的 $v$', '不存']);
   // 和 solutions/optimization/shampoo.py 的 state_floats 在 4096 × 4096 上乘 4 字节一样
   expect(await column(page, 1)).toEqual(['128 MiB', '32 KiB', '128 MiB', '384 MiB', '64 MiB']);
   expect(await column(page, 2)).toEqual(['无', '一次外积', '隔几十步重算逆根', '每 $f$ 步换特征基', '5 步 Newton–Schulz']);
