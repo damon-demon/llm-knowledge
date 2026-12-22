@@ -2538,3 +2538,28 @@ html[data-hl-active] .viz-svg .nsx__pair--other, html[data-hl-active] .viz-svg .
 html[data-hl-active]:not(:has(.nsx__poly[data-hl-on], .nsx__iter[data-hl-on])) .viz-svg .nsx__pair--cur { opacity: 0.25; }
 html[data-hl-active]:not(:has(.nsx__iter[data-hl-on])) .viz-svg .nsx__pair--dot { opacity: 0.25; }
 .nsx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- OptMemoryExplorer（optimizer-memory 的 Explorable；数据和几何在 src/lib/opt-memory.ts） ---------- */
+/* 每段一个颜色：BF16 的参数和梯度灰（梯度淡一些），主参数黄，m 主色，v 紫，缩放和投影矩阵绿；段和段之间留一条底色的细缝 */
+/* 图例没有 key：「BF16 参数、梯度」不在任何一组里，点亮哪一组都变淡；「主参数」只在 master 点亮、而且画了主参数时不变淡；m、v 和「缩放、投影矩阵」在 moments、galore 点亮时不变淡 */
+.viz-svg .omx__name, .viz-svg .omx__title, .viz-svg .omx__label, .viz-svg .omx__total { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .omx__total { fill: var(--text-2); }
+.viz-svg .omx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .omx__name, .viz-svg .omx__title, .viz-svg .omx__label, .viz-svg .omx__total, .viz-svg .omx__tick, .viz-svg .omx__axis, .viz-svg .omx__swatch { pointer-events: none; }
+.omx__axis { stroke: var(--border); stroke-width: 1; }
+.omx__seg { stroke: var(--surface); stroke-width: 0.5; }
+.omx__seg--param { fill: var(--viz-muted); }
+.omx__seg--grad { fill: var(--viz-muted); fill-opacity: 0.6; }
+.omx__seg--master { fill: var(--warn); }
+.omx__seg--m { fill: var(--accent); }
+.omx__seg--v { fill: var(--viz-latent); }
+.omx__seg--extra { fill: var(--ok); }
+.viz-svg [data-hl-on] .omx__seg { stroke: var(--link-hl); stroke-width: 2px; }
+.omx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.omx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.omx__read b { color: var(--accent); white-space: nowrap; }
+.omx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active] .viz-svg .omx__pair--bf16 { opacity: 0.25; }
+html[data-hl-active]:not(:has(.omx__master[data-hl-on] .omx__seg)) .viz-svg .omx__pair--master { opacity: 0.25; }
+html[data-hl-active]:not(:has(.omx__moments[data-hl-on], .omx__galore[data-hl-on])) .viz-svg :is(.omx__pair--m, .omx__pair--v, .omx__pair--extra) { opacity: 0.25; }
+.omx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
