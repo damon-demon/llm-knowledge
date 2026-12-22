@@ -2565,3 +2565,36 @@ html[data-hl-active] .viz-svg .omx__pair--bf16 { opacity: 0.25; }
 html[data-hl-active]:not(:has(.omx__master[data-hl-on] .omx__seg)) .viz-svg .omx__pair--master { opacity: 0.25; }
 html[data-hl-active]:not(:has(.omx__moments[data-hl-on], .omx__galore[data-hl-on])) .viz-svg :is(.omx__pair--m, .omx__pair--v, .omx__pair--extra) { opacity: 0.25; }
 .omx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- LrScheduleExplorer（lr-schedules 的 Explorable；数据和几何在 src/lib/lr-schedule.ts） ---------- */
+/* 每种调度一个颜色和线型：常数灰色虚线、余弦主色、WSD 紫、线性降到 0 绿色点线；两边的线都细，各垫一条透明的粗线接指针，看得见的线和刻度自己不接 */
+/* 图例没有 key：每一对讲它那种调度，点亮别的调度时变淡；「WSD 开始衰减」不在任何一组里，点亮哪一组都变淡 */
+.viz-svg .lsx__name, .viz-svg .lsx__title { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .lsx__ytick, .viz-svg .lsx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .lsx__name, .viz-svg .lsx__title, .viz-svg .lsx__ytick, .viz-svg .lsx__tick { pointer-events: none; }
+.lsx__frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.lsx__grid { stroke: var(--border); stroke-width: 1; }
+.lsx__guide { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 2; }
+.lsx__curve { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.lsx__curve--const { stroke: var(--viz-muted); stroke-dasharray: 4 3; }
+.lsx__curve--cos { stroke: var(--accent); }
+.lsx__curve--wsd { stroke: var(--viz-latent); }
+.lsx__curve--lin { stroke: var(--ok); stroke-dasharray: 1.5 2; }
+.viz-svg .lsx__frame, .viz-svg .lsx__grid, .viz-svg .lsx__guide, .viz-svg .lsx__curve, .viz-svg .lsx__swatch { pointer-events: none; }
+.viz-svg .lsx__hitline, .viz-svg [data-hl-on] .lsx__hitline { fill: none; stroke: transparent; stroke-width: 12px; stroke-linecap: round; pointer-events: stroke; }
+.viz-svg [data-hl-on] .lsx__curve { stroke: var(--link-hl); stroke-width: 2.5px; }
+.lsx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.lsx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.lsx__read b { color: var(--accent); white-space: nowrap; }
+.lsx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active] .viz-svg .lsx__pair--guide { opacity: 0.25; }
+html[data-hl-active]:not(:has(.lsx__sched--const[data-hl-on])) .viz-svg .lsx__pair--const { opacity: 0.25; }
+html[data-hl-active]:not(:has(.lsx__sched--cos[data-hl-on])) .viz-svg .lsx__pair--cos { opacity: 0.25; }
+html[data-hl-active]:not(:has(.lsx__sched--wsd[data-hl-on])) .viz-svg .lsx__pair--wsd { opacity: 0.25; }
+html[data-hl-active]:not(:has(.lsx__sched--lin[data-hl-on])) .viz-svg .lsx__pair--lin { opacity: 0.25; }
+.lsx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 「WSD 的衰减段」的取值写成「200 步（20%）」，比默认的 4.5em 宽 */
+.viz-explorable:has(.lsx) .viz-slider { grid-template-columns: auto minmax(100px, 1fr) 7.5em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.lsx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
