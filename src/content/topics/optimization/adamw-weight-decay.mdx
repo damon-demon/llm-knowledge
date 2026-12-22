@@ -27,7 +27,7 @@ questions:
     q: 为什么说 AdamW 的权重是最近各步更新的指数移动平均？时间尺度 $1/(\eta\lambda)$ 和比例 $B/(\eta\lambda D)$ 各是什么意思？学习率调度怎样改变它？
     a: |
       - **展开。** 记 $u_t = \hat m_t/(\sqrt{\hat v_t}+\epsilon)$，`torch`（2.12.0、2.15.0）的 AdamW 是 $\theta_t = (1-\eta\lambda)\theta_{t-1} - \eta u_t$，写成 $\theta_t = (1-\eta\lambda)\theta_{t-1} + \eta\lambda\,(-u_t/\lambda)$，就是系数为 $\eta\lambda$、输入为 $-u_t/\lambda$ 的指数移动平均（2405.13698 v3 式 (5)、(6)）。展开 $t$ 步，初始化的系数是 $(1-\eta\lambda)^t$，第 $s$ 步的是 $\eta\lambda(1-\eta\lambda)^{t-s}$，加起来正好是 1（本页的测试核对了展开式）。论文说这只是近似：标准的指数移动平均假设输入互相独立，AdamW 的这些输入彼此相关。
-      - **时间尺度。** $k$ 步以前那一步的系数约是 $\eta\lambda e^{-k\eta\lambda}$，过 $1/(\eta\lambda)$ 步降到 $1/e$；回看这么多步，它们一共约占 $1 - 1/e \approx 63\%$。$\eta = 3\times10^{-4}$、$\lambda = 0.1$ 时是 33333 步（本页算的）。2405.13698 v3 式 (10) 把它换算成 epoch 数；2505.13738 v2 式 (2) 针对只过一遍数据的 LLM 预训练，把它除以总步数 $D/B$，比例 $B/(\eta\lambda D)$ 是它占训练的几分之几，1 是整个训练（论文把这个比例记作 $\tau$；学习率衰减时它跟着变，论文按峰值学习率算，§2.2 脚注 1）。
+      - **时间尺度。** $k$ 步以前那一步的系数约是 $\eta\lambda e^{-k\eta\lambda}$，过 $1/(\eta\lambda)$ 步降到 $1/e$；回看这么多步，它们一共约占 $1 - 1/e \approx 63\%$。$\eta = 3\times10^{-4}$、$\lambda = 0.1$ 时是 33333 步（本页算的）。2405.13698 v3 式 (10) 把它换算成 epoch 数；2505.13738 v2 式 (2) 针对只过一遍数据的 LLM 预训练，把它除以总步数 $D/B$，比例 $B/(\eta\lambda D)$ 是它占训练的几分之几，1 是整个训练（论文把这个比例记作 $\tau$；学习率衰减时它跟着变，论文按峰值学习率算，§2.2 脚注 1）。batch 变时怎样让这个比例不变、学习率和数据量不变时 weight decay 为什么跟 batch 成正比（临界 batch 以下），见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页。
       - **两篇论文怎样用它。** 2405.13698 v3 的假设是最优的按 epoch 计的时间尺度不随模型和数据的大小变，由此预测数据越多最优的 $\lambda$ 越小，在 `ResNet-18`、`ViT` 和 124M 的 `NanoGPT`（`OpenWebText` 的子集，约 4 个 epoch）上验证；按 μP 让学习率随宽度变小时 $\lambda$ 要随宽度同比变大（式 (15)），在不同宽度的 `ResNet-18`、`ViT` 和宽 256 到 1024 的 8 层 GPT（`OpenWebText`，25 万步）上验证（§4.2、附录 E.1）。论文自己说这些都是多个 epoch 的设定，单个 epoch 时不一定成立（§5.1）。2505.13738 v2 在 111M 到 3.3B 的 LLM、每个参数 20 到 1280 个 token 上训练，拟合出最优的比例是 $1.084\,(D/N)^{-0.527}$（图 1、式 (3)；附录的文字写的是 $-0.520$），每个参数的 token 越多，最优的比例越小。图 1 里标了名字的 4 个点（3.3B 每个参数 30 个 token、1.7B 80 个、610M 320 个、111M 1280 个）没有参与拟合，是事后算来检验预测的，也落在这条线附近。
       - **学习率调度。** `torch`（2.12.0、2.15.0）的写法里衰减乘的是当前的学习率，学习率降下来，每步的衰减跟着变小，时间尺度变长，平均的更新更多。2502.15938 v2 用这个视角解释为什么线性衰减到 0 好：前期要离开初始化，后期要平均更多的更新来压住梯度噪声；它的实验里，610M 的模型线性衰减到 0、每个参数 80 个 token，loss 比衰减到峰值的 10%、每个参数 200 个 token 的还低。1711.05101 的算法 2 和 2309.14322 的 independent weight decay 里衰减不乘学习率，但仍乘日程的系数 $c_t$，时间尺度照样随调度变长；它们和 `torch` 的写法差在峰值学习率管不管衰减（2305.17212 v4 §5.3）。
       - **追问：动量的记忆和 weight decay 的时间尺度怎样相互作用？** 2026 年的 2611.29588（3 位作者，只看了摘要）：摘要说，从解耦 weight decay 下精确的范数动力学出发，参数的范数取决于更新在时间上的相关性，weight decay 决定这些相关性影响优化多久。摘要说，一个单独加权的慢动量可以显著增大参数的范数，对瞬时更新的贡献却可以忽略，于是起到内生的退火调度的作用。摘要说，受控的干预实验表明这个机制有明确的实际后果，是 `AdEMAMix` 胜过 AdamW 的一个重要因素。
@@ -83,7 +83,7 @@ papers:
   - { title: "Fantastic Pretraining Optimizers and Where to Find Them II: Hyperball Optimization", arxiv: "2606.16899", year: 2026 }
   - { title: "Effective Learning Rate Governs Loss Dynamics in Language Model Pretraining", arxiv: "2608.24814", year: 2026 }
   - { title: "How Multi-Timescale Memory Cools Optimization: Theory and Evidence from AdEMAMix", arxiv: "2611.29588", year: 2026 }
-related: [sgd-momentum-adam, lion-sign-descent, muon, lr-schedules]
+related: [sgd-momentum-adam, lion-sign-descent, muon, lr-schedules, batch-size-noise-scale]
 reviewed: false
 updated: 2026-12-21
 ---

@@ -1,0 +1,236 @@
+---
+title: Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则
+module: optimization
+order: 8
+summary: 一个 batch 的梯度是 B 个样本的梯度的平均，噪声随 B 变小。梯度噪声尺度是噪声和信号相当时的 batch：batch 远比它小时加倍 batch 差不多能把步数减半、样本几乎不多用，比它大以后步数减得越来越少，样本数跟着 batch 涨。1812.06162 用两种 batch 的梯度范数几乎免费地估出它的简化版（假设 Hessian 是单位阵的倍数），并说临界 batch 约等于它、在训练中通常变大。换 batch 时别的超参也要跟着换：SGD 的学习率在 batch 远小于噪声尺度时按线性规则，Adam 的涨得更慢，β₂ 按 token 数固定半衰期，学习率和数据量不变、batch 不超过临界 batch 时，AdamW 的 weight decay 和 batch 成正比。
+keyPoints:
+  - '梯度噪声尺度（1812.06162 v1 式 2.8）：$B_{\text{noise}} = \operatorname{tr}(H\Sigma)/(G^\top HG)$。一步 SGD 的最优步长和下降都是 batch 无穷大时的 $1/(1 + B_{\text{noise}}/B)$，步长超过最优的 2 倍时 loss 可能上升。$H$ 是单位阵的倍数时化成 $B_{\text{simple}} = \operatorname{tr}\Sigma/\lvert G\rvert^2$，开销小，论文的大多数任务测的是它；`SVHN` 上也用线搜索测了 $B_{\text{noise}}$，后者更接近临界 batch。'
+  - '步数和样本数的权衡（式 2.11）：$(S/S_{\min} - 1)(E/E_{\min} - 1) = 1$，临界 batch $B_{\text{crit}} = E_{\min}/S_{\min}\approx B_{\text{noise}}$。$B = B_{\text{crit}}$ 时到同一个 loss 要的步数和样本数各是最少的 2 倍；远比它小时样本数接近最少，远比它大时步数接近最少。'
+  - '估计（附录 A.1）：$\mathbb E\lvert G_{\text{est}}\rvert^2 = \lvert G\rvert^2 + \operatorname{tr}\Sigma/B$，两种 batch 的范数平方解出两个无偏估计；数据并行时卡上的梯度是小 batch、平均以后是大 batch，几乎不用多算。两个估计各做指数移动平均再取比值，要在调好学习率的运行上测。'
+  - '规律：只要噪声大致不变，梯度变小时噪声尺度就变大，临界 batch 在训练中常涨一个数量级以上，在同样的 loss 上和模型大小关系不大（1812.06162 v1 §2.5、§3）。Kaplan 等（2001.08361）：loss 每降 13% 临界 batch 约翻一倍。2410.21676 v4（`C4` 上 85M 到 1.2B 的模型）和 2505.13738 v2：临界 batch 主要随数据量变，后者建议在 $B_{\text{opt}}\le B\le B_{\text{crit}}$ 里训。'
+  - '换 batch：SGD 用线性规则（1706.02677 v2，`ImageNet` 上的 `ResNet-50` 到 8k 都稳定），按 1812.06162 的模型只在 $B$ 远小于噪声尺度时近似最优；Adam 的平方根规则（2205.10287 v3）同时改 $\beta_1$、$\beta_2$、$\epsilon$，实际的最优学习率有时涨得更慢；$\beta_2$ 按 token 数固定半衰期，batch 从 $B$ 换成 $B^*$ 时 $\beta_2^* = \beta_2^{B^*/B}$（2507.07101 v4）；AdamW 的 $B/(\eta\lambda D)$ 不变，$\eta$、$D$ 不变、batch 不超过临界 batch 时 $\lambda$ 和 $B$ 成正比（2505.13738 v2）。'
+stats:
+  - { value: "2 倍", label: "batch 等于临界 batch 时，到同一个 loss 要的步数和样本数各是最少的 2 倍（1812.06162 §2.3）" }
+  - { value: "13%", label: "Kaplan 等：loss 每降 13%，临界 batch 约翻一倍（2001.08361 图 10）" }
+  - { value: "0.9999", label: "2507.07101 v4 按 token 数固定 β₂ 的半衰期：batch 从 512 降到 1 时 β₂ 从 0.95 变成 0.9999" }
+questions:
+  - id: bsz-noise
+    type: 概念
+    q: 梯度噪声尺度是什么？从一步 SGD 的二阶展开推出最优步长和 $B_{\text{noise}}$；它什么时候化成 $\operatorname{tr}\Sigma/\lvert G\rvert^2$，实践中测的是哪一个？
+    a: |
+      - **一步的期望。** 1812.06162 §2.2：batch 的梯度 $G_{\text{est}}$ 是 $B$ 个逐样本梯度的平均，独立同分布地抽样时期望是 $G$、协方差是 $\Sigma/B$（脚注 6 说，从有限的数据集里无放回地抽时，$1/B$ 要换成 $1/B$ 减去数据集大小的倒数）。所以 $\mathbb E[G_{\text{est}}^\top HG_{\text{est}}] = G^\top HG + \operatorname{tr}(H\Sigma)/B$，二阶展开以后走一步 $-\varepsilon G_{\text{est}}$ 的期望 loss 是 $L - \varepsilon\lvert G\rvert^2 + \tfrac12\varepsilon^2(G^\top HG + \operatorname{tr}(H\Sigma)/B)$（式 2.5）。
+      - **最优步长。** 对 $\varepsilon$ 求导、令它为 0，得 $\varepsilon_{\text{opt}} = \varepsilon_{\max}/(1 + B_{\text{noise}}/B)$，$\varepsilon_{\max} = \lvert G\rvert^2/(G^\top HG)$ 是没有噪声时的最优步长；一步的下降也是 $\Delta L_{\max}/(1 + B_{\text{noise}}/B)$，$\Delta L_{\max} = \lvert G\rvert^4/(2G^\top HG)$（式 2.6、2.7）。其中 $B_{\text{noise}} = \operatorname{tr}(H\Sigma)/(G^\top HG)$（式 2.8），分子是噪声在曲率上的分量，分母是信号的。$B\ll B_{\text{noise}}$ 时每一步的下降和 $B$ 成正比，$B\gg B_{\text{noise}}$ 时几乎不随 $B$ 变，转折在 $B\approx B_{\text{noise}}$，那里训练速度是最大的 50%（图 3 的说明）。
+      - **步长偏了多少。** 取 $\varepsilon = c\,\varepsilon_{\text{opt}}$ 代回去，下降是最优的 $c(2 - c)$（本页推的）：$c = 0.8$ 时还有 96%，$c = 1.6$ 时只剩 64%，$c = 2$ 时这一步的期望不降。论文说，步长超过 $\varepsilon_{\text{opt}}$ 的两倍时 loss 可能上升、甚至发散。
+      - **$B_{\text{simple}}$。** 假设训练的条件数完美、$H$ 是单位阵的倍数（论文说这不现实），式 2.8 化成 $B_{\text{simple}} = \operatorname{tr}\Sigma/\lvert G\rvert^2$（式 2.9）。它也是梯度的相对噪声：$\mathbb E\lvert G_{\text{est}} - G\rvert^2/\lvert G\rvert^2 = B_{\text{simple}}/B$（式 2.10），batch 等于它时噪声和信号一样大。$B_{\text{noise}}$ 要用到 $H$，算起来开销更大，论文只在 `SVHN` 的 SGD 训练上用它测过，做法是沿不同 batch 的梯度方向做一串线搜索、拟合每一步的下降，这样测的 $B_{\text{noise}}$ 比 $B_{\text{simple}}$ 更接近临界 batch；别的任务都只测开销小的 $B_{\text{simple}}$。论文说两者通常只差一个不大的常数倍，用了改善条件数的常见训练方法时更是如此。它也试过用 Adam 的二阶矩做预条件的梯度，结果好坏参半（脚注 7）。
+      - **假设。** §2.4 列了六条：只看一步（短视）、条件数差、简化的噪声尺度、学习率已经调好、二次近似、泛化。噪声尺度和学习率强相关：附录 C 把学习率和 batch 为 $B$ 时最优步长的比 $\varepsilon/\varepsilon_{\text{opt}}(B)$ 叫作训练的「温度」，纯 SGD 小 batch 时约是 $\varepsilon/B$；在一个二次的玩具模型里、训练到平衡以后，噪声尺度和温度成反比（式 C.2），论文说这在实际训练里也是不错的经验规则，学习率降一个倍数时噪声尺度常常大约涨同样的倍数（图 15 把温度降到 1/16 时，$B_{\text{simple}}$ 变成原来的 16 倍）。所以附录 A.1 说要在学习率调好的运行上测。
+  - id: bsz-calc
+    type: 计算
+    q: 某次预训练在当前的 loss 附近测得噪声尺度约 $10^6$ 个 token，取临界 batch 也是 $10^6$；到下一个目标 loss 最少要 $S_{\min} = 10^4$ 步。batch 取 $2.5\times10^5$、$10^6$、$4\times10^6$ 个 token 时各要多少步、多少 token？用 SGD 从 $2.5\times10^5$ 的最优步长出发，按线性规则和平方根规则放大 batch，离最优步长各差多少？
+    a: |
+      - **步数和 token 数。** 式 2.11 加上 $E = BS$ 给出 $S/S_{\min} = 1 + B_{\text{crit}}/B$、$E/E_{\min} = 1 + B/B_{\text{crit}}$，$E_{\min} = B_{\text{crit}}S_{\min} = 10^{10}$ 个 token。三种 batch 的 $S/S_{\min}$ 是 5、2、1.25，$E/E_{\min}$ 是 1.25、2、5：分别要 $5\times10^4$、$2\times10^4$、$1.25\times10^4$ 步，$1.25\times10^{10}$、$2\times10^{10}$、$5\times10^{10}$ 个 token。2505.13738 v2 的式 (6) 写的就是后一半，$D = D_{\min}(1 + B/B_{\text{crit}})$，$D$ 是用的 token 数，$D_{\min}$ 是它的下限，就是这里的 $E$、$E_{\min}$。
+      - **怎样读。** batch 从 $2.5\times10^5$ 加到 $10^6$，步数少了 60%，token 多用 60%；再加到 $4\times10^6$，步数只再少 37.5%，token 却多用 150%。等于临界 batch 时两个都是 2 倍，这是 1812.06162 §2.3 自己说的。算力按 token 数算时 $2.5\times10^5$ 最省，赶时间、卡又多时可以往 $10^6$ 以上走，但每多一张卡换来的步数越来越少。
+      - **最优步长。** SGD 的 $\varepsilon_{\text{opt}}/\varepsilon_{\max} = 1/(1 + B_{\text{noise}}/B)$，三种 batch 是 0.2、0.5、0.8。线性规则把学习率乘 4、16，最优步长只变成原来的 2.5、4 倍：$10^6$ 时是最优的 1.6 倍，一步的下降剩 64%（$c(2 - c)$，本页推的）；$4\times10^6$ 时是 4 倍，过了 2 倍，期望 loss 不降反升。平方根规则乘 2、4：$10^6$ 时是 0.8 倍（下降 96%），$4\times10^6$ 时正好是最优（本页算的；起点是 $B_{\text{noise}}/4$，终点是 $4B_{\text{noise}}$，平方根规则的倍数在对数轴上以 $B_{\text{noise}}$ 为中心对称）。
+      - **局限。** 这是二次近似下的 SGD，噪声尺度在训练中会变。Adam 的最优学习率随 batch 涨得更慢（1812.06162 §3.1 测到指数在 0.5 和 1 之间，再往后大致不变），线性规则在 Adam 上更容易过头。
+      - **追问：batch 按 token 数算时，序列长度能和 batch 互换吗？** 2026 年的 2612.03183（1 位作者，只看了摘要）：摘要说，通常假设梯度噪声按 batch 和序列长度的乘积的倒数缩放，序列长度加倍时 batch 就可以减半，而这条规则超过某个长度就不成立。摘要说，它把噪声分成按序列长度平均掉的逐 token 项和同一篇文档里 token 之间的相关造成的、不随长度下降的底，两者在一个临界序列长度相遇。摘要说，它在 125M 到 1B 的 GPT 模型上（短网页 `FineWeb-Edu` 和整本书 `Project Gutenberg`）检验了这个图景，把文档切成短段会让这个底减半，按 AdamW 实际施加的更新测到的临界长度在模型大小和训练时间之间大致稳定、只随训练长度增长。
+  - id: bsz-grow
+    type: 概念
+    q: 为什么噪声尺度在训练中会变大、在同样的 loss 上和模型大小关系不大？batch 的预热（从小 batch 开始逐渐加大）有什么道理，收益有多大？
+    a: |
+      - **随训练变大。** 1812.06162 §2.5：只要噪声 $\operatorname{tr}\Sigma$ 大致不变，$\lvert G\rvert$ 变小时噪声尺度就变大，而接近一个光滑的 loss 的最小值时 $\lvert G\rvert$ 会变小。§3.1 测到临界 batch 在训练中通常涨一个数量级以上；不同任务之间，它从 20（`SVHN` 上的自编码器）到超过一千万（§3）。
+      - **和模型大小。** §2.5：参数个数在噪声尺度里约掉了，在同样的 loss 上不该强烈依赖模型大小；大模型最后的噪声尺度更大，只是因为它们的 loss 更低（§3.2 在语言模型上测到同样的现象）。Kaplan 等（2001.08361）拟合了 $B_{\text{crit}}(L)\approx B_*/L^{1/\alpha_B}$，$B_*\approx2\times10^8$ 个 token，$\alpha_B\approx0.21$，不直接依赖模型大小，loss 每降 13% 约翻一倍。2410.21676 v4 在 `C4` 上训 85M 到 1.2B 的模型（上下文 512），说临界 batch 主要随数据量而不是模型大小变：数据量固定时对参数量的指数只有 0.087。它的临界 batch 定义成比线性缩放多 20% 开销的 batch（定义 1），2505.13738 v2 的附录 D.3 说这相当于 $B_{\text{crit}}/5$。2505.13738 v2 也说 $B_{\text{opt}}$ 和 $B_{\text{crit}}$ 都是数据量的幂律、和模型大小无关（指数 0.383 和 0.462，batch 按 2048 个 token 的序列数算），应该在 $B_{\text{opt}}\le B\le B_{\text{crit}}$ 里训。
+      - **batch 预热。** 1812.06162 附录 D：噪声尺度在变时，最优的 batch 和噪声尺度的平方根成正比（式 D.3），不是等于它；收益由一个系数 $\gamma$ 决定，噪声尺度不变时 $\gamma = 1$、没有好处，论文说只有临界 batch 在训练中变化很大时收益才不小。`SVHN` 上拟合的 $B_{\text{crit}}\approx10\sqrt s$（$s$ 是 batch 很大时走的步数）预测只省约 4%（$\gamma = 24/25$，附录 D.2）；论文说图 16 里有些收益比这个分析能解释的大，可能因为自适应的 batch 同时给学习率做了预热，也可能因为训练中梯度噪声的比例更大、更一致。GPT-3（2005.14165 附录 B）按模型大小，在前 40 亿到 120 亿个 token 里把 batch 从 3.2 万个 token 线性加到满（175B 的满 batch 是 320 万个 token），§2.3 说它在训练中测梯度噪声尺度、用来指导 batch 的选择。2505.13738 v2 的附录 B 说，1812.06162 在理论上算出的收益小，更近的工作在墙钟时间上测到了明显的加速。
+      - **追问：batch 的预热还需要吗？** 2026 年的 2609.39767（7 位作者，只看了摘要）：摘要说，它从局部的 loss 几何看预训练，分出两个阶段，第一阶段一开始锐度高，大学习率下不稳、loss 停滞，训练早期地形从尖变平，这个动态解释了学习率预热为什么必要，还提示峰值学习率越大、预热要按比例越长。摘要说，第二阶段的局部几何由梯度噪声尺度主导，它的理论给出深度和平坦之间的权衡，小 batch 的高噪声让 loss 的盆地变宽，大 batch 的低噪声让它变深；摘要说，这个理论启发了一个先用小 batch、训练后期再加大的动态 batch 调度。同年的 2608.30320（36 位作者，只看了摘要）：摘要说，`Qwen3.8-Flash-Next`（125B 参数的稀疏混合专家模型，每个 token 激活 6B）的架构和 Muon 优化器一起把最优的学习率和 batch 往上推，让 batch 的预热变得不必要，还明显提高了压力测试下的稳定性。
+      - **追问：强化学习里呢？** 2026 年的 2612.07110（5 位作者，只看了摘要）：摘要说，它的理论框架在同策略的 GRPO 上把梯度噪声分成不同提示之间的和同一个提示内的，按这个框架，增加提示数应能让两种噪声都减小，增加每个提示的生成数只减小后一种。摘要说，和预训练一样，低于临界 batch 时到目标性能的步数大致和 batch 成反比，加提示数能把这个关系维持到比加生成数大得多的 batch。同年的 2608.29296（6 位作者，只看了摘要）：摘要说，更大的 batch 只有在吞吐量的提升超过到达目标所需样本的增加时才缩短时间；摘要说，在 GRPO 里把大 batch 更高的吞吐量和重新调过的学习率合起来，到达目标的时间最多缩短 29%，不调学习率只加大 batch 尽管吞吐量更高、反而更慢；摘要说，按累计样本数比较时，Adam 配平方根的学习率缩放在一定的 batch 范围内给出大致不随 batch 变的学习曲线。
+  - id: bsz-compare
+    type: 对比
+    q: 对照本页「图示」一节，batch 等于噪声尺度时步数和样本数各是最少的几倍？把 batch 拖到两头、切换噪声尺度，两条学习率规则离最优步长各差多少？
+    a: |
+      - **在图上看。** 默认 batch 和噪声尺度都是 1024：步数和样本数都是最少的 2 倍，左边两条线在临界点相交；线性规则是最优步长的 1.88 倍，平方根规则是 0.471 倍；读数说 B 超过 1152 时线性规则就过了 2 倍。按 $c(2 - c)$ 算，这一步的下降线性规则只剩最优的约 22%，平方根规则还有约 72%（本页算的）。
+      - **拖动 batch。** 噪声尺度 1024 时，$B = 64$ 的步数是 17 倍、样本数 1.0625 倍，$B = 16384$ 时反过来，是 1.0625 倍和 17 倍。线性规则从 1.00 一直涨，2048 时 2.82、16384 时 16.0；平方根规则从 1.00 降到 1024 时的 0.471，再回到 16384 时的 1.00（$1024^2/64 = 16384$）。
+      - **切换噪声尺度。** 噪声尺度 256 时线性规则过 2 倍的 batch 是 384，$B = 16384$ 时样本数是 65 倍，线性规则 52.0 倍，平方根规则也到了 3.25 倍。噪声尺度 4096 时，$B = 1024$ 的步数是 5 倍、样本数 1.25 倍，线性规则只有 1.23 倍，平方根规则 0.308 倍；$B = 4096$ 时线性规则 1.97 倍，平方根规则最低，0.246 倍，线性规则要到 4224 才过 2 倍。
+      - **读法。** batch 远小于噪声尺度时最优步长和 batch 成正比，线性规则几乎正好（噪声尺度 1024 时，128 和 256 是 1.06 和 1.18）；过了噪声尺度最优步长涨得越来越少，不会超过 $\varepsilon_{\max}$，线性规则就过头了，这也是 1706.02677 的线性规则到某个 batch 以后不再管用的一种解释（本页的读法）。在 SGD 上平方根规则在噪声尺度附近偏小，batch 超过 $B_{\text{noise}}^2/B_0$ 以后又偏大（本页推的）。图里只有 SGD；Adam 的最优学习率随 batch 涨得更慢，2507.07101 v4 在 30M 的模型上把 batch 从 1 加到 1024，学习率只需要约 3 倍，平方根规则说是 32 倍。
+  - id: bsz-change
+    type: 开放
+    q: batch 变成原来的 $\kappa$ 倍时，学习率、$\beta_2$、weight decay、预热各要怎样改？小 batch 加梯度累积和直接用小 batch 有什么不同？
+    a: |
+      - **SGD 的线性规则。** 1706.02677 v2：batch 乘 $k$，学习率乘 $k$，别的超参（weight decay 等）不变。它依赖 $k$ 步里梯度差不多不变的假设，训练刚开始网络变得快时不成立，所以用 5 个 epoch 的渐进预热，从 0.1 线性加到 3.2（batch 8192，参考学习率是 $0.1\cdot B/256$）。`ImageNet` 上的 `ResNet-50`，8k 时 top-1 验证误差 23.74% ±0.09，256 时 23.60% ±0.12；从 64 到 8k 都稳定，再大开始变差，超过 64k 时按线性规则训会发散，论文建议不要用接近断点的 batch。它也试了平方根规则（$0.1\cdot\sqrt{32}$）和学习率不变，都效果差。本页的模型里，batch 远小于噪声尺度时线性规则是对的，过了噪声尺度就过头。
+      - **Adam 的平方根规则。** 2205.10287 v3 的定义 5.2：batch 变成 $\kappa B$ 时 $\eta' = \eta\sqrt\kappa$，$\beta_1' = 1 - \kappa(1 - \beta_1)$，$\beta_2' = 1 - \kappa(1 - \beta_2)$，$\epsilon' = \epsilon/\sqrt\kappa$。定理 5.3 在噪声分布有界矩、低偏度等条件下给出误差界，注 5.4 说理论上要一段热身，实践中没有也行，这些条件是充分的、不是必要的。规则靠的是保持同一个随机微分方程近似，附录 F.2 说只有梯度噪声盖过信号时这个近似才可能存在；附录 J.1 说定理不直接适用于随时间变的学习率或 batch，但实验里规则配上学习率调度和特定的预热仍然成立。1812.06162 §3.1 测到 Adam 的最优学习率先按 $B^\alpha$ 涨、$\alpha$ 在 0.5 和 1 之间，再大致不变；附录 E.2 的解释是，忽略 $\beta_1$、$\beta_2$ 和 $\epsilon$ 时 Adam 的一步对应平方根规则（$\alpha = 0.5$），而 $\beta_2$ 常取 0.999 左右，二阶矩可能来不及跟上梯度噪声的快速变化，把 $\alpha$ 推回 1，论文说这可能解释了不同任务上 $\alpha$ 的差别。2507.07101 v4 反过来测到涨得比平方根还慢（30M 的模型，batch 从 1 到 1024 学习率只要约 3 倍）。
+      - **$\beta_2$。** 2507.07101 v4 式 (2) 是一条经验规则：batch 从 $B$ 换成 $B^*$ 时新的 $\beta_2^* = \beta_2^{B^*/B}$，按 token 数固定二阶矩的半衰期，$\beta_1$ 留在 0.9。从 GPT-3 的 batch 512、$\beta_2 = 0.95$ 降到 1 是 0.9999，降到 64 是 0.99361（本页算的）。它和 2205.10287 v3 的 $1 - \kappa(1 - \beta_2)$ 一阶相同：$\kappa = 1/8$ 时是 0.99361 对 0.99375；放大 batch 时后者不再是正数（$\beta_2 = 0.95$ 时 $\kappa\ge20$ 就不大于 0，$\kappa = 20$ 正好是 0），$\beta_2^\kappa$ 一直在 0 和 1 之间（本页算的）。
+      - **weight decay。** 2505.13738 v2：AdamW 的时间尺度占训练的比例 $B/(\eta\lambda D)$ 在 batch 变时最优值稳定（610M、每个参数 20 个 token 时约 0.21，batch 从 63 到 2016 个序列），所以 $\lambda$ 的最优值和 $B$ 成正比，论文说换 batch 时应该调 $\lambda$、不调 $\eta$；超过临界 batch 以后这个最优值开始漂移。时间尺度本身见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。学习率的预热和衰减见「学习率调度：warmup、余弦、WSD 与 schedule-free」那一页。
+      - **梯度累积。** 累积 $k$ 个小 batch 再走一步，在数学上就是 $k$ 倍的 batch，步数和超参都按大 batch 算，还要多存一份累积的梯度。2507.07101 v4 §5 建议用能让吞吐量（或 MFU）最大的最小 batch，除非多卡上有多个模型副本、副本之间的带宽是瓶颈，否则不要用梯度累积。临界 batch 以下，大 batch 省的是步数、不省样本，单卡上累积出来的大 batch 不比小 batch 快（本页的读法）。
+      - **追问：换优化器时规则还一样吗？** 2026 年的 2610.08975（3 位作者，只看了摘要）：摘要说，没有哪一条有原则的 Muon 缩放规则在各种训练设定里都一致地管用，即使充分调了超参，语言模型预训练最好的优化器也随 batch 变。摘要说，在一个带噪声的二次模型里，保持效果的 batch 缩放规则因方向而异，一个方向的曲率和噪声之比越大，规则越从平方根变成线性。摘要说，预训练中途把 batch 乘上 16 时，只在最尖的 0.001% 的方向上保留小 batch 的更新，就能在接下来 8% 的训练里消除最多 59.5% 的 loss 差距，同样大小的随机子空间几乎没用。
+  - id: bsz-twobatch
+    type: 手撕
+    q: 手撕：只用两种 batch 的平均梯度估计 $\lvert G\rvert^2$、$\operatorname{tr}\Sigma$ 和噪声尺度；数据并行时怎样几乎免费地拿到这两种 batch？
+    a: |
+      - **代码。**
+
+        ```python
+        import numpy as np
+
+        def noise_scale_two_batches(g_small, g_big, b_small, b_big):
+            n_small = float(np.sum(np.square(g_small)))
+            n_big = float(np.sum(np.square(g_big)))
+            g2 = (b_big * n_big - b_small * n_small) / (b_big - b_small)
+            tr = (n_small - n_big) / (1 / b_small - 1 / b_big)
+            return g2, tr
+
+        def ema_noise_scale(g2s, trs, beta=0.999):
+            m_g = m_t = 0.0
+            out = []
+            for g2, tr in zip(g2s, trs):
+                m_g = beta * m_g + (1 - beta) * g2
+                m_t = beta * m_t + (1 - beta) * tr
+                out.append(m_t / m_g if m_g > 0 else float('inf'))
+            return out
+        ```
+
+      - **要点。** 1812.06162 附录 A.1 的式 (A.1)：$\mathbb E\lvert G_{\text{est}}\rvert^2 = \lvert G\rvert^2 + \operatorname{tr}\Sigma/B$。两种 batch 各一个方程，解出式 (A.2) 的两个无偏估计；$B_{\text{small}} = 1$、$B_{\text{big}} = n$ 时就是样本方差的 Bessel 修正 $n/(n - 1)$（脚注 11）。数据并行时在梯度跨卡平均之前、之后各算一次范数，$B_{\text{small}}$ 是一张卡上的局部 batch，$B_{\text{big}}$ 是全局 batch，论文说这几乎是免费的。
+      - **易错。** 一对 batch 算出的 $\lvert G\rvert^2$ 估计可以是负的；比值不是无偏的（比值的期望一般不等于期望的比值；1812.06162 的脚注 12 说正的变量总有 $\mathbb E[x/y]\ge\mathbb E[x]/\mathbb E[y]$，这在 $x$、$y$ 独立时成立，一般并不成立，$x = y^2$ 时方向就反过来，这里的两个估计算自同一对 batch，彼此相关），论文先对两个量各做一个指数移动平均、调好衰减让它们稳定，再取比值。两个平均用同一个 $\beta$ 时，偏差修正的 $1 - \beta^t$ 在比值里约掉了。噪声尺度和学习率有关，要在调好学习率的运行上测。
+      - **怎样验证。** 本页的测试先在一个三个样本的总体上把范数平方换成精确的期望，式 (A.2) 正好解出真值，再枚举全部抽法看期望无偏；然后在固定种子的高斯梯度（$\lvert G\rvert^2 = 0.5$、$\operatorname{tr}\Sigma = 50$、$B_{\text{simple}} = 100$，八张卡各 8 个样本，两万步）上，两个估计的平均离真值不到 4 个标准误差，单次的 $\lvert G\rvert^2$ 估计约 5% 是负的，两个指数移动平均（$\beta = 0.999$）的比值最后是 101.4；在八张卡上的线性回归（每张卡 16 个样本）上，比值是 21.51，按整个数据集算是 20.92。
+      - **追问：测到的噪声尺度和临界 batch 对得上吗？** 2026 年的 2611.24331（4 位作者，只看了摘要）：摘要说，它发布了 400 多条梯度噪声尺度的测量轨迹，覆盖 `ResNet` 的图像分类、GPT 的自回归语言建模和 `DiT` 的图像生成，模型从 11M 到 1B，都在 μP 下做了密集的 batch 和学习率扫描。摘要说，梯度噪声尺度表现得像一个一致的「训练温度」，在 μP 下同样的 loss 上随模型大小稳定；摘要说，结果提示它和临界 batch 的关系有随任务变的偏差，分类任务上倾向于高估临界 batch，生成任务上倾向于低估，换几种常见的临界 batch 定义时方向一致。
+papers:
+  - { title: "Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour", arxiv: "1706.02677", year: 2017 }
+  - { title: "An Empirical Model of Large-Batch Training", arxiv: "1812.06162", year: 2018 }
+  - { title: "Scaling Laws for Neural Language Models", arxiv: "2001.08361", year: 2020 }
+  - { title: "Language Models are Few-Shot Learners", arxiv: "2005.14165", year: 2020 }
+  - { title: "On the SDEs and Scaling Rules for Adaptive Gradient Algorithms", arxiv: "2205.10287", year: 2022 }
+  - { title: "How Does Critical Batch Size Scale in Pre-training?", arxiv: "2410.21676", year: 2024 }
+  - { title: "Power Lines: Scaling Laws for Weight Decay and Batch Size in LLM Pre-training", arxiv: "2505.13738", year: 2025 }
+  - { title: "Small Batch Size Training for Language Models: When Vanilla SGD Works, and Why Gradient Accumulation Is Wasteful", arxiv: "2507.07101", year: 2025 }
+  - { title: "When Do Larger Batches Help Scale LLM Reinforcement Learning?", arxiv: "2608.29296", year: 2026 }
+  - { title: "On the Design of Qwen3.8-Next Architecture: Evaluation, Efficiency, and Training Stability", arxiv: "2608.30320", year: 2026 }
+  - { title: "How Does Local Landscape Geometry Evolve in Language Model Pre-Training?", arxiv: "2609.39767", year: 2026 }
+  - { title: "The Best Optimizer Depends on Batch Size", arxiv: "2610.08975", year: 2026 }
+  - { title: "OpenGNS: An Open Dataset of the Gradient Noise Scale across Vision, Language, and Diffusion Models", arxiv: "2611.24331", year: 2026 }
+  - { title: "Critical Sequence Length: A Note on How Document Structure Bounds Gradient-Noise Reduction", arxiv: "2612.03183", year: 2026 }
+  - { title: "Critical Batch Size for LLM Policy Optimization", arxiv: "2612.07110", year: 2026 }
+related: [lr-schedules, adamw-weight-decay]
+reviewed: false
+updated: 2026-12-22
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import NoiseScaleExplorer from '@/components/viz/NoiseScaleExplorer';
+
+## 直觉
+
+一个 batch 的梯度是 $B$ 个样本的梯度的平均，期望是真实的梯度 $G$，噪声的方差随 $1/B$ 下降。<mark>梯度噪声尺度是噪声和信号相当时的 batch：batch 远比它小时，加倍 batch 差不多能把步数减半、样本几乎不多用；比它大以后，步数减得越来越少，样本数却跟着 batch 涨。到同一个 loss，batch 等于临界 batch 时步数和样本数各是最少的 2 倍。</mark>
+
+1812.06162 从一步 SGD 的二阶展开得到这个量，batch 为 $B$ 时最优步长和一步的下降都是 batch 无穷大时的 $1/(1 + B_{\text{noise}}/B)$。它的分子是噪声、分母是信号，噪声大致不变时梯度变小它就变大，所以训练往后、loss 降低时噪声尺度通常变大，临界 batch 在训练中常常涨一个数量级以上。它的简化版（假设 Hessian 是单位阵的倍数）几乎可以免费地测：数据并行时一张卡上的梯度是小 batch，所有卡平均以后是大 batch，两个范数平方就够了。
+
+换 batch 时别的超参也要跟着换。SGD 的最优步长在 batch 远小于噪声尺度时和 batch 成正比，这就是线性规则；Adam 的最优学习率涨得慢，常用平方根规则，实际有时更慢；Adam 的 $\beta_2$ 按 token 数固定半衰期；学习率和数据量不变、batch 不超过临界 batch 时，AdamW 的 weight decay 和 batch 成正比。学习率的预热和衰减见「学习率调度：warmup、余弦、WSD 与 schedule-free」那一页。weight decay 的时间尺度见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。Adam 的 $\beta_2$ 和 $\epsilon$ 见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。Kaplan 等按临界 batch 修正的算力见「Scaling law：Kaplan、Chinchilla 与怎样拟合」那一页。数据并行时梯度怎样跨卡做 all-reduce、累积多个 micro-batch 时每个 optimizer step 要通信多少，见「ZeRO-1/2/3 与 FSDP」那一页。
+
+## 图示
+
+<NoiseScaleExplorer client:visible />
+
+左边是到同一个 loss 时步数和样本数各是最少的几倍，右边是两条换 batch 的学习率规则给的学习率是 SGD 最优步长的几倍，两边都是对数轴；两条规则都从 $B = 64$、学习率取那里的最优步长起放大 batch。默认 batch 和噪声尺度都是 1024，正好在临界点上，步数和样本数都是 2 倍，线性规则是最优步长的 1.88 倍，平方根规则是 0.471 倍。把 batch 拖到 16384，步数只剩 1.0625 倍、样本数是 17 倍，线性规则到了 16.0 倍，平方根规则回到 1.00。噪声尺度切到 4096、batch 放回 1024，步数是 5 倍、样本数 1.25 倍，线性规则只有 1.23 倍。线性规则在 batch 超过噪声尺度加 128 以后就在右边的虚线以上，这一步 loss 的期望不降反升。
+
+<Callout type="warn">
+
+图是示意：临界 batch 取成和噪声尺度相等，噪声尺度在训练中不变时正是这样。实际训练里噪声尺度通常随 loss 下降而变大，这时按附录 D.1 的模型，batch 固定时临界 batch 等于噪声尺度按 batch 无穷大时的步数等权平均（本页推的，见本页「推导」一节），论文写的是 $B_{\text{crit}}\approx B_{\text{noise}}$、后者按训练过程适当平均。右边是 SGD 在二次近似下的一步，Adam 的最优学习率随 batch 涨得更慢，图里没有画；起点 $B = 64$ 是随手取的，换一个起点，两条规则过 2 倍、回到 1 的位置都会变。
+
+</Callout>
+
+## 推导
+
+**记号。** $\theta$ 是参数，$L(\theta)$ 是 loss（所有样本上的期望），$L_x$ 是一个样本 $x$ 的 loss，$\mathbb E$ 是对抽样的期望。$G = \nabla L(\theta)$ 是真实的梯度，$H$ 是真实的 Hessian，$\Sigma$ 是逐样本梯度 $\nabla L_x$ 的协方差，$\operatorname{tr}$ 是迹。$B$ 是 batch 大小（按样本数，语言模型里常按 token 数），$G_{\text{est}}$ 是一个 batch 的平均梯度。$\varepsilon$ 是 SGD 一步的步长（1812.06162 的写法，不是 Adam 分母里防止除以 0 的 $\epsilon$），$\varepsilon_{\max}$ 是没有噪声时的最优步长，$\varepsilon_{\text{opt}}(B)$ 是 batch 为 $B$ 时的最优步长，$\Delta L$ 是一步的 loss 下降，$c$ 是学习率是最优步长的几倍。$B_{\text{noise}}$ 是梯度噪声尺度，$B_{\text{simple}}$ 是假设 $H$ 是单位阵的倍数时的简化（论文把这两个和临界 batch 写成花体的 $\mathcal B$）。$S$、$E$ 是 batch 为 $B$ 时到同一个 loss 要走的步数和用的样本数（$E = BS$），$S_{\min}$ 是步数的下限（batch 很大时），$E_{\min}$ 是样本数的下限（batch 很小时），$B_{\text{crit}} = E_{\min}/S_{\min}$ 是临界 batch。两种 batch 的估计里 $B_{\text{small}} < B_{\text{big}}$，$G_{B_{\text{small}}}$、$G_{B_{\text{big}}}$ 是两种 batch 的平均梯度，$\lvert\mathcal G\rvert^2$、$\mathcal S$ 是 $\lvert G\rvert^2$、$\operatorname{tr}\Sigma$ 的估计。换 batch 时 $\kappa = B'/B$，$\eta$ 是学习率（SGD 里就是 $\varepsilon$），$B_0$ 是图里两条规则的起点（64）。$\beta_1$、$\beta_2$ 是 Adam 两个矩的衰减率，$\lambda$ 是 weight decay，$D$ 是训练的总 token 数，$1/(\eta\lambda)$ 是 AdamW 的时间尺度（步数），$B/(\eta\lambda D)$ 是它占训练的比例（2505.13738 v2 把这个比例记作 $\tau$，本页不用这个字母；「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页的 $\tau$ 是按步计的时间尺度 $1/(\eta\lambda)$）。
+
+**一步的期望。** $\mathbb E[G_{\text{est}}] = G$，协方差是 $\Sigma/B$，所以 $\mathbb E[G_{\text{est}}^\top HG_{\text{est}}] = G^\top HG + \operatorname{tr}(H\Sigma)/B$。二阶展开，走一步 $-\varepsilon G_{\text{est}}$ 以后（1812.06162 式 2.5）：
+
+$$
+\begin{aligned}
+&\mathbb E[L(\theta - \varepsilon G_{\text{est}})] = L(\theta) - \varepsilon\lvert G\rvert^2 \\
+&\quad + \tfrac12\varepsilon^2\Big(G^\top HG + \frac{\operatorname{tr}(H\Sigma)}{B}\Big)
+\end{aligned}
+$$
+
+对 $\varepsilon$ 求导、令它为 0（式 2.6 到 2.8）：
+
+$$
+\begin{aligned}
+\varepsilon_{\text{opt}}(B) &= \frac{\varepsilon_{\max}}{1 + B_{\text{noise}}/B} \\
+\varepsilon_{\max} &= \frac{\lvert G\rvert^2}{G^\top HG} \\
+\Delta L_{\text{opt}}(B) &= \frac{\Delta L_{\max}}{1 + B_{\text{noise}}/B} \\
+\Delta L_{\max} &= \frac{\lvert G\rvert^4}{2\,G^\top HG} \\
+B_{\text{noise}} &= \frac{\operatorname{tr}(H\Sigma)}{G^\top HG}
+\end{aligned}
+$$
+
+取 $\varepsilon = c\,\varepsilon_{\text{opt}}$ 代回去，下降是 $c(2 - c)\,\Delta L_{\text{opt}}$（本页推的）：$c = 2$ 时期望不降，再大就升。$H$ 是单位阵的倍数时，$B_{\text{noise}}$ 化成 $B_{\text{simple}}$，它也是梯度的相对噪声（式 2.9、2.10）：
+
+$$
+B_{\text{simple}} = \frac{\operatorname{tr}\Sigma}{\lvert G\rvert^2}
+$$
+
+$$
+\frac{\mathbb E\lvert G_{\text{est}} - G\rvert^2}{\lvert G\rvert^2} = \frac{B_{\text{simple}}}{B}
+$$
+
+**步数和样本数。** 一步的下降是 batch 无穷大时的 $1/(1 + B_{\text{noise}}/B)$，所以要取得它一步的进展，要走 $1 + B_{\text{noise}}/B$ 步（附录 D.1）。噪声尺度不变时累加起来是
+
+$$
+\begin{aligned}
+S &= S_{\min}(1 + B_{\text{noise}}/B) \\
+E &= BS = E_{\min}(1 + B/B_{\text{noise}})
+\end{aligned}
+$$
+
+$$
+E_{\min} = B_{\text{noise}}S_{\min}
+$$
+
+消去 $B$ 就是式 2.11 和 2.12：
+
+$$
+\Big(\frac{S}{S_{\min}} - 1\Big)\Big(\frac{E}{E_{\min}} - 1\Big) = 1
+$$
+
+$$
+B_{\text{crit}} = \frac{E_{\min}}{S_{\min}}
+$$
+
+这里 $B_{\text{crit}} = B_{\text{noise}}$。噪声尺度在训练中变时，batch 固定，batch 无穷大时的每一步仍换成 $1 + B_{\text{noise}}/B$ 步；附录 D.1 把 $S_{\min}$ 定义成 batch 无穷大时的步数，$E_{\min}$ 定义成噪声尺度在这些步上的和，累加以后式 2.11 照样成立，$B_{\text{crit}} = E_{\min}/S_{\min}$ 就是噪声尺度在这些步上的等权平均（本页推的）。论文 §2.3 说 $B_{\text{crit}}\approx B_{\text{noise}}$，后者要按训练过程适当平均。$B = B_{\text{crit}}$ 时两个括号都是 1，步数和样本数各是最少的 2 倍。
+
+**两种 batch 的估计。** 附录 A.1 的式 (A.1) 是 $\mathbb E\lvert G_{\text{est}}\rvert^2 = \lvert G\rvert^2 + \operatorname{tr}\Sigma/B$。两种 batch 各一个方程，解出式 (A.2)：
+
+$$
+\begin{aligned}
+\lvert\mathcal G\rvert^2 &= \frac{B_{\text{big}}\lvert G_{B_{\text{big}}}\rvert^2 - B_{\text{small}}\lvert G_{B_{\text{small}}}\rvert^2}{B_{\text{big}} - B_{\text{small}}} \\
+\mathcal S &= \frac{\lvert G_{B_{\text{small}}}\rvert^2 - \lvert G_{B_{\text{big}}}\rvert^2}{1/B_{\text{small}} - 1/B_{\text{big}}}
+\end{aligned}
+$$
+
+两个估计都是无偏的，比值 $\mathcal S/\lvert\mathcal G\rvert^2$ 不是，论文先各做一个指数移动平均再取比值。
+
+**换 batch 时的学习率。** 从 $B_0$ 的最优步长出发，线性规则给 $\varepsilon_{\text{opt}}(B_0)\,B/B_0$，平方根规则给 $\varepsilon_{\text{opt}}(B_0)\sqrt{B/B_0}$。各除以 $\varepsilon_{\text{opt}}(B)$，就是图右边的两条线：
+
+$$
+c_{\text{lin}} = \frac{B + B_{\text{noise}}}{B_0 + B_{\text{noise}}}
+$$
+
+$$
+c_{\text{sqrt}} = \sqrt{\frac{B_0}{B}}\cdot\frac{B + B_{\text{noise}}}{B_0 + B_{\text{noise}}}
+$$
+
+$c_{\text{lin}}$ 随 $B$ 一直涨，$B = B_{\text{noise}} + 2B_0$ 时正好是 2。$c_{\text{sqrt}}$ 在对数轴上以 $B_{\text{noise}}$ 为中心对称，在 $B_{\text{noise}}$ 处最小，是 $2\sqrt{B_0B_{\text{noise}}}/(B_0 + B_{\text{noise}})$，到 $B_{\text{noise}}^2/B_0$ 才回到 1（这几条都是本页推的）。Adam 的平方根规则（2205.10287 v3 的定义 5.2）和固定半衰期的 $\beta_2$（2507.07101 v4 式 2）是：
+
+$$
+\begin{aligned}
+\eta' &= \eta\sqrt\kappa,\quad \epsilon' = \epsilon/\sqrt\kappa \\
+\beta_i' &= 1 - \kappa(1 - \beta_i)\quad(i = 1, 2) \\
+\beta_2^* &= \beta_2^{\kappa}
+\end{aligned}
+$$
+
+两种 $\beta_2$ 对 $1 - \beta_2$ 展开时一阶相同，$1 - \beta_2$ 和 $\kappa(1 - \beta_2)$ 都很小时两者才接近（本页推的）。AdamW 的比例 $B/(\eta\lambda D)$ 保持不变时，$\eta$、$D$ 固定，$\lambda$ 就和 $B$ 成正比（2505.13738 v2）。
+
+## 手撕
+
+NumPy，本页的手撕题。`noise_scale_two_batches` 用两种 batch 的平均梯度解出 $\lvert G\rvert^2$ 和 $\operatorname{tr}\Sigma$ 的无偏估计，`ema_noise_scale` 对两个估计各做一个指数移动平均再取比值，`b_simple` 在手里有逐样本梯度时直接算，`steps_examples` 是式 2.11 的步数和样本数，`scale_lr` 是线性规则和平方根规则，`beta2_for_batch` 是 2507.07101 v4 式 2。守卫用到文件开头的 `_check_two`、`_check_pos`、`_check_rows` 和文件后面的 `_check_ema`（两个梯度形状一样、不能是空的、只收有限数，batch 是整数而且 $1\le B_{\text{small}} < B_{\text{big}}$，逐样本的梯度是行数大于 1 的二维数组，batch、噪声尺度、学习率是正的有限数，$\beta_2$ 在 0 和 1 之间，$\beta$ 在 $[0, 1)$ 里）。文件后面还有 `b_noise`（式 2.8）和 `sgd_progress`（$c(2 - c)$），测试用它们核对推导；只用 `numpy`、`math` 和标准库的 `numbers`、`decimal`（守卫判断数和打印数时用）。
+
+<AnnotatedCode src="optimization/noise_scale.py" region="main" />
+
+测试（`solutions/optimization/test_noise_scale.py`）核对：在一个三个样本的总体上把两种 batch 的范数平方换成精确的期望，式 (A.2) 正好解出 $\lvert G\rvert^2 = 2$ 和 $\operatorname{tr}\Sigma = 26/3$；数据并行时（小 batch 是第一张卡的）枚举全部抽法，两个估计的期望正好是真值，单次的 $\lvert G\rvert^2$ 估计可以是负的；固定种子的高斯梯度（八张卡各 8 个样本，两万步）和线性回归（八张卡各 16 个样本，三千步）上，平均离真值不到 4 个标准误差，两个指数移动平均的比值接近 $B_{\text{simple}}$；`b_simple` 和 `np.cov` 一样，$B_{\text{small}} = 1$、$B_{\text{big}} = n$ 时就是 Bessel 修正；一个二次的逐样本 loss 上枚举出的期望 loss 就是式 2.5，最优步长是式 2.6，取它的 $c$ 倍时下降是 $c(2 - c)$ 倍，$H$ 是单位阵的倍数时 $B_{\text{noise}} = B_{\text{simple}}$，不是时两者不同；步数和样本数满足式 2.11，临界 batch 上都是 2；两条规则（1706.02677 的 3.2）和 $\beta_2$ 的半衰期（0.9999、0.99361），$\kappa\ge20$ 时 2205.10287 的一阶式子不再是正的；两个指数移动平均按手算的例子逐步对上，$\lvert G\rvert^2$ 的平均不是正的时比值记成无穷大，偏差修正在比值里约掉；守卫的两侧，不改调用者的数组；图的孪生和 `src/lib/noise-scale.ts` 的读数逐个对上，守卫和错误信息一样；计算题里的数。

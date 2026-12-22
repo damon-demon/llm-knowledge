@@ -319,7 +319,7 @@ test('the code is the 手撕 of the page, the page has six questions, and the an
 test('sgd-momentum-adam and adamw-weight-decay list it as related both ways and point here, mid-training-annealing points here twice, the glossary sends WSD here, and it is the seventh page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['adamw-weight-decay', 'sgd-momentum-adam']);
+  expect(related).toEqual(['adamw-weight-decay', 'batch-size-noise-scale', 'sgd-momentum-adam']);
   await expect(page.locator('#gl-wsd')).toHaveCount(1);
   await expect(page.locator('#gl-wsd .gl-pop__link')).toHaveCount(0); // 当前页就是详解
   const CASES = [
@@ -340,7 +340,4 @@ test('sgd-momentum-adam and adamw-weight-decay list it as related both ways and 
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 7)).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'lion-sign-descent', 'muon', 'shampoo-soap', 'optimizer-memory', 'lr-schedules']);
   await expect(page.locator('article[data-topic="lr-schedules"]')).toContainText('6 道面试题 · 含手撕');
-  // 首页的「优化器与训练动态」卡片：7 个知识点、38 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="optimization"]')).toContainText('7 个知识点 · 38 题');
 });

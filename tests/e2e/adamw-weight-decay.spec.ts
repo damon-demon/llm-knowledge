@@ -323,7 +323,7 @@ test('sgd-momentum-adam lists it as related both ways and points here, data-cons
   const TITLE = '「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['sgd-momentum-adam', 'lion-sign-descent', 'muon', 'lr-schedules']);
+  expect(related).toEqual(['sgd-momentum-adam', 'lion-sign-descent', 'muon', 'lr-schedules', 'batch-size-noise-scale']);
   await page.goto('optimization/sgd-momentum-adam/');
   await expect(page.locator('#related a[href$="optimization/adamw-weight-decay/"]')).toHaveCount(1);
   await expect(page.locator('.prose')).toContainText(`Adam 怎样加 weight decay，见${TITLE}。`);

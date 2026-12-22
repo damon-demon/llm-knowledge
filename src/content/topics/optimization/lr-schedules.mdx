@@ -121,7 +121,7 @@ papers:
   - { title: "Same Loss, Same Noise, Opposite Schedules: Noise Structure and Optimizer Normalization Jointly Determine Whether Learning-Rate Cooldown Helps", arxiv: "2607.12360", year: 2026 }
   - { title: "Effective Learning Rate Governs Loss Dynamics in Language Model Pretraining", arxiv: "2608.24814", year: 2026 }
   - { title: "Balancing Early Performance Sacrifices with Long-Term Gains: Scaling Learning-Rate Warmup Duration Across Training Horizons", arxiv: "2609.33041", year: 2026 }
-related: [adamw-weight-decay, sgd-momentum-adam]
+related: [adamw-weight-decay, batch-size-noise-scale, sgd-momentum-adam]
 reviewed: false
 updated: 2026-12-22
 ---
@@ -136,7 +136,7 @@ import LrScheduleExplorer from '@/components/viz/LrScheduleExplorer';
 
 几种调度的差别在怎样降。余弦从预热结束就开始慢慢降，要事先定好总步数；线性降到 0 一路降到底，在凸的理论里它的最后一个迭代点有最坏情况下最优的误差界；WSD 一直用峰值，最后一小段才降，恒定段的检查点可以接着训，也可以随时衰减出一个模型；schedule-free 干脆不降，用迭代点的平均来压噪声。
 
-预热、衰减时 mid-training 换成什么数据，见「Mid-training 与退火：最后阶段喂什么数据」那一页。AdamW 的 weight decay 怎样跟着学习率调度变，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。Adam 的偏差修正和二次函数上的梯度下降，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。
+预热、衰减时 mid-training 换成什么数据，见「Mid-training 与退火：最后阶段喂什么数据」那一页。AdamW 的 weight decay 怎样跟着学习率调度变，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。Adam 的偏差修正和二次函数上的梯度下降，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。换 batch 时学习率、Adam 二阶矩的衰减率和 weight decay 怎样跟着变、临界 batch 是什么，见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页。
 
 ## 图示
 
