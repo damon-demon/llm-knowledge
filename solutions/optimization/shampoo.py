@@ -23,6 +23,8 @@ def _check_matrix(*mats):
     for X in mats:
         if np.ndim(X) != 2 or not np.all(np.isfinite(X)):
             raise ValueError(f'expected a finite 2-D matrix, got shape {np.shape(X)}')
+        if np.size(X) == 0:
+            raise ValueError(f'expected a non-empty matrix, got shape {np.shape(X)}')
 
 
 def _check_shape(X, shape, name):
@@ -35,16 +37,20 @@ def _check_lr(lr):
         raise ValueError(f'the learning rate must be a positive finite number, got {lr!r}')
 
 
-def _check_spd(A):
+def _check_sym(A):
     _check_matrix(A)
     if A.shape[0] != A.shape[1] or not np.allclose(A, A.T, rtol=0, atol=1e-12 * max(1.0, float(np.abs(A).max()))):
         raise ValueError(f'expected a symmetric square matrix, got shape {A.shape}')
+
+
+def _check_spd(A):
+    _check_sym(A)
     if np.linalg.eigvalsh(A).min() <= 0:
         raise ValueError('a negative power needs a positive definite matrix')
 
 
 def _check_adafactor(t, lr, eps1, eps2, d):
-    if not (_num(t) and t == int(t) and t >= 1):
+    if not (_num(t) and math.isfinite(t) and t == int(t) and t >= 1):
         raise ValueError(f'the step count starts at 1, got {t!r}')
     _check_lr(lr)
     for name, x in (('eps1', eps1), ('eps2', eps2)):
@@ -66,6 +72,8 @@ def _check_soap(lr, beta1, beta2, eps):
 # @region:main
 def mat_power(A, p):
     # @step:1 对称正定矩阵的 p 次幂，先做特征分解，每个特征值取 p 次幂
+    if not (_num(p) and math.isfinite(p)):
+        raise ValueError(f'the power must be a finite number, got {p!r}')
     _check_spd(A)
     lam, Q = np.linalg.eigh(A)
     return (Q * lam ** p) @ Q.T
@@ -136,7 +144,7 @@ def soap_factors(L, R, G, beta2):
 
 def eigenbasis(A):
     """对称矩阵的特征向量（按列），SOAP 的 QL、QR"""
-    _check_matrix(A)
+    _check_sym(A)
     return np.linalg.eigh(A)[1]
 
 
@@ -149,9 +157,9 @@ def state_floats(method, d_out, d_in, block=None):
     if method not in STATE:
         raise ValueError(f'method must be one of {STATE}, got {method!r}')
     for x in (d_out, d_in):
-        if not (_num(x) and x == int(x) and x >= 1):
+        if not (_num(x) and math.isfinite(x) and x == int(x) and x >= 1):
             raise ValueError(f'd_out and d_in must be positive integers, got {x!r}')
-    if block is not None and not (method == 'Shampoo' and _num(block) and block >= 1 and d_out % block == 0 and d_in % block == 0):
+    if block is not None and not (method == 'Shampoo' and _num(block) and math.isfinite(block) and block == int(block) and block >= 1 and d_out % block == 0 and d_in % block == 0):
         raise ValueError(f'blocking is for Shampoo with a block size dividing d_out and d_in, got {block!r}')
     if method == 'AdamW':
         return 2 * d_out * d_in

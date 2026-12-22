@@ -221,7 +221,7 @@ def test_figure_twins_match_the_typescript_readouts_with_the_same_guards():
             assert (state(2, r) / state(0, r) * 10**6).is_integer()
     # 写法和 omFmt、omPct 一样：toFixed 在两边一样近时取大的（0.0625、2.0625 是精确的中点，取 0.063、2.063）
     assert [figure_fmt(x) for x in (16, 10.00390625, 8.001953125, 0.00390625, 0.001953125, 8.375, 0.125, 0, 0.0625, 2.0625)] == ['16', '10.004', '8.002', '0.004', '0.002', '8.375', '0.125', '0', '0.063', '2.063']
-    assert [figure_pct(x) for x in (0.046875, 0.09375, 0.1875, 0.375, 0.75, 1)] == ['4.6875%', '9.375%', '18.75%', '37.5%', '75%', '100%']
+    assert [figure_pct(x) for x in (0, 0.046875, 0.09375, 0.1875, 0.375, 0.75, 1)] == ['0%', '4.6875%', '9.375%', '18.75%', '37.5%', '75%', '100%']
     # 守卫和 src/lib/opt-memory.ts 一样，数照 TypeScript 的 String 打印；开关和 r 接受 1.0、1024.0
     assert figure_readouts(1.0, 1024.0) == figure_readouts(1, 1024)
     for bad in (-1, 6, 2.5, float('nan'), True, np.True_):

@@ -78,12 +78,27 @@ def test_the_cubic_converges_to_uv_t_and_the_quintic_does_not():
     G = (U * s) @ V.T
     # 三次在 1 附近二次收敛，30 步以后离 UVᵀ 只剩舍入；容差 10⁻¹²，实测 5.6 × 10⁻¹⁶
     np.testing.assert_allclose(newton_schulz(G, CUBIC, 30), U @ V.T, rtol=0, atol=1e-12)
+    # 「推导」里本页算的带：p 在 σ ≈ 1.05 处最低（约 0.682），p 把 [最低值, p(最低值)] ≈ [0.682, 1.134] 映回它自己
+    a, b, c = QUINTIC
+    trough = math.sqrt((-3 * b + math.sqrt(9 * b * b - 20 * a * c)) / (10 * c))
+    lo = figure_poly(trough, 1)
+    hi = figure_poly(lo, 1)
+    assert (f'{trough:.2f}', f'{lo:.3f}', f'{hi:.3f}') == ('1.05', '0.682', '1.134')
+    img = [figure_poly(x, 1) for x in np.linspace(lo, hi, 4001)]
+    # 同一个多项式在区间里取 4001 个点，像的两端只差舍入；容差 10⁻¹²，实测下端高 2.2 × 10⁻⁸（取的点没正好落在最低点上）、上端差 0
+    assert lo - 1e-12 <= min(img) and max(img) <= hi + 1e-12
+    # 五次走 30 步以后停在这一段里：实测最小 0.68192、最大 1.13427，在精确的两端 0.68183、1.13436 之间；
+    # 三位小数的 [0.682, 1.134] 两头各往里收了一点，这两个值都在它外面一点，所以和精确的两端比
     sv = np.linalg.svd(newton_schulz(G, QUINTIC, 30), compute_uv=False)
-    assert sv.min() > 0.68 and sv.max() < 1.21
+    assert lo <= sv.min() and sv.max() <= hi
     assert np.abs(sv - 1).max() > 0.25
     # 精确的正交化正交：(UVᵀ)ᵀ(UVᵀ) = I；容差 10⁻¹²，实测 2.2 × 10⁻¹⁶
     O = newton_schulz(G, CUBIC, 30)
     np.testing.assert_allclose(O.T @ O, np.eye(6), rtol=0, atol=1e-12)
+    # 对比题里本页算的数：最小的 7.8 × 10⁻⁴ 五次走 6 步到 1.05；走 5 步时约 1.5 × 10⁻³ 以上的都到 0.68 以上（1.49 × 10⁻³ 不到），10⁻⁴ 只到 0.05 左右
+    assert figure_fmt(figure_iter(NORMED[0], 1, 6)) == '1.05'
+    assert min(figure_iter(x, 1, 5) for x in np.geomspace(1.51e-3, 1, 2001)) >= 0.68 > figure_iter(1.49e-3, 1, 5)
+    assert figure_fmt(figure_iter(1e-4, 1, 5)) == '0.048'
 
 
 def test_the_figure_matrix_after_five_steps():
@@ -231,11 +246,11 @@ def test_torch_muon_defaults_and_shape_checks():
     d = torch.optim.Muon([p]).defaults
     assert (d['lr'], d['weight_decay'], d['momentum'], d['nesterov'], d['ns_steps'], d['eps'], d['adjust_lr_fn']) == (1e-3, 0.1, 0.95, True, 5, 1e-7, None)
     assert tuple(d['ns_coefficients']) == QUINTIC
-    # 本文件的默认值和 torch 一样（学习率没有默认值）
+    # 本文件的默认值和 torch 2.12.0、2.15.0 一样（学习率没有默认值）
     W, buf = muon_step(np.ones((3, 4)), np.ones((3, 4)), np.zeros((3, 4)), 1e-3)
     W2, _ = muon_step(np.ones((3, 4)), np.ones((3, 4)), np.zeros((3, 4)), 1e-3, 0.95, True, 0.1, 'original', QUINTIC, 5, 1e-7)
     assert np.array_equal(W, W2)
-    # torch 不收不是二维的参数（norm 的增益、bias 这类一维的，要交给 AdamW）
+    # torch 2.12.0、2.15.0 不收不是二维的参数（norm 的增益、bias 这类一维的，要交给 AdamW）
     with pytest.raises(ValueError, match='Muon only supports 2D parameters'):
         torch.optim.Muon([torch.nn.Parameter(torch.zeros(5))])
     with pytest.raises(ValueError, match=r'^Muon only takes 2-D matrices, got shape \(5,\)$'):
@@ -259,7 +274,7 @@ def test_the_two_ways_of_scaling_the_learning_rate():
 
 
 def test_match_rms_adamw_gives_an_update_rms_of_0_2_lr():
-    # 2502.16982 v1 的引理 1：满秩的 UVᵀ 的均方根是 1/√max(A, B)；式 (4) 乘上 0.2√max(A, B)，更新的均方根就是 0.2η
+    # 2502.16982 v1 的引理 1：满秩的 UVᵀ 的均方根是 1/√max(d_out, d_in)；式 (4) 乘上 0.2√max(d_out, d_in)，更新的均方根就是 0.2η
     rng = np.random.default_rng(5)
     for shape in ((16, 4), (4, 16), (32, 32)):
         U, _ = np.linalg.qr(rng.standard_normal((shape[0], min(shape))))
@@ -276,7 +291,7 @@ def test_match_rms_adamw_gives_an_update_rms_of_0_2_lr():
 
 
 def test_the_sum_form_of_the_momentum_gives_the_same_step():
-    # 2502.16982 v1 的式 (1)（Nesterov 在脚注 1）和 torch 的文档写成 B ← βB + G、Nesterov 时 G + βB；torch 的代码是 B ← βB + (1 − β)G。
+    # 2502.16982 v1 的式 (1)（Nesterov 在脚注 1）和 torch 2.12.0、2.15.0 的文档写成 B ← βB + G、Nesterov 时 G + βB；torch 的代码是 B ← βB + (1 − β)G。
     # 两种写法的缓冲差一个固定的倍数 1/(1 − β)，Newton–Schulz 先除以 Frobenius 范数，一步一样；缓冲不一样
     rng = np.random.default_rng(8)
     shape = (4, 6)  # 宽的矩阵，学习率不放大
@@ -329,7 +344,7 @@ def test_muon_step_does_not_change_its_inputs_and_its_guards():
 
 
 def test_the_overhead_numbers_of_the_calc_answer():
-    # 一步 Newton–Schulz 在 n × n 上是三次矩阵乘，6n³ 次浮点运算；5 步 30n³。这个矩阵每步前向加反向约 6n²B（B 是一步的 token 数），比值 5n/B
+    # 一步 Newton–Schulz 在 d × d 上是三次矩阵乘，6d³ 次浮点运算；5 步 30d³。这个矩阵每步前向加反向约 6d²B（B 是一步的 token 数），比值 5d/B
     n = 4096
     for B, want in ((4e6, 0.00512), (5e5, 0.04096)):
         assert 30 * n**3 / (6 * n**2 * B) == pytest.approx(want, rel=1e-12)

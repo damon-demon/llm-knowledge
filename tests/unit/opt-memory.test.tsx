@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import OptMemoryExplorer, { OM_PARAMS, OptMemoryPlot } from '../../src/components/viz/OptMemoryExplorer';
 import { OM_BLOCK, OM_DIM, OM_FP32, OM_INIT, OM_MASTER, OM_OPTS, OM_PARTS, OM_RANKS, OMX, omBytes, omFmt, omPct, omReadouts, omSegments, omState, omTotal, omxX, omxY } from '../../src/lib/opt-memory';
 import { BYTES_PER_PARAM } from '../../src/lib/zero';
@@ -13,7 +13,7 @@ const parts = (opt: number, master: number, r: number) => {
 };
 
 describe('the bytes per parameter of six optimizers', () => {
-  it('the settings, the sliders’ start, and FP32 read from zero.ts', () => {
+  it('the settings, the sliders’ start, and FP32 read from zero.ts', async () => {
     expect(OM_PARTS).toEqual(['param', 'grad', 'master', 'm', 'v', 'extra']);
     expect(OM_OPTS).toEqual(['AdamW', '8-bit AdamW', 'GaLore', 'Lion / Muon', 'Adafactor', 'SGD']);
     expect(OM_RANKS).toEqual([128, 256, 512, 1024, 2048]);
@@ -23,6 +23,13 @@ describe('the bytes per parameter of six optimizers', () => {
     // zero-fsdp 的 16 字节：参数 2、梯度 2、优化器状态 12，本图的 AdamW 正好是它
     expect(BYTES_PER_PARAM).toEqual({ param: 2, grad: 2, optim: 12 });
     expect(omTotal(0, 0, 1024)).toBe(BYTES_PER_PARAM.param + BYTES_PER_PARAM.grad + BYTES_PER_PARAM.optim);
+    // 换一份 zero.ts：图跟着它走，说明是读出来的、不是另写的一份
+    vi.resetModules();
+    vi.doMock('../../src/lib/zero', () => ({ BYTES_PER_PARAM: { param: 3, grad: 5, optim: 24 } }));
+    const mocked = await import('../../src/lib/opt-memory');
+    expect([mocked.OM_FP32, mocked.omTotal(0, 0, 1024), mocked.omTotal(5, 1, 1024)]).toEqual([8, 32, 8]);
+    vi.doUnmock('../../src/lib/zero');
+    vi.resetModules();
   });
 
   it('every part of every bar with the FP32 master copy, at r = 1024', () => {
@@ -69,7 +76,7 @@ describe('the bytes per parameter of six optimizers', () => {
 
   it('the formats: at most three decimals for bytes, an exact percentage for ratios', () => {
     expect([16, 10.00390625, 8.001953125, 0.00390625, 0.001953125, 8.375, 0.125, 0].map(omFmt)).toEqual(['16', '10.004', '8.002', '0.004', '0.002', '8.375', '0.125', '0']);
-    expect([0.046875, 0.09375, 0.1875, 0.375, 0.75, 1].map(omPct)).toEqual(['4.6875%', '9.375%', '18.75%', '37.5%', '75%', '100%']);
+    expect([0, 0.046875, 0.09375, 0.1875, 0.375, 0.75, 1].map(omPct)).toEqual(['0%', '4.6875%', '9.375%', '18.75%', '37.5%', '75%', '100%']);
     for (const bad of [-1e-9, NaN, Infinity]) expect(() => omFmt(bad)).toThrow(`a non-negative finite number of bytes, got ${bad}`);
     for (const bad of [-1e-9, NaN, Infinity]) expect(() => omPct(bad)).toThrow(`a non-negative finite ratio, got ${bad}`);
   });
@@ -186,7 +193,7 @@ describe('OptMemoryPlot', () => {
     const html = renderToStaticMarkup(<OptMemoryExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="每个参数占几个字节：切换要不要 FP32 的主参数、拖动 GaLore 的 r，看六种优化器的显存账">');
     expect(html).toContain(
-      '<p class="omx__note">示意：按混合精度训练算，BF16 的参数和梯度各 2 字节，主参数和优化器状态按 FP32、每个数 4 字节，AdamW 合计 16 字节。8-bit AdamW 的 m、v 各 1 字节，每 2048 个数一个缩放，缩放按 FP32 算是本页的取法（论文没写缩放存成什么）。GaLore 和 Adafactor 的状态和矩阵的形状有关，这里按一个 4096 × 4096 的矩阵算：GaLore 存投影以后 r × 4096 的 m、v 和 4096 × r 的投影矩阵，都按 FP32；Adafactor 只存每行、每列一个二阶矩的均值，不带动量。Lion 和 Muon 只存一个动量（Muon 只用于隐藏层的二维矩阵，其余的参数用 AdamW，这里不算）；SGD 不带动量。激活值不在图里。图里的数都按这些设定精确算出。</p>',
+      '<p class="omx__note">示意：按混合精度训练算，BF16 的参数和梯度各 2 字节，主参数和优化器状态按 FP32、每个数 4 字节，AdamW 合计 16 字节。8-bit AdamW 的 m、v 各 1 字节，每 2048 个数一个缩放，缩放按 FP32 算是本页的取法（论文没写缩放存成什么）。GaLore 和 Adafactor 的状态和矩阵的形状有关，这里按一个 4096 × 4096 的矩阵算：GaLore 存投影以后 r × 4096 的 m、v 和 4096 × r 的投影矩阵，都按 FP32；Adafactor 的二阶矩只存每行、每列一个数，不带动量。Lion 和 Muon 只存一个动量（Muon 只用于隐藏层的二维矩阵，其余的参数用 AdamW，这里不算）；SGD 不带动量。激活值不在图里。图里的数都按这些设定精确算出。</p>',
     );
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['主参数', 'GaLore 的 r']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['FP32', '1024']);

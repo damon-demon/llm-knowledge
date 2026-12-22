@@ -1,10 +1,16 @@
 import math
+import re
 
 import numpy as np
 import pytest
 import torch
 
 from shampoo import STATE, adafactor_step, eigenbasis, mat_power, shampoo_step, soap_factors, soap_step, state_floats
+
+
+def _msg(text):
+    """报错的整句：守卫打印的是 repr，正则里转义"""
+    return f'^{re.escape(text)}$'
 
 
 def _spd(n, seed):
@@ -30,6 +36,11 @@ def test_mat_power_raises_each_eigenvalue():
         with pytest.raises(ValueError, match=f'^{msg}'):
             mat_power(bad, -0.25)
     mat_power(np.diag([1.0, 1e-9]), -0.25)
+    # 幂是有限的数：bool、NaN 和无穷大报错，0 能过（单位阵的特征分解再乘回来；容差 10⁻¹⁵，实测 0）
+    for bad, shown in ((True, 'True'), (np.True_, 'np.True_'), (float('nan'), 'nan'), (float('inf'), 'inf')):
+        with pytest.raises(ValueError, match=_msg(f'the power must be a finite number, got {shown}')):
+            mat_power(A, bad)
+    np.testing.assert_allclose(mat_power(np.eye(2), 0), np.eye(2), rtol=0, atol=1e-15)
 
 
 def _svd_power(A, p):
@@ -111,9 +122,15 @@ def test_shampoo_does_not_change_its_inputs_and_its_guards():
         shampoo_step(W, np.ones(4), L, R, 0.1)
     with pytest.raises(ValueError, match=r'^expected a finite 2-D matrix, got shape \(3, 4\)$'):
         shampoo_step(W, G * np.nan, L, R, 0.1)
-    for bad in (0, -0.1, float('inf'), True, np.True_):
-        with pytest.raises(ValueError, match=r'^the learning rate must be a positive finite number, got '):
+    for bad, shown in ((0, '0'), (-0.1, '-0.1'), (float('inf'), 'inf'), (float('nan'), 'nan'), (True, 'True'), (np.True_, 'np.True_'), (np.False_, 'np.False_')):
+        with pytest.raises(ValueError, match=_msg(f'the learning rate must be a positive finite number, got {shown}')):
             shampoo_step(W, G, L, R, bad)
+    # 空的矩阵报错，1 × 1 的能过
+    with pytest.raises(ValueError, match=r'^expected a non-empty matrix, got shape \(0, 3\)$'):
+        shampoo_step(np.ones((0, 3)), np.ones((0, 3)), np.eye(0), np.eye(3), 0.1)
+    W1, L1, R1 = shampoo_step(np.ones((1, 1)), np.full((1, 1), 2.0), np.zeros((1, 1)), np.zeros((1, 1)), 0.1)
+    # L = R = 4，一步是 1 − 0.1 × 4^(−1/4) × 2 × 4^(−1/4) = 0.9；容差 10⁻¹⁵，实测 0
+    np.testing.assert_allclose(W1, [[0.9]], rtol=0, atol=1e-15)
 
 
 def test_adafactor_matches_torch_in_float64():
@@ -151,6 +168,20 @@ def test_adafactor_defaults_and_what_it_stores():
     assert np.array_equal(W, W2)
     # d_out × d_in 的矩阵只存 d_out + d_in 个数
     assert r.shape == (2, 1) and c.shape == (1, 3) and state_floats('Adafactor', 2, 3) == 5
+    # ε₁ = ε₂ = 1：两个下限都起作用（RMS(W) 约 0.3 < ε₂），ε₁ 放错地方或 ε₁、ε₂ 写死都对不上 torch
+    for shape in ((6, 4), (4, 6), (5, 5)):
+        rng = np.random.default_rng(7)
+        W0 = 0.3 * rng.standard_normal(shape)
+        p = torch.nn.Parameter(torch.tensor(W0, dtype=torch.float64))
+        opt = torch.optim.Adafactor([p], eps=(1.0, 1.0))
+        W, r, c = W0, np.zeros((shape[0], 1)), np.zeros((1, shape[1]))
+        for t in range(1, 21):
+            g = rng.standard_normal(shape)
+            p.grad = torch.tensor(g, dtype=torch.float64)
+            opt.step()
+            W, r, c = adafactor_step(W, g, r, c, t, eps1=1.0, eps2=1.0)
+            # 容差 10⁻¹²，实测 1.1 × 10⁻¹⁶（两个版本一样）
+            np.testing.assert_allclose(W, p.detach().numpy(), rtol=0, atol=1e-12)
 
 
 def test_a_rank_one_second_moment_is_recovered_exactly():
@@ -203,18 +234,22 @@ def test_adafactor_guards_and_inputs():
         adafactor_step(W, G, c, c, 1)
     with pytest.raises(ValueError, match=r'^c must have shape \(1, 3\), got \(2, 1\)$'):
         adafactor_step(W, G, r, r, 1)
-    for bad in (0, 1.5, True, np.True_):
-        with pytest.raises(ValueError, match=r'^the step count starts at 1, got '):
+    for bad, shown in ((0, '0'), (1.5, '1.5'), (float('inf'), 'inf'), (float('nan'), 'nan'), (True, 'True'), (np.True_, 'np.True_'), (np.False_, 'np.False_')):
+        with pytest.raises(ValueError, match=_msg(f'the step count starts at 1, got {shown}')):
             adafactor_step(W, G, r, c, bad)
-    for bad in (0, -1e-30, float('inf')):
-        with pytest.raises(ValueError, match=r'^eps1 must be a positive finite number, got '):
+    for bad, shown in ((0, '0'), (-1e-30, '-1e-30'), (float('inf'), 'inf'), (float('nan'), 'nan'), (True, 'True'), (np.True_, 'np.True_'), (np.False_, 'np.False_')):
+        with pytest.raises(ValueError, match=_msg(f'eps1 must be a positive finite number, got {shown}')):
             adafactor_step(W, G, r, c, 1, eps1=bad)
-        with pytest.raises(ValueError, match=r'^eps2 must be a positive finite number, got '):
+        with pytest.raises(ValueError, match=_msg(f'eps2 must be a positive finite number, got {shown}')):
             adafactor_step(W, G, r, c, 1, eps2=bad)
-    for bad in (0.999, float('inf')):
-        with pytest.raises(ValueError, match=r'^the clipping threshold d must be a finite number >= 1, got '):
+    for bad, shown in ((0.999, '0.999'), (float('inf'), 'inf'), (float('nan'), 'nan'), (True, 'True'), (np.True_, 'np.True_'), (np.False_, 'np.False_')):
+        with pytest.raises(ValueError, match=_msg(f'the clipping threshold d must be a finite number >= 1, got {shown}')):
             adafactor_step(W, G, r, c, 1, d=bad)
     adafactor_step(W, G, r, c, 1, d=1)
+    # 空的矩阵报错，1 × 1 的能过
+    with pytest.raises(ValueError, match=r'^expected a non-empty matrix, got shape \(0, 3\)$'):
+        adafactor_step(np.ones((0, 3)), np.ones((0, 3)), np.zeros((0, 1)), np.zeros((1, 3)), 1)
+    adafactor_step(np.ones((1, 1)), np.ones((1, 1)), np.zeros((1, 1)), np.zeros((1, 1)), 1)
 
 
 def _adam_no_bc(W, G, M, V, lr, b1, b2, eps):
@@ -225,7 +260,7 @@ def _adam_no_bc(W, G, M, V, lr, b1, b2, eps):
 
 
 def test_soap_with_the_identity_basis_is_adam():
-    # 2409.11321 §4.1：QL、QR 都固定成单位阵就回到 Adam
+    # 2409.11321 §4.1：QL、QR 都固定成单位阵就回到 Adam；算法 3 不写偏差修正，所以是没有偏差修正的 Adam
     rng = np.random.default_rng(8)
     W, M, V = rng.standard_normal((3, 5)), np.zeros((3, 5)), np.zeros((3, 5))
     Wa, Ma, Va = W.copy(), M.copy(), V.copy()
@@ -246,9 +281,9 @@ def test_soap_is_adam_in_the_rotated_coordinates_on_both_sides():
     Wr, Mr, Vr = QL.T @ W @ QR, np.zeros((4, 3)), np.zeros((4, 3))
     for _ in range(20):
         G = rng.standard_normal((4, 3))
-        W, M, V = soap_step(W, G, M, V, QL, QR, 0.02, 0.95, 0.95, 1e-8)
-        Wr, Mr, Vr = _adam_no_bc(Wr, QL.T @ G @ QR, Mr, Vr, 0.02, 0.95, 0.95, 1e-8)
-        # 几次正交矩阵的乘法，20 步累计在 10⁻¹⁵ 量级；容差 10⁻¹²，权重实测 8.9 × 10⁻¹⁶、二阶矩 0、动量 1.7 × 10⁻¹⁶
+        W, M, V = soap_step(W, G, M, V, QL, QR, 0.02, 0.95, 0.95, 1e-3)
+        Wr, Mr, Vr = _adam_no_bc(Wr, QL.T @ G @ QR, Mr, Vr, 0.02, 0.95, 0.95, 1e-3)
+        # 几次正交矩阵的乘法，20 步累计在 10⁻¹⁵ 量级；容差 10⁻¹²，权重实测 6.7 × 10⁻¹⁶、二阶矩 0、动量 1.7 × 10⁻¹⁶
         np.testing.assert_allclose(QL.T @ W @ QR, Wr, rtol=0, atol=1e-12)
         np.testing.assert_allclose(V, Vr, rtol=0, atol=1e-12)
         # 动量存在原来的坐标里
@@ -288,10 +323,13 @@ def test_soap_factors_and_basis():
     np.testing.assert_allclose(Q.T @ Q, np.eye(3), rtol=0, atol=1e-12)
     D = Q.T @ L @ Q
     np.testing.assert_allclose(D - np.diag(np.diag(D)), 0, rtol=0, atol=1e-12)
-    for bad in (1, -0.1, True):
-        with pytest.raises(ValueError, match=r'^beta2 must be in \[0, 1\), got '):
+    for bad, shown in ((1, '1'), (-0.1, '-0.1'), (float('nan'), 'nan'), (True, 'True'), (False, 'False'), (np.True_, 'np.True_'), (np.False_, 'np.False_')):
+        with pytest.raises(ValueError, match=_msg(f'beta2 must be in [0, 1), got {shown}')):
             soap_factors(np.eye(3), np.eye(5), G, bad)
     soap_factors(np.eye(3), np.eye(5), G, 0)
+    # 不对称的矩阵报错：eigh 只读下三角，会悄悄给出另一个矩阵的基
+    with pytest.raises(ValueError, match=r'^expected a symmetric square matrix, got shape \(2, 2\)$'):
+        eigenbasis(np.array([[1.0, 2.0], [0.0, 1.0]]))
 
 
 def test_soap_guards_and_inputs():
@@ -305,14 +343,14 @@ def test_soap_guards_and_inputs():
         soap_step(W, G, M, V, QR, QR, 0.1, 0.9, 0.99, 1e-8)
     with pytest.raises(ValueError, match=r'^QR must have shape \(3, 3\), got \(2, 2\)$'):
         soap_step(W, G, M, V, QL, QL, 0.1, 0.9, 0.99, 1e-8)
-    for bad in (1, -0.1, True, np.True_):
-        with pytest.raises(ValueError, match=r'^beta1 must be in \[0, 1\), got '):
+    for bad, shown in ((1, '1'), (-0.1, '-0.1'), (float('nan'), 'nan'), (True, 'True'), (False, 'False'), (np.True_, 'np.True_'), (np.False_, 'np.False_')):
+        with pytest.raises(ValueError, match=_msg(f'beta1 must be in [0, 1), got {shown}')):
             soap_step(W, G, M, V, QL, QR, 0.1, bad, 0.99, 1e-8)
-        with pytest.raises(ValueError, match=r'^beta2 must be in \[0, 1\), got '):
+        with pytest.raises(ValueError, match=_msg(f'beta2 must be in [0, 1), got {shown}')):
             soap_step(W, G, M, V, QL, QR, 0.1, 0.9, bad, 1e-8)
     soap_step(W, G, M, V, QL, QR, 0.1, 0, 0, 1e-8)
-    for bad in (0, float('inf')):
-        with pytest.raises(ValueError, match=r'^eps must be a positive finite number, got '):
+    for bad, shown in ((0, '0'), (float('inf'), 'inf'), (float('nan'), 'nan'), (True, 'True'), (np.True_, 'np.True_'), (np.False_, 'np.False_')):
+        with pytest.raises(ValueError, match=_msg(f'eps must be a positive finite number, got {shown}')):
             soap_step(W, G, M, V, QL, QR, 0.1, 0.9, 0.99, bad)
 
 
@@ -333,11 +371,16 @@ def test_the_state_numbers_of_the_calc_answer():
     # 一次特征分解的计算量约是边长的三次方：不切块要算 4096³ + 16384³，切成 64 块 1024 × 1024 要 64 × 2 × 1024³，是前者的 1/32.5
     assert (4096**3 + 16384**3) / (64 * 2 * 1024**3) == 32.5
     for bad in ('Lion', 'adamw'):
-        with pytest.raises(ValueError, match=r'^method must be one of '):
+        with pytest.raises(ValueError, match=_msg(f"method must be one of ('AdamW', 'Adafactor', 'Shampoo', 'SOAP', 'Muon'), got {bad!r}")):
             state_floats(bad, 2, 2)
-    for bad in (0, 2.5, True, np.True_):
-        with pytest.raises(ValueError, match=r'^d_out and d_in must be positive integers, got '):
+    for bad, shown in ((0, '0'), (2.5, '2.5'), (float('inf'), 'inf'), (float('nan'), 'nan'), (True, 'True'), (np.True_, 'np.True_'), (np.False_, 'np.False_')):
+        with pytest.raises(ValueError, match=_msg(f'd_out and d_in must be positive integers, got {shown}')):
             state_floats('AdamW', bad, 2)
-    for kw in ({'method': 'AdamW', 'block': 2}, {'method': 'Shampoo', 'block': 3}, {'method': 'Shampoo', 'block': 0}):
-        with pytest.raises(ValueError, match=r'^blocking is for Shampoo with a block size dividing d_out and d_in, got '):
-            state_floats(kw['method'], 4, 4, block=kw['block'])
+        with pytest.raises(ValueError, match=_msg(f'd_out and d_in must be positive integers, got {shown}')):
+            state_floats('AdamW', 2, bad)
+    # 5 × 5 切成 2.5 的块：能整除，但块的边长不是整数
+    for method, n, block, shown in (('AdamW', 4, 2, '2'), ('Shampoo', 4, 3, '3'), ('Shampoo', 4, 0, '0'), ('Shampoo', 5, 2.5, '2.5'), ('Shampoo', 4, float('inf'), 'inf'), ('Shampoo', 4, True, 'True'), ('Shampoo', 4, np.False_, 'np.False_')):
+        with pytest.raises(ValueError, match=_msg(f'blocking is for Shampoo with a block size dividing d_out and d_in, got {shown}')):
+            state_floats(method, n, n, block=block)
+    # 接受的一侧：1 × 1 的矩阵，边长 1 的块
+    assert state_floats('AdamW', 1, 1) == 2 and state_floats('Shampoo', 4, 4, block=1) == 32

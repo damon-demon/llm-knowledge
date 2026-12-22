@@ -120,7 +120,7 @@ export default function OptMemoryExplorer() {
         <>
           <OptMemoryPlot master={w} r={OM_RANKS[r]} />
           <p className="omx__note">
-            示意：按混合精度训练算，BF16 的参数和梯度各 2 字节，主参数和优化器状态按 FP32、每个数 4 字节，AdamW 合计 16 字节。8-bit AdamW 的 m、v 各 1 字节，每 2048 个数一个缩放，缩放按 FP32 算是本页的取法（论文没写缩放存成什么）。GaLore 和 Adafactor 的状态和矩阵的形状有关，这里按一个 4096 × 4096 的矩阵算：GaLore 存投影以后 r × 4096 的 m、v 和 4096 × r 的投影矩阵，都按 FP32；Adafactor 只存每行、每列一个二阶矩的均值，不带动量。Lion 和 Muon 只存一个动量（Muon 只用于隐藏层的二维矩阵，其余的参数用 AdamW，这里不算）；SGD 不带动量。激活值不在图里。图里的数都按这些设定精确算出。
+            示意：按混合精度训练算，BF16 的参数和梯度各 2 字节，主参数和优化器状态按 FP32、每个数 4 字节，AdamW 合计 16 字节。8-bit AdamW 的 m、v 各 1 字节，每 2048 个数一个缩放，缩放按 FP32 算是本页的取法（论文没写缩放存成什么）。GaLore 和 Adafactor 的状态和矩阵的形状有关，这里按一个 4096 × 4096 的矩阵算：GaLore 存投影以后 r × 4096 的 m、v 和 4096 × r 的投影矩阵，都按 FP32；Adafactor 的二阶矩只存每行、每列一个数，不带动量。Lion 和 Muon 只存一个动量（Muon 只用于隐藏层的二维矩阵，其余的参数用 AdamW，这里不算）；SGD 不带动量。激活值不在图里。图里的数都按这些设定精确算出。
           </p>
         </>
       )}

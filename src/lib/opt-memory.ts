@@ -5,7 +5,7 @@ import { BYTES_PER_PARAM } from './zero';
  * AdamW 合计 2 + 2 + 4 + 4 + 4 = 16，和 src/lib/zero.ts 的 BYTES_PER_PARAM（参数 2、梯度 2、优化器状态 12）一致，这里直接读它、不另写一份。
  * 8-bit AdamW（2110.02861）的 m、v 各 1 字节，每 2048 个数一个缩放；论文没写缩放存成什么，这里按 FP32 算（本页的取法）。
  * GaLore（2403.03507）和 Adafactor 的状态和矩阵的形状有关，这里按一个 4096 × 4096 的矩阵算：GaLore 存投影以后 r × 4096 的 m、v 和 4096 × r 的投影矩阵（都按 FP32），
- * Adafactor 只存每行、每列一个二阶矩的均值，不带动量。Lion 和 Muon 只存一个动量；SGD 不带动量，什么状态都不存。
+ * Adafactor 的二阶矩只存每行、每列一个数（论文存和，torch 2.12.0、2.15.0 的 torch.optim.Adafactor 存均值），不带动量。Lion 和 Muon 只存一个动量；SGD 不带动量，什么状态都不存。
  */
 export type OmPart = 'param' | 'grad' | 'master' | 'm' | 'v' | 'extra';
 export const OM_PARTS: readonly OmPart[] = ['param', 'grad', 'master', 'm', 'v', 'extra'];

@@ -59,7 +59,8 @@ test('every slider track is wider than 100px, every name and value fits, and the
   for (const [a, v] of [['data-method', '1'], ['data-k', '5']] as const) await expect(box, a).toHaveAttribute(a, v);
   expect(await reads(fig)).toEqual([...QUINTIC, '0.37', '1.16', '0.63']);
   await expect(title).toHaveText('走 5 步以后的 16 个奇异值');
-  await expect(fig.locator('.nsx__row-read[data-hl="iter"]')).toContainText('走 5 步以后：最小 ');
+  // 正则不折叠空白：步数和「步」之间是不换行的空格
+  await expect(fig.locator('.nsx__row-read[data-hl="iter"]')).toContainText(/走 5\u00a0步以后：最小 /);
   // 7 步以后读数停住（对比题和图示一节读的数）
   await to(fig, '步数 k', 7);
   await expect(box).toHaveAttribute('data-k', '7');
@@ -174,19 +175,22 @@ test('the code is the 手撕 of the page, the page has six questions, and the co
   await expect(body).toContainText('在图上看。');
   for (const s of [
     '默认是五次、5 步，除以 Frobenius 范数 1.29 以后奇异值从',
-    '走 5 步以后最小 0.37、最大 1.16，离 1 最远 0.63',
+    '到 0.78，走 5 步以后最小 0.37、最大 1.16，离 1 最远 0.63',
     '拖到 7 步，最小 0.68、最大 1.13，离 1 最远 0.32，再拖到 10 步也是这三个数',
     '最大 1.00，离 1 最远 0.99；拖到 10 步，最小 0.045，离 1 最远还是 0.96',
     '离 1 最远 1.00；走 1 步',
     '处到 1.20、在 1 处是 0.701，三次的在 1 处正好是 1',
     '离 1 最远约 0.32',
     '最后在 0.68 到 1.13 之间来回',
+    '，三次走 10 步只到 0.045，五次走 5 步到 0.37、走 6 步到 1.05；五次走 5 步能把归一化以后大于约',
+    '的奇异值都推到 0.68 以上，',
+    '只到 0.05 左右（本页算的）',
   ])
     await expect(body, s).toContainText(s);
   // 答案里用 KaTeX 写的图上的数
-  for (const s of ['7.8\\times10^{-4}', '5.9\\times10^{-3}', '2.7\\times10^{-3}', '1.2\\times10^{-3}', '\\sigma \\approx 0.55', 'p^\\prime(0) = 1.5', 'p(1) = 1', 'p^\\prime(0) = 3.4445', 'p(1) = 0.701']) await tex(body, s);
+  for (const s of ['7.8\\times10^{-4}', '5.9\\times10^{-3}', '2.7\\times10^{-3}', '1.2\\times10^{-3}', '\\sigma \\approx 0.55', 'p^\\prime(0) = 1.5', 'p(1) = 1', 'p^\\prime(0) = 3.4445', 'p(1) = 0.701', '1.5\\times10^{-3}']) await tex(body, s);
   const calc = page.locator('#interview .qi[data-qid="muon-calc"]');
-  for (const s of ['时是 0.51%', '时是 4.1%（本页算的）', '时是 0.7%', '时是 0.5%', '约 52% 的训练算力', '从 0.1B 的 1.4 倍降到 1.2B 的 1.1 倍', '约 1.3 倍，最高 1.4 倍', '直接用 AdamW 调好的学习率和 weight decay']) await expect(calc, s).toContainText(s);
+  for (const s of ['时是 0.51%', '时是 4.1%（本页算的）', '时是 0.7%', '时是 0.5%', '约 52% 的训练算力', '（不算嵌入）', '按拟合的缩放律比，图 1a 里', '不算每步多出来的计算', '从 0.1B 的 1.4 倍降到 1.2B 的 1.1 倍', '约 1.3 倍，最高 1.4 倍', '直接用 AdamW 调好的学习率和 weight decay']) await expect(calc, s).toContainText(s);
   for (const s of ['6d^3', '30d^3', '30d^3/(6d^2B) = 5d/B', '2(2d_{\\text{in}}d_{\\text{out}}^2 + d_{\\text{out}}^3)', 'B = 4\\times10^6', 'B = 5\\times10^5', 'd = 768', 'B = 524288', 'd = 16384', 'B = 1.6\\times10^7', '1/\\sqrt{\\max(d_{\\text{out}}, d_{\\text{in}})}', '0.2\\times64 = 12.8', '0.2\\eta', '\\eta/64', '8\\times10^{-4}', '9\\times10^{-4}']) await tex(calc, s);
   const ns = page.locator('#interview .qi[data-qid="muon-ns"]');
   for (const s of ['Frobenius 范数是 1.29，最大的奇异值只剩 0.78', '图里走 7 步以后读数停在最小 0.68、最大 1.13', '只走 5 步就够了', '774M', '是 3.340，Keller Jordan 的系数是 3.398', '2.913 对 2.921', '本页没有核对它们的设定']) await expect(ns, s).toContainText(s);
@@ -195,7 +199,7 @@ test('the code is the 手撕 of the page, the page has six questions, and the co
   for (const s of ['似乎推不出来，是经验', '（本页的测试核对了）', '32B 激活 / 1.04T 总参', '15.5T token', '最大 logit 很快超过 1000', '写明是一个假设', '2.15.0 的文档也这样建议：Muon 是给隐藏层的二维参数用的', '用不用要看任务（本页的读法）']) await expect(which, s).toContainText(s);
   for (const s of ['\\tau = 100', '\\gamma_j = \\tau/S_{\\max}^j', '\\sqrt{\\gamma_j}', '0.2\\sqrt{\\max(d_{\\text{out}}, d_{\\text{in}})}']) await tex(which, s);
   const steep = page.locator('#interview .qi[data-qid="muon-steepest"]');
-  for (const s of ['（本页的测试核对了）', '这是推测，博客没有证明', '（本页的读法）', '代码是 buf.lerp_(grad, 1 - momentum)']) await expect(steep, s).toContainText(s);
+  for (const s of ['（本页的测试核对了）', '这是推测，博客没有证明', '（本页的读法）', '代码是 buf.lerp_(grad, 1 - momentum)', '不累积的 Shampoo，并注明这个说法出自 Rohan Anil 2024 年的一条帖子。']) await expect(steep, s).toContainText(s);
   for (const s of ['\\eta = 10^{-3}', '\\lambda = 0.1', '\\beta = 0.95', '1/(1-\\beta)', '(\\operatorname{tr}\\Sigma/h)']) await tex(steep, s);
   const article = page.locator('.prose');
   for (const s of [
@@ -206,9 +210,18 @@ test('the code is the 手撕 of the page, the page has six questions, and the co
     '除以 Frobenius 范数 1.29 以后是',
     '默认是五次、5 步，最小的奇异值到 0.37、最大的到 1.16；拖到 7 步，最小 0.68、最大 1.13，再往后读数不变',
     '大的已经是 1.00；拖到 10 步，最小的也只到 0.045',
+    '到 0.78，就是右边底下的 16 条短线',
+    '处到最高约 1.20、在',
+    '处到最低约 0.68；',
+    '奇异值涨上来以后就在 0.68 和 1.13 之间来回',
+    '这些都是 16 个按式子取的奇异值在 float64 里精确算的示意。',
+    '对比题里本页算的数，图里那个矩阵',
+    '只用 numpy、math 和标准库的 numbers、decimal（守卫判断数和打印数时用）。',
   ])
     await expect(article, s).toContainText(s);
-  for (const s of ['7.8\\times10^{-4}', '5.9\\times10^{-3}', '10^{-3}', 'p(1) = 0.701', '\\sigma \\approx 0.55', '\\sigma \\approx 1.05']) await tex(article, s);
+  for (const s of ['7.8\\times10^{-4}', '5.9\\times10^{-3}', '10^{-3}', 'p(1) = 0.701', '\\sigma \\approx 0.55', '\\sigma \\approx 1.05', '[0.682, 1.134]', 'p(0.682)']) await tex(article, s);
+  // 这一段在「推导」和测试那一段各写一次，两处都要在
+  await expect(article.locator('annotation[encoding="application/x-tex"]', { hasText: '[0.682, 1.134]' }), 'band').toHaveCount(2);
   // 速览的三个数
   await expect(page.locator('#overview .stat__v')).toHaveText(['3.4445', '0.2', '0.51%']);
   // 2026 年 6 月以后的论文只在答案里，速览、正文和图里都没有
@@ -265,7 +278,7 @@ test('the current curves take the accent, the other method the muted dashes, the
     for (const k of ['norm', 'poly', 'iter']) await expect(row(k), scheme).toHaveCSS('background-color', CLEAR);
     const pairs = (want: readonly string[]) => Promise.all(PAIRS.map((p, i) => expect(fig.locator(`.nsx__pair--${p}`), `${scheme} ${p}`).toHaveCSS('opacity', want[i])));
     await pairs(['1', '1', '1', '1']);
-    // 真的用指针指着左边的曲线：它变成 2.5px 的 --link-hl，透明的粗线 12px、只在描边上接指针，第二行读数有底色
+    // 真的用指针指着左边的曲线：它变成 2.5px 的 --link-hl，透明的粗线 12px、两头是圆的、只在描边上接指针，第二行读数有底色
     const hit = fig.locator('.nsx__poly polyline.nsx__hitline');
     await pointAtLine(page, hit, 60, mobile);
     await expect(fig.locator('.nsx__poly'), scheme).toHaveAttribute('data-hl-on', '');
@@ -277,6 +290,7 @@ test('the current curves take the accent, the other method the muted dashes, the
     await expect(hit, scheme).toHaveCSS('stroke', CLEAR);
     await expect(hit, scheme).toHaveCSS('stroke-width', '12px');
     await expect(hit, scheme).toHaveCSS('pointer-events', 'stroke');
+    for (const h of [hit, fig.locator('.nsx__norm line.nsx__hitline')]) await expect(h, scheme).toHaveCSS('stroke-linecap', 'round');
     await expect(row('poly'), scheme).not.toHaveCSS('background-color', CLEAR);
     await expect(row('iter'), scheme).toHaveCSS('background-color', CLEAR);
     await pairs(['1', '0.25', '0.25', '0.25']);
@@ -295,6 +309,7 @@ test('the current curves take the accent, the other method the muted dashes, the
     await expect(iter, scheme).toHaveCSS('stroke-width', '2.5px');
     await expect(dots.first(), scheme).toHaveCSS('fill', hl);
     await expect(dots.last(), scheme).toHaveCSS('stroke', text);
+    await expect(dots.last(), scheme).toHaveCSS('stroke-width', '1px');
     expect(await style(poly, 'stroke'), scheme).toBe(accent);
     expect(await style(rug.first(), 'stroke'), scheme).toBe(text);
     for (const l of await exact.all()) expect(await style(l, 'stroke'), scheme).toBe(text);

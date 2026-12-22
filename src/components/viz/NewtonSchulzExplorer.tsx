@@ -140,7 +140,7 @@ export function NewtonSchulzPlot({ method, k }: { method: number; k: number }) {
           <b data-v="p1">{rd.p1}</b>
         </p>
         <p className="nsx__row-read" data-hl="iter">
-          {`走 ${k} 步以后：最小 `}
+          {`走 ${k}\u00a0步以后：最小 `}
           <b data-v="min">{rd.min}</b>
           {'，最大 '}
           <b data-v="max">{rd.max}</b>

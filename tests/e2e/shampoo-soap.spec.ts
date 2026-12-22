@@ -60,11 +60,11 @@ test('the page has five questions without a 手撕 question, shows the optional 
   await expect(page.locator('#overview .stat__v')).toHaveText(['−1/4', '32 KiB', '40%']);
   const cmp = page.locator('#interview .qi[data-qid="shampoo-compare"]');
   await expect(cmp.locator('.qi__q')).toContainText(/^对照本页「图示」一节，/);
-  for (const t of ['AdamW 128 MiB，Adafactor 32 KiB，Shampoo 128 MiB', '384 MiB，Muon 64 MiB', 'Adafactor 只有 AdamW 的 1/4096', 'SOAP 是 AdamW 的 3 倍', '1802.09568 v2 隔 20 到 100 步', '主要实验取 10', '在 520M 以下约快 1.3 倍，1.2B 时只剩约 1.1 倍', '（本页的读法）', '在图上看。'])
+  for (const t of ['AdamW 128 MiB，Adafactor 32 KiB，Shampoo 128 MiB', '384 MiB，Muon 64 MiB', 'Adafactor 只有 AdamW 的 1/4096', 'SOAP 是 AdamW 的 3 倍', '1802.09568 v2 隔 20 到 100 步', '主要实验取 10', '在 520M 以下约快 1.3 倍，1.2B 时只剩约 1.1 倍', '（本页的读法）', '在图上看。', '用 Newton–Schulz 把动量（Nesterov 时是它和梯度的插值）换成奇异值大都接近 1 的矩阵。'])
     await expect(cmp, t).toContainText(t);
   await tex(cmp, '4096\\times4096');
   const calc = page.locator('#interview .qi[data-qid="shampoo-calc"]');
-  for (const t of ['1 PiB', '128 MiB', '32 KiB', '384 MiB，是 AdamW 的 3 倍', '64 MiB（本页算的）', '是 AdamW 的 2.125 倍', '正好和 AdamW 一样', '1/32.5（本页算的）', '1024、2048、4096、8192', '文档写 weight_decay 默认 1e-2，代码是 0.0', '第 1 步是 0'])
+  for (const t of ['1 PiB', '128 MiB', '32 KiB', '384 MiB，是 AdamW 的 3 倍', '64 MiB（本页算的）', '是 AdamW 的 2.125 倍', '正好和 AdamW 一样', '1/32.5（本页算的）', '1024、2048、4096、8192', '2309.06497 v1 §4.2.1 说', '文档写 weight_decay 默认 1e-2，代码是 0.0', '第 1 步是 0'])
     await expect(calc, t).toContainText(t);
   for (const s of ['4096^4 = 2^{48}', '2\\times4096^2', '4096 + 4096 = 8192', '6\\times4096^2', '4096^2 + 16384^2', '64\\times2\\times1024^2', '4096^3 + 16384^3', '64\\times2\\times1024^3', '2\\times4096\\times16384', '\\hat\\beta_{2,t} = 1 - t^{-0.8}', '\\rho_t = \\min(10^{-2}, 1/\\sqrt t)', '\\epsilon_2 = 10^{-3}', '\\epsilon_1 = 10^{-30}', 'd = 1', '2d_{\\text{out}}^2 + 2d_{\\text{in}}^2 + 3d_{\\text{out}}d_{\\text{in}}'])
     await tex(calc, s);
@@ -74,7 +74,7 @@ test('the page has five questions without a 手撕 question, shows the optional 
   for (const s of ['4096^4 = 2^{48}', '-1/(2k)', 'U\\Sigma^{-1/2}\\Sigma\\Sigma^{-1/2}V^\\top = UV^\\top', '\\sigma/\\sqrt{\\sigma^2 + \\epsilon_0}', '\\epsilon_0 \\to 0'])
     await tex(kron, s);
   const soap = page.locator('#interview .qi[data-qid="shampoo-soap"]');
-  for (const t of ['360m、660m', '降低 40% 以上', '降低 35% 以上', '两项都降低约 20%', '比 AdamW 迭代次数降低 25%、比 Shampoo 约 10%', '作者说是初步的分析', '（本页的测试核对了，次幂取', '只在一边转的版本升高得更多', '和 Shampoo 持平或略好'])
+  for (const t of ['360m、660m', '降低 40% 以上', '降低 35% 以上', '两项都降低约 20%', '比 AdamW 迭代次数降低 25%、比 Shampoo 约 10%', '作者说是初步的分析', '（本页的测试核对了，次幂取', '只在一边转的版本升高得更多', '和 Shampoo 持平或略好', '都是单位阵时就是没有偏差修正的 Adam（本页的测试核对了）'])
     await expect(soap, t).toContainText(t);
   for (const s of ['f = 10', 'f = 80', '\\sqrt{\\operatorname{tr}L}', '\\sqrt{\\lambda_i\\mu_j/\\operatorname{tr}L}', '\\lambda_i\\mu_j/\\sum_i\\lambda_i'])
     await tex(soap, s);
@@ -98,10 +98,19 @@ test('the page has five questions without a 手撕 question, shows the optional 
     '下的最速下降和范数视角，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。',
     '和偏差修正，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。',
     '（三种形状、四组设置）',
+    '是形状相容的任意矩阵），',
+    '是单位阵，',
+    '一样，不标步数时写',
+    '是逐元素取最大绝对值的范数。',
+    '两种写法里第',
+    '两个下限都起作用（',
+    '整句核对报错，np.True_、np.False_ 也拒绝，空矩阵、不对称的矩阵、非有限的幂、步数、d_out 和 d_in、不是整数的块都报错',
   ])
     await expect(prose, t).toContainText(t);
+  for (const s of ['W_{t+1} = W_t - \\dots', 'W_t = W_{t-1} - \\dots']) await tex(prose, s);
   for (const id of ['2610.18695', '2611.16905', '2612.27616']) {
     await expect(prose, id).not.toContainText(id);
+    await expect(page.locator('#overview'), id).not.toContainText(id);
     await expect(page.locator('#interview'), id).toContainText(id);
   }
 });

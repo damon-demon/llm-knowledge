@@ -9,7 +9,7 @@
 | 知识点 | order | 图 | 手撕 | 题数 |
 |---|---|---|---|---|
 | `muon`（Muon 与 MuonClip：Newton–Schulz 正交化） | 4 | Explorable（`NewtonSchulzExplorer`）：16 个奇异值从 $10^{-3}$ 到 1 的矩阵，除以 Frobenius 范数以后，一步的多项式 $p(\sigma)$（左）和走 $k$ 步以后的 16 个奇异值（右，对数轴，精确的正交化是 1 处的点线）；滑块「方法」（三次、五次）和「步数 k」（0 到 10） | 必做，NumPy + CPU 上的 `torch`：`muon.py`（`newton_schulz`、`muon_step`；测试对 `torch` 2.12.0、2.15.0 的 `torch.optim.Muon`；region 外是图的孪生） | 6 |
-| `shampoo-soap`（Shampoo 与 Adafactor：Kronecker 预条件与分解的二阶矩） | 5 | Compare：AdamW、Adafactor、Shampoo、`SOAP`、Muon 五行，「二阶矩怎样存」「状态（$m\times n$ 的矩阵）」「每步多做什么」三列 | 可选，NumPy，没有手撕题：`shampoo.py`（`mat_power`、`shampoo_step`、`adafactor_step`、`soap_step`；测试对 `torch.optim.Adafactor`，Shampoo 和 `SOAP` 按论文的式子和性质） | 5 |
+| `shampoo-soap`（Shampoo 与 Adafactor：Kronecker 预条件与分解的二阶矩） | 5 | Compare：AdamW、Adafactor、Shampoo、`SOAP`、Muon 五行，「二阶矩怎样存」「4096 × 4096 的状态」「额外的计算」三列 | 可选，NumPy，没有手撕题：`shampoo.py`（`mat_power`、`shampoo_step`、`adafactor_step`、`soap_step`；测试对 `torch.optim.Adafactor`，Shampoo 和 `SOAP` 按论文的式子和性质） | 5 |
 | `optimizer-memory`（优化器状态与显存：8-bit 优化器、GaLore 与主参数） | 6 | Explorable（`OptMemoryExplorer`）：六种优化器（AdamW、8-bit AdamW、GaLore、Lion / Muon、Adafactor、SGD）每个参数的字节，按 BF16 的参数和梯度、FP32 的主参数、$m$、$v$、缩放和投影矩阵堆成横条；滑块「主参数」（FP32、不存）和「GaLore 的 r」（128 到 2048） | 可选，NumPy，没有手撕题：`optimizer_memory.py`（`blockwise_quantize`、`dequantize`、`bf16_round`、`galore_state`；测试对 `torch` 的 float32 到 bfloat16 的转换；region 外是图的孪生） | 5 |
 
 **Architecture:**
@@ -143,13 +143,13 @@ shampoo-soap 的表没有联动。每页的 key 不重复；两页之间可以�
 - **图：**
   - 颜色只用 `src/styles/tokens.css` 的变量。文字只用 `--text`、`--text-2`、`--accent`、`--warn-text`。条形上不写字。`tests/unit/contrast.test.ts` 不用改。
   - CSS 只追加到 `src/styles/viz.css` 末尾，不改已有规则。类名前缀见 Design decision 2。
-  - 命中路径写成 `.viz-svg .xx__hit, .viz-svg [data-hl-on] .xx__hit { … }`（D166）。点亮时要赢的规则也加 `.viz-svg` 前缀。细的柱子和小格子垫一块透明的矩形、细的线垫一条 12px 的透明粗线接指针；看起来能点、其实没有响应的元素设 `pointer-events: none`。
+  - 命中路径写成 `.viz-svg .xx__hitline, .viz-svg [data-hl-on] .xx__hitline { … }`（D166）。点亮时要赢的规则也加 `.viz-svg` 前缀。细的柱子和小格子垫一块透明的矩形、细的线垫一条 12px 的透明粗线接指针；看起来能点、其实没有响应的元素设 `pointer-events: none`。
   - 带 `data-hl` 的 `g` 不要嵌套。SVG 里的文字宽度要实测（`svgfit.mjs`、spec 里的 `expectFiguresFit`）。
   - React 组件里一段文字有变量时用一个模板字符串写成一个文字节点（单元测试查没有注释节点）。
   - 单元测试钉「哪一个是哪一个」（Design decision 8 的第一条）：每个格子、每根柱子、每个刻度、每条虚线和短线、每个图例对、每个读数的 key 和每个滑块的参数（组件导出的 `XX_PARAMS`）；图下的说明里关于形状的每一句在所有设定上用 lib 核对。
   - E2E 只用 `toHaveText` / `toContainText` / 计数 / 属性 / 计算样式断言，不比较 HTML。手机上用 `tap`。Explorable 用 `hydrate()` 等水合以后再操作。点亮时的样式用真的指针（`hover`，手机上 `tap`）点亮以后查，两种主题各查一遍（Design decision 8）。
   - 测试要能区分方案：每个任务的「确认测试抓得住典型的错误」一步写了换一种实现时应该失败的测试（brief 点名的几种都在：Newton–Schulz 的 $a$、$b$、$c$ 对调、五次换成三次、不先除以 Frobenius 范数、$XX^\top$ 写成 $X^\top X$、高的矩阵不转置、多走或少走一步；Muon 去掉 Nesterov、动量写成 $\beta B + G$、两种调学习率的办法对调、`original` 不截到 1、衰减不乘学习率；Shampoo 的 $L_t$、$R_t$ 对调、幂写成 $-1/2$、不累积；SOAP 的动量或二阶矩不转进特征基、转回去用错方向；显存的主参数按 BF16 算、Adam 的两个状态算成一个、8-bit 的缩放和块大小没算、GaLore 的投影放错边或不随 $r$ 变、16 字节不是从 `src/lib/zero.ts` 读的；图里每一行、每根柱子、每一段、开关的每一档、图例对、读数的 key、读数行的次序、滑块的名字、范围、初值和写法的对调，守卫两侧的放宽和收紧，点亮时的线宽、底色和变淡）。
-  - 每张图都要在 1280×800 和 390×844 下、亮色和暗色主题下各看一遍（Task 2、4、6 的「人工看一遍」）。
+  - 每张图都要在 1280×800 和 390×844 下、亮色和暗色主题下各看一遍（Task 2、3、5 第 13 步的「人工看一遍」）。
 - **修改已有文件：** 每处修改都写成「原文 / 改成」两个代码块。原文在文件里恰好出现一次，可能只是一行里的一段；代码块末尾的换行只是排版，不算在原文里。用编辑工具做精确替换，不要凭印象重写整段。「末尾追加（前面空一行）」是在文件末尾先加一个空行，再加代码块的内容和一个换行。本计划开始以前就有的原文对不上时，按「依赖已有页面的原文」一节处理。
 - **网址：** 线上地址是 `/llm-knowledge/<module>/<id>/`，本地 preview 的 base 是 `/`。E2E 里写相对路径（`optimization/muon/`）。
 - **分支与提交：** 在 `plan-14b-optimizers` 分支上工作（控制方从 `main` 建），每个任务一个提交，提交信息逐字使用任务里给的。`git add` 只加任务里列出的文件（不要 `git add -A`）。git 的用户名和 noreply 邮箱已经配好，不要改 git config。不要 push、不要合并，由控制方合并和部署。
@@ -2452,7 +2452,7 @@ E2E 也要抓得住典型的错误。每次只做一处修改，`npm run build` 
 - `label: '步数 k', min` 改成 `label: '步数', min`（`src/components/viz/NewtonSchulzExplorer.tsx`，滑块的名字改了）：`4 failed`
 - `.viz-svg [data-hl-on] .nsx__curve, .viz-svg [data-hl-on] .nsx__rug { stroke: var(--link-hl);` 改成 `.viz-svg [data-hl-on] .nsx__curve, .viz-svg [data-hl-on] .nsx__rug { stroke: var(--accent);`（`src/styles/viz.css`，点亮时曲线和短线不换色）：`2 failed`
 - `.viz-svg .nsx__hitline, .viz-svg [data-hl-on] .nsx__hitline { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }` 改成 `.viz-svg .nsx__hitline, .viz-svg [data-hl-on] .nsx__hitline { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: none; }`（`src/styles/viz.css`，透明的粗线不接指针）：`4 failed`
-- `.nsx__row-read[data-hl-on] { background:` 改成 `.nsx__row-read[data-hl-off] { background:`（`src/styles/viz.css`，读数行点亮时没有底色）：`6 failed`
+- `.nsx__row-read[data-hl-on] { background:` 改成 `.nsx__row-read[data-hl-off] { background:`（`src/styles/viz.css`，读数行点亮时没有底色）：`2 failed`
 - `.viz-svg [data-hl-on] .nsx__dot { fill: var(--link-hl);` 改成 `.viz-svg [data-hl-on] .nsx__dot { fill: var(--accent);`（`src/styles/viz.css`，点亮时圆点不换色）：`2 failed`
 - `html[data-hl-active]:not(:has(.nsx__iter[data-hl-on])) .viz-svg .nsx__pair--dot { opacity: 0.25; }` 改成 ``（`src/styles/viz.css`，「奇异值」一对不变淡）：`4 failed`
 - `html[data-hl-active]:not(:has(.nsx__poly[data-hl-on], .nsx__iter[data-hl-on])) .viz-svg .nsx__pair--cur` 改成 `html[data-hl-active]:not(:has(.nsx__poly[data-hl-on])) .viz-svg .nsx__pair--cur`（`src/styles/viz.css`，点亮右边一组时「当前方法」一对也变淡）：`4 failed`
@@ -2541,7 +2541,7 @@ Expected：一个代码框，`"cw": 758`、`"sw": 758`（不滚动），`"wide":
 
 - [ ] **Step 13: 人工看一遍**
 
-1280 和 390、亮色和暗色各看一遍：左边是一步的多项式，默认五次的实线从原点很陡地升起、在 $\sigma \approx 0.55$ 处冲过 1 的点线、在 1 处落回 0.70，三次的虚线平稳地到 1；右边对数横轴上，底下 16 条短线从 $7.8\times10^{-4}$ 排到 0.78，五次走 5 步的曲线在 $10^{-2}$ 附近升起，16 个圆点从 0.37 到 1.16。拖到 7 步以后，右边的曲线和圆点不再变；切到三次，曲线贴着 1 的点线只在右边那一段，左边的圆点还贴着底。指着代码里挂了 key 的三行，图里对应的短线、左边的曲线、右边的曲线和圆点和读数亮起来；指着它们，对应的代码亮；点亮 `norm` 时图例四对都变淡，点亮 `poly` 时只有「当前方法」不变淡，点亮 `iter` 时「当前方法」「奇异值」不变淡。390 下两个滑块各占一行，名字和取值都只占一行，图例不压住横轴的名字，读数不出框。「推导」一节的式子在 390 下不滚动。
+1280 和 390、亮色和暗色各看一遍：左边是一步的多项式，默认五次的实线从原点很陡地升起、在 $\sigma \approx 0.55$ 处冲过 1 的点线、在 1 处落回 0.70，三次的虚线平稳地到 1；右边对数横轴上，底下 16 条短线从 $7.8\times10^{-4}$ 排到 0.78，五次走 5 步的曲线在 $10^{-3}$ 附近升起，16 个圆点从 0.37 到 1.16。拖到 7 步以后，右边的曲线和圆点不再变；切到三次，曲线贴着 1 的点线只在右边那一段，左边的圆点还贴着底。指着代码里挂了 key 的三行，图里对应的短线、左边的曲线、右边的曲线和圆点和读数亮起来；指着它们，对应的代码亮；点亮 `norm` 时图例四对都变淡，点亮 `poly` 时只有「当前方法」不变淡，点亮 `iter` 时「当前方法」「奇异值」不变淡。390 下两个滑块各占一行，名字和取值都只占一行，图例不压住横轴的名字，读数不出框。「推导」一节的式子在 390 下不滚动。
 
 - [ ] **Step 14: 提交**
 

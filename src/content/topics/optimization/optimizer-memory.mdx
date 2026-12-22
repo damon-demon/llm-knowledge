@@ -161,7 +161,7 @@ $\eta = 10^{-3}$ 时 AdamW 一步最多约 $10^{-3}$，对 1 附近的权重两�
 
 ## 手撕
 
-NumPy，本页可选的解法，没有手撕题。`blockwise_quantize` 按块做线性的量化，返回每个数的整数和每块的缩放；`dequantize` 还原；`bf16_round` 把 float32 就近偶数舍入到 BF16；`galore_state` 是 GaLore 在一个 `d_out` 行 `d_in` 列的矩阵上要存的状态个数。守卫用到文件开头的 `_check_quant`、`_check_values`、`_check_shape`（块大小是正整数，位数是 2 到 8 的整数，数组不能是空的、只收有限数，形状和秩是正整数、秩不超过短的那条边），默认的块大小是文件开头的 `BLOCK`（2048），只用 `numpy` 和 `math`。
+NumPy，本页可选的解法，没有手撕题。`blockwise_quantize` 按块做线性的量化，返回每个数的整数和每块的缩放；`dequantize` 还原；`bf16_round` 把 float32 就近偶数舍入到 BF16；`galore_state` 是 GaLore 在一个 `d_out` 行 `d_in` 列的矩阵上要存的状态个数。守卫用到文件开头的 `_check_quant`、`_check_values`、`_check_shape`（块大小是正整数，位数是 2 到 8 的整数，数组不能是空的、只收有限数，形状和秩是正整数、秩不超过短的那条边），默认的块大小是文件开头的 `BLOCK`（2048），只用 `numpy`、`math` 和标准库的 `numbers`、`decimal`（守卫判断数和打印数时用）。
 
 <AnnotatedCode src="optimization/optimizer_memory.py" region="main" />
 

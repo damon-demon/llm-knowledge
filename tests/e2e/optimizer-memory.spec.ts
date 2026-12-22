@@ -218,7 +218,7 @@ test('the code is the optional solution of the page, the page has five questions
   }
 });
 
-test('the segments take their colours, and pointing at a group lights it in --link-hl, shades its readout row and dims the legend pairs it does not hold, in both themes', async ({ page }, info) => {
+test('the segments take their colours, and pointing at a group lights it in --link-hl (the warning-coloured master segments in a thin --text outline), shades its readout row and dims the legend pairs it does not hold, in both themes', async ({ page }, info) => {
   test.slow();
   const mobile = info.project.name === 'mobile';
   const style = (loc: Locator, prop: 'fill' | 'stroke' | 'color' | 'fillOpacity') => loc.evaluate((el, p) => getComputedStyle(el)[p], prop);
@@ -230,6 +230,7 @@ test('the segments take their colours, and pointing at a group lights it in --li
     const COLOR = { param: await tok('--viz-muted'), grad: await tok('--viz-muted'), master: await tok('--warn'), m: await tok('--accent'), v: await tok('--viz-latent'), extra: await tok('--ok') } as const;
     const surface = await tok('--surface');
     const hl = await tok('--link-hl');
+    const text = await tok('--text');
     for (const [part, c] of Object.entries(COLOR)) {
       const segs = fig.locator(`rect.omx__seg--${part}:not(.omx__swatch)`);
       expect(await segs.evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).fill))]), `${scheme} ${part}`).toEqual([c]);
@@ -246,12 +247,12 @@ test('the segments take their colours, and pointing at a group lights it in --li
     for (const k of ['master', 'moments', 'galore']) await expect(row(k), scheme).toHaveCSS('background-color', CLEAR);
     const pairs = (want: readonly string[]) => Promise.all(PAIRS.map((p, i) => expect(fig.locator(`.omx__pair--${p}`), `${scheme} ${p}`).toHaveCSS('opacity', want[i])));
     await pairs(['1', '1', '1', '1', '1']);
-    // 真的用指针指着 AdamW 的主参数：六段主参数描 2px 的 --link-hl，别的段不变，第一行读数有底色
+    // 真的用指针指着 AdamW 的主参数：主参数段本身是警示色、和 --link-hl 一样，六段描 1px 的 --text，别的段不变，第一行读数有底色
     await pointAtSeg(page, seg(fig, 0, 'master'), mobile);
     await expect(fig.locator('.omx__master'), scheme).toHaveAttribute('data-hl-on', '');
     for (const s of await fig.locator('.omx__master rect').all()) {
-      await expect(s, scheme).toHaveCSS('stroke', hl);
-      await expect(s, scheme).toHaveCSS('stroke-width', '2px');
+      await expect(s, scheme).toHaveCSS('stroke', text);
+      await expect(s, scheme).toHaveCSS('stroke-width', '1px');
     }
     expect(await style(seg(fig, 0, 'v'), 'stroke'), scheme).toBe(surface);
     expect(await style(seg(fig, 2, 'm'), 'stroke'), scheme).toBe(surface);
@@ -261,6 +262,7 @@ test('the segments take their colours, and pointing at a group lights it in --li
     // 指着 AdamW 的 m：四根条的状态段亮，GaLore 的不亮，第二行读数有底色
     await pointAtSeg(page, seg(fig, 0, 'm'), mobile);
     await expect(seg(fig, 4, 'v'), scheme).toHaveCSS('stroke', hl);
+    await expect(seg(fig, 4, 'v'), scheme).toHaveCSS('stroke-width', '2px');
     await expect(seg(fig, 1, 'extra'), scheme).toHaveCSS('stroke', hl);
     expect(await style(seg(fig, 2, 'm'), 'stroke'), scheme).toBe(surface);
     expect(await style(seg(fig, 0, 'master'), 'stroke'), scheme).toBe(surface);

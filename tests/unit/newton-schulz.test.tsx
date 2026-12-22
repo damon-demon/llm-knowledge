@@ -28,9 +28,9 @@ describe('the singular values, the two polynomials and k steps', () => {
     expect(NS_SIGMAS).toHaveLength(16);
     expect(NS_SIGMAS[0]).toBe(1e-3);
     expect(NS_SIGMAS[15]).toBe(1);
-    // 相邻两个差 10^0.2 倍：10 的幂各差不到 1 个 ulp，比值的相对误差最坏约 3 × 10⁻¹⁶，13 位（5 × 10⁻¹³）够；实测 4.4 × 10⁻¹⁶
+    // 相邻两个差 10^0.2 倍：指数 −3 + 3i/15 本身有舍入，10 的幂再舍入一次，比值最多差几个 ulp；13 位（5 × 10⁻¹⁴）够，实测最大 1.3 × 10⁻¹⁵（i = 12）
     for (let i = 1; i < 16; i++) expect(NS_SIGMAS[i] / NS_SIGMAS[i - 1]).toBeCloseTo(10 ** 0.2, 13);
-    // 平方和开方：Math.hypot 和逐项相加只差几个 ulp，12 位（5 × 10⁻¹³）够；实测 2.2 × 10⁻¹⁶
+    // 平方和开方：Math.hypot 和逐项相加最多差几个 ulp，12 位（5 × 10⁻¹³）够；实测两者逐位相同（差 0）
     expect(NS_FRO).toBeCloseTo(Math.sqrt(NS_SIGMAS.reduce((s, x) => s + x * x, 0)), 12);
     expect(NS_FRO).toBeCloseTo(1.2889626, 6);
     expect(NS_NORMED[0]).toBeCloseTo(7.758177e-4, 9);
@@ -41,7 +41,7 @@ describe('the singular values, the two polynomials and k steps', () => {
   });
 
   it('one step p(σ) = aσ + bσ³ + cσ⁵: the slope a at 0, p(1) = a + b + c, the quintic’s bump, and the guards on both sides', () => {
-    // 同一个多项式的两种写法：σ(a + σ²(b + cσ²)) 和逐项相加差几个 ulp，σ ≤ 1.25 时 13 位（5 × 10⁻¹⁴）够；实测 4.4 × 10⁻¹⁶
+    // 同一个多项式的两种写法：σ(a + σ²(b + cσ²)) 和逐项相加差几个 ulp，σ ≤ 1.25 时 13 位（5 × 10⁻¹⁴）够；实测最大 1.1 × 10⁻¹⁵（五次，σ = 1.2）
     for (const m of [0, 1]) {
       const [a, b, c] = NS_COEFFS[m];
       for (const x of [0, 0.001, 0.3, 0.7, 1, 1.2]) expect(nsPoly(x, m)).toBeCloseTo(a * x + b * x ** 3 + c * x ** 5, 13);
@@ -226,14 +226,14 @@ describe('NewtonSchulzPlot', () => {
     expect(['fro', 'smin', 'smax', 'coef', 'slope', 'p1', 'min', 'max', 'err'].map((k) => v(h, k))).toEqual(['1.29', `7.8${S}⁻⁴`, '0.78', '3.4445σ − 4.7750σ³ + 2.0315σ⁵', '3.4445', '0.701', '0.37', '1.16', '0.63']);
     expect(h).toContain(`<p class="nsx__row-read" data-hl="norm">除以 Frobenius 范数 <b data-v="fro">1.29</b> 以后，奇异值从 <b data-v="smin">7.8${S}⁻⁴</b> 到 <b data-v="smax">0.78</b></p>`);
     expect(h).toContain('<p class="nsx__row-read" data-hl="poly">一步 p(σ) = <b data-v="coef">3.4445σ − 4.7750σ³ + 2.0315σ⁵</b>，p′(0) = <b data-v="slope">3.4445</b>，p(1) = <b data-v="p1">0.701</b></p>');
-    expect(h).toContain('<p class="nsx__row-read" data-hl="iter">走 5 步以后：最小 <b data-v="min">0.37</b>，最大 <b data-v="max">1.16</b>，离 1 最远 <b data-v="err">0.63</b></p>');
+    expect(h).toContain('<p class="nsx__row-read" data-hl="iter">走 5\u00a0步以后：最小 <b data-v="min">0.37</b>，最大 <b data-v="max">1.16</b>，离 1 最远 <b data-v="err">0.63</b></p>');
     expect(h).toContain('aria-label="五次 Newton–Schulz、5 步：一步的 p′(0) = 3.4445，p(1) = 0.701；5 步以后最小的奇异值 0.37，最大 1.16，离 1 最远 0.63"');
     expect(h).toContain('<div class="nsx" data-method="1" data-k="5">');
     // 三行的次序：归一化、一步、k 步
     expect([...h.matchAll(/<p class="nsx__row-read" data-hl="(\w+)"/g)].map((m) => m[1])).toEqual(['norm', 'poly', 'iter']);
     const c = render(0, 10);
     expect(['coef', 'slope', 'p1', 'min', 'max', 'err'].map((k) => v(c, k))).toEqual(['1.5σ − 0.5σ³', '1.5', '1.000', '0.045', '1.00', '0.96']);
-    expect(c).toContain('<p class="nsx__row-read" data-hl="iter">走 10 步以后：最小 <b data-v="min">0.045</b>');
+    expect(c).toContain('<p class="nsx__row-read" data-hl="iter">走 10\u00a0步以后：最小 <b data-v="min">0.045</b>');
     expect(c).toContain('aria-label="三次 Newton–Schulz、10 步：一步的 p′(0) = 1.5，p(1) = 1.000；10 步以后最小的奇异值 0.045，最大 1.00，离 1 最远 0.96"');
     expect(c).toContain('<div class="nsx" data-method="0" data-k="10">');
   });

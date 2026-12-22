@@ -1,6 +1,6 @@
 """Muon 的 Newton–Schulz 正交化和一步（muon 的手撕题）：照 Keller Jordan 2024 年的博客和 `torch.optim.Muon`（2.12.0、2.15.0 的写法一样，只是 2.15.0 多了一种调学习率的选项），NumPy。
 
-`torch` 的 Newton–Schulz 在 bfloat16 里算，这里在 float64 里算；测试拿 float64 的奇异值分解核对 newton_schulz，拿 float64 的 `torch.optim.Muon`
+`torch` 2.12.0、2.15.0 的 Newton–Schulz 在 bfloat16 里算，这里在 float64 里算；测试拿 float64 的奇异值分解核对 newton_schulz，拿 float64 的 `torch.optim.Muon`
 （把它的 Newton–Schulz 换成逐行照抄、只去掉 bfloat16 的那一份）逐步核对 muon_step，再拿原样的 `torch.optim.Muon` 按 bfloat16 的误差放宽容差核对一步。
 图的 TypeScript 孪生是 src/lib/newton-schulz.ts，figure_readouts 和它的 nsReadouts 逐个对上。
 """
@@ -105,7 +105,7 @@ def muon_step(W, G, buf, lr, momentum=0.95, nesterov=True,
     if adjust_lr == 'original':
         scale = math.sqrt(max(1, rows / cols))
     else:
-        # 💡 UVᵀ 的均方根是 1/√max(rows, cols)，乘上这个就是 0.2
+        # 💡 满秩的 UVᵀ 的均方根是 1/√max(rows, cols)，乘上这个就是 0.2
         scale = 0.2 * math.sqrt(max(rows, cols))
     W = W * (1 - lr * weight_decay) - lr * scale * O
     return W, buf

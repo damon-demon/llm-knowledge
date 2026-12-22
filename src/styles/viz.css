@@ -2538,6 +2538,7 @@ html[data-hl-active] .viz-svg .nsx__pair--other, html[data-hl-active] .viz-svg .
 html[data-hl-active]:not(:has(.nsx__poly[data-hl-on], .nsx__iter[data-hl-on])) .viz-svg .nsx__pair--cur { opacity: 0.25; }
 html[data-hl-active]:not(:has(.nsx__iter[data-hl-on])) .viz-svg .nsx__pair--dot { opacity: 0.25; }
 .nsx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+.viz-svg .nsx__hitline { stroke-linecap: round; }
 
 /* ---------- OptMemoryExplorer（optimizer-memory 的 Explorable；数据和几何在 src/lib/opt-memory.ts） ---------- */
 /* 每段一个颜色：BF16 的参数和梯度灰（梯度淡一些），主参数黄，m 主色，v 紫，缩放和投影矩阵绿；段和段之间留一条底色的细缝 */
@@ -2555,6 +2556,7 @@ html[data-hl-active]:not(:has(.nsx__iter[data-hl-on])) .viz-svg .nsx__pair--dot 
 .omx__seg--v { fill: var(--viz-latent); }
 .omx__seg--extra { fill: var(--ok); }
 .viz-svg [data-hl-on] .omx__seg { stroke: var(--link-hl); stroke-width: 2px; }
+.viz-svg [data-hl-on] .omx__seg--master { stroke: var(--text); stroke-width: 1px; }
 .omx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
 .omx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
 .omx__read b { color: var(--accent); white-space: nowrap; }
