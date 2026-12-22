@@ -69,7 +69,7 @@ papers:
   - { title: "A Refresh Interval Does Not Fully Specify a Refresh Schedule: Learning-Rate-Dependent Placement in Kronecker-Preconditioned Language Model Training", arxiv: "2610.18695", year: 2026 }
   - { title: "Factored One-sided Adam-Moment for Practical and Scalable SOAP", arxiv: "2611.16905", year: 2026 }
   - { title: "Online Subspace Tracking for Kronecker Preconditioners: Partial-Refresh SOAP and Low-Rank Coupled KL-Shampoo", arxiv: "2612.27616", year: 2026 }
-related: [muon, lion-sign-descent]
+related: [muon, optimizer-memory, lion-sign-descent]
 reviewed: false
 updated: 2026-12-21
 ---
@@ -83,7 +83,7 @@ AdamW 给每个元素一个自己的步长，只看这个元素自己的梯度�
 
 两者在一处相遇：2409.11321 v2 的 Claim 1 说，次幂换成 $-1/2$、每层再乘一个标量 $\sqrt{\operatorname{tr}L}$、$L$ 和 $R$ 用整个数据上的平均而不是随时间的累积时，Shampoo 等于在 $L$、$R$ 的特征基里跑 Adafactor。`SOAP` 在这个特征基里跑完整的 Adam，二阶矩每步更新，特征基隔几步才换一次，比 Shampoo 更经得起不常做的特征分解。Shampoo 只用这一步的梯度、不加 $\epsilon_0$ 时，一步正好是 $UV^\top$，就是 Muon 的方向。
 
-Muon 和 Newton–Schulz 迭代，见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。$\ell_\infty$ 下的最速下降和范数视角，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。Adam 的 $m$、$v$ 和偏差修正，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。
+Muon 和 Newton–Schulz 迭代，见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。$\ell_\infty$ 下的最速下降和范数视角，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。Adam 的 $m$、$v$ 和偏差修正，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。Adafactor 和别的优化器每个参数各占几个字节、怎样把状态压到 8 bit，见「优化器状态与显存：8-bit 优化器、GaLore 与主参数」那一页。
 
 ## 图示
 

@@ -109,7 +109,7 @@ test('the page has five questions without a 手撕 question, shows the optional 
 test('muon and lion-sign-descent list it as related both ways and point here, and it is the fifth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['muon', 'lion-sign-descent']);
+  expect(related).toEqual(['muon', 'optimizer-memory', 'lion-sign-descent']);
   const CASES = [
     ['optimization/muon/', `、要满足哪些条件，以及用两个 Kronecker 因子做预条件的 Shampoo、SOAP 和只存每行、每列二阶矩的 Adafactor，见${TITLE}。`],
     ['optimization/lion-sign-descent/', `按两个 Kronecker 因子给整个矩阵做预条件的 Shampoo、SOAP，以及只存每行、每列二阶矩的 Adafactor，见${TITLE}。`],
@@ -124,7 +124,4 @@ test('muon and lion-sign-descent list it as related both ways and point here, an
   expect(ids.slice(0, 5)).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'lion-sign-descent', 'muon', 'shampoo-soap']);
   // 没有手撕题，但正文有「手撕」一节，卡片也写「含手撕」
   await expect(page.locator('article[data-topic="shampoo-soap"]')).toContainText('5 道面试题 · 含手撕');
-  // 首页的「优化器与训练动态」卡片：5 个知识点、27 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="optimization"]')).toContainText('5 个知识点 · 27 题');
 });

@@ -212,7 +212,7 @@ test('two pages point here, both list it as related, and it is the sixth page of
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['lora', 'peft-variants', 'weight-quantization']);
+  expect(related).toEqual(['lora', 'peft-variants', 'weight-quantization', 'optimizer-memory']);
   for (const [p, where, t, both] of [
     ['sft-peft/lora/', '.prose', `再省就要把冻结的权重也压小，这就是 QLoRA，见${TITLE}。`, true],
     ['inference/weight-quantization/', '#interview .qi[data-qid="wquant-below4"]', `微调时把底座存成 4 bit、只训练 LoRA，见${TITLE}。`, true],
