@@ -323,7 +323,7 @@ test('sgd-momentum-adam and adamw-weight-decay list it as related both ways and 
   const TITLE = '「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'muon']);
+  expect(related).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'muon', 'shampoo-soap']);
   const CASES = [
     ['optimization/sgd-momentum-adam/', `按坐标取符号更新的 signSGD 和 Lion，见${TITLE}。`],
     ['optimization/adamw-weight-decay/', `换成 Lion 时学习率和 weight decay 怎样换算，见${TITLE}。`],

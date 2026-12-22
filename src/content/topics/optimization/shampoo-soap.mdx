@@ -1,0 +1,184 @@
+---
+title: Shampoo 与 Adafactor：Kronecker 预条件与分解的二阶矩
+module: optimization
+order: 5
+summary: AdamW 只给每个元素一个二阶矩，全矩阵 AdaGrad 存所有元素两两之间的二阶矩，一个 4096 × 4096 的矩阵在 FP32 下就要 1 PiB。Shampoo 用两个小矩阵近似它：左因子累积梯度乘它的转置，右因子累积转置乘梯度，更新是 L^(−1/4) G R^(−1/4)，相当于用 L ⊗ R 的 −1/4 次幂做预条件，状态从参数个数的平方降到两条边的平方和。Adafactor 反过来只存每行、每列二阶矩的均值，用它们重建一个秩 1 的二阶矩，状态是两条边之和。次幂换成 −1/2、每层再乘一个标量、L 和 R 用整个数据上的平均时，Shampoo 等于在它的特征基里跑 Adafactor（2409.11321 v2 的 Claim 1）；在这个特征基里跑完整的 Adam、二阶矩每步更新、特征基隔几步才换，就是 2409.11321 的做法。Shampoo 只用这一步的梯度、不加 ε₀ 时，一步正好是 Muon 精确的方向。
+keyPoints:
+  - 'Shampoo（1802.09568 v2 算法 1）：$L_0 = \epsilon_0 I$、$R_0 = \epsilon_0 I$，$L_t = L_{t-1} + G_tG_t^\top$，$R_t = R_{t-1} + G_t^\top G_t$，$W_{t+1} = W_t - \eta L_t^{-1/4}G_tR_t^{-1/4}$。按行摊平时这一步就是用 $(L_t\otimes R_t)^{-1/4}$ 乘梯度，一个 $d_{\text{out}}d_{\text{in}}$ 阶的预条件只存 $d_{\text{out}}^2 + d_{\text{in}}^2$ 个数。$k$ 阶张量的每一维取 $-1/(2k)$ 次幂，矩阵是 $-1/4$；论文隔 20 到 100 步才重算一次矩阵的根。'
+  - '不累积的 Shampoo（2409.20325 v2）：$L = GG^\top$、$R = G^\top G$ 时，$G = U\Sigma V^\top$ 的一步是 $U\Sigma^{-1/2}\Sigma\Sigma^{-1/2}V^\top = UV^\top$，就是 Muon 精确的方向。要只用这一步的梯度、两边都取 $-1/4$ 次幂、不加 $\epsilon_0$；长方形的 $G$ 有一边的 Gram 矩阵不满秩，$\epsilon_0 > 0$ 时每个奇异值变成 $\sigma/\sqrt{\sigma^2 + \epsilon_0}$。'
+  - 'Adafactor（1804.04235 v1）：二阶矩只存每行、每列的统计，$\hat V_t = r_tc_t/\operatorname{mean}(r_t)$ 是广义 KL 散度下最优的秩 1 近似，二阶矩本身是秩 1 时精确；不存一阶矩，$\hat\beta_{2,t} = 1 - t^{-0.8}$，相对步长 $\min(10^{-2}, 1/\sqrt t)$ 乘参数的均方根（下限 $\epsilon_2 = 10^{-3}$），更新的均方根超过 $d = 1$ 时缩回 1。`torch` 2.12.0、2.15.0 的 `torch.optim.Adafactor` 存均值、默认 `lr=1e-2`、`weight_decay=0.0`（文档写 `1e-2`）。'
+  - '2409.11321 v2 的 Claim 1：次幂取 $1/2$、乘 $\sqrt{\operatorname{tr}L}$、$L$、$R$ 取整个数据上的平均（不是随时间的累积）时，Shampoo 等于在 $L$、$R$ 的特征基里跑 Adafactor。`SOAP`（算法 3）在这个基里跑 Adam：二阶矩每步更新，特征基每 $f$ 步换一次，只比 Adam 多 $f$ 一个超参；360m、660m 的语言模型、batch 200 万 token、token 数是参数量的 20 倍、$f = 10$ 时比 AdamW 迭代次数降低 40% 以上、墙钟时间降低 35% 以上。'
+  - '工程（2309.06497 v1）：参数切成块，每块各存自己的 $L$、$R$，块的因子分给一个或几个 worker，每步 `AllGather` 搜索方向；逐层的学习率 grafting 是 Shampoo 在实践中能用的一个主要条件；每步的墙钟时间最多比逐元素的自适应方法长 10%。2509.02046 v3 的摘要说，各自调好超参以后，矩阵类优化器相对 AdamW 的加速从 0.1B 的 1.4 倍降到 1.2B 的 1.1 倍（1.2B 的超参不是扫出来的，按拟合出来的规律定；加速按 AdamW 达到同样的 loss 要用的数据量算）。'
+stats:
+  - { value: "−1/4", label: "Shampoo 在左右两个因子上各取的次幂（1802.09568 v2 算法 1），合起来是 L ⊗ R 的 −1/4 次幂" }
+  - { value: "32 KiB", label: "4096 × 4096 的矩阵、FP32 时 Adafactor 的二阶矩；AdamW 的 m、v 是 128 MiB，全矩阵 AdaGrad 是 1 PiB（本页算的）" }
+  - { value: "40%", label: "2409.11321 v2 在 360m、660m 的语言模型、batch 200 万 token、token 数是参数量的 20 倍、隔 10 步换一次特征基时，在 Shampoo 的特征基里跑 Adam 比 AdamW 降低的迭代次数（以上）" }
+questions:
+  - id: shampoo-kron
+    type: 概念
+    q: 全矩阵 AdaGrad 为什么在大模型上不可行？Shampoo 怎样用两个小矩阵近似它，为什么两边各取 $-1/4$ 次幂？关掉累积时它的一步为什么正好是 Muon 的 $UV^\top$，要满足哪些条件？
+    a: |
+      - **全矩阵 AdaGrad。** 把 $d_{\text{out}}\times d_{\text{in}}$ 的梯度按行摊平成 $g_t = \operatorname{vec}(G_t)$，全矩阵 AdaGrad 用 $H_t^{-1/2}$ 乘 $g_t$，$H_t = \sum_{s\le t} g_sg_s^\top$ 是 $d_{\text{out}}d_{\text{in}}$ 阶的方阵。$4096\times4096$ 的矩阵，$H_t$ 有 $4096^4 = 2^{48}$ 个数，FP32 正好 1 PiB，求它的 $-1/2$ 次幂的计算量按 $(d_{\text{out}}d_{\text{in}})^3$ 涨（本页算的）。对角的 AdaGrad 只留 $H_t$ 的对角线，AdamW 的逐元素的 $v$ 是把这条对角线上的累加换成指数移动平均，元素之间的相关全丢掉了。
+      - **两个因子。** 1802.09568 v2 的算法 1：$L_0 = \epsilon_0 I$、$R_0 = \epsilon_0 I$，每步 $L_t = L_{t-1} + G_tG_t^\top$（$d_{\text{out}}$ 阶）、$R_t = R_{t-1} + G_t^\top G_t$（$d_{\text{in}}$ 阶），更新 $W_{t+1} = W_t - \eta L_t^{-1/4}G_tR_t^{-1/4}$。按行摊平时这一步等于用 $(L_t\otimes R_t)^{-1/4}$ 乘 $g_t$（本页的测试核对了），所以它是一个 $d_{\text{out}}d_{\text{in}}$ 阶、却只存 $d_{\text{out}}^2 + d_{\text{in}}^2$ 个数的预条件。论文 §1 说空间从两条边平方的乘积降到平方和，计算量从三次方的乘积降到 $d_{\text{out}}^3 + d_{\text{in}}^3$ 的量级。
+      - **为什么是 $-1/4$。** 论文对 $k$ 阶张量的每一维取 $-1/(2k)$ 次幂（算法 2），矩阵 $k = 2$，两边各 $-1/4$；论文说这个 1/4 来自它的分析，直观上它让整体的步长按 $1/\sqrt t$ 的量级衰减（§1.1）。梯度整体乘上一个正数时（不算 $\epsilon_0$），$L_t\otimes R_t$ 乘上它的 4 次方，$(L_t\otimes R_t)^{-1/4}$ 乘上它的倒数，和 $H_t^{-1/2}$ 一样，更新的大小不随梯度的尺度变（本页的读法）。后来的工作常改用 $-1/2$，2409.11321 v2 §4.1 列了几篇。
+      - **关掉累积就是 $UV^\top$。** 2409.20325 v2 讲 Shampoo 的那一节：$L_t = G_tG_t^\top$、$R_t = G_t^\top G_t$ 时，写 $G = U\Sigma V^\top$，$L^{-1/4} = U\Sigma^{-1/2}U^\top$、$R^{-1/4} = V\Sigma^{-1/2}V^\top$，一步是 $U\Sigma^{-1/2}\Sigma\Sigma^{-1/2}V^\top = UV^\top$，正是 Muon 精确的方向；Keller Jordan 的博客说，因此可以把关掉动量的 Muon 看作一种「瞬时的」、不累积的 Shampoo，并注明这个说法出自 Rohan Anil 2024 年的一条帖子。条件是：只用这一步的梯度（不累积，也没有指数移动平均），两边都取 $-1/4$ 次幂，不加 $\epsilon_0$。论文用的是约化的奇异值分解；长方形的 $G$ 总有一边的 Gram 矩阵不满秩，不加 $\epsilon_0$ 时那一边的 $-1/4$ 次幂不存在，加上 $\epsilon_0$ 时每个奇异值变成 $\sigma/\sqrt{\sigma^2 + \epsilon_0}$，$\epsilon_0 \to 0$ 时才是 1（本页的测试核对了）。Muon 还多了动量，用 Newton–Schulz 近似 $UV^\top$。
+      - **实践里的改动。** 1802.09568 v2 §6 隔 20 到 100 步才重算一次矩阵的根，说这几乎不影响准确率、摊薄了每步的时间，还给梯度加了系数 0.9 的动量；§5 说某一维大约超过 1200 时改用对角的版本。2309.06497 v1 §2.4 说，让 Shampoo 在实践中能用的一个主要条件是逐层的学习率 grafting：每层的 Shampoo 方向按另一个方法（AdaGrad、Adam、SGD 等）方向的范数重新缩放，借用那个方法调好的学习率表，这个做法出自 Agarwal 等人 2020 年的工作。1802.09568 本身没有 grafting。
+  - id: shampoo-soap
+    type: 概念
+    q: 为什么说次幂取 $-1/2$ 的 Shampoo 是在它的特征基里跑 Adafactor？`SOAP` 在这个基础上改了什么，特征基多久换一次，换来了什么？
+    a: |
+      - **Claim 1。** 2409.11321 v2 §4.1 的 Claim 1：三个条件下，Shampoo 的一步和「转进 $L$、$R$ 的特征基、在那里做 Adafactor、再转回来」一样。三个条件是：次幂取 $1/2$ 而不是 $1/4$；每层的学习率乘一个标量 $\sqrt{\operatorname{tr}L}$；$L$、$R$ 取整个数据上的平均 $\mathbb E[GG^\top]$、$\mathbb E[G^\top G]$，不是随时间的累积。转进特征基以后（$G' = Q_L^\top GQ_R$），每行平方和的平均正好是 $L$ 的特征值 $\lambda_i$，每列的是 $R$ 的特征值 $\mu_j$，Adafactor 重建出的二阶矩是 $\lambda_i\mu_j/\sum_i\lambda_i$；Shampoo 在这个基里也正是把第 $(i, j)$ 个元素除以 $\sqrt{\lambda_i\mu_j/\operatorname{tr}L}$（本页的测试核对了，次幂取 $1/4$ 时就对不上）。论文为了简单去掉了动量，说带动量时也等价。
+      - **`SOAP` 的一步。** 算法 3：$G' = Q_L^\top GQ_R$；动量 $m$ 存在原来的坐标里，每步转进去用；二阶矩 $v$ 在当前的基里每步像 Adam 一样更新；除完再转回原来的坐标。$L$、$R$ 每步做系数为 $\beta_2$ 的指数移动平均，每 $f$ 步才重新求一次特征向量。$Q_L$、$Q_R$ 都是单位阵时就是 Adam（本页的测试核对了）。§4.1 列的实现细节：一维的参数直接用 AdamW；语言模型首尾两层很大的那一维让对应的基保持单位阵；特征向量用一步幂迭代加 `QR` 分解更新，第一次用完整的特征分解；算法里省略的偏差修正和 weight decay 在实现里和 AdamW 一样。
+      - **为什么比 Shampoo 好。** 摘要说，只降低 Shampoo 特征分解的频率会让效果变差，间隔越长越差；`SOAP` 在当前（变化很慢的）基里每步更新二阶矩，减轻了这个问题，而且只比 Adam 多一个超参，就是预条件的频率 $f$。§6.2 的图 1 右边（360m、batch 200 万 token）把 $f$ 从 1 扫到 100：两种方法都比 AdamW 好，$f = 1$ 时两者接近，间隔变长时 `SOAP` 变差得比 Shampoo 慢得多。§7 和图 6（360m、660m，batch 200 万 token，$f = 10$）说，把里面的 Adam 换成 Adafactor 只让 loss 升高很少，只在一边转的版本升高得更多，但时间和空间的开销也降得多；§7.1 说它只比原来的 `SOAP` 略差，和 Shampoo 持平或略好。
+      - **结果的设置。** 摘要和 §6.1：360m、660m 的语言模型，batch 是 200 万 token，token 数是参数量的 20 倍，$f = 10$，和 AdamW 比迭代次数降低 40% 以上、墙钟时间降低 35% 以上，和 Shampoo（调过的 2309.06497 的实现）比两项都降低约 20%；降低的是达到 AdamW、Shampoo 训练结束时的 loss 要的步数和时间，用几次缩短的 cosine 日程拟合出来（§5）。§6.3 在 360m、batch 256k、$f = 80$ 时比 AdamW 迭代次数降低 25%、比 Shampoo 约 10%，作者说是初步的分析。吞吐是在一张 `H100` 上加梯度累积测的。
+      - **追问：刷新放在哪些步重要吗？** 2026 年的 2610.18695（9 位作者，只看了摘要）：摘要说，Kronecker 预条件的优化器只定期重算缓存的特征分解，给定刷新的次数，刷新放在哪些步也会改变同样算力下的 held-out loss。摘要说，它在 `FineWeb` 上用 `Mousse` 优化器训 GPT 风格的模型，四次刷新固定第一次和最后一次、把中间两次往前或往后挪，两种放法的排名随学习率翻转（学习率低时晚的好，高时早的好），所以只在一个学习率上比较可能得出任意一种结论。摘要说的实验用的是 `Mousse` 优化器，摘要没有说 Shampoo 或 `SOAP` 上是否也这样。
+  - id: shampoo-calc
+    type: 计算
+    q: Adafactor 怎样只用每行、每列的均值重建二阶矩？一个 $4096\times4096$ 的矩阵，全矩阵 AdaGrad、AdamW、Adafactor、Shampoo、`SOAP`、Muon 的状态各是几个数，FP32 时多大？换成 $4096\times16384$，不切块的 Shampoo 是 AdamW 的几倍，切成 $1024\times1024$ 的块呢？
+    a: |
+      - **分解的二阶矩。** 1804.04235 v1 §3：把二阶矩投影成秩 1 的矩阵，在广义 KL 散度下最优的解只用行和、列和就能写出来，就是行和乘列和、再除以所有元素的和；二阶矩本身是秩 1 时精确还原。`torch` 2.12.0、2.15.0 的 `torch.optim.Adafactor` 存的是 $G_t\odot G_t$ 每行、每列的均值的指数移动平均 $r_t$、$c_t$，$\hat V_t = r_tc_t/\operatorname{mean}(r_t)$，文档说和存和数学上一样、数值上更稳。本页的测试核对了两种写法一样，秩 1 的 $G$ 第一步就精确还原 $G\odot G$。
+      - **其余的设置。** 1804.04235 v1 的算法 4 和算法 6：不存一阶矩；$\hat\beta_{2,t} = 1 - t^{-0.8}$，第 1 步是 0；相对步长 $\rho_t = \min(10^{-2}, 1/\sqrt t)$ 乘参数的均方根，均方根的下限是 $\epsilon_2 = 10^{-3}$，让从 0 初始化的参数也能动；更新的均方根超过 $d = 1$ 时缩回 1；$\epsilon_1 = 10^{-30}$。§4、§5 说，关掉动量时，有 warmup 的翻译质量差不多，没有 warmup 时训练不稳；论文把它归到二阶矩衰减得慢（$\beta_2 = 0.999$）时估计过时、更新偏大，说实验支持这个解释但没有证明，于是加了更新的裁剪（§6，没有 warmup 时 $d = 1$ 明显缓解，$d = 2$ 没有改善）和随步数变大的 $\hat\beta_{2,t}$（§7）。`torch` 2.12.0、2.15.0 的默认是 `lr=1e-2`、`beta2_decay=-0.8`、`eps=(None, 1e-3)`、`d=1.0`、`weight_decay=0.0`：`lr` 是 $\rho_t$ 的上限（论文写死 $10^{-2}$），$\epsilon_1$ 是 `None` 时取这个 dtype 的机器精度，只用作分母和 $\sqrt{\hat V_t}$ 的下限，不像论文那样加在 $G_t\odot G_t$ 上；文档写 `weight_decay` 默认 `1e-2`，代码是 `0.0`。测试拿 float64 的 `torch.optim.Adafactor` 核对了默认值和 20 步的更新。
+      - **$4096\times4096$ 的状态。** 不算权重本身，每个数 4 字节：全矩阵 AdaGrad $4096^4 = 2^{48}$ 个，1 PiB；AdamW 存 $m$、$v$，$2\times4096^2$ 个，128 MiB；Adafactor $4096 + 4096 = 8192$ 个，32 KiB；Shampoo 的 $L$、$R$ 也是 $2\times4096^2$ 个，128 MiB，方阵时 $d_{\text{out}}^2 + d_{\text{in}}^2 = 2d_{\text{out}}d_{\text{in}}$，和 AdamW 一样大；`SOAP` 存 $m$、$v$、$L$、$R$ 和两个特征基，$6\times4096^2$ 个，384 MiB，是 AdamW 的 3 倍；Muon 只存动量，64 MiB（本页算的）。这些数都不算梯度；2409.11321 v2 §7.2 把梯度也算上，`SOAP` 是 $2d_{\text{out}}^2 + 2d_{\text{in}}^2 + 3d_{\text{out}}d_{\text{in}}$ 个，说和 `DistributedShampoo` 一样，AdamW 是 $3d_{\text{out}}d_{\text{in}}$ 个。
+      - **长方形和切块。** $4096\times16384$（FFN 那种 4 倍宽的矩阵）：AdamW 是 $2\times4096\times16384$ 个，不切块的 Shampoo 是 $4096^2 + 16384^2$ 个，是 AdamW 的 2.125 倍，大的那一边占了大头。切成 64 块 $1024\times1024$、每块各存自己的 $L$、$R$，一共 $64\times2\times1024^2$ 个，正好和 AdamW 一样，因为块是方的，每块 $2b^2$ 个数，加起来是 $2d_{\text{out}}d_{\text{in}}$。特征分解的计算量按边长的三次方算，$4096^3 + 16384^3$ 对 $64\times2\times1024^3$，切块以后是原来的 $1/32.5$（本页算的）。2309.06497 v1 §4.2 说，按作者的经验，块的边长取 1024、2048、4096、8192 时速度最合适（块太小时 kernel 启动的开销大，太大时求逆根太贵）。
+  - id: shampoo-compare
+    type: 对比
+    q: 对照本页「图示」一节，AdamW、Adafactor、Shampoo、`SOAP`、Muon 的二阶矩怎样存、状态多大、每步多做什么？什么时候选哪一个？
+    a: |
+      - **二阶矩。** AdamW 给每个元素存一个 $v$，是对角的预条件；Adafactor 只存每行、每列的均值，用它们重建一个秩 1 的 $v$；Shampoo 存左右两个因子，预条件是 $L\otimes R$ 的 $-1/4$ 次幂；`SOAP` 把坐标转进 $L$、$R$ 的特征基，在那里逐元素存 $v$；Muon 不存二阶矩，直接把动量换成奇异值都接近 1 的矩阵。
+      - **在图上看。** 表里的状态是 $4096\times4096$ 的矩阵、FP32：AdamW 128 MiB，Adafactor 32 KiB，Shampoo 128 MiB（只算 $L$、$R$），`SOAP` 384 MiB，Muon 64 MiB。Adafactor 只有 AdamW 的 1/4096，Shampoo 在方阵上和 AdamW 一样大，`SOAP` 是 AdamW 的 3 倍。
+      - **每步多做什么。** AdamW 和 Adafactor 都只做逐元素的运算（Adafactor 多一次外积）。Shampoo 每步把梯度左右各乘一个逆根，逆根隔一段才重算（1802.09568 v2 隔 20 到 100 步）；`SOAP` 每步把梯度和动量转进特征基、再把更新转回来，每 $f$ 步更新特征基（主要实验取 10）；Muon 每步 5 步 Newton–Schulz，见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。
+      - **选哪一个。** 显存最紧时用 Adafactor，二阶矩只有行和列，也不存一阶矩；要按矩阵做预条件、又不想做特征分解时用 Muon，它只用于隐藏层的二维矩阵；能接受特征分解和 3 倍的状态时用 `SOAP`（本页的读法）。2509.02046 v3 在 0.1B 到 1.2B、数据是 `Chinchilla` 最优的 1 到 8 倍的设置下给每个优化器调好超参（1.2B 的超参按拟合出来的规律定）：按 AdamW 达到同样的 loss 要用的数据量算，Muon、`Soap` 这类矩阵类的方法在 520M 以下约快 1.3 倍，1.2B 时只剩约 1.1 倍（1.2B 是数据为 8 倍时的数，图 1 左下）；数据和参数之比小的时候 Muon 最好，到 8 倍以上时 `Kron` 和 `Soap` 超过它（§1）。
+  - id: shampoo-scale
+    type: 开放
+    q: 矩阵预条件的优化器为什么没有在大模型上全面取代 AdamW？落地要付出哪些工程代价？
+    a: |
+      - **加速随规模变小。** 2509.02046 v3 的摘要说，最快的优化器（Muon、`Soap`）都用矩阵做预条件，但相对 AdamW 的加速从 0.1B 的 1.4 倍降到 1.2B 的 1.1 倍；它还说很多新优化器相对调好的基线的加速比宣称的小。它比的是训练结束时的 loss，加速是 AdamW 达到同样的 loss 要用的数据量除以这个优化器用的数据量，不算每步多出来的计算；130M 到 520M 上每个优化器都逐个扫过超参，1.2B 的超参按拟合出来的规律定。2409.11321 v2 的实验到 660m 为止，2509.02046 v3 在 1.2B 上也比了 Muon 和 `Soap`，它自己说没有测比 1.2B 更大的模型；更大的规模这几篇论文都没有证据（本页的读法）。
+      - **特征分解。** Shampoo 和 `SOAP` 要对 $L$、$R$ 做特征分解或求逆根，计算量按边长的三次方涨，只能隔若干步做一次。2309.06497 v1 的表 4（`ImageNet` 上的 `ResNet-50`，最大的块 1024）：表里「相对 Nesterov 的时间开销」一列，每步都重算时是 53.1%，隔 20 步 12.80%，隔 50 步 5.15%，隔 100 步 1.98%，90 个 epoch 的验证准确率都在 77.4% 到 77.5% 之间。
+      - **分布式。** 2309.06497 v1 §4.1：每个参数切成块，块的因子分给一个或几个 worker 去存和算（和 ZeRO-1 一样把优化器的状态分到各个 worker，按参数的大小贪心地分配），每步再用 `AllGather` 把搜索方向发给所有 worker，状态用 `DTensor` 存。摘要说，这样每步的墙钟时间最多比逐元素的自适应方法长 10%；§5 说 `ResNet-50` 训 60 个 epoch 就达到 SGD 加 Nesterov 动量 90 个 epoch 的验证准确率，步数是它的 1/1.5、墙钟时间是 1/1.35。参数本身怎样按 ZeRO 切开，见「ZeRO-1/2/3 与 FSDP」那一页。
+      - **超参。** 实用的 Shampoo 要定 grafting 的方法、$\epsilon_0$、逆根的频率、从哪一步开始预条件（之前用 grafting 的方法走），2309.06497 v1 §2.4、§3、§4.3 逐个讲了；`SOAP` 只比 Adam 多一个频率 $f$，这也是它的卖点。
+      - **追问：怎样让 `SOAP` 便宜一些？** 2026 年的 2612.27616（1 位作者，只看了摘要）：摘要说，在 `FineWeb-Edu` 上预训练 124M 和 417M 的模型，只在一边做预条件的 `SOAP` 和调好的双边 `SOAP` 在 417M 上相差 0.003 nats 以内，优化器状态的字节数降低 68%、优化器的时间是 1/6.5；只刷新特征基前面一部分的版本在整个训练里保住了质量，它的速度优势要到宽度 4096 以上才出现，那里的证据是初步的。同年的 2611.16905（4 位作者，只看了摘要）：摘要说，`FOAM` 只在输入一侧做预条件，去掉输出一侧的 Kronecker 因子和它的特征分解，再用行乘列的统计量分解 Adam 的二阶矩；满足 `K-FAC` 的 Fisher 假设、输出一侧的曲率是对角的时候，这个估计和 `SOAP` 的二阶矩完全一样，实测的 `K-FAC` 假设偏离是 15% 到 20%，对更新的影响可以忽略。摘要说，它在 124M 到 760M 的预训练上验证 loss 追平强的 `SOAP` 和 Muon 基线，状态是 `SOAP` 的一半，墙钟时间和 Muon 同级。
+papers:
+  - { title: "Optimizing Neural Networks with Kronecker-factored Approximate Curvature", arxiv: "1503.05671", year: 2015 }
+  - { title: "Shampoo: Preconditioned Stochastic Tensor Optimization", arxiv: "1802.09568", year: 2018 }
+  - { title: "Adafactor: Adaptive Learning Rates with Sublinear Memory Cost", arxiv: "1804.04235", year: 2018 }
+  - { title: "A Distributed Data-Parallel PyTorch Implementation of the Distributed Shampoo Optimizer for Training Neural Networks At-Scale", arxiv: "2309.06497", year: 2023 }
+  - { title: "SOAP: Improving and Stabilizing Shampoo using Adam", arxiv: "2409.11321", year: 2024 }
+  - { title: "Old Optimizer, New Norm: An Anthology", arxiv: "2409.20325", year: 2024 }
+  - { title: "Muon: An optimizer for hidden layers in neural networks", url: "https://kellerjordan.github.io/posts/muon/", year: 2024 }
+  - { title: "Fantastic Pretraining Optimizers and Where to Find Them", arxiv: "2509.02046", year: 2025 }
+  - { title: "A Refresh Interval Does Not Fully Specify a Refresh Schedule: Learning-Rate-Dependent Placement in Kronecker-Preconditioned Language Model Training", arxiv: "2610.18695", year: 2026 }
+  - { title: "Factored One-sided Adam-Moment for Practical and Scalable SOAP", arxiv: "2611.16905", year: 2026 }
+  - { title: "Online Subspace Tracking for Kronecker Preconditioners: Partial-Refresh SOAP and Low-Rank Coupled KL-Shampoo", arxiv: "2612.27616", year: 2026 }
+related: [muon, lion-sign-descent]
+reviewed: false
+updated: 2026-12-21
+---
+
+import Compare from '@/components/compare/Compare.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+
+## 直觉
+
+AdamW 给每个元素一个自己的步长，只看这个元素自己的梯度平方，同一个矩阵里元素之间的相关全丢掉了。全矩阵 AdaGrad 把整个矩阵摊平，存所有元素两两之间的二阶矩，一个 $4096\times4096$ 的矩阵在 FP32 下就要 1 PiB。<mark>Shampoo 用两个小矩阵近似这个大矩阵：左因子 $L$ 累积 $GG^\top$，右因子 $R$ 累积 $G^\top G$，更新是 $L^{-1/4}GR^{-1/4}$，相当于用 $L\otimes R$ 的 $-1/4$ 次幂做预条件；Adafactor 反过来把逐元素的二阶矩压成每行、每列各一个数。</mark>
+
+两者在一处相遇：2409.11321 v2 的 Claim 1 说，次幂换成 $-1/2$、每层再乘一个标量 $\sqrt{\operatorname{tr}L}$、$L$ 和 $R$ 用整个数据上的平均而不是随时间的累积时，Shampoo 等于在 $L$、$R$ 的特征基里跑 Adafactor。`SOAP` 在这个特征基里跑完整的 Adam，二阶矩每步更新，特征基隔几步才换一次，比 Shampoo 更经得起不常做的特征分解。Shampoo 只用这一步的梯度、不加 $\epsilon_0$ 时，一步正好是 $UV^\top$，就是 Muon 的方向。
+
+Muon 和 Newton–Schulz 迭代，见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。$\ell_\infty$ 下的最速下降和范数视角，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。Adam 的 $m$、$v$ 和偏差修正，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。
+
+## 图示
+
+<Compare
+  label="AdamW、Adafactor、Shampoo、SOAP、Muon：二阶矩怎样存、一个 4096 × 4096 的矩阵在 FP32 下的状态、每步额外的计算"
+  corner="优化器"
+  columns={[
+    { label: '二阶矩怎样存', key: true },
+    { label: '4096 × 4096 的状态' },
+    { label: '额外的计算' },
+  ]}
+  rows={[
+    { name: 'AdamW', cells: ['每个元素一个 $v$', '128 MiB', '无'] },
+    { name: 'Adafactor', cells: ['每行、每列一个均值', '32 KiB', '一次外积'] },
+    { name: 'Shampoo', cells: ['左右两个因子 $L$、$R$', '128 MiB', '隔几十步重算逆根'] },
+    { name: 'SOAP', cells: ['特征基里的 $v$', '384 MiB', '每 $f$ 步换特征基'] },
+    { name: 'Muon', cells: ['不存', '64 MiB', '5 步 Newton–Schulz'] },
+  ]}
+>
+  <Fragment slot="caption">
+
+底色突出的一列「二阶矩怎样存」决定了另外两列：只存行和列的 Adafactor 状态最小，AdamW 的 $m$、$v$ 和 Shampoo 的两个因子在方阵上一样大，$m$、$v$、两个因子和它们的特征基都存的 `SOAP` 最大；用矩阵做预条件，就要矩阵运算。状态按 FP32（每个数 4 字节）算，不算权重本身：AdamW 存 $m$、$v$；Adafactor 只存每行、每列的均值，不存一阶矩；Shampoo 只算 $L$、$R$ 两个 $4096\times4096$ 的因子，实际的实现还存动量、grafting 的状态和算好的逆根；`SOAP` 存 $m$、$v$、$L$、$R$ 和两个特征基；Muon 只存动量。本页「手撕」一节的 `state_floats` 算这一列，测试核对了。
+
+「额外的计算」是比逐元素的 Adam 多做的。Shampoo 每步把梯度左右各乘一个逆根，1802.09568 v2 隔 20 到 100 步才重算逆根；`SOAP` 每步把梯度和动量转进特征基、再把更新转回来，$f$ 是它的预条件频率，2409.11321 v2 的主要实验取 10；Muon 的 5 步 Newton–Schulz 每步都做。
+
+代表结果是各篇论文自己报告的，设置各不相同。1802.09568 v2 的表 1 是 batch 128 时一张 `Tesla K40` 上每秒的步数：`CIFAR-10`、`CIFAR-100` 的三个模型上 Shampoo 和 SGD、Adam 相近（`ResNet-55` 上还快一点），差得最多的是 `LM1B` 上的 attention 模型每秒 3.5 步，Adam 是 4.9 步。2309.06497 v1 的分布式实现在 `ImageNet` 的 `ResNet-50` 上训 60 个 epoch，就达到 SGD 加 Nesterov 动量 90 个 epoch 的验证准确率。2409.11321 v2 在 360m、660m 的语言模型、batch 200 万 token、token 数是参数量的 20 倍时，比 AdamW 迭代次数降低 40% 以上、墙钟时间降低 35% 以上。2509.02046 v3 给各个优化器分别调好超参以后（1.2B 的超参不是扫出来的，按拟合出来的规律定），按 AdamW 达到同样的 loss 要用的数据量算，摘要说矩阵类的方法相对 AdamW 的加速在 0.1B 时约 1.4 倍，在 1.2B 时约 1.1 倍（正文写 Muon、`Soap` 在 0.1B 是 1.3 倍；1.2B 的数取自数据是 `Chinchilla` 最优的 8 倍的设置）。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**记号。** $W$ 是一个 $d_{\text{out}}\times d_{\text{in}}$ 的权重矩阵（$d_{\text{out}}$ 行、$d_{\text{in}}$ 列），$W_t$ 是第 $t$ 步的值，$G_t$ 是第 $t$ 步的梯度（不标步数时写 $G$），$\eta$ 是学习率。$\operatorname{vec}$ 把矩阵按行摊平，$g_t = \operatorname{vec}(G_t)$，$H_t$ 是全矩阵 AdaGrad 累积的 $d_{\text{out}}d_{\text{in}}$ 阶方阵。$L_t$、$R_t$ 是 Shampoo 的左右两个因子，$\epsilon_0$ 是它们的初值 $\epsilon_0 I$ 里的小常数（1802.09568 记作 $\epsilon$），$\otimes$ 是 Kronecker 积，$k$ 是张量的阶数，$b$ 是切块时块的边长。$G = U\Sigma V^\top$ 是奇异值分解，$\sigma$ 是一个奇异值。Adafactor 的 $S_t = G_t\odot G_t$ 是梯度逐元素的平方，$r_t$ 是它每行的均值（$d_{\text{out}}$ 维的列向量）、$c_t$ 是每列的均值（$d_{\text{in}}$ 维的行向量），各自做指数移动平均；$\hat V_t$ 是重建的二阶矩，$\Delta_t$ 是除以 $\sqrt{\hat V_t}$ 以后的更新，$\hat\beta_{2,t}$ 是随步数变的衰减系数，$\rho_t$ 是相对步长，$\alpha_t$ 是实际的步长，$\epsilon_1$、$\epsilon_2$ 是两个下限，$d$ 是裁剪的阈值，$\operatorname{RMS}$ 是所有元素的均方根，$\operatorname{mean}$ 是所有元素的均值，$\mathbf 1$ 是全 1 的向量，$x$、$y$ 是秩 1 的例子里两个非负的列向量。`SOAP` 的 $m_t$、$v_t$ 是 Adam 的一阶矩和二阶矩（形状和 $W$ 一样），$\beta_1$、$\beta_2$、$\epsilon$ 和「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页一样，$Q_L$、$Q_R$ 是 $L$、$R$ 的特征向量组成的正交阵，$G'$ 是转进这个基以后的梯度，$f$ 是隔多少步换一次基；$\lambda_i$、$\mu_j$ 是 $L$、$R$ 的特征值（AdamW 那一页的 $\lambda$ 是 weight decay，本页不用），$\operatorname{tr}$ 是迹，$\mathbb E$ 是对随机抽的 batch 取期望，就是 2409.11321 v2 说的整个数据上的平均（dataset average）。Lion 那一页的 $c_t$ 是取符号之前的插值，和本页的 $c_t$ 无关。
+
+**全矩阵 AdaGrad 和 Shampoo。** 全矩阵 AdaGrad 把整个矩阵当成一个 $d_{\text{out}}d_{\text{in}}$ 维的向量，$H_t = \sum_{s\le t} g_sg_s^\top$，更新是 $\operatorname{vec}(W_{t+1}) = \operatorname{vec}(W_t) - \eta H_t^{-1/2}g_t$。Shampoo（1802.09568 v2 算法 1）只存两个小的因子：
+
+$$
+\begin{aligned}
+L_t &= L_{t-1} + G_tG_t^\top \\
+R_t &= R_{t-1} + G_t^\top G_t \\
+W_{t+1} &= W_t - \eta\, L_t^{-1/4}\, G_t\, R_t^{-1/4}
+\end{aligned}
+$$
+
+按行摊平时 $\operatorname{vec}(AXB) = (A\otimes B^\top)\operatorname{vec}(X)$，$R_t$ 对称，对称正定矩阵的 Kronecker 积的幂等于幂的 Kronecker 积，所以
+
+$$
+\operatorname{vec}(L_t^{-1/4}G_tR_t^{-1/4}) = (L_t\otimes R_t)^{-1/4}\, g_t
+$$
+
+这是一个 $d_{\text{out}}d_{\text{in}}$ 阶的预条件，只存 $d_{\text{out}}^2 + d_{\text{in}}^2$ 个数。`K-FAC`（1503.05671）也用 Kronecker 积近似一个大矩阵，近似的是自然梯度里每一层的 Fisher 矩阵，要依赖梯度统计上的一些独立性假设；1802.09568 v2 §1.2 把它列为另一个用分解的预条件的近期方法。
+
+**不累积的一步。** $L = GG^\top = U\Sigma^2U^\top$、$R = G^\top G = V\Sigma^2V^\top$（$G$ 是满秩的方阵）时：
+
+$$
+\begin{aligned}
+L^{-1/4}\,G\,R^{-1/4} &= U\Sigma^{-1/2}\,\Sigma\,\Sigma^{-1/2}V^\top \\
+&= UV^\top
+\end{aligned}
+$$
+
+$G$ 是长方形的时候，加上 $\epsilon_0 I$ 以后 $L^{-1/4}GR^{-1/4} = U\operatorname{diag}(\sigma/\sqrt{\sigma^2 + \epsilon_0})V^\top$（$U$、$V$ 取约化的奇异值分解），$\epsilon_0 \to 0$ 时是 $UV^\top$。
+
+**Adafactor。** `torch` 2.12.0、2.15.0 的 `torch.optim.Adafactor`，$\hat\beta_{2,t} = 1 - t^{-0.8}$：
+
+$$
+\begin{aligned}
+S_t &= G_t\odot G_t \\
+r_t &= \hat\beta_{2,t}\, r_{t-1} + (1-\hat\beta_{2,t})\, S_t\mathbf 1/d_{\text{in}} \\
+c_t &= \hat\beta_{2,t}\, c_{t-1} + (1-\hat\beta_{2,t})\, \mathbf 1^\top S_t/d_{\text{out}} \\
+\hat V_t &= r_tc_t/\operatorname{mean}(r_t)
+\end{aligned}
+$$
+
+$\Delta_t = G_t/\sqrt{\hat V_t}$，$\alpha_t = \max(\epsilon_2, \operatorname{RMS}(W_{t-1}))\,\rho_t$，$\rho_t = \min(\eta, 1/\sqrt t)$，更新是 $W_t = W_{t-1} - \alpha_t\Delta_t/\max(1, \operatorname{RMS}(\Delta_t)/d)$。二阶矩本身是秩 1 的 $xy^\top$ 时，行和是 $x(y^\top\mathbf 1)$，列和是 $(\mathbf 1^\top x)y^\top$，总和是 $(\mathbf 1^\top x)(y^\top\mathbf 1)$，行和乘列和再除以总和正好是 $xy^\top$。
+
+**`SOAP`。** 2409.11321 v2 的算法 3，$Q_L$、$Q_R$ 每 $f$ 步换成 $L$、$R$ 的特征向量：
+
+$$
+\begin{aligned}
+G' &= Q_L^\top G_t\, Q_R \\
+m_t &= \beta_1 m_{t-1} + (1-\beta_1)\, G_t \\
+v_t &= \beta_2 v_{t-1} + (1-\beta_2)\, G'\odot G' \\
+W_t &= W_{t-1} - \eta\, Q_L\, \frac{Q_L^\top m_t\, Q_R}{\sqrt{v_t} + \epsilon}\, Q_R^\top
+\end{aligned}
+$$
+
+$L$、$R$ 每步做系数为 $\beta_2$ 的指数移动平均。$Q_L$、$Q_R$ 是单位阵时就是没有偏差修正的 Adam。Claim 1 换成整个数据上的平均：$L = \mathbb E[GG^\top]$、$R = \mathbb E[G^\top G]$ 时，$G'$ 每行平方和的平均是 $\lambda_i$、每列的是 $\mu_j$，Adafactor 在这个基里把第 $(i, j)$ 个元素除以 $\sqrt{\lambda_i\mu_j/\sum_i\lambda_i}$；$\sqrt{\operatorname{tr}L}\,L^{-1/2}GR^{-1/2}$ 在这个基里做的是同一件事，因为 $\operatorname{tr}L = \sum_i\lambda_i$。
+
+**状态。** 一个 $d_{\text{out}}\times d_{\text{in}}$ 的矩阵，不算权重本身：AdamW $2d_{\text{out}}d_{\text{in}}$ 个，Adafactor $d_{\text{out}} + d_{\text{in}}$ 个，Shampoo $d_{\text{out}}^2 + d_{\text{in}}^2$ 个（切成边长 $b$ 的块时是 $2d_{\text{out}}d_{\text{in}}$ 个），`SOAP` $2d_{\text{out}}d_{\text{in}} + 2(d_{\text{out}}^2 + d_{\text{in}}^2)$ 个，Muon $d_{\text{out}}d_{\text{in}}$ 个。
+
+## 手撕
+
+NumPy，本页可选：`mat_power` 是对称正定矩阵的幂（特征分解），`shampoo_step` 是 1802.09568 v2 算法 1 的一步，`adafactor_step` 照 `torch` 2.12.0、2.15.0 的 `torch.optim.Adafactor` 写（默认值照论文的算法 6），`soap_step` 是 2409.11321 v2 算法 3 里更新权重的部分，都返回新的权重和状态、不改调用者的数组。守卫用到文件开头的 `_check_matrix`、`_check_shape`、`_check_lr`、`_check_spd`、`_check_adafactor`、`_check_soap`；`SOAP` 每步更新 $L$、$R$ 的 `soap_factors`、求特征基的 `eigenbasis` 和数状态的 `state_floats` 在下面显示的部分之外，只用 `numpy`、`math` 和标准库的 `numbers`。本页的面试题里没有手撕题。
+
+<AnnotatedCode src="optimization/shampoo.py" region="main" />
+
+测试（`solutions/optimization/test_shampoo.py`）核对：`mat_power` 的幂和逆；`shampoo_step` 和照抄的算法 1（矩阵的幂按论文 §5 用奇异值分解算）走 20 步一样，一步等于 $(L\otimes R)^{-1/4}$ 乘摊平的梯度，不累积时方阵的一步就是 $UV^\top$，长方形的一步是 $U\operatorname{diag}(\sigma/\sqrt{\sigma^2 + \epsilon_0})V^\top$；`adafactor_step` 和 float64 的 `torch.optim.Adafactor`（`torch` 2.12.0、2.15.0）走 20 步一样（三种形状、四组设置），状态里只有步数和行、列，`torch` 的默认值，秩 1 的二阶矩第一步就精确还原、存均值和存和一样，相对步长和裁剪；`soap_step` 的基是单位阵时就是没有偏差修正的 Adam，两边都转时就是旋转坐标里的 Adam，动量存在原来的坐标里；Claim 1（次幂取 1/2、乘 $\sqrt{\operatorname{tr}L}$ 时 Shampoo 等于特征基里的 Adafactor，取 1/4 时不等）；`soap_factors` 和 `eigenbasis`；不改调用者的数组和守卫的两侧；计算题里状态的数。

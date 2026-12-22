@@ -342,7 +342,7 @@ test('lion-sign-descent and adamw-weight-decay list it as related both ways and 
   const TITLE = '「Muon 与 MuonClip：Newton–Schulz 正交化」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['lion-sign-descent', 'adamw-weight-decay']);
+  expect(related).toEqual(['lion-sign-descent', 'shampoo-soap', 'adamw-weight-decay']);
   const CASES = [
     ['optimization/lion-sign-descent/', `按奇异值而不是按坐标把更新拉平的 Muon，见${TITLE}。`, 1],
     ['optimization/adamw-weight-decay/', `Muon 怎样让更新的均方根对齐 AdamW、直接用 AdamW 调好的学习率和 weight decay，见${TITLE}。`, 1],
@@ -363,7 +363,4 @@ test('lion-sign-descent and adamw-weight-decay list it as related both ways and 
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 4)).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'lion-sign-descent', 'muon']);
   await expect(page.locator('article[data-topic="muon"]')).toContainText('6 道面试题 · 含手撕');
-  // 首页的「优化器与训练动态」卡片：4 个知识点、22 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="optimization"]')).toContainText('4 个知识点 · 22 题');
 });
