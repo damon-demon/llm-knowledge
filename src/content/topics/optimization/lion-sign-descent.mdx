@@ -84,7 +84,7 @@ papers:
   - { title: "Sign-Based Optimizers Are Effective Under Heavy-Tailed Noise", arxiv: "2602.07425", year: 2026 }
   - { title: "The Loss Does Not See the Basis, but Adam Does", arxiv: "2608.05136", year: 2026 }
   - { title: "The Hidden Ratio in Adam: Stable Structure, Compression, and Sign Dynamics", arxiv: "2609.35392", year: 2026 }
-related: [sgd-momentum-adam, adamw-weight-decay]
+related: [sgd-momentum-adam, adamw-weight-decay, muon]
 reviewed: false
 updated: 2026-12-21
 ---
@@ -99,7 +99,7 @@ Adam 给每个坐标除以它自己梯度大小的平均，梯度方向稳定时
 
 符号更新也是一种最速下降。在 loss 的二次模型里选一步，范数用 $\ell_2$ 时最陡的方向是负梯度，用 $\ell_\infty$ 时是 $-\operatorname{sign}(g)$，沿它走一个单位，loss 的一阶近似下降 $\lVert g\rVert_1$。范数选得不同，「最陡」的方向就不同；按坐标取符号的方法因此依赖坐标基，把参数空间转一个角度，它走的方向不会跟着转。
 
-Adam 的更新式、梯度不变且比 $\epsilon$ 大得多时它接近符号更新，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。weight decay 乘学习率时每步的衰减和时间尺度，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。用 LionW 做 LoRA 和全量微调时最好的学习率差多少，见「LoRA：低秩更新、α/r 与合并回去」那一页。
+Adam 的更新式、梯度不变且比 $\epsilon$ 大得多时它接近符号更新，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。weight decay 乘学习率时每步的衰减和时间尺度，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。用 LionW 做 LoRA 和全量微调时最好的学习率差多少，见「LoRA：低秩更新、α/r 与合并回去」那一页。按奇异值而不是按坐标把更新拉平的 Muon，见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。
 
 ## 图示
 

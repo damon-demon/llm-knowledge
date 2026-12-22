@@ -1,0 +1,186 @@
+---
+title: Muon 与 MuonClip：Newton–Schulz 正交化
+module: optimization
+order: 4
+summary: Muon 只用于隐藏层的二维矩阵：先像 SGD 一样做动量，再用几步 Newton–Schulz 迭代把这个更新换成奇异值大都接近 1 的矩阵，原来较小的方向也被拉到和大的差不多大，除以 Frobenius 范数以后太小的除外。精确地把奇异值都换成 1 是谱范数下的最速下降；五次多项式的系数让小的奇异值涨得快，代价是走很多步以后在 0.68 到 1.13 之间来回，不收敛到 1。放大到大模型要加解耦的 weight decay、按矩阵的形状调学习率，torch 2.12.0、2.15.0 的 match_rms_adamw 让满秩、精确正交化时更新的均方根是学习率的 0.2 倍。嵌入、输出层和一维的参数交给 AdamW。Kimi K2 的 MuonClip 在每步之后看每个 head 的 attention 最大 logit，给超过阈值的 head 的 query 和 key 的权重乘上一个小于 1 的数，15.5T token 的预训练没有出现 loss spike。
+keyPoints:
+  - 'Muon 的一步（`torch` 2.12.0、2.15.0 的 `torch.optim.Muon`）：动量 $M_t = \beta M_{t-1} + (1-\beta)G_t$，Nesterov 时用 $D_t = (1-\beta)G_t + \beta M_t$，$O_t$ 是 $D_t$ 走 5 步 Newton–Schulz 的结果，$W_t = (1-\eta\lambda)W_{t-1} - \eta^\prime O_t$。默认 $\eta = 10^{-3}$、$\lambda = 0.1$、$\beta = 0.95$；衰减乘的是没调过的 $\eta$，更新乘调过的 $\eta^\prime$。2502.16982 v1 的式 (1) 和 `torch` 的文档把动量写成 $\tilde M_t = \beta\tilde M_{t-1} + G_t$，两种写法差一个固定的倍数，归一化以后一步一样。'
+  - '谱范数下的最速下降（2409.20325 v2 命题 1、5 和表 1）：$G = U\Sigma V^\top$ 时，谱范数不超过 1 的矩阵里和 $G$ 内积最大的是 $UV^\top$，最大值是核范数 $\operatorname{tr}\Sigma$，锐度为 $h$ 的一步是 $-(\operatorname{tr}\Sigma/h)\,UV^\top$。符号更新对每个坐标取 $\pm1$，$UV^\top$ 对每个奇异值取 1；Muon 和 Lion 一样不用对偶范数当步长，步长固定。'
+  - 'Newton–Schulz 迭代：先除以 Frobenius 范数，奇异值都落进 $[0, 1]$；每一步 $X_k = aX_{k-1} + (bA + cA^2)X_{k-1}$（$A = X_{k-1}X_{k-1}^\top$）只改奇异值，每个奇异值 $\sigma$ 换成 $p(\sigma) = a\sigma + b\sigma^3 + c\sigma^5$。经典的三次 $(1.5, -0.5, 0)$ 收敛到 1，但很小的奇异值每步只约乘上 1.5；Keller Jordan 的五次 $(3.4445, -4.7750, 2.0315)$ 让 $p^\prime(0) = 3.4445$，$p(1) = 0.701$，停在离 1 约 0.3 的地方（2505.16932 v5 §1.2）。'
+  - '放大到大模型（2502.16982 v1 §2.2）：两条关键的改动是加 weight decay 和按矩阵调更新的大小。满秩的 $UV^\top$ 每个元素的均方根是 $1/\sqrt{\max(d_{\text{out}}, d_{\text{in}})}$（引理 1），乘上 $0.2\sqrt{\max(d_{\text{out}}, d_{\text{in}})}$ 就是 0.2，和 AdamW 通常的 0.2 到 0.4 对齐，可以直接用 AdamW 调好的学习率和 weight decay；Keller Jordan 的实现乘的是 $\sqrt{\max(1, d_{\text{out}}/d_{\text{in}})}$。在 399M 到 1.5B（不算嵌入）的稠密模型上按算力最优的设置训练、按拟合的缩放律比，图 1a 里 Muon 只要约 52% 的训练算力就达到 AdamW 的效果；2509.02046 v3 给每个优化器各自调超参（1.2B 的超参用拟合的超参缩放律外推），按训练结束时的 loss 比，0.1B 时的加速约 1.3 到 1.4 倍，1.2B 时只剩约 1.1 倍。'
+  - '哪些参数用（Keller Jordan 的博客、2502.16982 v1 §2.2）：只用于隐藏层的二维矩阵；嵌入、输出层、norm 的增益和 bias 用 AdamW，`torch` 2.12.0、2.15.0 的 `Muon` 收到不是二维的参数直接报错。Kimi K2（2507.20534 v2 §2.1、算法 1）的 MuonClip 是 Muon 加上 weight decay、更新的均方根对齐和 QK-Clip，QK-Clip 在优化器的一步之后、按每个 head 的最大 logit 改 query 和 key 的权重，因为 `MLA` 推理时不显式算出完整的 key，用不了 QK-norm。'
+stats:
+  - { value: "3.4445", label: "五次 Newton–Schulz 的 p′(0)，三次的是 1.5：很小的奇异值每步约乘上这个数，代价是 p(1) = 0.701，收敛不到 1" }
+  - { value: "0.2", label: "2502.16982 v1 式 (4) 让满秩、精确正交化的 Muon 更新的均方根是学习率的 0.2 倍，论文说经验上 AdamW 的通常在 0.2 到 0.4" }
+  - { value: "0.51%", label: "4096 × 4096 的矩阵、每步 400 万 token 时，5 步 Newton–Schulz 的浮点运算占这个矩阵前向加反向的比例（本页算的）" }
+questions:
+  - id: muon-steepest
+    type: 概念
+    q: Muon 的一步怎样写？为什么说把更新换成 $UV^\top$ 是谱范数下的最速下降？它和 Lion 的符号更新是什么关系？
+    a: |
+      - **更新式。** `torch` 2.12.0、2.15.0 的 `torch.optim.Muon`：动量缓冲从 0 开始，$M_t = \beta M_{t-1} + (1-\beta)G_t$（代码是 `buf.lerp_(grad, 1 - momentum)`）；Nesterov 时用 $D_t = (1-\beta)G_t + \beta M_t$，否则 $D_t = M_t$；$O_t$ 是 $D_t$ 走 $k$ 步 Newton–Schulz 的结果；最后 $W_t = (1-\eta\lambda)W_{t-1} - \eta' O_t$。默认 $\eta = 10^{-3}$、$\lambda = 0.1$、$\beta = 0.95$、Nesterov、$k = 5$。衰减乘没调过的 $\eta$，更新乘按形状调过的 $\eta'$（见本页「面试追问」一节里讲开销的那道题）。2502.16982 v1 的式 (1)（Nesterov 在脚注 1）和 `torch` 的文档写成 $\tilde M_t = \beta\tilde M_{t-1} + G_t$、Nesterov 时 $G_t + \beta\tilde M_t$，和代码的写法差一个固定的倍数 $1/(1-\beta)$，Newton–Schulz 先除以 Frobenius 范数，一步一样，只是缓冲的大小不同（本页的测试核对了）。
+      - **谱范数下的最速下降。** 2409.20325 v2 的命题 1 对任何范数都成立：在二次模型 $\langle G, \Delta W\rangle + \tfrac{h}{2}\lVert\Delta W\rVert^2$ 下，最优的一步是对偶范数除以锐度 $h$，方向是单位球上和 $G$ 内积最大的方向。范数取谱范数 $\lVert\cdot\rVert_{\mathrm{op}}$（最大的奇异值）时，写 $G = U\Sigma V^\top$（$U$、$V$ 各有 $r$ 列，$r$ 是秩），$\langle G, Y\rangle = \operatorname{tr}(\Sigma\, U^\top Y V)$；$\lVert Y\rVert_{\mathrm{op}} \le 1$ 时 $U^\top Y V$ 的对角元都不超过 1，所以内积不超过 $\operatorname{tr}\Sigma$，$Y = UV^\top$ 时取到。最大值 $\operatorname{tr}\Sigma$ 是核范数，谱范数的对偶范数；一步是 $-(\operatorname{tr}\Sigma/h)\,UV^\top$（命题 5 和表 1，$G$ 满秩时唯一）。
+      - **和 Lion 的关系。** $\ell_\infty$ 下的最速方向是 $\operatorname{sign}(g)$，每个坐标取 $\pm1$；谱范数下是 $UV^\top$，每个奇异值取 1，奇异向量不动。Lion 的一步固定是 $\eta$，不乘 $\lVert c_t\rVert_1$；Muon 也不乘 $\operatorname{tr}\Sigma$，步长固定是 $\eta'$。两者的方向都只看梯度的「形状」，不看它的大小。两者的不同在基：符号更新依赖坐标基，$UV^\top$ 跟着 $G$ 的奇异向量转（本页的读法）。
+      - **为什么要这样做。** Keller Jordan 的博客说，他们人工查看时看到，Transformer 里二维参数的 SGD 动量和 Adam 的更新通常条件数很高，几乎是低秩的矩阵；他推测正交化把更新里很小、却对学习重要的「罕见方向」放大了。这是推测，博客没有证明。2409.20325 v2 讲 Shampoo 的那一节还说，Shampoo 关掉累积（$L_t = G_tG_t^\top$、$R_t = G_t^\top G_t$）时 $(GG^\top)^{-1/4}G(G^\top G)^{-1/4} = UV^\top$，博客因此把关掉动量的 Muon 看作不累积的 Shampoo。
+  - id: muon-ns
+    type: 概念
+    q: Newton–Schulz 迭代为什么只改奇异值？经典的三次系数和 Muon 的五次系数各有什么取舍？为什么先除以 Frobenius 范数，不直接做奇异值分解？
+    a: |
+      - **只改奇异值。** 一步是 $X_k = aX_{k-1} + (bA + cA^2)X_{k-1}$，$A = X_{k-1}X_{k-1}^\top$。写 $X_{k-1} = U\Sigma V^\top$，$A = U\Sigma^2U^\top$，$AX_{k-1} = U\Sigma^3V^\top$，$A^2X_{k-1} = U\Sigma^5V^\top$，所以 $X_k = U\,p(\Sigma)\,V^\top$，$p(\sigma) = a\sigma + b\sigma^3 + c\sigma^5$ 对每个奇异值分别作用，$U$、$V$ 不变；走 $k$ 步就是 $p$ 复合 $k$ 次。只要 $p^{(k)}(\sigma)$ 接近 1，结果就接近 $UV^\top$。
+      - **先归一化。** 迭代只在 $\sigma$ 落在一个区间里时才把它推向 1，Keller Jordan 的博客的第一个要求是起点的奇异值都在 $[0, 1]$ 里。Frobenius 范数是奇异值的平方和开方，不小于最大的奇异值，除以它以后最大的奇异值不超过 1；博客说这样缩放无害，因为 $UV^\top$ 不随 $G$ 乘一个正数而变。代价是奇异值很多时它们都被压小：本页的图里 16 个奇异值从 $10^{-3}$ 到 1，Frobenius 范数是 1.29，最大的奇异值只剩 0.78。`torch` 2.12.0、2.15.0 写成 $X / \max(\lVert X\rVert_F, \epsilon)$，$\epsilon = 10^{-7}$ 是分母的下限，Frobenius 范数比它小时（包括零矩阵）改除以 $\epsilon$。
+      - **三次和五次。** 经典的三次 $p(\sigma) = (3\sigma - \sigma^3)/2$，在 $(0, \sqrt3)$ 里的奇异值都收敛到 1（2409.20325 v2 附录 A 的式 (36)），在 1 附近收敛得很快，但很小的奇异值每步只约乘上 $p^\prime(0) = 1.5$：图里最小的 $7.8\times10^{-4}$ 走 5 步只到 $5.9\times10^{-3}$。博客说要让 $a = p^\prime(0)$ 尽量大，同时让 $k$ 趋于无穷时 $p^{(k)}(\sigma)$ 的极限落在 $[0.7, 1.3]$ 里，因为他们在实验里看到离 1 差到约 0.3 也不伤 loss 曲线；用一种临时的梯度方法搜出 $(3.4445, -4.7750, 2.0315)$，用它训 Transformer 语言模型和小的卷积网络时只走 5 步就够了。代价是不收敛到 1：$p(1) = 0.701$，图里走 7 步以后读数停在最小 0.68、最大 1.13，最小值比博客定的 0.7 还低一点（本页算的）。2505.16932 v5 §1.2 说这个多项式停在误差约 0.3 的地方，但在步数很少时比 Newton–Schulz 好；`torch` 2.12.0、2.15.0 的注释说结果大约是 $US'V^\top$、$S'_{ii}$ 大约是 0.5 到 1.5 之间的均匀分布，和 $UV^\top$ 比不伤效果。
+      - **为什么不做奇异值分解。** 博客说奇异值分解太慢；Newton–Schulz 只有矩阵乘，可以稳定地在 bfloat16 里算，耦合的 Newton 迭代要 float32 或更高的精度才不出数值问题。2505.16932 v5 的 Polar Express 每一步按一个极小极大问题选系数，前期和渐近都尽量快，也处理了 bfloat16 的精度；它在 `FineWeb` 上训 `GPT-2-Large`（774M），10 亿 token、各自取最好的学习率时，训练结束的验证 loss 是 3.340，Keller Jordan 的系数是 3.398；100 亿 token、加 0.1 的 weight decay 时是 2.913 对 2.921。
+      - **追问：步数少一点会不会反而更好？** 2026 年的 2608.26288（2 位作者，只看了摘要）：摘要说，有限步的 Newton–Schulz 对非光滑、非凸的优化反而可以有好处，它证明了步数只要随目标精度按对数增长就能收敛到驻点，用精确正交化的 Muon 却可能不收敛。同年的 2610.30280（4 位作者，只看了摘要）：摘要说，它在矩阵的二次函数上、用线搜索去掉学习率的影响来分析 Muon 核心的正交化更新，梯度离低秩远、最大的几个奇异方向上曲率高时正交化划算。摘要说，走很多步时这种更新相当于按当前的迭代值做预条件的梯度下降，迭代值有很小的奇异值时它比梯度下降慢得多；Muon 用的那几步 Newton–Schulz 对这些很小的奇异值像梯度下降一样处理，所以步数少的版本可能比精确的正交化收敛得快，在一个用 Muon 训练的 Transformer 里，attention 矩阵约四分之一的奇异值落在这种情形里。两篇都只给了摘要里的结论，本页没有核对它们的设定。
+  - id: muon-calc
+    type: 计算
+    q: 一个 $4096\times4096$ 的矩阵，每步 400 万 token 时，5 步 Newton–Schulz 的浮点运算占这个矩阵前向加反向的比例是多大？每步 50 万 token 呢？`match_rms_adamw` 给学习率乘上什么数，更新的均方根变成多大？这些开销换来多大的加速？
+    a: |
+      - **一步 Newton–Schulz。** $d\times d$ 的方阵（$d = d_{\text{out}} = d_{\text{in}}$），一步要算 $A = X_{k-1}X_{k-1}^\top$、$A^2$ 和 $(bA + cA^2)X_{k-1}$ 三次矩阵乘，每次 $2d^3$ 次浮点运算，一共 $6d^3$；5 步 $30d^3$。博客的一般形式按短的一边写（不妨设短的一边是 $d_{\text{out}}$，高的矩阵先转置）：一步 $2(2d_{\text{in}}d_{\text{out}}^2 + d_{\text{out}}^3)$，方阵时是 $6d^3$。
+      - **占比。** 这个矩阵每步的前向加反向约 $6d^2B$（$B$ 是一步的 token 数，博客也这样取），比值是 $30d^3/(6d^2B) = 5d/B$。$d = 4096$、$B = 4\times10^6$ 时是 0.51%，$B = 5\times10^5$ 时是 4.1%（本页算的）。博客按同样的思路给出上界 $5d/B$（$d$ 取模型的宽度，博客把步数和宽度记作 $T$、$m$）：`NanoGPT` 的纪录 $d = 768$、$B = 524288$ 时是 0.7%，`Llama` 405B 的 $d = 16384$、$B = 1.6\times10^7$ 时是 0.5%。batch 越小，开销占得越多。
+      - **调学习率。** 满秩的 $UV^\top$ 有 $\min(d_{\text{out}}, d_{\text{in}})$ 个奇异值都是 1，Frobenius 范数的平方是 $\min(d_{\text{out}}, d_{\text{in}})$，除以元素个数 $d_{\text{out}}d_{\text{in}}$ 再开方，每个元素的均方根是 $1/\sqrt{\max(d_{\text{out}}, d_{\text{in}})}$（2502.16982 v1 引理 1）。式 (4) 把更新乘上 $0.2\sqrt{\max(d_{\text{out}}, d_{\text{in}})}$，均方根就是 0.2，那篇论文说 AdamW 更新的均方根通常在 0.2 到 0.4，这样可以直接用 AdamW 调好的学习率和 weight decay。$4096\times4096$ 时学习率乘上 $0.2\times64 = 12.8$，更新的均方根是 $0.2\eta$；`torch` 2.12.0、2.15.0 的默认 `original` 乘 $\sqrt{\max(1, d_{\text{out}}/d_{\text{in}})}$，方阵时是 1，均方根只有 $\eta/64$（本页算的）。两种写法都只在 $\eta'$ 上，衰减仍然乘 $\eta$。
+      - **换来的加速。** 2502.16982 v1 在 399M 到 1.5B 的稠密 `Llama` 结构上按算力最优的 token 数训练，Muon 直接用 AdamW 网格搜出来的超参，图 1a 里 Muon 只要约 52% 的训练算力就达到 AdamW 的效果，摘要说约 2 倍的算力效率。2509.02046 v3 在 0.1B 到 1.2B、数据是 `Chinchilla` 最优的 1 到 8 倍的设置下给每个优化器各自调超参（1.2B 的超参用拟合的超参缩放律外推，没有在 1.2B 上直接搜），按训练结束时的验证 loss 比：摘要说矩阵类优化器的加速从 0.1B 的 1.4 倍降到 1.2B 的 1.1 倍（正文说 0.1B 时 Muon 和 `Soap` 约 1.3 倍，最高 1.4 倍）；它的附录说 2502.16982 给 AdamW 用的学习率偏低（400M 到 1.5B 用 $8\times10^{-4}$ 到 $9\times10^{-4}$）。它拟合的缩放律还预测 7B、1 倍 `Chinchilla` 时 Muon 的 loss 略高于 AdamW，这是外推，没有训练。
+  - id: muon-compare
+    type: 对比
+    q: 对照本页「图示」一节，三次、五次的 Newton–Schulz 和精确的正交化，走 0 到 10 步时怎样处理同一个矩阵的奇异值？Muon 为什么用五次、只走 5 步？
+    a: |
+      - **精确的正交化。** 所有奇异值都换成 1，就是图里两边的点线；要先做奇异值分解，太慢。
+      - **三次。** $p^\prime(0) = 1.5$，$p(1) = 1$：大的奇异值很快到 1，小的每步只约乘上 1.5。
+      - **五次。** $p^\prime(0) = 3.4445$，$p(1) = 0.701$：小的奇异值每步约乘上 3.4，大的被推过 1 又拉回来，最后在 0.68 到 1.13 之间来回，不收敛到 1。
+      - **在图上看。** 默认是五次、5 步，除以 Frobenius 范数 1.29 以后奇异值从 $7.8\times10^{-4}$ 到 0.78，走 5 步以后最小 0.37、最大 1.16，离 1 最远 0.63。拖到 7 步，最小 0.68、最大 1.13，离 1 最远 0.32，再拖到 10 步也是这三个数。切到三次，5 步时最小只有 $5.9\times10^{-3}$，最大 1.00，离 1 最远 0.99；拖到 10 步，最小 0.045，离 1 最远还是 0.96。拖到 0 步，两种方法都是归一化以后的样子，离 1 最远 1.00；走 1 步，五次的最小值是 $2.7\times10^{-3}$，三次是 $1.2\times10^{-3}$。左边五次的曲线在 $\sigma \approx 0.55$ 处到 1.20、在 1 处是 0.701，三次的在 1 处正好是 1。这些都是 16 个奇异值、在 float64 里精确算的示意。
+      - **为什么五次、5 步。** Keller Jordan 的博客说，离 1 差到约 0.3 在实验里不伤 loss 曲线，所以把 $p^\prime(0)$ 尽量做大；他们用这组系数训 Transformer 语言模型和小的卷积网络时，走 5 步就够了。图里五次走 7 步以后离 1 最远约 0.32，正好是这个量级。$\sigma$ 很小时 $p(\sigma) \approx p^\prime(0)\,\sigma$，步数固定时小的奇异值能涨多少主要看 $p^\prime(0)$：图里最小的 $7.8\times10^{-4}$，三次走 10 步只到 0.045，五次走 5 步到 0.37、走 6 步到 1.05；五次走 5 步能把归一化以后大于约 $1.5\times10^{-3}$ 的奇异值都推到 0.68 以上，$10^{-4}$ 只到 0.05 左右（本页算的）。
+      - **追问：一直用 Muon 到训练结束好吗？** 2026 年的 2606.21514（6 位作者，只看了摘要）：摘要说，它在一个受语言模型 loss 地形的河谷视角启发的混合谱矩阵感知模型上、用简化的假设做连续时间的分析，Muon 朝解分段直线前进，梯度下降和 Adam 一类沿弯曲的路径渐近地靠近；步长有限时，同样大小的归一化更新让 Muon 在解附近容易冲过头，能用的步长随残差变小。摘要说，语言模型预训练的实验支持这个发现，并提示从 Muon 换到 AdamW 可以保留前期的快速进展、改善后期的细调。
+  - id: muon-which
+    type: 概念
+    q: 哪些参数用 Muon、哪些用 AdamW，为什么？Kimi K2 的 MuonClip 在 Muon 上加了什么、加在哪一步？后训练也用 Muon 吗？
+    a: |
+      - **只用于隐藏层的二维矩阵。** Keller Jordan 的博客：Muon 是给隐藏层的二维参数用的，标量、向量参数和输入、输出层用 AdamW 这类标准方法；卷积核把后三维摊平。博客说，经验上嵌入和最后的分类头即使是二维的也要用 AdamW 才能得到最好的效果，嵌入层的动态应该不同可以从 modular norm 的理论推出来，输出层的不同「似乎推不出来，是经验」。它还说 Q、K、V 分成三个参数分别做正交化比拼在一起好。2502.16982 v1 §2.2 也说实践中 AdamW 和 Muon 搭配，处理它称为非矩阵的参数（`RMSNorm`、输出层和嵌入），没有另给理由。`torch` 2.12.0、2.15.0 的文档也这样建议：Muon 是给隐藏层的二维参数用的，bias 和嵌入这类参数用 AdamW 这类标准方法；它的 `torch.optim.Muon` 收到不是二维的参数直接报 `ValueError`（本页的测试核对了），要自己把参数分成两组、交给两个优化器。
+      - **MuonClip 加了什么。** 2507.20534 v2 §2.1 和算法 1：MuonClip 是 Muon 加上 weight decay、更新的均方根对齐（乘 $0.2\sqrt{\max(d_{\text{out}}, d_{\text{in}})}$）和 QK-Clip。QK-Clip 在优化器的一步之后做：前向时已经算出每个 head 在这个 batch 里的最大 logit $S_{\max}^j$，超过阈值 $\tau$ 时取 $\gamma_j = \tau/S_{\max}^j$，给这个 head 的 query、key 权重乘上小于 1 的数，`MLA` 里 head 自己的不带位置的部分各乘 $\sqrt{\gamma_j}$、自己的旋转位置 query 乘 $\gamma_j$，所有 head 共享的旋转位置 key 不动。它不改这一步的前向和反向，只用最大 logit 当信号改权重。K2 取 $\tau = 100$，是 32B 激活 / 1.04T 总参的 MoE，在 15.5T token 的预训练里没有出现 loss spike。附录 D 说 QK-Clip 只在前期起作用：前 70000 步里 12.7% 的 head 触发过它，之后所有 head 的最大 logit 都降到 100 以下，它就不再起作用。逐个 head 的式子和 QK-norm、logit soft-capping 的对比，见「QK-norm 与 attention logit 增长」那一页。
+      - **为什么 K2 需要它。** 那篇论文说，放大 Muon 时 attention 的 logit 会爆炸，在它的实验里 Muon 比 AdamW 更常见：9B 激活 / 53B 总参的中等规模 MoE 用原样的 Muon，最大 logit 很快超过 1000。附录 E 给的解释写明是一个假设：Muon 的更新各个奇异值一样大，权重的奇异值更容易长大。QK-norm 用不了，是因为 `MLA` 推理时 key 矩阵没有完全算出来（`MLA` 的矩阵吸收见「MHA / MQA / GQA / MLA」那一页）；2511.21377 的摘要也这样说，改用按参数给 $W_Q$、$W_K$ 不同的学习率来控制 logit 的变化。
+      - **后训练。** 2502.16982 v1 §3.5 把训到 1.2T token 的 `Moonlight` 和用 AdamW 预训练的对照各用 Muon、AdamW 做 SFT（`tulu-3-sft-mixture`，2 个 epoch）：预训练和 SFT 都用 Muon 的最好，两个阶段的优化器不一样时 SFT 用 Muon 没有明显的优势；在 `Qwen2.5-7B` 上做 SFT，论文说 Muon 和 Adam 相当（表 7 的四个基准上 Muon 都低一些，GSM8K 是 85.8 对 89.8），并说 Muon 用在预训练比用在 SFT 更有效。2507.20534 v2 §3.1 照这个结论在后训练也用 Muon，并建议用 Muon 微调 K2。2605.19282 的摘要说，在 `Qwen3` 的 1.7B、4B 上用 GRPO 和 `GMPO` 做 RLVR 时 Muon 塌到 0，它提出的高通的 Newton–Schulz（`Pion`）在 MATH 和 GSM8K 上胜过 AdamW；它的解释是 RLVR 的梯度信噪比低、要保住每个 head 的分工，把所有奇异值拉平会不稳定。这几篇说的是不同的场景，用不用要看任务（本页的读法）。
+      - **追问：有没有比 QK-Clip 更通用的稳住 Muon 的办法？** 2026 年的 2609.11655（3 位作者，只看了摘要）：摘要说，Muon 把谱拉平容易让训练不稳定，表现为 loss spike 和权重无限增长；`Musec` 不把所有奇异值都换成约 1，只裁剪超过阈值的奇异值、保留动量原来的谱结构，软的版本用一个平滑的谱饱和函数，由耦合的 Newton–Schulz 迭代近似。摘要说它是优化器层面、不依赖结构的办法，并给出非凸、非光滑随机优化里的收敛保证；摘要说，软的版本在很宽的学习率和模型大小范围里都比已有的 Muon 变体稳，已有的变体发散的设置里它仍然稳，调好的设置下效果和它们相当。
+  - id: muon-code
+    type: 手撕
+    q: 手撕：Newton–Schulz 正交化和 Muon 的一步；怎样和 `torch.optim.Muon` 对上？
+    a: |
+      - **代码。**
+
+        ```python
+        import math
+        import numpy as np
+
+        def newton_schulz(G, coeffs=(3.4445, -4.775, 2.0315),
+                          steps=5, eps=1e-7):
+            a, b, c = coeffs
+            X = np.array(G, dtype=float)
+            tall = X.shape[0] > X.shape[1]
+            if tall:
+                X = X.T
+            X = X / max(np.linalg.norm(X), eps)
+            for _ in range(steps):
+                A = X @ X.T
+                X = a * X + (b * A + c * A @ A) @ X
+            return X.T if tall else X
+
+        def muon_step(W, G, buf, lr, momentum=0.95,
+                      weight_decay=0.1):
+            buf = momentum * buf + (1 - momentum) * G
+            d = (1 - momentum) * G + momentum * buf
+            O = newton_schulz(d)
+            rows, cols = W.shape
+            scale = math.sqrt(max(1, rows / cols))
+            W = W * (1 - lr * weight_decay) - lr * scale * O
+            return W, buf
+        ```
+
+      - **要点。** 高的矩阵先转置，$XX^\top$ 是小的那个 Gram 矩阵，最后转置回来；先除以 Frobenius 范数，$\epsilon$ 是分母的下限；一步的多项式是 $aX + (bA + cA^2)X$。动量是梯度的指数移动平均，Nesterov 再和梯度插值一次；衰减用没调过的学习率、放在更新之前；`torch` 2.12.0、2.15.0 默认按 $\sqrt{\max(1, d_{\text{out}}/d_{\text{in}})}$ 调学习率，另一种 `match_rms_adamw` 乘 $0.2\sqrt{\max(d_{\text{out}}, d_{\text{in}})}$。
+      - **怎样验证。** `torch` 的 Newton–Schulz 在 bfloat16 里算，直接比只能放宽到 bfloat16 的误差。测试先把它的 Newton–Schulz 换成逐行照抄、只去掉 bfloat16 的那一份，再用 float64 跑原样的 `torch.optim.Muon` 20 步，权重和缓冲都差不到 $10^{-12}$；原样的 `torch.optim.Muon` 只比一步，按 bfloat16 放宽。`newton_schulz` 本身和「先做奇异值分解、再对每个奇异值用 $p$」比，三次走 30 步就是 $UV^\top$。
+papers:
+  - { title: "Old Optimizer, New Norm: An Anthology", arxiv: "2409.20325", year: 2024 }
+  - { title: "Muon: An optimizer for hidden layers in neural networks", url: "https://kellerjordan.github.io/posts/muon/", year: 2024 }
+  - { title: "Muon is Scalable for LLM Training", arxiv: "2502.16982", year: 2025 }
+  - { title: "The Polar Express: Optimal Matrix Sign Methods and Their Application to the Muon Algorithm", arxiv: "2505.16932", year: 2025 }
+  - { title: "Kimi K2: Open Agentic Intelligence", arxiv: "2507.20534", year: 2025 }
+  - { title: "Fantastic Pretraining Optimizers and Where to Find Them", arxiv: "2509.02046", year: 2025 }
+  - { title: "Controlling changes to attention logits", arxiv: "2511.21377", year: 2025 }
+  - { title: "Rethinking Muon Beyond Pretraining: Spectral Failures and High-Pass Remedies for VLA and RLVR", arxiv: "2605.19282", year: 2026 }
+  - { title: "Towards Understanding the Power and Limits of the Muon Optimizer: A River-Valley Perspective", arxiv: "2606.21514", year: 2026 }
+  - { title: "Muon with Finite Newton-Schulz: The Smoothing Benefit in Nonsmooth Nonconvex Optimization", arxiv: "2608.26288", year: 2026 }
+  - { title: "Musec: MomentUm SpEctral Clipping for Stable Muon-type Training", arxiv: "2609.11655", year: 2026 }
+  - { title: "A Quadratic Lens on Muon's Polar Update: Benefits, Pitfalls, and the Role of Newton-Schulz", arxiv: "2610.30280", year: 2026 }
+related: [lion-sign-descent, adamw-weight-decay]
+reviewed: false
+updated: 2026-12-21
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import NewtonSchulzExplorer from '@/components/viz/NewtonSchulzExplorer';
+
+## 直觉
+
+SGD 和 Adam 的更新对每个坐标分别处理，一个二维的权重矩阵在它们眼里只是一串数。Keller Jordan 的博客说，他们人工查看时看到，Transformer 里这些矩阵的 SGD 动量和 Adam 的更新通常条件数很高，几乎是低秩的：少数几个方向很大，其余的方向很小。<mark>Muon 先像 SGD 一样做动量，再用几步 Newton–Schulz 迭代把这个更新换成奇异值大都接近 1 的矩阵，奇异向量不动，原来较小的方向也被拉到和大的差不多大（除以 Frobenius 范数以后太小的除外）；它只用于隐藏层的二维矩阵，嵌入、输出层和一维的参数交给 AdamW。</mark>Keller Jordan 的博客推测，这样放大了更新里很小、却对学习重要的方向。
+
+把奇异值都精确地换成 1，得到的 $UV^\top$ 是谱范数下的最速下降方向，就像 $\operatorname{sign}(g)$ 是 $\ell_\infty$ 下的；Muon 和 Lion 一样不按梯度的大小定步长。Newton–Schulz 迭代只做矩阵乘，可以在 bfloat16 里算，每一步按同一个奇数次多项式改每个奇异值。Muon 的五次多项式为了少走几步，让小的奇异值涨得很快，代价是停在 1 附近、不收敛到 1。
+
+符号更新和 $\ell_\infty$ 下的最速下降，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。Muon 的衰减和 `torch` 2.12.0、2.15.0 的 AdamW 一样乘学习率，每步的衰减和时间尺度见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。Kimi K2 的 QK-Clip 逐个 head 的式子，见「QK-norm 与 attention logit 增长」那一页；Newton–Schulz 要整块的矩阵，2502.16982 v1 §2.3 讲了参数按 ZeRO-1 切开时怎样做，切分本身见「ZeRO-1/2/3 与 FSDP」那一页。
+
+## 图示
+
+<NewtonSchulzExplorer client:visible />
+
+一个矩阵的 16 个奇异值从 $10^{-3}$ 到 1 按对数均匀取，除以 Frobenius 范数 1.29 以后是 $7.8\times10^{-4}$ 到 0.78，就是右边底下的 16 条短线。左边是一步的多项式 $p(\sigma)$，实线是当前的方法，虚线是另一个；右边是走 $k$ 步以后的 $p^{(k)}(\sigma)$（横轴是对数刻度），16 个圆点是这个矩阵的奇异值走 $k$ 步以后的值，两边的点线是精确的正交化，都是 1。默认是五次、5 步，最小的奇异值到 0.37、最大的到 1.16；拖到 7 步，最小 0.68、最大 1.13，再往后读数不变。切到三次，5 步时最小的只有 $5.9\times10^{-3}$，大的已经是 1.00；拖到 10 步，最小的也只到 0.045。
+
+<Callout type="warn">
+
+图是示意：16 个奇异值是按式子取的，不是真实梯度的；图在 float64 里算，`torch` 2.12.0、2.15.0 的 `torch.optim.Muon` 在 bfloat16 里算，每步还有舍入。真实的更新矩阵有成百上千个奇异值，除以 Frobenius 范数以后平方和是 1，超过 0.1 的不到 100 个，最小的可能比图里的 $7.8\times10^{-4}$ 小得多。
+
+</Callout>
+
+## 推导
+
+**记号。** $W$ 是一个 $d_{\text{out}}\times d_{\text{in}}$ 的权重矩阵（$d_{\text{out}}$ 行、$d_{\text{in}}$ 列，方阵时边长写 $d$），$W_t$ 是第 $t$ 步以后的值，$G_t$ 是第 $t$ 步的梯度（不标步数时写 $G$）。$M_t$ 是动量缓冲（2502.16982 v1 和 `torch` 的文档里不乘 $1-\beta$ 的写法记作 $\tilde M_t$），$\beta$ 是动量系数（Lion 那一页有 $\beta_1$、$\beta_2$ 两个，本页只有一个），$D_t$ 是送进 Newton–Schulz 的矩阵，$O_t$ 是它走完以后的结果。$\eta$ 是学习率，$\eta'$ 是按形状调过的学习率，$\lambda$ 是 weight decay 的系数。$U\Sigma V^\top$ 是奇异值分解（$U$、$V$ 各有 $r$ 列，$r$ 是秩，$\Sigma$ 是对角的），$\sigma$ 是一个奇异值，$\sigma_i$ 是第 $i$ 个，$S'$ 是 `torch` 的注释里代替 $\Sigma$ 的对角阵，$\operatorname{tr}$ 是迹，$\langle G, Y\rangle = \operatorname{tr}(G^\top Y)$ 是矩阵的内积。$\lVert\cdot\rVert_F$ 是 Frobenius 范数，$\lVert\cdot\rVert_{\mathrm{op}}$ 是谱范数（最大的奇异值），$\lVert\cdot\rVert$ 是一般的范数，$\Delta W$ 是一步，$h$ 是锐度（2409.20325 记作 $\lambda$），$Y$ 是单位球上的方向（Lion 那一页的方向是向量，写 $u$）。$X_k$ 是 Newton–Schulz 走 $k$ 步以后的矩阵（$X_0$ 是归一化以后的 $D_t$，不标步数时写 $X$），$A = X_{k-1}X_{k-1}^\top$，$a$、$b$、$c$ 是多项式的系数，$p(\sigma) = a\sigma + b\sigma^3 + c\sigma^5$，$p^{(k)}$ 是它复合 $k$ 次，$k$ 是步数，$\epsilon$ 是归一化的下限。$B$ 是一步的 token 数，$g$ 和 $c_t$ 是 Lion 那一页的梯度和插值，$\operatorname{sign}$ 按坐标取符号，$\ell_\infty$ 范数是坐标绝对值的最大值。答案里 Kimi K2 的 $S_{\max}^j$ 是第 $j$ 个 head 的最大 logit，$\tau$ 是阈值，$\gamma_j$ 是乘上的比例（小于 1），$W_Q$、$W_K$ 是 query、key 的权重，$L_t$、$R_t$ 是 Shampoo 的两个累积量。
+
+**Muon 的一步。** `torch` 2.12.0、2.15.0 的 `torch.optim.Muon`，动量缓冲 $M_0 = 0$：
+
+$$
+\begin{aligned}
+M_t &= \beta M_{t-1} + (1-\beta)\, G_t \\
+D_t &= (1-\beta)\, G_t + \beta M_t \\
+W_t &= (1-\eta\lambda)\, W_{t-1} - \eta'\, O_t
+\end{aligned}
+$$
+
+$O_t$ 是 $D_t$ 走 $k$ 步 Newton–Schulz 的结果，不用 Nesterov 时 $D_t = M_t$。默认的 `original` 取 $\eta' = \eta\sqrt{\max(1, d_{\text{out}}/d_{\text{in}})}$，`match_rms_adamw` 取 $\eta' = 0.2\,\eta\sqrt{\max(d_{\text{out}}, d_{\text{in}})}$（2.15.0 还有一种 `spectral_unclamped`，$\eta' = \eta\sqrt{d_{\text{out}}/d_{\text{in}}}$）。2502.16982 v1 的式 (1) 写 $\tilde M_t = \beta\tilde M_{t-1} + G_t$，$\tilde M_t$ 乘上 $1-\beta$ 就是上面的 $M_t$；Newton–Schulz 先除以 Frobenius 范数，$O_t$ 不变。
+
+**谱范数下的最速下降。** 2409.20325 v2 的命题 1 对 $\lVert\cdot\rVert_{\mathrm{op}}$ 写出来：
+
+$$
+\begin{aligned}
+\Delta W^\star &= \arg\min_{\Delta W}\ \langle G, \Delta W\rangle + \tfrac{h}{2}\lVert\Delta W\rVert_{\mathrm{op}}^2 \\
+&= -\frac{\operatorname{tr}\Sigma}{h}\ \arg\max_{\lVert Y\rVert_{\mathrm{op}} = 1} \langle G, Y\rangle \\
+&= -\frac{\operatorname{tr}\Sigma}{h}\, UV^\top
+\end{aligned}
+$$
+
+$\langle G, Y\rangle = \operatorname{tr}(\Sigma\, U^\top YV) = \sum_i \sigma_i (U^\top YV)_{ii}$。$\lVert Y\rVert_{\mathrm{op}} \le 1$ 时 $U^\top YV$ 的每个对角元都不超过 1，内积不超过 $\sum_i \sigma_i = \operatorname{tr}\Sigma$，$Y = UV^\top$ 时 $U^\top YV$ 是单位阵，取到等号。Muon 的方向是 $UV^\top$（Newton–Schulz 算的是它的近似），步长固定是 $\eta'$。
+
+**Newton–Schulz 迭代。** 先 $X_0 = D_t/\max(\lVert D_t\rVert_F, \epsilon) = U\Sigma V^\top$（行比列多时先转置），第 $k$ 步：
+
+$$
+\begin{aligned}
+A &= X_{k-1}X_{k-1}^\top \\
+X_k &= aX_{k-1} + (bA + cA^2)\,X_{k-1} \\
+&= U\, p^{(k)}(\Sigma)\, V^\top \\
+p(\sigma) &= a\sigma + b\sigma^3 + c\sigma^5
+\end{aligned}
+$$
+
+$\lVert X_0\rVert_F^2$ 是奇异值的平方和，所以归一化以后每个奇异值都不超过 1。三次 $(a, b, c) = (1.5, -0.5, 0)$ 的不动点是 0 和 1，$p^\prime(1) = 0$，在 1 附近二次收敛，$p^\prime(0) = 1.5$。五次 $(3.4445, -4.7750, 2.0315)$ 的 $p^\prime(0) = 3.4445$，$p(1) = 0.701$，$p$ 在 $\sigma \approx 0.55$ 处到最高约 1.20、在 $\sigma \approx 1.05$ 处到最低约 0.68；$p$ 把 $[0.682, 1.134]$ 映回它自己（下端是 $p$ 的最低值，上端是 $p(0.682)$），奇异值涨上来以后就在 0.68 和 1.13 之间来回，不收敛到 1（本页算的）。$d\times d$ 的方阵一步三次矩阵乘，$6d^3$ 次浮点运算。
+
+## 手撕
+
+NumPy，本页的手撕题。`newton_schulz` 把一个二维矩阵正交化（默认五次、5 步），`muon_step` 是 Muon 的一步，返回新的权重和动量缓冲，`adjust_lr` 是 `'original'` 或 `'match_rms_adamw'`。守卫用到文件开头的 `_check_matrix`、`_check_ns`、`_check_step`（矩阵是二维的，三个系数是有限数，步数是 0 到 99 的整数，$\epsilon$、学习率是正的有限数，动量在 $[0, 1)$ 里，weight decay 是非负的有限数），默认的系数是文件开头的 `QUINTIC`，只用 `numpy` 和 `math`。
+
+<AnnotatedCode src="optimization/muon.py" region="main" />
+
+测试（`solutions/optimization/test_muon.py`）核对：`newton_schulz` 和「先做奇异值分解、再对每个奇异值用 $p$」一样（六种形状，三次和五次，0、1、2、5、6 步），高的矩阵和它的转置走同一串运算，三次走 30 步就是 $UV^\top$、五次停在 0.68 到 1.21 之间，图里那个矩阵走 0、1、5、10 步的奇异值就是图里的圆点；0 步就是除以 Frobenius 范数，$\epsilon$ 是分母的下限，零矩阵不出 NaN，不改调用者的数组；`muon_step` 和把 Newton–Schulz 换成 float64 照抄的 `torch.optim.Muon`（`torch` 2.12.0、2.15.0）走 20 步一样（五组学习率、动量、Nesterov、weight decay 和两种调学习率的办法，三种形状），原样的 `torch.optim.Muon` 在 bfloat16 里算、一步以内差不到 0.08；`torch` 的默认值，它和本文件都不收一维的参数；两种调学习率的办法（本文件不收 2.15.0 的 `spectral_unclamped`），正交化精确（三次走 40 步）时 `match_rms_adamw` 的更新的均方根正好是 $0.2\eta$；动量写成 $\tilde M_t = \beta\tilde M_{t-1} + G_t$ 时一步一样，缓冲是 $M_t$ 的 $1/(1-\beta)$ 倍；衰减用没调过的学习率、在更新之前；不改调用者的数组，守卫的两侧；计算题里开销的数；图的孪生函数的守卫和 `src/lib/newton-schulz.ts` 一样，读数在每个步数、两种方法上和它逐个对上。

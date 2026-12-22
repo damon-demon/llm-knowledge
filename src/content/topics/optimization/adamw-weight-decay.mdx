@@ -83,7 +83,7 @@ papers:
   - { title: "Fantastic Pretraining Optimizers and Where to Find Them II: Hyperball Optimization", arxiv: "2606.16899", year: 2026 }
   - { title: "Effective Learning Rate Governs Loss Dynamics in Language Model Pretraining", arxiv: "2608.24814", year: 2026 }
   - { title: "How Multi-Timescale Memory Cools Optimization: Theory and Evidence from AdEMAMix", arxiv: "2611.29588", year: 2026 }
-related: [sgd-momentum-adam, lion-sign-descent]
+related: [sgd-momentum-adam, lion-sign-descent, muon]
 reviewed: false
 updated: 2026-12-21
 ---
@@ -96,7 +96,7 @@ import WeightDecayExplorer from '@/components/viz/WeightDecayExplorer';
 
 weight decay 每步把权重往 0 拉一点。SGD 下，它和给 loss 加 L2 正则是一回事；Adam 下不是，L2 的梯度也会被 Adam 按坐标除以梯度大小的平均，梯度大的坐标受的正则小得多。<mark>AdamW 把衰减从梯度里拿出来，每步先把权重乘上 $1-\eta\lambda$，再走 Adam 的一步；这样权重成了最近各步更新的指数移动平均，时间尺度是 $1/(\eta\lambda)$ 步，后面接归一化的权重，范数也会停在一个只由 $\eta$、$\lambda$ 和这行权重的个数决定的平衡值上。</mark>`torch`（2.12.0、2.15.0）的写法里衰减乘了学习率，学习率调度因此也在调衰减；原论文的写法不乘学习率、只乘日程的系数，两种写法下 $\lambda$ 的取值差得很多。
 
-Adam 的更新式和偏差修正见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。数据有限时 weight decay 取多大，见「数据受限的 scaling：重复的 token 值多少」那一页。换成 Lion 时学习率和 weight decay 怎样换算，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。
+Adam 的更新式和偏差修正见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。数据有限时 weight decay 取多大，见「数据受限的 scaling：重复的 token 值多少」那一页。换成 Lion 时学习率和 weight decay 怎样换算，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。Muon 怎样让更新的均方根对齐 AdamW、直接用 AdamW 调好的学习率和 weight decay，见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。
 
 ## 图示
 

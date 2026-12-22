@@ -77,7 +77,7 @@ questions:
 
       **追问：KDA 已经用到多大规模？** 2026 年的 2607.24653（`Kimi K3`）是 2.8T 总参、104B 激活的 MoE，摘要说这个模型建在 KDA 和 Attention Residuals 之上（Attention Residuals 见「残差连接的扩展：HC / mHC / AttnRes」那一页）；摘要没有写 KDA 层和 full attention 层的配比。
 
-      **追问：几种变体怎么选？** 2026 年的 2607.07953 用统一的递推记号比较 DeltaNet、Gated DeltaNet、KDA 和 Gated DeltaNet-2，实验以 350M 参数、15B token 为主：在这组设置里 KDA 配 Muon 的最终验证 loss 最低，纯 Gated DeltaNet 配 AdamW 的归一化训练吞吐最高，混合堆叠一般 loss 更好、吞吐更低。论文只测了训练吞吐和迭代时间，没有推理速度的基准。
+      **追问：几种变体怎么选？** 2026 年的 2607.07953 用统一的递推记号比较 DeltaNet、Gated DeltaNet、KDA 和 Gated DeltaNet-2，实验以 350M 参数、15B token 为主：在这组设置里 KDA 配 Muon 的最终验证 loss 最低，纯 Gated DeltaNet 配 AdamW 的归一化训练吞吐最高，混合堆叠一般 loss 更好、吞吐更低。论文只测了训练吞吐和迭代时间，没有推理速度的基准。Muon 本身见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。
   - id: delta-state
     type: 概念
     q: 转移矩阵的特征值为什么影响状态追踪？DeltaProduct 和 `RWKV-7` 各做了什么？

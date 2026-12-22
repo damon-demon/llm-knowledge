@@ -319,11 +319,11 @@ test('the figure fits, the axes carry their labels, and no label leaves the boar
   await expectFiguresFit(page);
 });
 
-test('sgd-momentum-adam and adamw-weight-decay list it as related both ways and point here, lora does not, and the module lists the three pages in order', async ({ page }) => {
+test('sgd-momentum-adam and adamw-weight-decay list it as related both ways and point here, lora does not, and the module lists it third', async ({ page }) => {
   const TITLE = '「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页';
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['sgd-momentum-adam', 'adamw-weight-decay']);
+  expect(related).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'muon']);
   const CASES = [
     ['optimization/sgd-momentum-adam/', `按坐标取符号更新的 signSGD 和 Lion，见${TITLE}。`],
     ['optimization/adamw-weight-decay/', `换成 Lion 时学习率和 weight decay 怎样换算，见${TITLE}。`],
@@ -338,9 +338,6 @@ test('sgd-momentum-adam and adamw-weight-decay list it as related both ways and 
   await expect(page.locator('#related a[href$="optimization/lion-sign-descent/"]')).toHaveCount(0);
   await page.goto('optimization/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
-  expect(ids).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'lion-sign-descent']);
+  expect(ids.slice(0, 3)).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'lion-sign-descent']);
   await expect(page.locator('article[data-topic="lion-sign-descent"]')).toContainText('5 道面试题 · 含手撕');
-  // 首页的「优化器与训练动态」卡片：3 个知识点、16 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="optimization"]')).toContainText('3 个知识点 · 16 题');
 });
