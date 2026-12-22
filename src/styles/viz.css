@@ -2598,3 +2598,43 @@ html[data-hl-active]:not(:has(.lsx__sched--lin[data-hl-on])) .viz-svg .lsx__pair
 @media (max-width: 600px) {
   .viz-explorable:has(.lsx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- NoiseScaleExplorer（batch-size-noise-scale 的 Explorable；数据和几何在 src/lib/noise-scale.ts） ---------- */
+/* 左边步数主色、样本数紫，右边线性规则绿、平方根规则紫色虚线；曲线都细，各垫一条透明的粗线接指针，点、刻度、参考线自己不接 */
+/* 临界点是一个圈（垫一个透明的大圆接指针）和右边同一个 B 上的竖线；当前 B 的竖线、1 倍和 2 倍两条横线不在组里，都是灰的 */
+/* 图例没有 key：每一对讲它那一组，点亮别的组时变淡；「当前 B」「最优步长」「2 倍」不在任何一组里，点亮哪一组都变淡 */
+.viz-svg .bnx__name, .viz-svg .bnx__title { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .bnx__ytick, .viz-svg .bnx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .bnx__name, .viz-svg .bnx__title, .viz-svg .bnx__ytick, .viz-svg .bnx__tick { pointer-events: none; }
+.bnx__frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.bnx__grid { stroke: var(--border); stroke-width: 1; }
+.bnx__opt { stroke: var(--text-2); stroke-width: 1; }
+.bnx__twice { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 4 3; }
+.bnx__now { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 1 2; }
+.bnx__critline { stroke: var(--text); stroke-width: 1; stroke-dasharray: 2 2; }
+.bnx__ring { fill: none; stroke: var(--text); stroke-width: 1.25; }
+.bnx__curve { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.bnx__curve--steps { stroke: var(--accent); }
+.bnx__curve--samples { stroke: var(--viz-latent); }
+.bnx__curve--lin { stroke: var(--ok); }
+.bnx__curve--sqrt { stroke: var(--viz-latent); stroke-dasharray: 4 3; }
+.bnx__dot { stroke: var(--surface); stroke-width: 1; }
+.bnx__dot--steps { fill: var(--accent); }
+.bnx__dot--samples, .bnx__dot--sqrt { fill: var(--viz-latent); }
+.bnx__dot--lin { fill: var(--ok); }
+.viz-svg .bnx__frame, .viz-svg .bnx__grid, .viz-svg .bnx__opt, .viz-svg .bnx__twice, .viz-svg .bnx__now, .viz-svg .bnx__critline, .viz-svg .bnx__ring, .viz-svg .bnx__curve, .viz-svg .bnx__dot, .viz-svg .bnx__swatch { pointer-events: none; }
+.viz-svg .bnx__hitline, .viz-svg [data-hl-on] .bnx__hitline { fill: none; stroke: transparent; stroke-width: 12px; stroke-linecap: round; pointer-events: stroke; }
+.viz-svg .bnx__hitring { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg [data-hl-on] .bnx__curve, .viz-svg [data-hl-on] .bnx__ring, .viz-svg [data-hl-on] .bnx__critline { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .bnx__dot { fill: var(--link-hl); stroke: var(--text); stroke-width: 1px; }
+.bnx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.bnx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.bnx__read b { color: var(--accent); white-space: nowrap; }
+.bnx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active] .viz-svg .bnx__pair--now, html[data-hl-active] .viz-svg .bnx__pair--opt, html[data-hl-active] .viz-svg .bnx__pair--twice { opacity: 0.25; }
+html[data-hl-active]:not(:has(.bnx__set--steps[data-hl-on])) .viz-svg .bnx__pair--steps { opacity: 0.25; }
+html[data-hl-active]:not(:has(.bnx__set--samples[data-hl-on])) .viz-svg .bnx__pair--samples { opacity: 0.25; }
+html[data-hl-active]:not(:has(.bnx__set--crit[data-hl-on])) .viz-svg .bnx__pair--crit { opacity: 0.25; }
+html[data-hl-active]:not(:has(.bnx__set--lin[data-hl-on])) .viz-svg .bnx__pair--lin { opacity: 0.25; }
+html[data-hl-active]:not(:has(.bnx__set--sqrt[data-hl-on])) .viz-svg .bnx__pair--sqrt { opacity: 0.25; }
+.bnx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
