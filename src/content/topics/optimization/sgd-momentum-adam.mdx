@@ -104,7 +104,7 @@ papers:
   - { title: "Revisiting the Adam-SGD Gap in LLM Pre-Training: The Role of Large Effective Learning Rates", arxiv: "2605.17787", year: 2026 }
   - { title: "Towards Understanding Momentum Acceleration in River-Valley Loss Landscape", arxiv: "2609.30957", year: 2026 }
   - { title: "Why Adaptive Optimizers Underestimate Rare Tokens", arxiv: "2609.37535", year: 2026 }
-related: [training-stability, mlp-backprop, adamw-weight-decay, lion-sign-descent]
+related: [training-stability, mlp-backprop, adamw-weight-decay, lion-sign-descent, lr-schedules]
 reviewed: false
 updated: 2026-12-21
 ---
@@ -119,7 +119,7 @@ import OptPathExplorer from '@/components/viz/OptPathExplorer';
 
 动量把过去的梯度累加起来，平的方向上梯度起初一直同号、越积越快（速度大了也会冲过最低点再折回来），陡的方向上来回变号、互相抵消。<mark>Adam 换了一个思路：每个坐标除以它自己梯度平方的移动平均的平方根，于是每步在每个坐标上最多大约走 $\eta$（梯度的符号和大小变化不大时接近 $\eta$），和这个坐标的曲率、梯度的尺度都无关；两个移动平均都从 0 起步，所以要除以 $1-\beta_1^t$、$1-\beta_2^t$ 做偏差修正。</mark>代价是每个参数要多存两份状态，走的方向也不再是负梯度。
 
-Adam 怎样引出 loss spike，大模型上 $\beta_2$、$\epsilon$ 和 spike 的关系，见「训练稳定性：loss spike、z-loss 与输出 logit 发散」那一页。反向传播怎样算出梯度、梯度裁剪最早怎样提出，见「MLP 反向传播」那一页。Adam 怎样加 weight decay，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。按坐标取符号更新的 signSGD 和 Lion，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。
+Adam 怎样引出 loss spike，大模型上 $\beta_2$、$\epsilon$ 和 spike 的关系，见「训练稳定性：loss spike、z-loss 与输出 logit 发散」那一页。反向传播怎样算出梯度、梯度裁剪最早怎样提出，见「MLP 反向传播」那一页。Adam 怎样加 weight decay，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。按坐标取符号更新的 signSGD 和 Lion，见「Lion 与符号更新：signSGD、Lion 与最速下降的范数视角」那一页。学习率怎样预热、怎样降下来，见「学习率调度：warmup、余弦、WSD 与 schedule-free」那一页。
 
 ## 图示
 

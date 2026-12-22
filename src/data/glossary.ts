@@ -738,7 +738,7 @@ export const GLOSSARY: GlossaryData = {
       full: 'Warmup-Stable-Decay',
       zh: '预热–恒定–衰减（学习率调度）',
       desc: '一种学习率调度，先线性预热，再长时间用恒定的峰值，最后一小段降到很低或 0。恒定段的 checkpoint 可以接着训，也可以另做一段衰减；mid-training 常把换数据放在衰减段。',
-      topic: 'mid-training-annealing',
+      topic: 'lr-schedules',
     },
     {
       term: 'BOS',

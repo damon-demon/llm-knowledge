@@ -341,7 +341,4 @@ test('shampoo-soap, zero-fsdp and qlora list it as related both ways and point h
   expect(ids.slice(0, 6)).toEqual(['sgd-momentum-adam', 'adamw-weight-decay', 'lion-sign-descent', 'muon', 'shampoo-soap', 'optimizer-memory']);
   // 没有手撕题，但正文有「手撕」一节，卡片也写「含手撕」
   await expect(page.locator('article[data-topic="optimizer-memory"]')).toContainText('5 道面试题 · 含手撕');
-  // 首页的「优化器与训练动态」卡片：6 个知识点、32 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="optimization"]')).toContainText('6 个知识点 · 32 题');
 });

@@ -1,0 +1,211 @@
+---
+title: 学习率调度：warmup、余弦、WSD 与 schedule-free
+module: optimization
+order: 7
+summary: 大模型的学习率通常先线性预热，再按一个调度降下来。降学习率压掉的是梯度噪声带来的那一部分 loss，代价是平的方向走得慢，调度就是在两者之间取舍。余弦降到峰值的 10% 是常见的默认做法；峰值学习率调到最优时，线性降到 0 在算力最优的数据量上更好；WSD 一直用峰值、最后一段才降，中途的检查点可以接着训；schedule-free 不降学习率，用迭代点的平均代替衰减，不用事先知道总步数。
+keyPoints:
+  - '预热：1706.02677 v2 用 8k 的 batch 在 `ImageNet` 上训 `ResNet-50` 时，5 个 epoch 里学习率从 0.1 线性升到 3.2，top-1 错误率 23.74%，和 256 的 batch 的 23.60% 接近，不预热是 24.84%（验证集，5 次的平均）。2406.09405 v2 的实验说，预热的主要好处是把网络带到条件更好的地方，让它承受得住更大的目标学习率；RAdam（1908.03265 v4）把它解释成减小自适应学习率在早期的方差。'
+  - '余弦（1608.03983 v5 式 (5)）按半个余弦周期从峰值降到 $\eta_{\min}$，大模型常降到峰值的 10%。2310.07831 v2 在凸、Lipschitz 的设定下证明，线性降到 0 时最后一个迭代点的期望误差有 $RG/\sqrt T$ 的上界（最坏情况下的界，和迭代平均的最优速率一样）；2502.15938 v2 里 610M 的模型线性降到 0、每个参数 80 个 token，loss 比降到峰值的 10%、每个参数 200 个 token 的还低。'
+  - 'WSD（2404.06395 v3）：预热、恒定、最后一段衰减，在 0.036B 的模型上衰减占总 token 的 10% 就够、2.5% 不够。恒定段的检查点可以接着训，也可以在任何一点衰减出一个训完的模型。2405.18392 v3 在 `SlimPajama` 上训的小模型里看到 (1-sqrt) 冷却比线性的好，124M 的模型上冷却段占到总步数的 20% 左右以后收益不再增加；2410.05192 v3 推测预训练的 loss 是河谷地形，在这个假设下解释为什么衰减时 loss 降得快。'
+  - 'schedule-free SGD（2405.15682 v4 §2）：$z$ 走 SGD，$x$ 是 $z$ 的等权平均，梯度在两者之间的 $y = (1-\beta)z + \beta x$ 上算，学习率不衰减，不用事先知道总步数；凸的设定下任何 $\beta\in[0, 1]$ 都有 $RG/\sqrt T$ 的界（定理 1 的常数学习率 $R/(G\sqrt T)$ 还是用到了 $T$）。评估、保存用的是 $x$。'
+  - '本页的图（一个带噪声的二次函数，示意）：学习率不变时噪声停在一个随 $\eta$ 增大的水平上（$\eta h$ 远小于 1 时差不多和 $\eta$ 成正比），降学习率才压得下去；最平的方向的进展跟着学习率曲线下的面积走。没有噪声时常数最好，噪声越大，降得越早、越到底的调度越占便宜。'
+stats:
+  - { value: "60%", label: "2502.15938 v2：610M 的模型线性降到 0、每个参数 80 个 token，loss 比降到峰值 10%、每个参数 200 个 token 的还低，算力只要后者的 40%" }
+  - { value: "20%", label: "2405.18392 v3：124M 的模型上 WSD 的冷却段占总步数的比例，到 20% 左右收益不再增加" }
+  - { value: "5 个 epoch", label: "1706.02677 v2 用 8k 的 batch 训 ResNet-50 时的预热：学习率从 0.1 线性升到 3.2" }
+questions:
+  - id: lrsched-warmup
+    type: 概念
+    q: 为什么要预热学习率？不预热会怎样？Adam 的预热和 SGD 的是一回事吗？
+    a: |
+      - **大 batch 的老做法。** 1706.02677 v2 §2.1 的线性缩放规则：batch 乘 $k$ 时学习率也乘 $k$。§2.1 说这条规则靠的近似（相邻几步的梯度差不多）在训练刚开始、网络变化得快时不成立，所以要预热；§2.2 的预热从 0.1 开始每一步加一个常数，5 个 epoch 升到 3.2（8k 的 batch），说结果对预热的长度不敏感。表 1 是 `ResNet-50` 在 `ImageNet` 验证集上的 top-1 错误率（5 次的平均）：256 的 batch 是 23.60%，8k 的不预热 24.84%，先用一段低的常数学习率 25.88%，逐步升 23.74%。8k 的 batch 用低的常数预热时，切回高学习率以后训练误差立刻冲上去，之后一直没有完全恢复（图 2b）。
+      - **为什么有用。** 2406.09405 v2 用 SGD 和 Adam 的系统实验说，预热的主要好处是让网络承受得住更大的目标学习率：它把网络推到条件更好（锐度更低）的地方。梯度下降在二次函数上，曲率超过 $2/\eta$ 的方向会发散；2103.00065 v3 发现全批量梯度下降的锐度（Hessian 最大的特征值）通常会一直涨到 $2/\eta$，然后在 $2/\eta$ 或略高于它的地方徘徊，叫作稳定性的边缘（edge of stability）。
+      - **Post-LN 的 Transformer。** 2002.04745 v2 用平均场理论说明，初始化时 Post-LN 靠近输出的那几层参数的梯度期望很大，一上来就用大学习率训练会不稳，预热在实践中能避开这个问题；把 LN 放进残差分支里（Pre-LN）以后初始化时的梯度就正常了，它的实验里 Pre-LN 不预热也能训到和基线差不多的结果。Post-LN 和 Pre-LN 的细节见「norm 的位置：Post-LN、Pre-LN、Sandwich、Peri-LN」那一页。
+      - **Adam 的另一种解释。** RAdam（1908.03265 v4）说，训练早期二阶矩只平均了很少几步，自适应学习率的方差太大，预热起的是减小方差的作用。它的算法 2 用 $\rho_\infty = 2/(1-\beta_2) - 1$ 和逐步算的 $\rho_t$，$\rho_t > 4$ 以后才乘自适应的步长，之前是不带自适应的动量；$\beta_2 = 0.999$ 时第 5 步开始（本页算的）。2406.09405 v2 不完全同意：它认为关键不在样本太少，而是预条件以后的锐度一开始通常就很高，大 batch 也一样；它提出的一种 Adam 用第一个梯度的平方初始化二阶矩，相当于自带 $\eta_t = \eta\sqrt{1-\beta_2^t}$ 的预热。
+      - **多长。** 2502.15938 v2 的实验都预热总步数的 10%（附录 A），本页的图预热 2%。2406.09405 v2 先用 loss 的突然上冲（catapult）找出合适的初始学习率，有时可以完全不要预热。
+      - **追问：预热的长度该随训练长度变吗？** 2026 年的 2609.33041（2 位作者，只看了摘要）：摘要说，常见的做法是固定的步数或者总步数的固定比例，训练变长时这两种的伸缩很不一样。摘要说，它用一个二次模型来回答，模型里各个方向对峰值学习率的反应不同；在这个模型里，预热拖慢在峰值学习率下本来就收缩得好的方向，但能去掉靠近稳定边缘的方向上持续的误差，峰值越高越偏向长的预热；由此得到一个随训练长度伸缩的规律，用短的运行拟合，就能预测长得多的训练该预热多久。
+  - id: lrsched-shapes
+    type: 概念
+    q: 余弦、线性降到 0、WSD 各是什么形状？为什么现在很多人用线性降到 0 或者 WSD？为什么 WSD 一衰减 loss 就降得快？
+    a: |
+      - **余弦。** 1608.03983 v5 式 (5) 是 $\eta_t = \eta_{\min} + \tfrac12(\eta_{\max} - \eta_{\min})(1 + \cos(\pi T_{\text{cur}}/T_i))$，$T_{\text{cur}}$ 是上次重启以后过了多少个 epoch（可以是小数），一个周期从 $\eta_{\max}$ 降到 $\eta_{\min}$，然后重启。大模型只用一个周期，从预热结束量到训练结束，常降到峰值的 10%（2502.15938 v2 的摘要说这是常见的做法）。
+      - **线性降到 0。** 2310.07831 v2 的推论 2：凸、$G$-Lipschitz 的目标，$\eta_t \propto 1 - t/T$（比例取 $R/(G\sqrt T)$）时，最后一个迭代点的期望误差有 $RG/\sqrt T$ 的上界，和迭代平均的最优速率一样（这是最坏情况下的界，不是实测）；它的直觉是线性衰减模拟了迭代平均，第 $t$ 步的梯度出现在 $T - t$ 个平均点里。表 3 的 10 个问题里，除了 `ViT`，线性都和余弦持平或更好（论文的说法）；§3.5 的表 4b 里，117M 到 3.5B 的语言模型（`C4`，1 万步）上线性都比余弦好，验证集 loss 的差别都在小数点后第三位。2502.15938 v2 说，峰值学习率调到最优时，在算力最优的数据量上线性降到 0 一直比别的调度好，数据越多好处越大；它把 AdamW 看成更新的指数移动平均，时间尺度是 $1/(\eta\lambda)$，降到 0 既能在前期离开初始点，又能在后期平均更多的更新、压住噪声。
+      - **WSD。** 2404.06395 v3 的式 (1)：先预热，再恒定地用峰值，最后用一个递减的函数衰减（2405.18392 v3 说这种形状更早在 Zhai 等 2022 年的论文里叫梯形调度，WSD 这个名字来自 `MiniCPM`）；§4.3 在 0.036B 的模型上从训到每个参数 40、60、80 个 token 的三个检查点分别衰减，衰减占总 token 的 10% 就够，2.5% 不够；训 `MiniCPM` 本身时（§6.2）衰减段用的是指数衰减，半衰期 5000 步（20B token）。恒定段的检查点可以接着训，也可以在任何一点衰减出一个训完的模型，所以一次训练就能得到很多个数据量的结果：它用这个办法在 0.04B 到 2B 的 6 个模型上拟合数据和模型大小的 scaling law（在 5 个留出的评测集上各拟合一次，192 是平均），得到算力最优时数据量应是模型大小的 192 倍（`Chinchilla` 是 20 倍）。2405.18392 v3 §3.2 在 `SlimPajama` 上的小模型里把衰减换成 (1-sqrt)，训练越长它比线性的越好（一直训到 200K 步，每 20K 步做一次 20% 的冷却）；124M 的模型冷却到总步数的 20% 左右收益不再增加（附录 B.1 在 210M 上也做了），短的冷却（不到 20%）就能达到余弦的最终 loss；训练越长需要的比例越小，200K 步（约 20B token）时 5% 的 (1-sqrt) 冷却就和余弦差不多。
+      - **为什么衰减时 loss 降得快。** 2410.05192 v3 推测预训练的 loss 是河谷地形（论文的假设，不是证明了的事实）：loss 像一条深谷，谷底有一条河。在这个假设下，它说明恒定的高学习率让迭代点在两边的山坡上来回振荡，但沿着河走得快；衰减时振荡被压下去，迭代点靠近河，真正的进展才显出来。按这种解释，恒定段负责沿河走，衰减段负责下到河边，两段都要。本页的图给的是更简单的一种：学习率降下来，噪声那一部分 loss 跟着降。它的 WSD-S 从衰减以后的检查点接着训，在 0.1B 到 1.2B 上一次训练得到多个预算的检查点时比 WSD 和循环的余弦都好。2408.11029 v2 把验证集 loss 拟合成学习率之和 $S_1 = \sum_i\eta_i$ 和退火面积 $S_2$ 的函数 $L = L_0 + A\,S_1^{-\alpha} - C\,S_2$（$L_0$、$A$、$C$、$\alpha$ 是拟合出来的正常数，$S_1$ 就是本页说的学习率曲线下的面积），$S_2$ 累积学习率每一步降下来的量，带一个 0.99 到 0.999 的衰减因子（论文说通常在这个范围里）。
+      - **衰减的代价。** 2603.16127 v1 在 1B 和 8B 上发现，只预热、不衰减的模型预训练以后的 loss 更高，做完 SFT 以后在下游基准上反而更好；它在 1B 的模型上用 Hessian 的迹量锐度，衰减的模型收敛到的地方锐度约是不衰减的 2 到 3 倍，论文的解释是平的地方 SFT 时更容易调整。
+      - **追问：冷却一定有用吗？** 2026 年的 2607.12360（3 位作者，只看了摘要）：摘要说，强凸的目标、噪声和梯度成正比时，SGD 在常数学习率下就几何地收敛，冷却没有可改进的；同样的目标和噪声下，符号类和归一化的方法停在 $\eta^2$ 量级的噪声底上，学习率降到 0 才到最小点，任何加性的噪声都会给每一种方法重新带来噪声底。同年的 2608.24814（7 位作者，只看了摘要）：摘要说，语言模型预训练里，学习率和参数的范数主要通过它们的比值（有效学习率）决定 loss 的走向，有效学习率对上时，学习率和范数都很不一样的运行在整个训练过程中 loss 曲线也重合。
+  - id: lrsched-calc
+    type: 计算
+    q: 训练 $T = 10000$ 步，前 200 步预热（第 $t$ 步是峰值的 $(t+1)/200$），峰值 $3\times10^{-4}$。余弦降到峰值的 10%、WSD 最后 20% 线性降到 0、线性降到 0 三种调度，第 5100 步和第 9000 步的学习率各是多少？三条曲线下的面积各相当于用峰值走多少步？
+    a: |
+      - **余弦。** 从预热结束量起，$u = (t - 200)/9800$，$\eta_t = 3\times10^{-5} + 2.7\times10^{-4}\cdot(1 + \cos\pi u)/2$。第 5100 步 $u = 1/2$，余弦是 0，学习率是峰值和终点的中点 $1.65\times10^{-4}$；第 9000 步 $u = 0.898$，约 $3.69\times10^{-5}$。
+      - **WSD。** 最后 2000 步衰减：第 8000 步还是峰值，之后每步少 $1.5\times10^{-7}$。第 5100 步是峰值 $3\times10^{-4}$，第 9000 步是 $3\times10^{-4}\cdot1000/2000 = 1.5\times10^{-4}$；换成 (1-sqrt) 是 $(1 - \sqrt{0.5})\cdot3\times10^{-4}\approx8.79\times10^{-5}$。
+      - **线性降到 0。** $\eta_t = 3\times10^{-4}\cdot(10000 - t)/9800$：第 5100 步是 $1.5\times10^{-4}$，第 9000 步约 $3.06\times10^{-5}$，比余弦还低一点（余弦有 10% 的底）。
+      - **面积。** 按峰值的步数算 $\sum_{t<T}\eta_t/\eta_{\max}$。预热是 $201/2 = 100.5$；余弦后面是 $0.1\cdot9800 + 0.9\cdot9801/2 = 5390.45$，合计 5490.95；WSD 是 $7800 + 2001/2$，合计 8901；线性是 $9801/2$，合计 5001。WSD 的面积是余弦的 1.62 倍、线性降到 0 的 1.78 倍（本页算的），在本页的图里，这就是平的方向上它走得远的原因。
+  - id: lrsched-compare
+    type: 对比
+    q: 对照本页「图示」一节，默认设定下四种调度 1000 步以后的 loss 谁低，偏差和噪声各占多少？把噪声拖到两端、把 WSD 的衰减段拖到 100 和 500 步时，顺序怎样变？
+    a: |
+      - **在图上看。** 默认 $\sigma^2 = 0.02$、WSD 最后 200 步衰减：线性降到 0 的 loss 最低，$9.99\times10^{-4}$；WSD 是 $1.37\times10^{-3}$，余弦 $1.44\times10^{-3}$，常数 $1.27\times10^{-2}$，是线性降到 0 的 12.7 倍。常数的偏差最小（$6.10\times10^{-5}$），但噪声 $1.26\times10^{-2}$ 几乎就是全部；线性降到 0 的偏差最大（$4.18\times10^{-4}$），噪声最小（$5.81\times10^{-4}$）。
+      - **面积。** 常数 990.5、WSD 891、余弦 549.95、线性降到 0 是 501（按峰值的步数）。偏差的顺序正好和面积的顺序相反：面积越大，最平的方向走得越远。
+      - **拖噪声。** $\sigma^2 = 0$ 时只剩偏差，面积越大的 loss 越低，常数 $6.10\times10^{-5}$ 最低，WSD $9.00\times10^{-5}$，余弦 $3.44\times10^{-4}$，线性降到 0 是 $4.18\times10^{-4}$。$\sigma^2 = 0.004$ 时 WSD 最低（$3.47\times10^{-4}$），线性降到 0 是 $5.34\times10^{-4}$，余弦 $5.63\times10^{-4}$，常数 $2.59\times10^{-3}$。$\sigma^2 = 0.1$ 时线性降到 0 最低（$3.32\times10^{-3}$），余弦 $5.83\times10^{-3}$，WSD $6.51\times10^{-3}$，常数 $6.32\times10^{-2}$。
+      - **拖 WSD 的衰减段。** $\sigma^2 = 0.02$ 时，衰减段 100 步的 WSD 是 $1.87\times10^{-3}$，排到余弦后面；500 步时是 $9.78\times10^{-4}$，比线性降到 0 还低。衰减段越长，偏差越大（$7.40\times10^{-5}$ 到 $1.62\times10^{-4}$），噪声越小（$1.80\times10^{-3}$ 到 $8.16\times10^{-4}$）。
+      - **怎样读。** 降学习率压的是噪声，代价是平的方向走得慢：噪声小时多走路的调度赢，噪声大时早降、降到底的赢。这是一个玩具，顺序只在这个设定里成立；真实的训练里，2502.15938 v2 发现峰值学习率调到最优时，线性降到 0 在算力最优的数据量上最好，2405.18392 v3 在 210M 和 1B 的模型上发现冷却 20% 的 WSD 能追上余弦。
+  - id: lrsched-free
+    type: 概念
+    q: schedule-free SGD 怎样不用调度？$x$、$y$、$z$ 各是什么，$\beta$ 起什么作用？它和线性衰减是什么关系，在大模型上效果怎样？
+    a: |
+      - **三个序列。** 2405.15682 v4 §2 的式 (3)–(5)：$y_t = (1-\beta)z_t + \beta x_t$，$z_{t+1} = z_t - \eta\nabla f(y_t)$，$x_{t+1} = (1 - c_{t+1})x_t + c_{t+1}z_{t+1}$，$c_{t+1} = 1/(t+1)$，$z_1 = x_1$（论文把学习率记作 $\gamma$）。$z$ 是基础序列，SGD 在它上面走；$x$ 是评估序列，正好是 $z_1$ 到 $z_{t+1}$ 的等权平均；$y$ 是算梯度的点。$\beta$ 只改变梯度在哪里算：$\beta = 0$ 时 $y = z$，是 Polyak–Ruppert 平均；$\beta = 1$ 时 $y = x$，是 primal averaging（式 (6)–(7)）。论文说 $\beta \approx 0.9$（和普通的动量差不多）效果好。
+      - **为什么不用调度。** 学习率是常数，不衰减，所以不用事先知道总步数，随时停下来，$x$ 都是可以用的模型。定理 1：凸、$G$-Lipschitz 的目标，$R = \lVert x_1 - x^\star\rVert$、$\eta = R/(G\sqrt T)$ 时，任何 $\beta\in[0, 1]$ 都有 $\mathbb E[F(x_T) - F(x^\star)] \le RG/\sqrt T$（论文把 $R$ 记作 $D$）；定理里的学习率还是用到了 $T$，但它是常数，不随步数变；§2.2 说要在任何一步都能停，理论上可以换成 $\eta_t = R/(G\sqrt t)$，但这样的学习率实际效果差，论文说实践里 $R/G$ 这样大得多的常数步长几乎在所有问题上都好得多。
+      - **和衰减的关系。** 2310.07831 v2 说线性衰减模拟了迭代平均；schedule-free 反过来，用平均代替衰减。§2.1 的定理 2 把它们统一起来：每一步的 $\beta_t$ 都取 0 是 Polyak 平均，都取 1 是 primal averaging，取 $t/T$ 就是线性衰减。
+      - **AdamW 版。** 算法 1（Schedule-Free AdamW）没有一阶矩的缓冲（$\beta_1$ 就是插值的权重），偏差修正只剩 $\sqrt{1-\beta_2^t}$，并进学习率里；预热还是要的，预热时平均的权重按学习率的平方加权；weight decay 在 $y$ 上算。$y$ 不用存，由最新的 $x$、$z$ 现算（§4.4）：schedule-free SGD 存 $x$、$z$，和带动量的 SGD 存参数和动量一样多；AdamW 版存 $x$、$z$ 和二阶矩，也和 AdamW 一样多。论文说它是 `MLCommons` 2024 `AlgoPerf` 的自调参赛道获胜方案的核心。
+      - **大模型上。** 2405.18392 v3 §4.2 在 210M 上做了一次长的训练：$(\beta_1, \beta_2) = (0.9, 0.95)$ 时 schedule-free 差得多，训练快结束时 loss 还往上走，$(0.95, 0.99)$ 时很好，但都被冷却的调度追平或超过；两种方法都没有再调别的超参，它还转述 schedule-free 的作者说，最优的 $(\beta_1, \beta_2)$ 可能随训练长度变，所以不完全是 schedule-free。2605.19095 v1 在 120M 的 `Llama 3` 结构上（`FineWeb-EDU`，8B token）看到，普通的 Schedule-Free AdamW 到每批 2M token 时 loss 陡然变差（AdamW 在 4M），加回内层的动量就好了。它的 `ScheduleFree+`（加回内层的动量，学习率也不用调，换成自适应的步长）在 120M 的模型、每个参数 1000 个 token 时，达到同样的 loss 所需的训练时间比线性衰减短 31%（线性衰减要多训 45%）；引言说每个参数 20 到 100 个 token 的短训练里最终 loss 没有优势，§9.2 的细节是 120M 到 2B 上它都比 WSD 好，对线性衰减在每个参数 100 个 token 时除了 2B 都更好，20 个 token 时小模型上更好、大模型上略差。2602.03702 v2 用常数或按 $1/\sqrt t$ 降的学习率，再对权重做指数移动平均，150M 训到 32 倍 `Chinchilla`、300M 训到 16 倍，最终 loss 都和调好的余弦差不多。
+      - **追问：不知道总步数，还能保留最后的冷却吗？** 2026 年的 2607.10959（2 位作者，只看了摘要）：摘要说，WSD 的峰值学习率还是按原来的训练长度调的，训练延长时可能不再最优。摘要说，它的 `WSqD` 把 WSD 恒定的那一段换成一条平移过的平方根倒数，保留最后的线性冷却；在随机凸的设定下最后一个迭代点达到极小极大最优的 $O(1/\sqrt T)$，基础的调度和训练长度无关，训练长度只用来决定什么时候开始冷却。摘要说，在 `SlimPajama` 上预训练语言模型时，它在几个训练长度上用同一个峰值学习率，追平或超过调好的 WSD 和别的基线。
+  - id: lrsched-code
+    type: 手撕
+    q: 手撕：预热加余弦、WSD、线性降到 0 三种调度（第 $t$ 步的学习率）和 schedule-free SGD；怎样和 `torch` 的 `lr_scheduler` 对上？
+    a: |
+      - **代码。**
+
+        ```python
+        import math
+
+        def warmup_cosine(t, total, warmup, peak, lr_min):
+            if t < warmup:
+                return peak * (t + 1) / warmup
+            u = (t - warmup) / (total - warmup)
+            return lr_min + (peak - lr_min) * (1 + math.cos(math.pi * u)) / 2
+
+        def wsd(t, total, warmup, decay, peak):
+            if t < warmup:
+                return peak * (t + 1) / warmup
+            if t < total - decay:
+                return peak
+            return peak * (total - t) / decay
+
+        def linear_to_zero(t, total, warmup, peak):
+            if t < warmup:
+                return peak * (t + 1) / warmup
+            return peak * (total - t) / (total - warmup)
+
+        def schedule_free_sgd(grad, x1, lr, beta, steps):
+            x, z = x1.copy(), x1.copy()
+            for t in range(1, steps + 1):
+                y = (1 - beta) * z + beta * x
+                z = z - lr * grad(y, t)
+                c = 1 / (t + 1)
+                x = (1 - c) * x + c * z
+            return x, z
+        ```
+
+      - **要点。** 预热的第 0 步是峰值的 $1/W$，第 $W - 1$ 步到峰值；余弦和线性降到 0 都从预热结束量起，终点是第 $T$ 步（不再训练）；WSD 第 $T - D$ 步还是峰值，终点正好是 0。schedule-free 的梯度在 $y$ 上算，$c$ 是 $1/(t+1)$，不是常数，返回的 $x$ 才是评估用的模型；常见的错误是把 $\beta$ 和 $1-\beta$ 写反，或者在 $x$、$z$ 上算梯度。
+      - **怎样验证。** `torch` 2.12.0、2.15.0 的 `LinearLR` 不收 0 作为起点的倍数，所以预热拼成 `LinearLR(1/W, 1, W − 1)`，再用 `SequentialLR` 在第 $W$ 步接上 `CosineAnnealingLR(T_max = T − W, eta_min)`、`LinearLR(1, 0, T − W)`，WSD 是恒定的 `LambdaLR` 再接 `LinearLR(1, 0, D)`；测试逐步比，差不到峰值的 $10^{-13}$。schedule-free 在 `torch` 里没有，测试和逐行照抄的式 (3)–(5) 逐个相等，再核对 $x$ 是 $z$ 的等权平均、$\beta = 0$ 时 $z$ 就是普通的 SGD。
+papers:
+  - { title: "SGDR: Stochastic Gradient Descent with Warm Restarts", arxiv: "1608.03983", year: 2016 }
+  - { title: "Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour", arxiv: "1706.02677", year: 2017 }
+  - { title: "On the Variance of the Adaptive Learning Rate and Beyond", arxiv: "1908.03265", year: 2019 }
+  - { title: "On Layer Normalization in the Transformer Architecture", arxiv: "2002.04745", year: 2020 }
+  - { title: "Gradient Descent on Neural Networks Typically Occurs at the Edge of Stability", arxiv: "2103.00065", year: 2021 }
+  - { title: "Optimal Linear Decay Learning Rate Schedules and Further Refinements", arxiv: "2310.07831", year: 2023 }
+  - { title: "MiniCPM: Unveiling the Potential of Small Language Models with Scalable Training Strategies", arxiv: "2404.06395", year: 2024 }
+  - { title: "The Road Less Scheduled", arxiv: "2405.15682", year: 2024 }
+  - { title: "Scaling Laws and Compute-Optimal Training Beyond Fixed Training Durations", arxiv: "2405.18392", year: 2024 }
+  - { title: "Why Warmup the Learning Rate? Underlying Mechanisms and Improvements", arxiv: "2406.09405", year: 2024 }
+  - { title: "Scaling Law with Learning Rate Annealing", arxiv: "2408.11029", year: 2024 }
+  - { title: "Understanding Warmup-Stable-Decay Learning Rates: A River Valley Loss Landscape Perspective", arxiv: "2410.05192", year: 2024 }
+  - { title: "Straight to Zero: Why Linearly Decaying the Learning Rate to Zero Works Best for LLMs", arxiv: "2502.15938", year: 2025 }
+  - { title: "Anytime Pretraining: Horizon-Free Learning-Rate Schedules with Weight Averaging", arxiv: "2602.03702", year: 2026 }
+  - { title: "Pre-training LLM without Learning Rate Decay Enhances Supervised Fine-Tuning", arxiv: "2603.16127", year: 2026 }
+  - { title: "ScheduleFree+: Scaling Learning-Rate-Free & Schedule-Free Learning to Large Language Models", arxiv: "2605.19095", year: 2026 }
+  - { title: "WSqD: A Horizon-Free Learning Rate Schedule for Large Model Training", arxiv: "2607.10959", year: 2026 }
+  - { title: "Same Loss, Same Noise, Opposite Schedules: Noise Structure and Optimizer Normalization Jointly Determine Whether Learning-Rate Cooldown Helps", arxiv: "2607.12360", year: 2026 }
+  - { title: "Effective Learning Rate Governs Loss Dynamics in Language Model Pretraining", arxiv: "2608.24814", year: 2026 }
+  - { title: "Balancing Early Performance Sacrifices with Long-Term Gains: Scaling Learning-Rate Warmup Duration Across Training Horizons", arxiv: "2609.33041", year: 2026 }
+related: [adamw-weight-decay, sgd-momentum-adam]
+reviewed: false
+updated: 2026-12-22
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import LrScheduleExplorer from '@/components/viz/LrScheduleExplorer';
+
+## 直觉
+
+学习率大，每一步走得远，但梯度里的噪声也跟着放大：在一个固定的学习率下，参数最后停在最低点附近一团随机的晃动里，学习率越大，晃动越大（二次函数上，学习率乘上曲率远小于 1 时，晃动带来的那一部分 loss 差不多和学习率成正比）。学习率小，晃动小，可平的方向上每一步几乎不动。<mark>调度就是在这两者之间取舍：先用大的学习率在平的方向上走远，最后把学习率降下来，压掉噪声带来的那一部分 loss；降得越早，走的路越少，降得越晚，噪声压得越不彻底。</mark>开头的预热是另一回事：刚初始化的网络经不起大的学习率，先用小的学习率把它带到平缓一些的地方。
+
+几种调度的差别在怎样降。余弦从预热结束就开始慢慢降，要事先定好总步数；线性降到 0 一路降到底，在凸的理论里它的最后一个迭代点有最坏情况下最优的误差界；WSD 一直用峰值，最后一小段才降，恒定段的检查点可以接着训，也可以随时衰减出一个模型；schedule-free 干脆不降，用迭代点的平均来压噪声。
+
+预热、衰减时 mid-training 换成什么数据，见「Mid-training 与退火：最后阶段喂什么数据」那一页。AdamW 的 weight decay 怎样跟着学习率调度变，见「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页。Adam 的偏差修正和二次函数上的梯度下降，见「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页。
+
+## 图示
+
+<LrScheduleExplorer client:visible />
+
+左边是四种调度的学习率，右边是同一个带噪声的二次函数上 loss 的期望（对数刻度，起点是 1），两边的虚线是 WSD 开始衰减的那一步。默认 $\sigma^2 = 0.02$、WSD 最后 200 步衰减：1000 步以后线性降到 0 最低（$9.99\times10^{-4}$），WSD 和余弦差不多，常数是线性降到 0 的 12.7 倍。噪声拖到 0，只剩偏差，常数最低；$\sigma^2 = 0.02$ 时把 WSD 的衰减段拖到 500 步，它比线性降到 0 还低，$\sigma^2 = 0.1$ 时它又排回线性降到 0 后面。
+
+<Callout type="warn">
+
+图是示意：一个 5 维的二次函数，不是语言模型；loss 是期望，由均值和方差的递推精确算出。四种调度谁先谁后只在这个设定里成立，换一组曲率、噪声或者峰值学习率，顺序就可能变（图里只拖噪声，顺序就变了好几次）。
+
+</Callout>
+
+## 推导
+
+**记号。** $t$ 是步数（$t = 0, 1, \dots, T-1$ 是训练的步，第 $T$ 步只是终点），$T$ 是总步数，$W$ 是预热的步数，$D$ 是 WSD 衰减段的步数（衰减的比例是 $D/T$）。$\eta_t$ 是第 $t$ 步的学习率，$\eta_{\max}$ 是峰值，$\eta_{\min}$ 是余弦的终点，$u$ 是预热结束以后走过的比例。二次函数里 $\theta_i$ 是第 $i$ 个方向的参数，$h_i$ 是这个方向的曲率（「Muon 与 MuonClip：Newton–Schulz 正交化」那一页的 $h$ 叫锐度，是最速下降的二次模型里范数平方前的系数，不是某一个方向的曲率），梯度噪声的方差是 $\sigma^2h_i$，$\mu_t$、$s_t$ 是第 $t$ 步以后 $\theta_i$ 的均值和方差（递推里不标 $i$；loss 的式子对方向求和，写成 $\mu_i$、$s_i$，不标 $t$）。schedule-free 的 $z_t$、$x_t$、$y_t$ 是三个序列，$\beta$ 是插值的系数（不是 Adam 的 $\beta_1$），$c_{t+1}$ 是平均的权重（「AdamW 与 weight decay：解耦、时间尺度与平衡范数」那一页的 $c_t$ 是调度的系数，不是一回事）。$R$ 是起点到最小点的距离，$G$ 是梯度的上界。
+
+**四种调度。** 预热都是 $\eta_t = \eta_{\max}(t+1)/W$（$t < W$），之后 $u = (t - W)/(T - W)$：
+
+$$
+\begin{aligned}
+\eta^{\cos}_t &= \eta_{\min} + \tfrac{1 + \cos\pi u}{2}(\eta_{\max} - \eta_{\min}) \\
+\eta^{\text{WSD}}_t &= \eta_{\max}\min\bigl(1,\ (T - t)/D\bigr) \\
+\eta^{\text{lin}}_t &= \eta_{\max}(1 - u)
+\end{aligned}
+$$
+
+常数就是一直取 $\eta_{\max}$。2405.18392 v3 的 (1-sqrt) 把 WSD 的衰减段换成 $\eta_{\max}\bigl(1 - \sqrt{(t - T + D)/D}\bigr)$，一开始降得快，$D = 200$ 时衰减段的面积约 67.18，线性的是 100.5（本页算的）。
+
+**带噪声的二次函数。** loss 是 $f(\theta) = \tfrac12\sum_ih_i\theta_i^2$，每一步的梯度是 $h_i\theta_i$ 加上零均值、方差 $\sigma^2h_i$ 的噪声 $\xi$，$\theta_i \leftarrow \theta_i - \eta_t(h_i\theta_i + \xi)$。每个方向的均值和方差各自递推：
+
+$$
+\begin{aligned}
+\mu_{t+1} &= (1 - \eta_th)\,\mu_t \\
+s_{t+1} &= (1 - \eta_th)^2\,s_t + \eta_t^2\sigma^2h \\
+\mathbb Ef &= \tfrac12\textstyle\sum_ih_i(\mu_i^2 + s_i)
+\end{aligned}
+$$
+
+偏差是 $\mu$ 的那一部分，噪声是 $s$ 的那一部分。学习率不变时方差停在不动点上：
+
+$$
+s^\ast = \frac{\eta\sigma^2h}{2h - \eta h^2} = \frac{\eta\sigma^2}{2 - \eta h}
+$$
+
+$\eta h$ 远小于 1 时它差不多和 $\eta$ 成正比（约 $\eta\sigma^2/2$），学习率不降，噪声就一直在；分母里的 $\eta h^2$ 不能省，$\eta h$ 不小时差得多（本页的图里，峰值学习率下最陡的方向 $\eta h = 1/2$）。均值一路乘 $1 - \eta_th$，最平的方向（$h$ 很小）上：
+
+$$
+h\textstyle\sum_t\eta_t \le -\ln\dfrac{\mu_T}{\mu_0} \le \dfrac{h\sum_t\eta_t}{1 - h}
+$$
+
+（要 $\eta_t \le 1$）。所以平的方向走了多远跟着学习率曲线下的面积 $\sum_t\eta_t$ 走，面积大的调度偏差小。
+
+**schedule-free SGD。** 2405.15682 v4 §2 的式 (3)–(5)，$z_1 = x_1$：
+
+$$
+\begin{aligned}
+y_t &= (1 - \beta)\,z_t + \beta\,x_t \\
+z_{t+1} &= z_t - \eta\,\nabla f(y_t) \\
+x_{t+1} &= (1 - c_{t+1})\,x_t + c_{t+1}\,z_{t+1}
+\end{aligned}
+$$
+
+$c_{t+1} = 1/(t+1)$ 时 $x_{t+1} = (z_1 + \dots + z_{t+1})/(t+1)$，对每一个 $\beta$ 都成立，$\beta$ 只决定梯度在哪里算。
+
+## 手撕
+
+纯 Python 和 NumPy，本页的手撕题。`warmup_cosine`、`wsd`、`linear_to_zero` 返回第 `t` 步的学习率（`wsd` 的 `shape` 是 `'linear'` 或 `'sqrt'`），`schedule_free_sgd` 走 `steps` 步，返回评估用的 `x` 和基础序列 `z`。守卫用到文件开头的 `_check_run`、`_check_floor`、`_check_decay` 和文件后面的 `_check_sf`（总步数是正整数，预热是 $[0, T)$ 里的整数，步数是 $[0, T]$ 里的整数，峰值、学习率是正的有限数，余弦的终点在 $[0, \eta_{\max}]$ 里，衰减段是 $[1, T - W]$ 里的整数，衰减的形状是 `'linear'` 或 `'sqrt'`，$\beta$ 在 $[0, 1]$ 里，schedule-free 走的步数是正整数，起点是非空、有限的数组），只用 `numpy`、`math` 和标准库的 `numbers`、`decimal`（守卫判断数和打印数时用）。
+
+<AnnotatedCode src="optimization/schedules.py" region="main" />
+
+测试（`solutions/optimization/test_schedules.py`，随机的输入都用固定种子）核对：三种调度和 `torch` 2.12.0、2.15.0 的 `LinearLR`、`CosineAnnealingLR`、`LambdaLR`、`SequentialLR` 拼出来的调度逐步一样（几种总步数、预热和衰减的长度），`LinearLR` 不收 0 的起点；预热、余弦的中点和终点、WSD 衰减的那一步和终点、(1-sqrt) 的形状和三种调度的面积；三种调度、schedule-free、递推和不动点的守卫拒绝的几个值（包括非有限数和布尔值）、边界上收下的值和完整的报错；`schedule_free_sgd` 和逐行照抄的式 (3)–(5) 逐个相等，梯度在 $y$ 上算，每一个 $\beta$ 下 $x$ 都是 $z$ 的等权平均，$\beta = 0$ 是普通的 SGD 加 Polyak–Ruppert 平均，$\beta = 1$ 是 primal averaging，定理 1 的界，不改调用者的数组；二次函数的递推和 40 万条随机轨迹的平均一致，方差的不动点 $\eta\sigma^2/(2 - \eta h)$，最平的方向的进展夹在面积的两个界之间；图的设定从 `src/lib/anneal-recipes.ts` 读出来，图的读数和 `src/lib/lr-schedule.ts` 的逐个对上，守卫和错误信息一样；计算题里的数。

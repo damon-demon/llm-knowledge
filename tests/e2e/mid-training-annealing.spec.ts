@@ -154,7 +154,7 @@ test('the code is the hand-written solution of the page, and the page has five q
   ])
     await expect(article).toContainText(t);
   await expect(page.locator('#gl-wsd')).toHaveCount(1);
-  await expect(page.locator('#gl-wsd .gl-pop__link')).toHaveCount(0); // 当前页就是详解
+  await expect(page.locator('#gl-wsd .gl-pop__link')).toHaveAttribute('href', /\/optimization\/lr-schedules\/$/); // 详解在学习率调度那一页
 });
 
 test('the learning rate takes the accent, the anneal mixture --ok, the candidates --warn, the main mixture --viz-muted and the guides --text-2, in dark mode and again in light mode', async ({ page }, info) => {
