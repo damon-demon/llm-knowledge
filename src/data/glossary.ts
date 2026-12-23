@@ -160,11 +160,18 @@ export const GLOSSARY: GlossaryData = {
       topic: 'zero-fsdp',
     },
     {
+      term: 'DP',
+      full: 'Data Parallelism',
+      zh: '数据并行',
+      desc: '每张卡一份完整的模型、各算一部分数据，每一步把各卡的梯度 all-reduce 再平均；DDP 是 PyTorch 的实现。',
+      topic: 'collectives-ddp',
+    },
+    {
       term: 'DDP',
       full: 'Distributed Data Parallel',
       zh: '分布式数据并行',
       desc: '每张卡一份完整模型、各算一部分数据，反向时 all-reduce 梯度，让各卡的参数保持一致。',
-      topic: 'zero-fsdp',
+      topic: 'collectives-ddp',
     },
     {
       term: 'FSDP',
@@ -172,6 +179,13 @@ export const GLOSSARY: GlossaryData = {
       zh: '全分片数据并行',
       desc: 'PyTorch 对 ZeRO-3 思路的实现：参数、梯度、优化器状态都分片，每层用前 all-gather，反向后 reduce-scatter 梯度。',
       topic: 'zero-fsdp',
+    },
+    {
+      term: 'NCCL',
+      full: 'NVIDIA Collective Communications Library',
+      zh: '英伟达集合通信库',
+      desc: '英伟达的 GPU 集合通信库，按拓扑、架构和消息大小在 ring、树等几种算法之间自动选。',
+      topic: 'collectives-ddp',
     },
     {
       term: 'FSDP1',

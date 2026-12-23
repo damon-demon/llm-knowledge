@@ -93,8 +93,8 @@ questions:
 
       **为什么带宽最优。** 做 reduce-scatter 时，每张卡的 $N-1$ 片梯度都必须离开它，否则别的卡没法求和，所以每张卡至少要发 $\frac{N-1}{N}\Psi$；ring 正好达到这个下界。all-reduce 的下界 $2(N-1)/N \cdot \Psi$ 是已知结论（Patarasuk & Yuan 2009）；按 α-β 模型，ring 的总时间是 $2(N-1)\alpha + 2(N-1)/N \cdot \Psi\beta$，前一项就是下面说的延迟代价。
 
-      **代价是延迟。** 一共 $2(N-1)$ 轮，每轮都有固定的启动开销。卡很多、消息很小时，树形或分层的算法更好，通信库会按消息大小和拓扑自动选。
-related: [ppo-dpo-grpo, mlp-backprop, rl-frameworks, lora, optimizer-memory]
+      **代价是延迟。** 一共 $2(N-1)$ 轮，每轮都有固定的启动开销。卡很多、消息很小时，树形或分层的算法更好，通信库会按消息大小和拓扑自动选。ring、recursive doubling 和分层的 all-reduce 各在什么时候快，见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。
+related: [ppo-dpo-grpo, mlp-backprop, rl-frameworks, lora, optimizer-memory, collectives-ddp]
 papers:
   - { title: "Mixed Precision Training", arxiv: "1710.03740", year: 2017 }
   - { title: "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models", arxiv: "1910.02054", year: 2019 }
