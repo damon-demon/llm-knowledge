@@ -1,6 +1,6 @@
-"""collectives.py 的测试：三种 all-reduce 在整数值的浮点数上对 1 到 17 张卡（ring 1 到 9 张、分层 12 组 (N, g)）、逐个长度和 np.sum 正好相等，每张卡的结果一样，
+"""collectives.py 的测试：三种 all-reduce 在整数值的浮点数上（ring 1 到 9 张卡、recursive doubling 1 到 17 张卡、分层 12 组 (N, g)）逐个长度和 np.sum 正好相等，每张卡的结果一样，
 每一次发送的发送方、接收方和元素数照算法核对（ring 只发给右边、recursive doubling 的伙伴是 rank ^ 2^k、分层只有 1/g 跨节点），
-α-β 模型的系数就是模拟里数出来的消息数和每张卡发的元素数；DDP 的装桶和 torch 自己的分桶函数一致，默认上限读 torch 的模块常数，
+α-β 模型的系数就是模拟里数出来的消息数和每张卡发的元素数；DDP 的装桶和 torch 2.12.0、2.15.0 自己的分桶函数一致，默认上限读 torch 的模块常数，
 梯度就绪的顺序是反着的层序，通信排队，梯度累积只同步一次、梯度和整个 batch 一起算的一样；守卫的两侧；
 图的孪生和 src/lib/collectives.ts、tests/unit/collectives.test.tsx 的读数逐个对上，守卫和错误信息一样；计算题里的数。
 没有进程组，也不开 socket：torch 只用 autograd、nn 和分桶的纯函数。"""
@@ -470,6 +470,9 @@ def test_figure_guards_on_both_sides():
     with pytest.raises(ValueError, match=r'^the algorithm is one of ring, rd, hier, got tree$'):
         figure_time('tree', 16, 1)
     assert figure_time('ring', 16.0, 1) == figure_time('ring', 16, 1) and figure_cross(2048) > 0
+    # 数照 ECMAScript 的 Number::toString 打印：守卫的信息两边逐字一样（上下的 match 用 _js 自己拼期望，这里给字面的值）
+    assert [_js(v) for v in (16.5, -16, -1, 0.999, 999.5e6, 1e9, 1e20, 1e21, 1e-6, 1e-7, -2.5e-7, 16.0, float('nan'), float('inf'), float('-inf'), True, np.True_)] == [
+        '16.5', '-16', '-1', '0.999', '999500000', '1000000000', '100000000000000000000', '1e+21', '0.000001', '1e-7', '-2.5e-7', '16', 'NaN', 'Infinity', '-Infinity', 'true', 'true']
     for bad in (0.999, 999.5e6, 1e9, -1, float('nan'), float('inf'), True):
         with pytest.raises(ValueError, match=rf'^a time in \[1, 999\.5e6\) µs, got {re.escape(_js(bad))}$'):
             figure_fmt_time(bad)

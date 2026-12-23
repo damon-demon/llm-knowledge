@@ -17,7 +17,9 @@ def _num(x):
 
 
 def _js(x):
-    """标量按 TypeScript 的 String(x) 打印（NaN、Infinity、2 而不是 2.0），错误信息和 src/lib/collectives.ts 的一样"""
+    """标量按 TypeScript 的 String(x) 打印（NaN、Infinity、2 而不是 2.0、true），错误信息和 src/lib/collectives.ts 的一样"""
+    if isinstance(x, (bool, np.bool_)):
+        return 'true' if x else 'false'
     if not _num(x):
         return repr(x)
     x = float(x)

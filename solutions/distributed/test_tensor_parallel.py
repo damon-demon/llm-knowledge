@@ -132,9 +132,10 @@ def test_gelu_is_torch_tanh_gelu_and_its_derivative_is_autograd():
     xt = torch.tensor(x, requires_grad=True)
     y = F.gelu(xt, approximate='tanh')
     y.sum().backward()
-    # 同一个式子，只差浮点的次序；容差 10⁻¹⁴，两个 Python 上实测最多 8.9 × 10⁻¹⁶（值）和 2.9 × 10⁻¹⁵（导数）
+    # 同一个式子，只差浮点的次序；两个 Python 上实测最多 8.9 × 10⁻¹⁶（值）和 2.9 × 10⁻¹⁵（导数）。值的容差 10⁻¹⁴；
+    # 导数里 tanh 的 1 个末位放大到约 5.6 × 10⁻¹⁵，NumPy 和 torch 的 tanh 在别的平台上差 3 个末位就过 10⁻¹⁴，所以用 10⁻¹³
     np.testing.assert_allclose(gelu(x), y.detach().numpy(), rtol=0, atol=1e-14)
-    np.testing.assert_allclose(gelu_grad(x), xt.grad.numpy(), rtol=0, atol=1e-14)
+    np.testing.assert_allclose(gelu_grad(x), xt.grad.numpy(), rtol=0, atol=1e-13)
 
 
 @pytest.mark.parametrize('t', [1, 2, 4, 8])
@@ -208,6 +209,13 @@ def test_vocab_parallel_ce_is_torch_cross_entropy_with_three_small_all_reduces(t
     # 三次 all-reduce，每次 n 个数（Megatron-LM 的 _VocabParallelCrossEntropy：最大值、目标的 logit、指数和）
     assert comm.calls == [('all_reduce', 10, 'max'), ('all_reduce', 10, 'sum'), ('all_reduce', 10, 'sum')]
     assert all(np.array_equal(s, k) for s, k in zip(shards + [targets], keep))
+    # 加了 1000 时每一行的 softmax 在 float64 里是独热的（别的词的指数下溢成 0）；再在不加 1000 的 logits 上比一次，
+    # 每张卡的指数和都不是 0，要各卡加起来才对（容差同上，两个 Python 上实测最多 8.9 × 10⁻¹⁶）
+    plain = full.copy()
+    plain[:, 0] -= 1000.0
+    ref = F.cross_entropy(torch.tensor(plain), torch.tensor(targets), reduction='none').numpy()
+    for loss in vocab_parallel_ce(np.split(plain, t, axis=1), targets, Comm()):
+        np.testing.assert_allclose(loss, ref, rtol=0, atol=1e-13)
 
 
 @pytest.mark.parametrize('t', [1, 2, 4])
