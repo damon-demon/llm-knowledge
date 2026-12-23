@@ -120,7 +120,20 @@ export const GLOSSARY: GlossaryData = {
       zh: '生成式预训练 Transformer',
       desc: '只有 decoder 的自回归语言模型路线；GPT-J、GPT-NeoX 等开源模型沿用了这个名字。',
     },
-    { term: 'TP', full: 'Tensor Parallelism', zh: '张量并行', desc: '把一层内的权重矩阵切分到多张卡上并行计算。' },
+    {
+      term: 'TP',
+      full: 'Tensor Parallelism',
+      zh: '张量并行',
+      desc: '把一层内的权重矩阵切分到多张卡上并行计算。',
+      topic: 'tensor-parallel',
+    },
+    {
+      term: 'SP',
+      full: 'Sequence Parallelism',
+      zh: '序列并行',
+      desc: 'Megatron 的 SP 和 TP 一起用：把 TP 没切的 LayerNorm、dropout 按序列切到各卡上，all-reduce 换成 reduce-scatter 和 all-gather。Ulysses 一类按序列切 attention 的做法属于上下文并行。DeepSpeed Ulysses 的论文（2309.14509）在摘要里把自己算作序列并行。',
+      topic: 'tensor-parallel',
+    },
     {
       term: 'BF16',
       full: 'bfloat16 (Brain Floating Point)',

@@ -1,0 +1,210 @@
+---
+title: 张量并行与序列并行：Megatron 的列切、行切与 SP
+module: distributed
+order: 3
+summary: 张量并行把一层里的矩阵切到 t 张卡上一起算。MLP 的第一个矩阵按列切，每张卡各自做 GeLU，第二个按行切，两个矩阵乘法之间不用通信，只在块的出口把部分和 all-reduce 一次；attention 按 head 切。Megatron 的 f 前向恒等、反向 all-reduce，g 反过来，一层前向、反向各 2 次 all-reduce，每张卡每层每个 micro-batch 发 8bsh(t − 1)/t 个元素，2104.04473 建议 TP 一般用到一台服务器的卡数为止。词表也按段切，交叉熵只交换每个位置的几个数。序列并行把 TP 没切的 LayerNorm 和 dropout 按序列切开，all-reduce 换成 reduce-scatter 和 all-gather，按 ring 算这几次的通信量不变（反向为省显存另有 all-gather），每层的激活降到不切的 1/t。
+keyPoints:
+  - 'MLP 先列后行（1909.08053 v4 §3）：$Y = \mathrm{GeLU}(XA)$、$Z = \mathrm{Dropout}(YB)$。$A$ 按列切，每张卡各自做 GeLU（式 (3)）；按行切时 GeLU 之前要先把 $X_iA_i$ 加起来，多一次同步（式 (2)）。$B$ 按行切，直接吃本卡 GeLU 的输出，块的出口 all-reduce 一次把部分和加起来。attention 的 Q、K、V 按 head 切，输出投影按行切。'
+  - '$f$ 和 $g$（1909.08053 v4 图 3）：$f$ 前向是恒等、反向 all-reduce，放在并行块的入口；$g$ 前向 all-reduce、反向是恒等，放在出口。一层前向、反向各 2 次 all-reduce，图 4 说一共 4 次；每次 $bsh$ 个元素，按 ring 每张卡每层每个 micro-batch 发 $8bsh\tfrac{t-1}{t}$ 个（2104.04473 v5 §3.2，v3 起才有这句）。LayerNorm、dropout 和残差在每张卡上重复做。'
+  - '词表并行（1909.08053 v4 §3、§5.1）：嵌入按词表切成 $t$ 段，输入嵌入之后 all-reduce 一次；输出层和交叉熵合在一起，通信降到 $b\times s$，不收集 $b\times s\times V$ 的 logits。`Megatron-LM` 的代码（commit 4be0120f）是三次 $b\cdot s$ 大小的 all-reduce，最大值、目标的 logit 和指数和。每张卡上的词表补到 128 的倍数，8 路时 50,257 补到 51,200。'
+  - '序列并行（2205.05198 v1 §4.2.2）：TP 没切的 LayerNorm 和 dropout 按序列切开，进出并行块的 all-reduce 换成 all-gather 和 reduce-scatter（论文把 1909.08053 的 $g$ 改叫 $\bar f$，新的 $g$、$\bar g$ 是这两个，本页写成 $g_{\text{sp}}$、$\bar g_{\text{sp}}$）。ring all-reduce 就是 reduce-scatter 加 all-gather，论文说通信量不变；为省显存，两个块的 LayerNorm 输出都只存本卡那一段，反向各再 all-gather 一次（一层 2 次，和计算重叠；本页按式 (4) 推的），§6.2 实测 reduce-scatter 加 all-gather 比一次 all-reduce 慢。'
+  - '激活和 TP 的度：每层的激活不切时是 $sbh(34 + 5as/h)$ 字节，只加 TP 是 $sbh(10 + 24/t + 5as/(ht))$，加上序列并行是 $\tfrac{sbh}{t}(34 + 5as/h)$（2205.05198 v1 式 (1)、(2)、(4)）。TP 每个 micro-batch 都要 all-reduce，2104.04473 v5 的 Takeaway #1 说 TP 一般用到一台服务器的卡数为止，§5.4.1 在每台 8 张 A100 的服务器上用 161B 参数的 GPT 模型、64 张卡比，$t = 8$ 时最快。'
+stats:
+  - { value: "4 次", label: "一层前向、反向一共的 all-reduce（1909.08053 v4 图 4，每次 b·s·h 个元素）" }
+  - { value: "1/t", label: "TP 加序列并行时，每层的激活是不切时的几分之一（2205.05198 v1 式 (4)）" }
+  - { value: "76%", label: "1909.08053 摘要：8.3B 在 512 张 V100 上（8 路 TP、64 路数据并行）相对 39 TFLOPs 的单卡基线的扩展效率；§5.1 和图 5 写的是 74%" }
+questions:
+  - id: tp-mlp-split
+    type: 概念
+    q: 张量并行怎样切 Transformer 一层里的 MLP 和 attention？MLP 的第一个矩阵为什么按列切、第二个按行切，反过来会怎样？一层要通信几次，SwiGLU 拼起来的矩阵怎样切？
+    a: |
+      - **MLP。** 1909.08053 v4 §3 的 MLP 是 $Y = \mathrm{GeLU}(XA)$、$Z = \mathrm{Dropout}(YB)$（后一个写在图 3a 里）。$A$ 按列切成 $[A_1, \dots, A_t]$，第 $i$ 张卡算 $XA_i$ 再各自做 GeLU，得到 $Y_i = \mathrm{GeLU}(XA_i)$（式 (3)），中间不用同步。$B$ 按行切成 $[B_1; \dots; B_t]$，第 $i$ 张卡直接用自己的 $Y_i$ 算 $Y_iB_i$，它是 $YB$ 的一个部分和，dropout 之前 all-reduce 一次把它们加起来。
+      - **反过来。** $A$ 按行切、$X$ 按列切（式 (2)）时每张卡得到 $X_iA_i$，GeLU 不是线性的，$\mathrm{GeLU}(X_1A_1 + X_2A_2) \ne \mathrm{GeLU}(X_1A_1) + \mathrm{GeLU}(X_2A_2)$，GeLU 之前就要同步一次。先列后行，两个矩阵乘法之间没有通信，第二个矩阵直接吃本卡的输出。
+      - **attention。** Q、K、V 的投影按列切，矩阵乘法按 head 落在各张卡上，每个 head 的 attention 在一张卡上算完，不用通信；输出投影按行切，直接吃这些 head 的输出，之后和 MLP 一样 all-reduce 一次（§3）。每张卡的 head 数要是整数，$a$ 要能被 $t$ 整除（本页推的；三篇论文都没有写这条，2104.04473 v5 表 1 里 $t > 1$ 的配置都满足，`Megatron-LM` 的代码（commit 4be0120f）在 KV head 数不少于 $t$ 时也用断言要求 head 数能被 $t$ 整除）。GQA、MQA 的 KV head 在 TP 下怎样分到各卡，见「MHA / MQA / GQA / MLA」那一页。
+      - **一层几次。** MLP 和 attention 各在前向 all-reduce 一次、反向一次，一层前向 2 次、反向 2 次，1909.08053 v4 图 4 说一共 4 次。LayerNorm、dropout 和残差不切，每张卡重复算，LayerNorm 的参数各存一份（§3）。
+      - **SwiGLU。** gate 和 up 常拼成一个矩阵、做一次矩阵乘法，见「FFN 与 GLU 变体（SwiGLU）」那一页（那一页的 $h$ 是 FFN 的中间维度）。TP 下不能把拼好的矩阵直接按列切成 $t$ 段，$t$ 是偶数时那样前一半的卡只拿到 gate、后一半只拿到 up；第 $i$ 张卡要拿 gate 的第 $i$ 组列和 up 的第 $i$ 组列，才能在本卡上做逐元素的乘积（本页推的，本页的测试核对了两种切法）。
+  - id: tp-operators
+    type: 概念
+    q: Megatron 的 $f$ 和 $g$ 是什么，$f$ 的反向为什么要 all-reduce？序列并行把它们换成了什么，为什么说通信量不变，实测呢？
+    a: |
+      - **f 和 g。** 1909.08053 v4 图 3 的说明：$f$ 前向是恒等、反向 all-reduce，$g$ 前向 all-reduce、反向是恒等，两者共轭。$f$ 在 attention、MLP 两个并行块的入口，$g$ 在出口；代码 1 的 $f$ 只有几行，forward 返回输入，backward 对梯度做 all-reduce。
+      - **f 的反向。** 每张卡都用完整的 $X$ 算 $XA_i$，$X$ 的梯度是 $t$ 张卡的贡献之和 $dX = \sum_i dU_iA_i^\top$（$U_i = XA_i$），每张卡只有自己那一项，所以要 all-reduce。少了这一次，每张卡往前传的只是一个部分和（本页的测试核对了，只用一张卡的部分和时 $dX$ 差得很远）。权重的梯度 $dA_i = X^\top dU_i$、$dB_i = Y_i^\top dZ$ 只用本卡的东西，不用通信。$g$ 反过来，前向要把部分和加起来，反向时每张卡拿到的 $dZ$ 都一样，直接用。
+      - **名字。** 2205.05198 v1 把这两个算子叫 $f$ 和 $\bar f$（$\bar f$ 就是这里的 $g$），把 $g$、$\bar g$ 留给序列并行，$g$ 前向 all-gather、反向 reduce-scatter，$\bar g$ 反过来（图 5）。本页用 1909.08053 的 $f$、$g$，序列并行的两个写成 $g_{\text{sp}}$、$\bar g_{\text{sp}}$。
+      - **序列并行换了什么。** LayerNorm 和 dropout 沿序列各算各的，2205.05198 v1 §4.2.2 把这一段按 $s$ 切到 $t$ 张卡上。进入并行块之前要完整的输入，$g_{\text{sp}}$ 沿序列 all-gather；出来时部分和要相加、再按序列切开，$\bar g_{\text{sp}}$ 用一次 reduce-scatter 同时做这两件事。一层前向、反向一共 4 次 all-gather 和 4 次 reduce-scatter，只加 TP 时是 4 次 all-reduce。
+      - **通信量为什么不变。** ring all-reduce 就是一次 reduce-scatter 加一次 all-gather，论文由此说两者用的带宽一样，序列并行不增加通信。按 ring 算每张卡发的元素数，$bsh$ 个元素的 all-reduce 是 $2\tfrac{t-1}{t}bsh$，reduce-scatter 和把各卡的 $bsh/t$ 收齐的 all-gather 各是 $\tfrac{t-1}{t}bsh$（本页的测试核对了一层的总量相同）。
+      - **代价。** 为了省显存，第一个矩阵乘法的输入（LayerNorm 的输出，2205.05198 记作 $Y$）只存本卡那一段，反向时再 all-gather 一次，论文把它和算这个输入的梯度重叠起来；这一次不在「4 次和 4 次」里（本页的读法）。论文是在 MLP 上推的这一步；attention 前面的 LayerNorm 输出也要这样只存一段、反向再收齐，式 (4) 才能把整层的激活都除以 $t$，`Megatron-LM` 的代码（commit 4be0120f）在序列并行时也是每个按列切的线性层只存本卡那段输入、反向再 all-gather 一次，所以一层的反向多 2 次 all-gather（本页推的）。§6.2 说数据量一样，reduce-scatter 加 all-gather 却比一次 all-reduce 慢；表 4（22B 的一层，$t = 8$）里只加序列并行时前向从 7.7 ms 降到 7.2 ms（LayerNorm 和 dropout 只算 $1/t$ 的数据），前向加反向从 19.6 ms 降到 19.0 ms。论文说序列并行主要的好处是省下的激活显存。
+  - id: tp-calc
+    type: 计算
+    q: 一个 80 层、$h = 8192$ 的模型，$s = 4096$、$b = 1$，BF16，$t = 8$ 做张量并行。一个 micro-batch 里每张卡要发多少字节？整层重算时呢？按示意的带宽（NVLink 每张卡 300 GB/s、跨节点每张卡 25 GB/s）和每张卡 400 TFLOPs 的示意算力，通信各要多久，和这张卡上的计算比呢？
+    a: |
+      - **一次 all-reduce。** 每次 all-reduce 的张量是 $bsh = 4096\times8192 = 2^{25}$ 个元素，BF16 是 64 MiB。ring 上每张卡发它的 $2\cdot\tfrac{7}{8}$ 倍，112 MiB。
+      - **每层和整个模型。** 每层前向、反向各 2 次，448 MiB，正是 2104.04473 v5 §3.2 的 $8bsh\tfrac{t-1}{t}$ 个元素乘 2 字节；80 层是 35 GiB。整层重算时，重算的前向又过两个 $g$，每层 6 次、672 MiB，80 层 52.5 GiB（本页推的；§3.2 的式子不含这两次）。
+      - **时间。** 按示意的带宽（本页的取法），NVLink 每张卡 300 GB/s 时 35 GiB 要 0.125 s，跨节点每张卡 25 GB/s（一张 200 Gbps 的网卡）时约 1.5 s。2104.04473 v5 的集群每台 8 张 A100，配 8 张 200 Gbps 的 InfiniBand 网卡；它写的 A100 的 16 位峰值是 312 TFLOPs，下面示意的 400 TFLOPs 比它还高，所以下面的比值不是 A100 上的数。
+      - **和计算比。** 每层前向加反向约 $72bsh^2(1 + s/6h)$ 次浮点运算（2205.05198 v1 式 (7) 去掉词表那一项，不算重算），每张卡做 $1/t$，80 层合计 $2.144\times10^{14}$；每张卡按 400 TFLOPs 算（示意）要 0.536 s。NVLink 上通信约是计算的 0.23 倍，还能和计算重叠一部分；跨节点约是 2.8 倍，TP 就成了瓶颈（本页算的）。
+      - **规律。** 每张卡每层通信 $8bsh\tfrac{t-1}{t}$ 个元素、计算 $72bsh^2(1 + s/6h)/t$ 次浮点运算，两者之比是 $\tfrac{t-1}{9h(1 + s/6h)}$（本页推的）。$t$ 越大，每次浮点运算要通信的越多，$h$ 越大越少；$t$ 加倍时每张卡的计算减半，通信却只从 $8bsh\tfrac{t-1}{t}$ 涨到 $8bsh\tfrac{2t-1}{2t}$，$t$ 从 4 到 8 时只多 1/6。
+  - id: tp-compare
+    type: 对比
+    q: 对照本页「图示」一节，不切、只加 TP、TP 加序列并行时，每张卡上 LayerNorm 的输入和 MLP 的中间激活各多大，每层怎样通信、通信多少，每层存多少激活？GPT-3 175B 的形状、$t = 8$ 时各是多少？
+    a: |
+      - **形状。** 不切时 LayerNorm 的输入是 $s\times b\times h$，MLP 的中间激活（$h\to 4h$ 那个矩阵乘法的输出，GeLU 的输入和输出也是这个形状）是 $s\times b\times 4h$。只加 TP 时 $A$ 按列切，中间激活每张卡是 $s\times b\times \tfrac{4h}{t}$，LayerNorm 的输入仍是完整的 $s\times b\times h$，每张卡重复算。加上序列并行，LayerNorm 和 dropout 那一段每张卡只有 $\tfrac{s}{t}\times b\times h$，中间激活和只加 TP 时一样（2205.05198 v1 §4.2.2 写成 $X^s_i$、$Z^h_i$，形状是本页按它的切法写的）。
+      - **通信。** 只加 TP 时每层前向、反向各 2 次 all-reduce（表里的 4 次），序列并行换成前向、反向各 2 次 all-gather 和 2 次 reduce-scatter，按 ring 每张卡每层每个 micro-batch 都是 $8bsh\tfrac{t-1}{t}$ 个元素；序列并行为省显存在反向多做的两次 all-gather（每个块一次），表里没有算。不切时不通信。
+      - **激活。** 每层每个 micro-batch 存的字节数照 2205.05198 v1 的式 (1)、(2)、(4)（16 位的激活、1 字节的 dropout mask）。只加 TP 时 attention 和 MLP 块里的 $24sbh$ 和 $5as^2b$ 除以 $t$，LayerNorm、两个块的输入和两个 dropout mask 的 $10sbh$ 不除，$t$ 再大也降不到 $10sbh$ 以下；加上序列并行，这 $10sbh$ 也除以 $t$，整个是不切时的 $1/t$。
+      - **在图上看。** GPT-3 175B 的形状（$s = 2048$、$b = 1$、$h = 12288$、$a = 96$，$5as/h = 80$）、$t = 8$ 时，每层不切是 $114\,sbh$，约 2.87 GB；只加 TP 是 $23\,sbh$，约 0.579 GB；加上序列并行是 $14.25\,sbh$，约 0.359 GB（1 GB 按 $10^9$ 字节，本页算的，测试核对了）。2205.05198 v1 §6.1 说序列并行和选择性重算各把激活砍掉约一半，合起来不到只加 TP（式 (2)）时的 20%。这是图 7 里 22B 到 1T 的四个模型（都是 $t = 8$），论文说这些结果含附录 B 的显存优化。
+  - id: tp-degree
+    type: 开放
+    q: 给一个模型定张量并行的度 $t$，要看什么？为什么一般不跨节点？词表和 head 数有什么约束，和数据并行、FSDP、RL 框架怎样配合，`torch` 里怎样写？
+    a: |
+      - **不跨节点。** 2104.04473 v5 §3.2 的 Takeaway #1 说，用每台有若干张 GPU 的服务器时，TP 一般用到一台的卡数为止，更大的模型再跨服务器用流水线并行。§5.4.1 在每台 8 张 A100 的服务器上，用一个 161B 参数的 GPT 模型（图 13 的说明写 162.2B）、64 张卡比 TP 和流水线并行的几种组合的每卡吞吐，TP 的度等于一台的卡数（8）时最快，论文说 TP 的 all-reduce 贵，最好留在一台服务器里。§3.3.2 给的理由是 TP 每个 micro-batch 都要 all-reduce，数据并行一个 batch 才做一次；每层的矩阵切成 $t$ 份以后变小，层不够大时 GPU 不一定跑得满。§1 说只用 TP 时，在这种服务器（每台 8 张 80 GB 的 A100）上最多 20B 参数的模型都好用，再大就要跨服务器，all-reduce 走比 NVLink 慢的链路。2205.05198 v1 的四个模型（22B 到 1T）都取 $t = 8$。
+      - **形状的约束。** 每张卡上的 head 数和 FFN 的宽度都要是整数，$a$ 和 $4h$ 要能被 $t$ 整除（本页推的，三篇论文都没有写这条）。`Megatron-LM` 的代码（commit 4be0120f）在 KV head 数不少于 $t$ 时用断言要求 head 数和 KV head 数都能被 $t$ 整除，KV head 比 $t$ 少时每张卡放一个 KV head；按列、按行切线性层时也要求切开的那一维能被 $t$ 整除。$t$ 大了每张卡的矩阵变窄，1909.08053 v4 附录 D.1 也说 head 多了以后 attention 里的一些矩阵乘法变小、softmax 的元素变多，扩展效率略降（表 7 是 8.3B、8 路 TP，head 从 16 个加到 32 个，从 82% 降到 77%）。
+      - **词表。** 1909.08053 v4 §5.1 说每张卡上的词表最好是 128 的倍数，logits 的矩阵乘法才高效；它最多用 8 路，就把词表补到 $128\times8 = 1024$ 的倍数，50,257 补到 51,200，8 路时每张卡 6,400。2104.04473 v5 的模型都用 51,200。
+      - **和数据并行、FSDP。** 2104.04473 v5 的 Takeaway #2 说，模型并行的总度 $t\cdot p$ 取到参数和中间状态放得下为止，再用数据并行扩到更多卡。1909.08053 的 8.3B 是 8 路 TP 加 64 路数据并行，共 512 张 V100（附录 B.1）。节点内 TP、节点间 FSDP 的组合见「ZeRO-1/2/3 与 FSDP」那一页。
+      - **RL 训练。** 训练端按 FSDP 或 Megatron 的方式切，推理引擎按自己的张量并行切，每步同步权重时要重新切分，见「RL 训练框架：verl、OpenRLHF、slime 与 AReaL 的架构」那一页。
+      - **`torch`。** `torch` 2.12.0 和 2.15.0 的 `torch.distributed.tensor.parallel` 用 `parallelize_module` 给每个子模块套一种切法。`ColwiseParallel` 把 `nn.Linear` 的权重（$\text{out}\times\text{in}$）切成 `Shard(0)`，就是本页按列切 $A$；`RowwiseParallel` 切成 `Shard(1)`，按行切 $B$；`SequenceParallel` 管 `nn.LayerNorm`、`nn.Dropout` 和 RMSNorm 那一段；`loss_parallel` 在 logits 按类别那一维切开时算交叉熵，文档说目前只支持交叉熵。
+  - id: tp-handwrite
+    type: 手撕
+    q: 手撕：用 NumPy 模拟 $t$ 张卡，写列切加行切的 MLP 和它的反向，再写词表并行的交叉熵；怎样验证它们和不切的一样？
+    a: |
+      - **代码。**
+
+        ```python
+        import numpy as np
+
+        def gelu(x):
+            return 0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x ** 3)))
+
+        def tp_mlp(x, a, b, t):
+            a_cols = np.split(a, t, axis=1)
+            b_rows = np.split(b, t, axis=0)
+            parts = [gelu(x @ a_i) @ b_i for a_i, b_i in zip(a_cols, b_rows)]
+            return sum(parts)  # g：all-reduce
+
+        def vocab_parallel_ce(logits, targets):
+            v = logits[0].shape[1]
+            rows = np.arange(len(targets))
+            m = np.max([l.max(axis=1) for l in logits], axis=0)  # all-reduce，取最大值
+            pred, sums = 0.0, 0.0
+            for i, l in enumerate(logits):
+                z = l - m[:, None]
+                k = targets - i * v
+                mine = (k >= 0) & (k < v)
+                hit = np.where(mine, z[rows, np.where(mine, k, 0)], 0.0)
+                pred = pred + hit  # all-reduce，求和
+                sums = sums + np.exp(z).sum(axis=1)  # all-reduce，求和
+            return np.log(sums) - pred
+        ```
+
+      - **要点。** $A$ 按列切、每张卡各自做 GeLU，$B$ 按行切，只在最后求和（$g$）；反向时权重的梯度各卡自己算，$X$ 的梯度是各卡部分和的 all-reduce（$f$）。交叉熵先用取最大值的 all-reduce 拿到全局的最大值，指数才不会溢出；目标的 logit 只在拥有它的那张卡上不是 0，别的卡贡献 0，再求和；指数和也求和。三次都只有 $n = sb$ 个数，和 `Megatron-LM` 的 `_VocabParallelCrossEntropy`（commit 4be0120f）一样。
+      - **易错。** 每张卡减自己那段的最大值，各卡的指数和就乘了不同的数、加不到一起；目标的下标忘了减本卡的偏移 $iV/t$，或者把边界写成 `k <= v`；GeLU 放到求和之后（只有 $t = 1$ 时对）；$f$ 的反向漏了 all-reduce，每张卡往前传的梯度只有自己那一项。
+      - **怎样验证。** 本页的测试在 float64 下和不切的 MLP、`torch` 的自动求导（`torch` 2.12.0 和 2.15.0）比，$t$ 取 1、2、4、8；交叉熵和 `torch.nn.functional.cross_entropy` 比，有一列 logit 加了 1000，目标落在每段的第一个和最后一个词上。再数通信，MLP 前向 1 次 all-reduce，交叉熵 3 次、每次 $n$ 个数；一层（attention 按 head 切加 MLP）前向、反向各 2 次 all-reduce，序列并行时前向、反向各 2 次 all-gather 和 2 次 reduce-scatter，按 ring 算的通信量一样。
+papers:
+  - { title: "Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism", arxiv: "1909.08053", year: 2019 }
+  - { title: "Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM", arxiv: "2104.04473", year: 2021 }
+  - { title: "Reducing Activation Recomputation in Large Transformer Models", arxiv: "2205.05198", year: 2022 }
+related: [collectives-ddp, rl-frameworks]
+reviewed: false
+updated: 2026-12-22
+---
+
+import Compare from '@/components/compare/Compare.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+
+## 直觉
+
+一层的矩阵太大、一张卡放不下或算得太慢时，可以把矩阵切开，让几张卡各算一部分。<mark>MLP 的第一个矩阵按列切、第二个按行切，每张卡各自做 GeLU，两个矩阵乘法之间不用通信，只在块的出口把部分和 all-reduce 一次；attention 按 head 切也是这样。一层前向、反向各 2 次 all-reduce，每张卡每层每个 micro-batch 发 $8bsh\tfrac{t-1}{t}$ 个元素，所以张量并行一般只在一台服务器的几张卡之间做。</mark>
+
+TP 不切的 LayerNorm、dropout 和残差在每张卡上重复做，它们的激活不随 $t$ 变小。序列并行把这一段按序列切开，进出并行块时的 all-reduce 换成 all-gather 和 reduce-scatter，按 ring 算这几次的通信量不变（为省显存，反向还要把两个块的输入各 all-gather 一次），每层的激活降到不切时的 $1/t$。词表也按段切，交叉熵只交换每个位置的几个数，不收集整个 logits。
+
+all-reduce、all-gather、reduce-scatter 各是什么、ring 上每张卡发多少，见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。按数据并行切模型状态、节点内 TP 加节点间 FSDP 的组合，见「ZeRO-1/2/3 与 FSDP」那一页。RL 训练时训练端和推理引擎的切法不同、每步要重新切分权重，见「RL 训练框架：verl、OpenRLHF、slime 与 AReaL 的架构」那一页。
+
+## 图示
+
+<Compare
+  label="不切、只加 TP、TP 加序列并行时，每张卡上 LayerNorm 的输入和 MLP 的中间激活、每层的通信和每层的激活"
+  corner="切法"
+  columns={[
+    { label: 'LayerNorm 的输入' },
+    { label: 'MLP 的中间激活', hl: 'col' },
+    { label: '每层的通信', hl: 'comm' },
+    { label: '每层的激活（字节）', key: true },
+  ]}
+  rows={[
+    { name: '不切', cells: ['$s\\times b\\times h$', '$s\\times b\\times 4h$', '无', '$sbh(34 + \\tfrac{5as}{h})$'] },
+    { name: 'TP', cells: ['$s\\times b\\times h$', '$s\\times b\\times \\tfrac{4h}{t}$', '4 次 all-reduce', '$sbh(10 + \\tfrac{24}{t} + \\tfrac{5as}{ht})$'] },
+    { name: 'TP + SP', cells: ['$\\tfrac{s}{t}\\times b\\times h$', '$s\\times b\\times \\tfrac{4h}{t}$', '4 次 all-gather、4 次 reduce-scatter', '$\\tfrac{sbh}{t}(34 + \\tfrac{5as}{h})$'] },
+  ]}
+>
+  <Fragment slot="caption">
+
+每一格是一个 micro-batch 在一张卡上的量，$t$ 是张量并行的度，$t = 1$ 时三行一样。形状按 2205.05198 v1 的 $s\times b\times h$ 排；「MLP 的中间激活」是 $h\to 4h$ 那个矩阵乘法的输出（GeLU 的输入和输出也是这个形状），attention 的 Q、K、V 按 head 切，每张卡也是 $1/t$。TP 一行照 1909.08053 v4 §3，TP + SP 一行照 2205.05198 v1 §4.2.2，那里把分到第 $i$ 张卡的部分写成 $X^s_i$（按 $s$ 切）、$Z^h_i$（按 $h$ 切），形状是本页按它的切法写的。
+
+「每层的通信」一列是一层 attention 加 MLP 在前向、反向里的集合通信，前向、反向各占一半（1909.08053 v4 图 4、2205.05198 v1 §4.2.2），不含嵌入和交叉熵。按 ring 算，只加 TP 时每张卡每层发 $8bsh\tfrac{t-1}{t}$ 个元素，乘上每个元素的字节数（BF16 是 2）就是字节；这是 2104.04473 v5 §3.2 写的（v3 起才有这句），2205.05198 v1 说序列并行用的带宽和它一样。序列并行为省显存在反向多做的两次 all-gather（每个块一次，收齐只存了本卡一段的 LayerNorm 输出）、整层重算时重算的前向多做的两次 all-reduce，表里和这个数都没有算。
+
+「每层的激活」一列是 2205.05198 v1 的式 (1)、(2)、(4)，按 16 位的激活、1 字节的 dropout mask 算，不重算。底色突出的这一列是三行的分别，只加 TP 时 LayerNorm、dropout 和两个块的输入共 $10sbh$ 不随 $t$ 变小，加上序列并行以后整个是不切时的 $1/t$。指着「MLP 的中间激活」或「每层的通信」一格，本页「手撕」一节的代码里对应的行会亮起来。本页「手撕」一节的测试核对了每一格，形状、通信的次数和通信量用模拟，激活和式子对上。
+
+  </Fragment>
+</Compare>
+
+## 推导
+
+**记号。** $s$ 是序列长度，$b$ 是 micro-batch 的大小，$h$ 是隐藏维度，$a$ 是 attention 的 head 数，$L$ 是层数，$V$ 是词表的大小，$t$ 是张量并行的度（一组里的卡数），$p$ 是流水线并行的度；1909.08053 把隐藏维度记作 $H$、词表记作 $v$，2205.05198 的词表也是 $v$。$X$ 是一个并行块的输入，形状 $s\times b\times h$（本页的代码把 $sb$ 个 token 排成 $n = sb$ 行）；$A$（$h\times 4h$）、$B$（$4h\times h$）是 MLP 的两个矩阵；$U_i = XA_i$ 是第 $i$ 张卡上 GeLU 的输入，$Y$ 是 GeLU 的输出，$Z$ 是 MLP 的输出；下标 $i$ 表示第 $i$ 张卡上的那一片，$A_i$ 是 $A$ 的第 $i$ 组列，$B_i$ 是 $B$ 的第 $i$ 组行。$dX$、$dU_i$、$dZ$ 这样的写法是 loss 对它们的梯度，$\odot$ 是逐元素乘，$\mathrm{GeLU}'$ 是 GeLU 的导数。$f$、$g$ 是 1909.08053 的两个算子，2205.05198 把它们记作 $f$、$\bar f$，它的 $g$、$\bar g$ 是序列并行的两个算子，本页写成 $g_{\text{sp}}$、$\bar g_{\text{sp}}$；2205.05198 的 $X$ 是 LayerNorm 的输入，$Y$ 是 LayerNorm 的输出，不是本页的 GeLU 的输出，$Z$ 是 GeLU 的输出（本页的 $Y$），表的图注和对比题里的 $X^s_i$、$Z^h_i$ 照它写；2104.04473 的 Takeaway #1 用 $g$ 表示一台服务器上的卡数，本页写成文字，「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的 $g$ 也是每个节点的卡数。$z_j$ 是一个位置上第 $j$ 个词的 logit，$y$ 是目标词的 id，$m$ 是这个位置所有 logit 的最大值。「参数量与 FLOPs（6ND）」那一页用 $d$ 表示隐藏维度、$H$ 表示 head 数、$T$ 表示上下文长度、$N$ 表示参数量；「ZeRO-1/2/3 与 FSDP」那一页的 $N$ 是卡数、$\Psi$ 是参数量；「FFN 与 GLU 变体（SwiGLU）」那一页的 $h$ 是 FFN 的中间维度；「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页的 $B$ 是 batch 的大小，本页的 $B$ 是矩阵。
+
+**MLP。** 1909.08053 v4 §3 先列后行：
+
+$$
+\begin{aligned}
+Y_i &= \mathrm{GeLU}(XA_i) \\
+Z &= \mathrm{Dropout}\Big(\sum_{i=1}^{t} Y_iB_i\Big)
+\end{aligned}
+$$
+
+GeLU 逐元素，$\mathrm{GeLU}(XA)$ 的第 $i$ 组列就是 $\mathrm{GeLU}(XA_i)$；$YB$ 按 $B$ 的行分块，正好是 $t$ 个部分和，$g$ 的 all-reduce 把它们加起来。反向时：
+
+$$
+\begin{aligned}
+dU_i &= (dZ\,B_i^\top)\odot\mathrm{GeLU}'(U_i) \\
+dB_i &= Y_i^\top dZ \\
+dA_i &= X^\top dU_i \\
+dX &= \sum_{i=1}^{t} dU_iA_i^\top
+\end{aligned}
+$$
+
+前三个只用本卡的东西，$dX$ 是 $t$ 个部分和，要 all-reduce，这就是 $f$ 的反向。1909.08053 v4 附录 B.2 说，并行块外面（残差路径上）的 dropout 每张卡用同一个种子，块里的 dropout 每张卡的种子不同。
+
+**通信量。** 一次 all-reduce 的张量是 $bsh$ 个元素，ring 上每张卡发 $2\tfrac{t-1}{t}bsh$ 个，一层 4 次：
+
+$$
+8bsh\,\frac{t-1}{t}
+$$
+
+这就是 2104.04473 v5 §3.2 的式子。每张卡每层的计算约是 $72bsh^2(1 + s/6h)/t$ 次浮点运算（2205.05198 v1 式 (7)，前向加反向、不算词表），两者之比是
+
+$$
+\frac{8bsh\,(t-1)/t}{72bsh^2(1 + s/6h)/t} = \frac{t-1}{9h\,(1 + s/6h)}
+$$
+
+序列并行时，$bsh$ 个元素的部分和做 reduce-scatter，每张卡发 $\tfrac{t-1}{t}bsh$ 个；all-gather 把各卡的 $bsh/t$ 收齐，每张卡也发 $\tfrac{t-1}{t}bsh$ 个，一对正好是一次 all-reduce。
+
+**交叉熵。** 第 $i$ 张卡有 logits 的第 $i$ 段，每个位置 $V/t$ 个数。对一个位置：
+
+$$
+\text{loss} = \log\sum_{j=1}^{V} e^{z_j - m} - (z_y - m)
+$$
+
+$m$、指数和、$z_y - m$ 都是每个位置一个数。$m$ 用取最大值的 all-reduce，指数和用求和的 all-reduce，$z_y - m$ 只在 $y$ 所在的那张卡上不是 0、别的卡贡献 0，也用求和的 all-reduce。1909.08053 v4 §3 只说把输出层和交叉熵合在一起、通信降到 $b\times s$；这三次 all-reduce 是 `Megatron-LM` 的 `_VocabParallelCrossEntropy`（commit 4be0120f）的做法。输入嵌入也按词表切，每张卡查自己那一段，id 不在这一段的位置填 0，再 all-reduce 一次；论文说要这一次 all-reduce，填 0 是同一份代码的 `VocabParallelEmbedding`。
+
+**激活。** 2205.05198 v1 §4.1 数每层存的字节：attention 块 $11sbh + 5as^2b$，MLP 块 $19sbh$，两个 LayerNorm $4sbh$，合计是式 (1) 的 $sbh(34 + 5as/h)$。只加 TP 时，块里的 $24sbh$（Q 和 K 的 $4sbh$、V 的 $2sbh$、输出投影的输入 $2sbh$、GeLU 的输入 $8sbh$、第二个矩阵乘法的输入 $8sbh$）和 $5as^2b$ 都除以 $t$，剩下的 $10sbh$ 是两个 LayerNorm 的 $4sbh$、两个块的输入（Q、K、V 投影的输入和 MLP 的输入）各 $2sbh$ 和两个 dropout mask 各 $sbh$，得到式 (2)；序列并行把这 $10sbh$ 也除以 $t$，得到式 (4)：
+
+$$
+\begin{aligned}
+&sbh\Big(10 + \frac{24}{t} + \frac{5as}{ht}\Big) \\
+&\frac{sbh}{t}\Big(34 + \frac{5as}{h}\Big)
+\end{aligned}
+$$
+
+## 手撕
+
+NumPy 和 CPU 上的 `torch`，本页的手撕题。`tp_mlp` 是列切加行切的 MLP，`tp_mlp_backward` 是它的反向，`vocab_parallel_ce` 是词表并行的交叉熵；$t$ 张卡是一个长度为 $t$ 的列表，第 $i$ 个元素是第 $i$ 张卡上的数组。文件开头的 `all_reduce`、`all_gather`、`reduce_scatter` 在列表上做集合通信，`Comm` 记下每一次通信和每张卡上的元素数，`ring_volume` 按 ring 算每张卡发的元素数，`gelu`、`gelu_grad` 是 GeLU 的 tanh 近似（`GELU_C` 是 $\sqrt{2/\pi}$）和它的导数。守卫 `_check_int`、`_check_ranks`、`_check_axis0`、`_check_mlp`、`_check_dz` 也在文件开头，`_check_ids`、`_check_ce` 在下面显示的部分之后（$t$、batch、维数都是正整数，每张卡上是形状一样的有限数组，$t$ 能整除 MLP 的宽度，反向的 $dZ$ 和 $X$ 形状一样，词的 id 是范围里的整数）。文件后面还有 `vocab_parallel_embedding`（按词表切的输入嵌入）、`sp_mlp`（序列并行的 MLP），`pad_vocab`、`tp_comm_bytes`、`layer_activation_bytes`（计算题和对比题的数），以及用 `torch` 的自动求导写的一层：`_F`、`_G` 是 $f$、$g$，`_Gsp`、`_GspBar` 是 $g_{\text{sp}}$、$\bar g_{\text{sp}}$，`make_weights`、`shard_weights`（`WEIGHTS`、`COLUMN`、`ROW` 是一层的六个矩阵和它们的切法）、`_attention`、`dense_layer` 和 `tp_layer`。只用 `numpy`、`torch`、`math` 和标准库的 `numbers`、`decimal`。
+
+<AnnotatedCode src="distributed/tensor_parallel.py" region="main" />
+
+测试（`solutions/distributed/test_tensor_parallel.py`）核对：集合通信在列表上的结果，reduce-scatter 再 all-gather 就是 all-reduce，ring 上每张卡发的元素数；`tp_mlp` 在 $t$ 取 1、2、4、8 时和不切的 MLP 一样、只 all-reduce 一次；$A$ 按行切时 GeLU 之前不同步就错，按列切拼起来就是 $\mathrm{GeLU}(XA)$；`gelu`、`gelu_grad` 和 `torch` 的 tanh 近似的 GeLU、自动求导一样；`tp_mlp_backward` 和 `torch` 的自动求导一样，只用一张卡的部分和时 $dX$ 差得很远；SwiGLU 拼起来的矩阵，第 $i$ 张卡拿 gate 和 up 的第 $i$ 组列时对，直接切开时错；`vocab_parallel_ce` 在 $t$ 取 1 到 4 时和 `torch.nn.functional.cross_entropy` 一样（有一列 logit 加了 1000，目标落在每段的边上），三次 all-reduce 各是 $n$ 个数，不收集 logits；`vocab_parallel_embedding` 和直接查表逐位一样、只 all-reduce 一次；`sp_mlp` 给出不切的 MLP 按序列切开的各段，通信量和 `tp_mlp` 一样；一层（attention 按 head 切加 MLP）在 $t$ 取 1、2、4、加不加序列并行时，输出、输入的梯度和各卡权重的梯度拼起来都和不切的一样（`torch` 2.12.0 和 2.15.0 的自动求导，float64），$f$、$g$ 前向、反向各 2 次 all-reduce，序列并行时前向、反向各 2 次 all-gather 和 2 次 reduce-scatter，通信量一样；本页「图示」一节的表逐格对上；`torch` 2.12.0 和 2.15.0 的 `ColwiseParallel`、`RowwiseParallel` 把 `nn.Linear` 的权重切成 `Shard(0)`、`Shard(1)`（读源码，不起进程组），切开的正是本页 $A$ 的列和 $B$ 的行；守卫的两侧，不改调用者的数组；对比题、计算题里的数和词表补齐的 51,200。

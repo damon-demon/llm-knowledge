@@ -39,7 +39,7 @@ questions:
     q: 训练端把 70B 的 BF16 权重同步给推理引擎，一次要搬多少字节？一条 400 Gbps 的链路要多久？为什么实际更慢？每步都同步全量权重有必要吗？
     a: |
       - **字节数。** $70 \times 10^9$ 个参数，每个 2 字节，140 GB。400 Gbps 是 50 GB/s，一条链路理想情况下 $140/50 = 2.8$ 秒（本页「手撕」一节的 `sync_bytes` 和 `transfer_seconds`）。
-      - **为什么实际更慢。** 训练端的权重按 FSDP 或 Megatron 的方式切在很多卡上（见「ZeRO-1/2/3 与 FSDP」那一页），推理引擎按自己的张量并行切；同步前要把切片拼齐、按推理端的切法重新切分，再发出去。verl v0.10.0 的 checkpoint engine `README` 的基准表里，`nccl` 后端在 4 台 8 卡的 H100、400 Gbps 的 InfiniBand 上同步 `Qwen3-30B-A3B-Base`（训练端是 2 张卡的 FSDP）约 7 秒，合 8.25 GB/s；表的注释说这只算接收权重，没有用 `CUDA IPC` 交给 vLLM 或 SGLang。v0.10.0 的 `sharded_nixl` 文档说，分卡时 `nccl` 和 `nixl` 两个后端在训练端把整个张量拼齐，从 rank 0 发给每个 rollout worker；在 B300、400 Gbps 的 RoCE 上把 `Qwen3-235B-A22B` 同步给 16 张卡的 vLLM，训练端 16 张卡和 32 张卡都要约 20 秒。`sharded_nixl` 让每张训练卡只发自己那一片、每个 rollout worker 只收自己要装的参数，同样的设置下约 6.35 秒；文档说 235B 时网络远没有跑满，大部分时间花在推理端把一批批权重装进 vLLM。
+      - **为什么实际更慢。** 训练端的权重按 FSDP 或 Megatron 的方式切在很多卡上（见「ZeRO-1/2/3 与 FSDP」那一页），推理引擎按自己的张量并行切；同步前要把切片拼齐、按推理端的切法重新切分，再发出去。verl v0.10.0 的 checkpoint engine `README` 的基准表里，`nccl` 后端在 4 台 8 卡的 H100、400 Gbps 的 InfiniBand 上同步 `Qwen3-30B-A3B-Base`（训练端是 2 张卡的 FSDP）约 7 秒，合 8.25 GB/s；表的注释说这只算接收权重，没有用 `CUDA IPC` 交给 vLLM 或 SGLang。v0.10.0 的 `sharded_nixl` 文档说，分卡时 `nccl` 和 `nixl` 两个后端在训练端把整个张量拼齐，从 rank 0 发给每个 rollout worker；在 B300、400 Gbps 的 RoCE 上把 `Qwen3-235B-A22B` 同步给 16 张卡的 vLLM，训练端 16 张卡和 32 张卡都要约 20 秒。`sharded_nixl` 让每张训练卡只发自己那一片、每个 rollout worker 只收自己要装的参数，同样的设置下约 6.35 秒；文档说 235B 时网络远没有跑满，大部分时间花在推理端把一批批权重装进 vLLM。张量并行怎样按列、按行切一层的矩阵，见「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页。
       - **并行地搬。** 训练端和推理端按同样的方式切成 8 份、各走一条 400 Gbps 的链路时，每条 17.5 GB、0.35 秒。共置时不用发给另一批卡，在同一批卡上重新切分（verl 共置时的 `naive` 后端用 all_gather，训练端的切分跨了机器时这一步也走网络）。
       - **有必要每步全量吗。** SparseRL-Sync（2605.07330 v1）的摘要说，主流大模型的 RL 里参数在元素级常常 99% 以上不变；它只传变了的元素的下标和数值，在推理端无损地重建。变了的比例是 $f$、每个下标 4 字节时，BF16 要搬 $N f (2 + 4)$ 字节，$f < 1/3$ 才比全量的 $2N$ 小；$f = 1\%$ 时 70B 是 4.2 GB，是全量的 3%。它的 §3.3（v1）用的也是这个式子（下标是 4 字节的 int32、值是 2 字节的 BF16），图 1 的四种规模（8B 到 671B）上变了的比例都低于 1.1%，原始负载降到全量的 1/32 到 1/54，再无损压缩后约 1/60 到 1/101。
 
@@ -71,7 +71,7 @@ questions:
       **追问：论文里的新方法有多少进了框架？** 2026 年的 2610.28027（单作者，只看了摘要）说，它追溯了七个开源 RL 后训练框架的提交历史，对照 2025 年 1 月到 2026 年 6 月筛过的 6,939 篇 arXiv 论文：1,598 篇提出通用 RL 训练方法的论文里，37 篇进了一个或几个框架；被收录的更常训练 30B 以上的策略（41% 对 10%），更常改现有 loss 里的系数、clip、mask 或权重（29% 对 9%）。
 
       **追问：环境出了故障呢？** 2026 年的 Belayer（2608.14635，5 位作者，只看了摘要）说，它对 rollout worker 的局部故障重用 GPU 上的权重和 KV 的内存分配，从记下的 token 前缀重建 KV，比引擎冷启动最多快 42 倍；对环境故障完整地快照和恢复容器的文件系统和运行状态，恢复快 1.5 到 3.5 倍（摘要没有说和什么比）。
-related: [async-rollout, zero-fsdp, speculative-decoding, pd-disaggregation]
+related: [async-rollout, zero-fsdp, speculative-decoding, pd-disaggregation, tensor-parallel]
 papers:
   - { title: "OpenRLHF: An Easy-to-use, Scalable and High-performance RLHF Framework", arxiv: "2405.11143", year: 2024 }
   - { title: "HybridFlow: A Flexible and Efficient RLHF Framework", arxiv: "2409.19256", year: 2024 }
