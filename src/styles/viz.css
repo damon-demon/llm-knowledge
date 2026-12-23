@@ -2740,3 +2740,33 @@ html[data-hl-active]:not(:has(.psx__set--idle[data-hl-on])) .viz-svg .psx__pair-
 @media (max-width: 600px) {
   .viz-explorable:has(.psx) .viz-slider:first-child { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- RingAttnStepper（context-parallel 的 Stepper；数据和几何在 src/lib/cp-ring.ts） ---------- */
+/* 两张 8 × 8 的块网格并排，左边按顺序切、右边头尾配对；格子和条的颜色是这一行的 query 所在的卡：GPU 0 主色、GPU 1 绿、GPU 2 紫、GPU 3 正文色（都不用 --warn，点亮时的 --link-hl 和每一种颜色都不一样） */
+/* 整块是方块、对角块是下三角、不用算的块只画 1 宽的灰描边（这一轮拿到了却不用算的是正文色的虚线）；本轮在算的不透明，之前的轮 0.4，还没轮到的 0.12 */
+/* 看得见的格子和条不接指针；接指针的是叠在上面、和它一样大的透明形状，描边宽也是 0（pointer-events: all 时描边那一圈也接指针）；点亮时格子和条描 1.5px 的 --link-hl */
+/* 图例没有 key：每一对讲它那一项，点亮别的项时变淡；卡的颜色和轮次的四对点亮哪一项都变淡 */
+.viz-svg .crx__title, .viz-svg .crx__name { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .crx__num, .viz-svg .crx__gpu, .viz-svg .crx__val { font-family: var(--font-sans); font-size: 9px; fill: var(--text-2); }
+.viz-svg .crx__title, .viz-svg .crx__name, .viz-svg .crx__num, .viz-svg .crx__gpu, .viz-svg .crx__val, .viz-svg .crx__chip, .viz-svg .crx__cell, .viz-svg .crx__bar, .viz-svg .crx__swatch { pointer-events: none; }
+.crx__g0 { fill: var(--accent); }
+.crx__g1 { fill: var(--ok); }
+.crx__g2 { fill: var(--viz-latent); }
+.crx__g3 { fill: var(--text); }
+.crx__st--done { fill-opacity: 0.4; }
+.crx__st--todo { fill-opacity: 0.12; }
+.crx__bar--diag { fill-opacity: 0.45; }
+.crx__swatch--kind { fill: var(--text-2); }
+.crx__cell--skip, .crx__swatch--skip { fill: none; stroke: var(--viz-muted); stroke-opacity: 0.6; stroke-width: 1; }
+.crx__cell--skip.crx__st--now, .crx__swatch--skip.crx__st--now { stroke: var(--text); stroke-opacity: 1; stroke-dasharray: 2 2; }
+.viz-svg .crx__hit, .viz-svg [data-hl-on] .crx__hit { fill: transparent; stroke: none; stroke-width: 0; pointer-events: all; }
+.viz-svg [data-hl-on] .crx__cell, .viz-svg [data-hl-on] .crx__bar { stroke: var(--link-hl); stroke-opacity: 1; stroke-width: 1.5px; stroke-dasharray: none; }
+.crx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.crx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.crx__read b { color: var(--accent); white-space: nowrap; }
+.crx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active] .viz-svg :is(.crx__pair--g0, .crx__pair--g1, .crx__pair--g2, .crx__pair--g3, .crx__pair--now, .crx__pair--done, .crx__pair--todo) { opacity: 0.25; }
+html[data-hl-active]:not(:has(.crx__set--full[data-hl-on])) .viz-svg .crx__pair--full { opacity: 0.25; }
+html[data-hl-active]:not(:has(.crx__set--diag[data-hl-on])) .viz-svg .crx__pair--diag { opacity: 0.25; }
+html[data-hl-active]:not(:has(.crx__set--skip[data-hl-on])) .viz-svg :is(.crx__pair--skip, .crx__pair--held) { opacity: 0.25; }
+.crx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
