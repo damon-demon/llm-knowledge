@@ -1,0 +1,243 @@
+---
+title: 流水线并行：GPipe、1F1B、交错调度、zero bubble 与 DualPipe
+module: distributed
+order: 5
+summary: 流水线并行把模型的层按顺序切成 p 级、放到不同的卡上，一个 batch 切成 m 个 micro-batch 依次流过各级，相邻两级之间只点对点传激活和它的梯度。一步开头后面的级在等前向、末尾前面的级在等反向，这段空闲叫 bubble。GPipe 先做完所有前向再做反向，bubble 是理想时间的 (p − 1)/m，每级要存 m 个 micro-batch 的激活；1F1B 热身以后前向、反向交替，bubble 一样大，每级最多存 p 个。交错调度让每张卡放 v 个不相邻的 chunk，bubble 降到原来的 1/v，点对点通信是原来的 v 倍。zero bubble 把反向拆成对输入的梯度和对权重的梯度，后者只等本级，可以挪去填空；前向和这两部分一样长时，不多占显存就能把 bubble 降到 1F1B 的三分之一。DeepSeek-V3 的 DualPipe 从两头同时送 micro-batch，把计算和通信重叠起来。
+keyPoints:
+  - 'bubble（2104.04473 v5 §2.2.1）：$p$ 级流水线、一步 $m$ 个 micro-batch，开头 $p - 1$ 个前向、末尾 $p - 1$ 个反向的时间里总有级空着，$t_{pb} = (p - 1)(t_f + t_b)$，是理想时间 $m(t_f + t_b)$ 的 $(p - 1)/m$，占一步的 $(p - 1)/(m + p - 1)$（1811.06965 v5 §2.3 写作 $O((K - 1)/(M + K - 1))$）。所以要 $m \gg p$；$m$ 由全局 batch 定，是全局 batch 除以 $N_{\text{DP}}\,b$（§3.1）。'
+  - '1F1B（2006.09503 v3 §3.2 的 PipeDream-Flush）：热身时各级做的前向不一样多，然后一个前向、一个反向交替。bubble 和 GPipe 一样大，但每级最多同时存 $p$ 个 micro-batch 的激活，GPipe 要存 $m$ 个（2104.04473 v5 §2.2.1）。本页让第 $r$ 级（从 0 数）先做 $\min(m, p - r)$ 个前向，它就最多存这么多；`torch` 2.12.0 和 2.15.0 的 `Schedule1F1B` 也这样排，要求 $m \ge p$。'
+  - '交错 1F1B（2104.04473 v5 §2.2.2）：每张卡放 $v$ 个不相邻的 chunk，bubble 降到 $(p - 1)/(vm)$，要求 $m$ 是 $p$ 的倍数，点对点通信也是原来的 $v$ 倍；第一级最多存 $L(1 + (p - 1)/(pv))$ 层的激活（2205.05198 v1 §4.2.3，那篇把 $v$ 记作 $m$）。'
+  - 'zero bubble（2401.10241 v1）：反向拆成对输入的梯度 B 和对权重的梯度 W，W 只等本级的 B，可以挪去填空。$T_F = T_B = T_W$ 时 `ZB-H1` 的 bubble 是 1F1B 的三分之一、峰值激活一样；`ZB-H2` 多存激活、micro-batch 够多时 bubble 为 0，还要去掉 optimizer step 之间的同步，改成事后校验。'
+  - 'DualPipe（2412.19437 v2 §3.2.1）：从流水线两头同时送 micro-batch，一对前向、反向 chunk 里把计算和 all-to-all、PP 的通信重叠起来。表 2 的 bubble 是 $(\tfrac{PP}{2} - 1)(F\&B + B - 3W)$，参数存两份，激活是 $PP + 1$（1F1B 是 $PP$）。'
+stats:
+  - { value: "(p − 1)/m", label: "GPipe 和 1F1B 的 bubble 占理想时间的比例，p 是级数，m 是一步的 micro-batch 数（2104.04473 v5 §2.2.1）" }
+  - { value: "1/v", label: "交错调度每张卡放 v 个 chunk，bubble 降到原来的 1/v，点对点通信是原来的 v 倍（2104.04473 v5 §2.2.2）" }
+  - { value: "1/3", label: "前向、对输入的梯度、对权重的梯度一样长时，不多占显存的 zero bubble 调度把 bubble 降到 1F1B 的 1/3（2401.10241 v1 §2.1）" }
+questions:
+  - id: pipe-bubble
+    type: 概念
+    q: 流水线并行的 bubble 是怎么来的？GPipe 的 bubble 有多大，1F1B 为什么 bubble 一样大、激活显存却小得多？
+    a: |
+      - **怎么切。** 模型的层按顺序切成 $p$ 段，叫 $p$ 级，第 $r$ 级（从 0 数）放在一张卡上；一个 batch 切成 $m$ 个 micro-batch，前向从第 0 级流到第 $p - 1$ 级，反向倒着流回来，相邻两级之间点对点传激活和它的梯度。每个 micro-batch 的反向用它前向时的那份参数，一步末尾把 $m$ 个 micro-batch 的梯度累加起来，再一起更新参数（1811.06965 v5 §2.2）。
+      - **bubble。** 2104.04473 v5 §2.2：为了让 optimizer step 严格同步，每一步末尾要等流水线排空（pipeline flush），开头和末尾都有卡空着，这段时间叫 pipeline bubble。GPipe 先做完 $m$ 个前向再做 $m$ 个反向，开头 $p - 1$ 个前向、末尾 $p - 1$ 个反向的时间里总有级在等：$t_{pb} = (p - 1)(t_f + t_b)$，理想时间是 $m(t_f + t_b)$，bubble 是理想时间的 $(p - 1)/m$（§2.2.1），按占一步的比例算是 $(p - 1)/(m + p - 1)$，就是 1811.06965 v5 §2.3 的 $O((K - 1)/(M + K - 1))$。
+      - **1F1B。** 1806.03377 v1 §3.3：PipeDream 进入稳态以后每一级交替做一个前向、一个反向，叫 1F1B。2006.09503 v3 §3.2 的 PipeDream-Flush 用 PipeDream 的 1F1B 顺序，只存一份权重，定期 flush 流水线。热身做几个前向，1806.03377 v1 §3.3 说开头由输入的那一级先收下让稳态时流水线排满的那些 minibatch（每级一台机器时个数就是级数），2401.10241 v1 §2 说每一级通常比后一级多做一个前向，都没有写成式子；本页让第 $r$ 级先做 $\min(m, p - r)$ 个（热身），然后一个反向、一个前向交替，前向做完以后把剩下的反向做完（`torch` 2.12.0 和 2.15.0 的 `Schedule1F1B` 也这样排，源码里把稳态叫 1B1F）。2104.04473 v5 §2.2.1 说 bubble 的时间和 GPipe 一样，但还没做反向、要存着激活的 micro-batch 最多是流水线的级数，GPipe 要存 $m$ 个；$m \gg p$ 时 1F1B 的激活显存小得多。
+      - **为什么一样大。** 每一级在一步里都做 $m$ 个前向和 $m$ 个反向。最后一级要等前面 $p - 1$ 级把第一个前向传过来，第 0 级做完最后一个反向之前，要等它从后面 $p - 1$ 级传回来；1F1B 只改了中间前向、反向的先后，开头和末尾这两段等待一样长（本页的读法）。本页的图里，GPipe 和 1F1B 在每个设定上的一步用时、每级空闲都一样。
+      - **GPipe 怎样省激活。** 1811.06965 v5 §2.3：每张卡只存各级边界上的输出，反向时重算本级的前向，峰值激活降到 $O\big(mb + \tfrac{L}{p}\,b\big)$，不切、不重算时是 $O(mbL)$（这里换成了本页的字母，一条流水线一步 $mb$ 条序列，每级 $L/p$ 层）。论文说它的实验里 $M \ge 4K$ 时 bubble 几乎可以忽略，部分是因为反向时的重算可以提前排、不用等前面的层传来的梯度。
+      - **追问：为什么热身是 $p - r$ 个？** 第 $r$ 级做完一个 micro-batch 的前向，到它的反向传回第 $r$ 级，中间隔着后面 $p - r - 1$ 级的前向和反向；稳态里这段时间第 $r$ 级要接着做别的 micro-batch，才不空着，所以要同时有 $p - r$ 个在途（本页的读法）。按本页图里的单位时间（前向 1、整个反向 2），热身少做一个（第 $r$ 级 $p - r - 1$ 个，最后一级还是 1 个），$p = 4$、$m = 8$ 时一步从 33 变成 54；多做一个，一步还是 33，每级多存一个 micro-batch 的激活（本页的测试核对）。
+  - id: pipe-calc
+    type: 计算
+    q: 一个 Transformer 用 $p = 8$ 级流水线训练，数据并行 $N_{\text{DP}} = 16$，micro-batch 大小 $b = 1$，全局 batch 512 条序列，$s = 4096$，$h = 8192$，激活按 BF16 传。每条流水线一步有几个 micro-batch？不计传输，GPipe 和 1F1B 的 bubble 是理想时间的几分之几、占一步的多少？$v = 2$ 的交错调度和 `ZB-H1`（$T_F = T_B = T_W$）呢？全局 batch 降到 128 呢？相邻两级之间每个 micro-batch 传多少字节？
+    a: |
+      - **micro-batch 数。** 2104.04473 v5 §3.1：每条流水线一步的 micro-batch 数是全局 batch 除以 $N_{\text{DP}}\,b$（论文把 $N_{\text{DP}}$ 记作 $d$），$m = 512/16 = 32$，是 $p$ 的 4 倍。
+      - **GPipe 和 1F1B。** bubble 是理想时间的 $(p - 1)/m = 7/32 = 21.875\%$；一步是 $m + p - 1 = 39$ 个 $t_f + t_b$，bubble 占 $7/39 = 17.9\%$。1F1B 的 bubble 一样大（§2.2.1）。1811.06965 v5 §2.3 说它的实验里 $M \ge 4K$ 时 bubble 几乎可以忽略，按这里的记账，$m = 4p$ 时还占一步的 17.9%。
+      - **交错和 `ZB-H1`。** $v = 2$ 时是 $(p - 1)/(vm) = 7/64 = 10.9375\%$，占一步的 $7/71 = 9.86\%$（$m = 32$ 是 $p$ 的倍数，满足 §2.2.2 的条件）。`ZB-H1` 每级空 $(p - 1)T_F$，理想时间是 $3mT_F$，是 $7/96 = 7.29\%$，占一步的 $7/103 = 6.80\%$（2401.10241 v1 表 2 在 $T_F = T_B = T_W$ 时的值，本页算的）。
+      - **全局 batch 128。** $m = 8$，和 $p$ 一样：GPipe 和 1F1B 是 $7/8 = 87.5\%$，占一步的 $7/15 = 46.7\%$，将近一半的时间空着；交错是 $7/16 = 43.75\%$（占 30.4%），`ZB-H1` 是 $7/24 = 29.2\%$（占 22.6%）。$m$ 要比 $p$ 大好几倍，bubble 才小。
+      - **点对点传的量。** §3.2：相邻两级之间每个 micro-batch 前向传 $bsh$ 个元素的激活，反向传同样大的梯度。$bsh = 1\times4096\times8192 = 2^{25}$，BF16 每个 2 字节，是 64 MiB（67.1 MB，1 MiB 是 $2^{20}$ 字节）。一步里每对相邻的级前向、反向各传 32 次，共 4 GiB；交错时是 $v$ 倍，8 GiB（§2.2.2）。开了 $t = 8$ 的张量并行时，§4.1 的 scatter/gather 让每张卡只传 $bsh/t$，8 MiB，下一级再在节点内 all-gather；§5.7 在 96 张 A100 上用交错的调度测 GPT-3 175B，说通信多的调度（大 batch 加交错）因此吞吐最多高 11%。
+  - id: pipe-zero-bubble
+    type: 概念
+    q: zero bubble 把反向拆成哪两部分？为什么对权重的梯度可以往后放，`ZB-H1`、`ZB-H2`、`ZB-V` 各省下多少 bubble、多用多少显存？
+    a: |
+      - **拆开反向。** 2401.10241 v1 §1：一层的反向要算两样，对这一层的输入的梯度（记作 B）和对这一层的参数的梯度（记作 W），前向记作 F。前一级的 B 要等这一级的 B 传回来，所以 F 和 B 在各级之间是串着的；W 只要在同一级同一个 micro-batch 的 B 之后，什么时候做都行（§2）。所以可以把 W 挪到原本空着的地方。
+      - **`ZB-H1`。** §2.1：大体按 1F1B 排，按热身的个数调整 W 开始的位置，每个 worker 在途的 micro-batch 一样多，峰值显存不超过 1F1B。表 2：1F1B 的 bubble 是 $(p - 1)(T_F + T_B + T_W)$，`ZB-H1` 是 $(p - 1)(T_F + T_B - T_W)$；§2 假设 $T_F = T_B = T_W$，这时是三分之一。本页的 `ZB-H1` 按 1F1B 的顺序做 F 和 B，第 $r$ 级攒着的 W 多于 $r$ 个时做最早的那个（本页的规则，要 $m \ge p$），模拟出来正是表 2 的数，换成三组 $T_W < T_F < T_B$ 的单位时间也是（本页的测试核对）；它和 `torch` 2.12.0、2.15.0 的 `ScheduleInterleavedZeroBubble` 按每张卡一个 stage 排出来的顺序一样（`torch` 把 B 叫 I，文档字符串说这个类实现的是论文的 `ZB1P`；论文 §5.1 的 `ZB-1p` 是把激活限制在 $pM_B$ 时自动搜出来的调度）。
+      - **显存。** §2.3：为一个 B 存的激活记作 $M_B$、为一个 W 存的记作 $M_W$，第 $i$ 个 worker（从 1 数）存 $(p - i + 1)M_B + (i - 1)M_W$，峰值是 $pM_B$，和 1F1B 一样。表 1 按层算 $M_B = sb(34h + 5as)$、$M_W = 32sbh$，W 要的比 B 少。本页的图把只等 W 的 micro-batch 也算一个，所以每级都是 $p$ 个。
+      - **`ZB-H2`。** §2.2：允许比 1F1B 多存激活、micro-batch 够多时，热身多做几个 F 填满第一个 B 之前的空，末尾重排 W，梯形变成平行四边形，单位时间相等时 bubble 为 0；表 2 的峰值是 $(2p - 1)M_B$。这要去掉 optimizer step 之间的同步（§2.2），§4 把事先的同步换成事后的校验：每级把部分归约的全局状态传给下一级，按它决定这一步要不要跳过（比如有 NaN、梯度范数超过裁剪的阈值），下一步热身时再把完整的状态从最后一级传回第一级，发现不对就回滚、按完整的状态重做。
+      - **`ZB-V`。** §6：模型切成 $2p$ 个 chunk，先从第一张卡分到最后一张、再倒回来，像个 V；$T_F = T_B = T_W$ 时 bubble 为 0，峰值仍是 $pM_B$，论文说约是 `ZB-H2` 的一半。`torch` 2.12.0 和 2.15.0 有 `ScheduleZBVZeroBubble`，文档字符串让读者看 2401.10241 的第 6 节，要求每张卡正好两个 stage。
+      - **实测。** §5 在最多 32 张 A100（4 个节点，用 `RoCE` 互连）上基于 `Megatron-LM` 测 1.5B 到 28.3B、和 GPT-3 类似的模型的吞吐（先跑几次迭代再计时，不训到收敛，用固定的随机种子核对各调度每一步的 loss 逐位一样）；摘要说，显存上限差不多时吞吐最多比 1F1B 高 23%，放宽显存时最多高 31%。2405.15362 v4 把流水线的调度看成一个基本块（building block）反复排，摘要说基本块的寿命决定峰值激活，它的一族基本块能把峰值激活降到 1F1B 的 1/2 而不损失效率、降到 1/3 时吞吐相当，纯流水线并行时吞吐比 1F1B 高 7% 到 55%；§1 说代价只是级间的通信翻倍。
+  - id: pipe-compare
+    type: 对比
+    q: 对照本页「图示」一节，在 $p = 8$、$m = 32$ 时比较 GPipe、1F1B、交错 1F1B（$v = 2$）和 `ZB-H1`：一步多久、每级空多久、每级最多同时存几个 micro-batch 的激活？各自的代价是什么，什么时候选哪个？
+    a: |
+      - **在图上看。** 把 $p$ 拖到 8、$m$ 拖到 32（示意的单位时间，前向 1、整个反向 2）：GPipe 一步 117，每级空 21，占一步的 17.9%，是理想时间 $3m = 96$ 的 7/32，每级都存 32 个；1F1B 的一步、空闲一样，第 0 级存 8 个，往后每级少一个，最后一级 1 个；交错 1F1B 一步 106.5，每级空 10.5，占 9.86%，是理想时间的 7/64，第 0 级存 11.5 个（一个 chunk 算半个），最后一级 4.5 个；`ZB-H1` 一步 103，每级空 7，占 6.80%，是理想时间的 7/96，每级都存 8 个。把 $m$ 拖回 8，GPipe 每级空的还是 21，占一步的 46.7%；交错的第 0 到 3 级都是 8 个，被 $m$ 封顶。
+      - **GPipe 和 1F1B。** bubble 一样大，1F1B 把每级存的激活从 $m$ 个降到最多 $p$ 个，$m = 32$、$p = 8$ 时第 0 级只有 GPipe 的 1/4，所以 2104.04473 v5 §2.2.1 用 PipeDream-Flush。GPipe 的顺序最简单，靠重算省激活（1811.06965 v5 §2.3）。
+      - **交错。** bubble 降到原来的 $1/v$，代价是点对点通信是原来的 $v$ 倍，$m$ 要是 $p$ 的倍数（§2.2.2），$m \ge 2p$ 时第一级多存 $(p - 1)/v$ 个 micro-batch 的激活（$m = p$ 时不多存）。§5.3.2 在 96 张卡上比较 GPT-3 175B 的吞吐（图 12），说不开 §4.1 的 scatter/gather 时，batch 大的时候默认的调度比交错的快（论文没画出这一组）。
+      - **`ZB-H1`。** 峰值激活和 1F1B 一样，单位时间相等时 bubble 是 1F1B 的三分之一；代价是反向要拆成两个算子分开调度，W 要的激活多存一会儿（第 $i$ 个 worker 比 1F1B 多存 $(i - 1)M_W$，$M_W < M_B$，峰值不变）。单位时间相等时 `ZB-H2`（还要 micro-batch 够多）和 `ZB-V` 能把 bubble 降到 0，`ZB-H2` 的峰值激活是 $(2p - 1)M_B$，`ZB-V` 要每张卡两个 chunk。
+      - **怎么选。** 一般不用 GPipe 的顺序，用 1F1B；能把反向拆开时换 `ZB-H1`，峰值激活不变、bubble 更小；$m$ 加不上去、bubble 还是太大，级间的通信又藏得住时，用交错或 `ZB-V`；$m \gg p$ 时各种调度的 bubble 都小，差别也小（本页的读法）。$m$ 是全局 batch 除以 $N_{\text{DP}}\,b$，受全局 batch 限制，全局 batch 又受收敛限制，见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页。
+  - id: pipe-dualpipe
+    type: 开放
+    q: DeepSeek-V3 的 DualPipe 解决的是什么问题？和 1F1B、`ZB1P` 比省在哪、代价是什么，什么时候值得用？
+    a: |
+      - **问题。** 2412.19437 v2 §3.1、§3.2：DeepSeek-V3 在 2048 张 H800（每个节点 8 张）上训练，用 16 路流水线并行、跨 8 个节点的 64 路专家并行和 ZeRO-1 的数据并行，不用张量并行。§3.2.1 说跨节点的专家并行带来的通信让计算和通信的比约为 1:1，效率不高。
+      - **做法。** §3.2.1：每个 chunk 分成 attention、all-to-all dispatch、MLP、all-to-all combine 四部分，反向的 attention 和 MLP 再像 zero bubble 那样拆成对输入的和对权重的两部分，另有 PP 的通信；一对前向、反向 chunk 里把这些部分重新排列，手动调整通信和计算各用多少 `SM`，论文说 all-to-all 和 PP 的通信都能完全藏住（图 4）。整个调度是双向的，从流水线两头同时送 micro-batch（图 5 是 8 个 PP rank、20 个 micro-batch 的例子）。§3.2.2 说 20 个 `SM` 就够用满 `IB` 和 NVLink 的带宽。
+      - **表 2。** $F$ 是一个前向 chunk 的时间，$B$ 是一个完整的反向 chunk，$W$ 是对权重的那部分，$F\&B$ 是重叠在一起的一对前向和反向 chunk：1F1B 的 bubble 是 $(PP - 1)(F + B)$、参数 1 份、激活 $PP$；`ZB1P` 是 $(PP - 1)(F + B - 2W)$、1 份、$PP$；DualPipe 是 $(\tfrac{PP}{2} - 1)(F\&B + B - 3W)$、2 份、$PP + 1$。这里的 $B$ 是整个反向，换成 2401.10241 的字母是 $T_B + T_W$，前两行就是 2401.10241 表 2 的 1F1B 和 `ZB-H1`（本页换算的，测试核对）。正文说激活的峰值只多 $1/PP$；参数存两份，因为专家并行的路数很大，显存不会显著增加；和 Chimera 比，只要求级数和 micro-batch 数都是 2 的倍数，不要求 micro-batch 数是级数的倍数，bubble 和激活也不随 micro-batch 数增长。
+      - **Chimera。** 2107.06925 v5 §3.1 把两条方向相反的流水线合在一起，每条用 1F1B 调度一半的 micro-batch；摘要说和最新的同步流水线方法比，bubble 的个数最多降到原来的一半，在 Piz Daint 的 2,048 个 GPU 节点上训 13 亿参数的 GPT-2 时，吞吐是最新的同步和异步流水线方法的 1.16 到 2.34 倍。它的表 2 里权重也是两份。
+      - **什么时候值得用。** 级间和专家并行的通信重、能拿计算去盖住的时候；参数存两份要显存放得下（DeepSeek-V3 靠专家并行把每张卡的参数摊小）；实现要能把一层拆成几部分重排、控制每部分用的 `SM`。`torch` 2.12.0 和 2.15.0 有 `ScheduleDualPipeV`，文档字符串说是基于 DualPipe 的一个变体、照 DeepSeek 开源的代码写的，要求每张卡正好两个 stage，micro-batch 数不少于 stage 的总数 $2p$。
+      - **追问：能不能不 flush，用异步的流水线？** 1806.03377 v1 §3.4 的 PipeDream 不等流水线排空，每个在途的 minibatch（这篇的说法）存一份它前向时用的权重（weight stashing），论文说 $p$ 级时第 1 级的梯度用的是延迟 $p$ 步的权重；摘要说在五个模型、两个集群上，到目标精度的速度最多是数据并行的 5 倍。2006.09503 v3 §1 的 PipeDream-2BW 只存两份权重，每级的延迟都是 1 步，这一步的更新用的是上一版权重上算的梯度；摘要说训大的 GPT 和 `BERT` 时速度最多提高到 20 倍、最终的精度相近，§5.2 说这是在 64 张 V100 上、38 亿参数的模型和张量并行比的。2026 年的 2606.30634（5 位作者，只看了摘要）：摘要说，PipeDream-2BW 不管流水线多深，梯度都只延迟一步，但大家认为在延迟下优化本来就不稳定，所以用得不多。摘要说，延迟一步时退化多少主要看优化器，`AdamW` 退化得厉害，`Muon` 这类新方法很稳。摘要说，它还提出一种和优化器无关、受 error feedback 启发的修正；在最多 100 亿参数的模型上，这些做法弥合了和同步训练的差距。
+  - id: pipe-handwrite
+    type: 手撕
+    q: 手撕：写出 GPipe、1F1B（含 `ZB-H1`）和交错 1F1B 每一级的动作顺序，按依赖关系模拟出每个动作的起止时刻，算出每级的 bubble 和最多同时存几个 micro-batch 的激活；怎样验证？
+    a: |
+      - **代码。**
+
+        ```python
+        def one_f_one_b(p, m, split=False):
+            out = []
+            for r in range(p):
+                f = min(m, p - r)
+                order = [('F', j, 0) for j in range(f)]
+                waiting = []
+                for j in range(m):
+                    order.append(('B', j, 0))
+                    if split:
+                        waiting.append(j)
+                        if len(waiting) > r:
+                            order.append(('W', waiting.pop(0), 0))
+                    if f < m:
+                        order.append(('F', f, 0))
+                        f += 1
+                out.append(order + [('W', j, 0) for j in waiting])
+            return out
+
+        def simulate(order, dur, v=1):
+            p = len(order)
+            done, free, nxt = {}, [0] * p, [0] * p
+            runs = [[] for _ in range(p)]
+            left = sum(len(lane) for lane in order)
+            while left:
+                moved = False
+                for r in range(p):
+                    if nxt[r] == len(order[r]):
+                        continue
+                    op, j, c = order[r][nxt[r]]
+                    k = c * p + r
+                    if op == 'F':
+                        deps = [('F', j, k - 1)] if k > 0 else []
+                    elif op == 'B':
+                        deps = [('F', j, k)]
+                        if k < p * v - 1:
+                            deps.append(('B', j, k + 1))
+                    else:
+                        deps = [('B', j, k)]
+                    if any(d not in done for d in deps):
+                        continue
+                    start = max([free[r]] + [done[d] for d in deps])
+                    free[r] = done[(op, j, k)] = start + dur[op]
+                    runs[r].append((op, j, c, start, free[r]))
+                    nxt[r] += 1
+                    left -= 1
+                    moved = True
+                if not moved:
+                    raise ValueError('deadlock')
+            return runs
+
+        def bubble(runs):
+            span = max(a[4] for lane in runs for a in lane)
+            return span, [span - sum(a[4] - a[3] for a in lane) for lane in runs]
+
+        def peak_in_flight(runs, last='B'):
+            out = []
+            for lane in runs:
+                ev = [(a[3], 1) for a in lane if a[0] == 'F']
+                ev += [(a[4], -1) for a in lane if a[0] == last]
+                n = most = 0
+                for _, d in sorted(ev):
+                    n += d
+                    most = max(most, n)
+                out.append(most)
+            return out
+        ```
+
+      - **要点。** 动作写成（F、B 或 W，第几个 micro-batch，第几个 chunk），一个动作在这一级空出来、它依赖的动作也做完时开始：F 等前一段的 F，B 等自己的 F 和后一段的 B，W 等自己的 B；交错时 chunk $c$ 在第 $r$ 级的那一段是第 $cp + r$ 段。交错时一个 chunk 的前向、反向是 $t_f/v$、$t_b/v$，时长用 `Fraction` 就能精确相加。最多存几个：前向开始时加一，反向（`ZB-H1` 是 W）做完时减一，同一时刻先减后加（`sorted` 把 $-1$ 排在 $+1$ 前面）。
+      - **易错。** 热身的个数差一（写成 $p - r - 1$ 或每一级都做 $p$ 个）；一步用时只看第 0 级或漏了最后一级；每级的空闲只算到它自己做完；交错时 chunk 的前向、反向不除以 $v$，或不查 $m$ 是不是 $p$ 的倍数；W 不等它的 B，或 B、W 不拆；同一时刻先加后减，最多存的个数多算一个。
+      - **怎样验证。** $p = 1$ 到 8、$m = 1$ 到 40 时，每个顺序里每个动作恰好一次，每个动作都在它能开始的最早时刻开始；每级空闲是 GPipe 和 1F1B 的 $(p - 1)(t_f + t_b)$、交错的 $1/v$（$v$ 取 1 到 4）、`ZB-H1` 的 $(p - 1)(T_F + T_B - T_W)$；排错的顺序（最后一级先排反向、两级对调、W 排在它的 B 前面）会卡住。顺序和 `torch` 2.12.0、2.15.0 的 `Schedule1F1B`、`ScheduleInterleaved1F1B` 排的逐个比。
+papers:
+  - { title: "PipeDream: Fast and Efficient Pipeline Parallel DNN Training", arxiv: "1806.03377", year: 2018 }
+  - { title: "GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism", arxiv: "1811.06965", year: 2018 }
+  - { title: "Memory-Efficient Pipeline-Parallel DNN Training", arxiv: "2006.09503", year: 2020 }
+  - { title: "Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM", arxiv: "2104.04473", year: 2021 }
+  - { title: "Chimera: Efficiently Training Large-Scale Neural Networks with Bidirectional Pipelines", arxiv: "2107.06925", year: 2021 }
+  - { title: "Reducing Activation Recomputation in Large Transformer Models", arxiv: "2205.05198", year: 2022 }
+  - { title: "Zero Bubble Pipeline Parallelism", arxiv: "2401.10241", year: 2023 }
+  - { title: "Pipeline Parallelism with Controllable Memory", arxiv: "2405.15362", year: 2024 }
+  - { title: "DeepSeek-V3 Technical Report", arxiv: "2412.19437", year: 2024 }
+  - { title: "One-Step Gradient Delay is Not a Barrier for Large-Scale Asynchronous Pipeline Parallel LLM Pretraining", arxiv: "2606.30634", year: 2026 }
+related: [activation-recompute]
+reviewed: false
+updated: 2026-12-23
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import PipelineExplorer from '@/components/viz/PipelineExplorer';
+
+## 直觉
+
+数据并行每张卡放一整份模型。模型放不下一张卡时，张量并行把每一层切开，流水线并行则把层按顺序分成几段，叫几级，第 $r$ 级放在一张卡（或一组做张量并行的卡）上：前向时激活从一级传到下一级，反向时梯度倒着传回来。相邻两级之间只点对点传一个 micro-batch 的激活或梯度，比张量并行每层的 all-reduce 少得多；2104.04473 v5 §3.2 的 Takeaway #1 说，张量并行一般用到一台服务器的卡数为止，更大的模型再跨服务器用流水线并行。
+
+<mark>一个 batch 切成 $m$ 个 micro-batch 依次流过 $p$ 级；一步开头后面的级在等第一个前向，末尾前面的级在等最后一个反向，这段空闲叫 bubble，占理想时间的 $(p - 1)/m$，所以 $m$ 要比 $p$ 大好几倍。</mark>
+
+GPipe 先做完所有前向再做反向，每级要存 $m$ 个 micro-batch 的激活；1F1B 热身以后前向、反向交替，bubble 一样大，每级最多存 $p$ 个。交错调度让每张卡放几个不相邻的 chunk，bubble 变小，点对点通信变多。zero bubble 把反向拆成对输入的梯度和对权重的梯度，后者不在各级之间的关键路径上，可以挪去填空。DeepSeek-V3 的 DualPipe 从两头同时送 micro-batch，并把计算和专家并行的 all-to-all、级间的通信重叠起来。
+
+每级存下的激活怎样记账、交错时第一级存多少层的量，见「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页。节点内怎样做张量并行，见「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页。数据并行的梯度怎样 all-reduce，见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。模型状态怎样切到数据并行的卡上，见「ZeRO-1/2/3 与 FSDP」那一页。
+
+## 图示
+
+<PipelineExplorer client:visible />
+
+每一行是一级，横轴是时间，每个动作一个方块，空着的时间也画成方块（图例里的「空闲」）；方块的颜色见图例，交错 1F1B 的第二个 chunk 画得浅一些；$m = 8$ 时 GPipe、1F1B 和 `ZB-H1` 的方块里写着第几个 micro-batch（交错的方块太窄，不写）。横轴按同样 $p$、$m$ 时 GPipe 的一步画，短的调度右边空着；窄的方块也可以指着图例里它的色块。指着一类方块，这一类的方块、图例里它的色块和它那一行读数一起亮起来，「手撕」一节代码里对应的那一行也亮。默认是 GPipe、$p = 4$、$m = 8$：一步 33，每级空 9，占一步的 27.3%，是理想时间 $3m = 24$ 的 3/8，每级都存着 8 个 micro-batch 的激活。换成 1F1B，一步和空闲不变，每级最多存 4、3、2、1 个；交错 1F1B 一步 28.5，每级空 4.5；`ZB-H1` 一步 27，每级空 3，是 1F1B 的三分之一，每级都存 4 个。
+
+<Callout type="warn">
+
+图是示意：前向 $T_F = 1$、整个反向 2（2104.04473 v5 图 3 假设反向是前向的两倍）；`ZB-H1` 的 B、W 各 1（2401.10241 v1 §2 假设 $T_F = T_B = T_W$）；交错 1F1B 每张卡 2 个 chunk，一个 chunk 的前向 1/2、反向 1。不计级间传激活和梯度的时间，也不计 optimizer step。每一级的顺序按本页「推导」一节的规则排，一个动作等它依赖的动作做完才开始；图里的数都按这些设定精确算出，交错时一个 chunk 的激活算半个 micro-batch。DualPipe 不在图里，2412.19437 v2 用图 5 的一个例子（8 个 PP rank、20 个 micro-batch）画出整个调度。
+
+</Callout>
+
+## 推导
+
+**记号。** $p$ 是流水线的级数，$r$ 是级的序号（从 0 起），$m$ 是一条流水线一步的 micro-batch 数，$v$ 是交错时每张卡上的 chunk 数（2104.04473 v5 §2.2.2 的写法），$c$ 是 chunk 的序号（从 0 起），$b$ 是 micro-batch 的大小（序列条数），$s$ 是序列长度，$h$ 是隐藏维度，$a$ 是 attention 的头数，$L$ 是层数，$t$ 是张量并行的度，$N_{\text{DP}}$ 是数据并行的路数，全局 batch（一步的序列条数）是 $N_{\text{DP}}\,b\,m$，本页写成文字，不记作 $B$。$T_F$、$T_B$、$T_W$ 是一个 micro-batch 在一级上的前向、对输入的梯度、对权重的梯度的时间，整个反向是 $T_B + T_W$；$M_B$、$M_W$ 是为一个 B、一个 W 存的激活，$i$ 是 worker 的序号（从 1 起）；这些是 2401.10241 v1 的写法，正文里的 F、B、W 是动作的名字。2104.04473 把一个 micro-batch 的前向、反向时间记作 $t_f$、$t_b$（$t_b = T_B + T_W$），bubble 的时间记作 $t_{pb}$，理想时间记作 $t_{id}$，数据并行的路数记作 $d$；1811.06965 v5 把级数记作 $K$、micro-batch 数记作 $M$（v1 到 v4 记作 $T$）；2412.19437 v2 的表 2 把级数记作 $PP$，它的 $F$、$B$、$W$ 是一个前向 chunk、一个完整的反向 chunk 和其中对权重那部分的时间，$F\&B$ 是重叠在一起的一对前向和反向 chunk 的时间，所以它的 $B$ 是 2401.10241 的 $T_B + T_W$，本页的数学里 $B$ 只有这一个意思；`torch` 2.12.0 和 2.15.0 的动作里 `B` 是整个反向，`I` 是对输入的梯度，`W` 是对权重的梯度。「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页照 2205.05198 把交错的 chunk 数记作 $m$（论文的 interleaving stages，就是本页的 $v$），$v$ 是词表大小，$B$ 是论文附录 A 里的 micro-batch 大小，$p$ 也是流水线的级数，$K$ 是 attention 的键，$s$、$b$、$h$、$a$、$L$、$t$ 和本页一样。「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页的 $B$ 是 MLP 的第二个矩阵，$m$ 是一个位置上 logit 的最大值，$p$ 是流水线并行的度，$s$、$b$、$h$、$a$、$L$、$t$ 和本页一样。「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的 $r$ 是卡的序号，$s$ 是 ring 的步号，$M$ 是缓冲区的字节数，$T$ 是一次 all-reduce 的时间，$A$ 是一个 optimizer step 里累积的 micro-batch 数，$a$ 是第几个 micro-batch，Thakur 等的 $p$ 是卡数。「ZeRO-1/2/3 与 FSDP」那一页的 $N$ 是数据并行的卡数（本页的 $N_{\text{DP}}$），$K$ 是每个参数的优化器状态占的字节数，$A$ 也是累积的 micro-batch 数，它的代码里 $s$ 是 ring 的第几轮。「参数量与 FLOPs（6ND）」那一页的 $T$ 是上下文长度，$d$ 是隐藏维度，$N$ 是参数量。「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页的 $B$ 也是一步的 batch 大小。
+
+**bubble。** 2104.04473 v5 §2.2.1 按 GPipe 的调度数：开头 $p - 1$ 个前向、末尾 $p - 1$ 个反向的时间里有级空着，
+
+$$
+\begin{aligned}
+t_{pb} &= (p - 1)(t_f + t_b) \\
+t_{id} &= m(t_f + t_b) \\
+\frac{t_{pb}}{t_{id}} &= \frac{p - 1}{m}
+\end{aligned}
+$$
+
+占一步的比例是 $t_{pb}/(t_{pb} + t_{id}) = (p - 1)/(m + p - 1)$。1F1B 的 bubble 一样大（§2.2.1）。本页的 1F1B 规则：第 $r$ 级先做 $\min(m, p - r)$ 个前向，然后一个反向、一个前向交替，前向做完以后把剩下的反向做完；这样第 $r$ 级最多同时存 $\min(m, p - r)$ 个 micro-batch 的激活，GPipe 是 $m$ 个。
+
+**交错。** 每张卡放 $v$ 个 chunk，第 $c$ 个 chunk（从 0 数）在第 $r$ 级上的那一段是整条流水线的第 $cp + r$ 段，一个 chunk 的前向、反向是 $t_f/v$、$t_b/v$（§2.2.2）：
+
+$$
+\begin{aligned}
+t_{pb}^{\text{int}} &= \frac{(p - 1)(t_f + t_b)}{v} \\
+\frac{t_{pb}^{\text{int}}}{t_{id}} &= \frac1v\cdot\frac{p - 1}{m}
+\end{aligned}
+$$
+
+本页照 `torch` 2.12.0 和 2.15.0 的 `ScheduleInterleaved1F1B` 排：第 $r$ 级先做 $2(p - r - 1) + (v - 1)p$ 个 chunk 的前向，然后一个前向、一个反向交替，前向每 $p$ 个 micro-batch 换一个 chunk，反向的 chunk 倒过来；本页的测试在 $m$ 是 $p$ 的倍数时逐个比过，`torch` 只要求 $m$ 是轮数 $\max(1, \lfloor m/p\rfloor)$ 的倍数。第一级最多同时有 $vp + p - 1$ 个（micro-batch，chunk）存着激活（$m \ge 2p$ 时，本页按这个排法算的，测试核对），每个是 $L/(pv)$ 层：
+
+$$
+\frac{(vp + p - 1)L}{pv} = L\Big(1 + \frac{p - 1}{pv}\Big)
+$$
+
+就是 2205.05198 v1 §4.2.3 的式子（那篇的 $m$ 是本页的 $v$）；GPT-3 175B 按它的表 3 切（$p = 8$，3 个 chunk，96 层）是 124 层的量（本页的测试用模拟核对）。
+
+**zero bubble。** 2401.10241 v1 表 2：
+
+$$
+\begin{aligned}
+\text{1F1B} &= (p - 1)(T_F + T_B + T_W) \\
+\text{ZB-H1} &= (p - 1)(T_F + T_B - T_W) \\
+\text{ZB-H2} &= (p - 1)(T_F + T_B - 2T_W)
+\end{aligned}
+$$
+
+峰值激活分别是 $pM_B$、$pM_B$、$(2p - 1)M_B$。$T_F = T_B = T_W$ 时三者是 $3(p - 1)T_F$、$(p - 1)T_F$ 和 0。本页的 `ZB-H1` 规则：按 1F1B 的顺序做 F 和 B，第 $r$ 级攒着的 W 多于 $r$ 个时做最早的那个，最后把剩下的 W 做完，要 $m \ge p$。
+
+**micro-batch 数和通信。** 2104.04473 v5 §3.1：
+
+$$
+m = \frac{\text{全局 batch}}{N_{\text{DP}}\,b}
+$$
+
+全局 batch、$b$ 和 $p$ 不变时，数据并行的路数越大（卡数跟着变多），$m$ 越小，bubble 越大；§3.3.1 算的是不开张量并行、卡数不变的情形，那时数据并行的路数越大，$p$ 越小，bubble 反而越小。§3.2：相邻两级之间每个 micro-batch 前向传 $bsh$ 个元素，反向传同样多的梯度；开张量并行时 §4.1 的 scatter/gather 让每张卡只传 $bsh/t$，下一级再在节点内 all-gather。
+
+## 手撕
+
+纯 Python，本页的手撕题。`gpipe`、`one_f_one_b`（`split=True` 是 `ZB-H1`）、`interleaved` 给出每一级的动作列表，一个动作是 `(op, j, c)`：`op` 是 `'F'`、`'B'` 或 `'W'`，`j` 是第几个 micro-batch，`c` 是第几个 chunk。`simulate` 按依赖关系算出每个动作的起止时刻，`bubble` 给出一步用时和每级空闲，`peak_in_flight` 给出每级最多同时存几个 micro-batch 的激活。守卫用到文件开头的 `_check_pm`、`_check_inter` 和 `_check_order`（$p$、$m$、$v$ 是正整数，交错要 $m$ 是 $p$ 的倍数，时长是正数，每个动作的 chunk 在 $[0, v)$ 里），卡住时抛出信息是 `DEADLOCK` 的 `ValueError`。文件后面还有 `run`（排好顺序再模拟，单位时间见 `DURATIONS`）、`closed_form`（闭式）、`micro_batches`（$m$ 是全局 batch 除以 $N_{\text{DP}}\,b$）、`p2p_bytes`（$bsh/t$ 个元素的字节数）和图的孪生 `figure_*`；只用标准库的 `math`、`numbers`、`decimal`、`fractions`。
+
+<AnnotatedCode src="distributed/pipeline_schedules.py" region="main" />
+
+测试（`solutions/distributed/test_pipeline_schedules.py`，在 `torch` 2.12.0 和 2.15.0 上跑过）核对：小流水线的顺序逐个写出来比；$p = 1$ 到 8、$m = 1$ 到 40 时每个顺序里每个动作恰好一次，热身的个数照规则（1F1B 和 `ZB-H1` 是 $\min(m, p - r)$），同一个 micro-batch 先 F 后 B、`ZB-H1` 的 W 在它的 B 后面；每个动作都在这一级空出来、它依赖的动作也做完的那一刻开始（$p$ 取 1、2、3、4、8，$m$ 取 1 到 5、8、16）；每级空闲、一步用时和每级最多存几个和闭式一样（GPipe、1F1B 是理想时间的 $(p - 1)/m$，占一步的 $(p - 1)/(m + p - 1)$，交错的 $v$ 取 1 到 4，第一级在 $m \ge 2p$ 时存 $p + (p - 1)/v$ 个）；GPT-3 175B 按 2205.05198 表 3 切时第一级存 124 层的量；`ZB-H1` 的 bubble 是 1F1B 的三分之一，三组 $T_W < T_F < T_B$ 的单位时间也符合 2401.10241 表 2，换成 2412.19437 表 2 的字母是同一个式子；1F1B 的热身缺一个前向时一步变长（$p = 4$、$m = 8$ 时是 54），多一个时一步不变、每级多存一个（$p$ 取 2 到 8）；答案里的代码和解法排出的顺序、模拟的结果一样；排错的顺序（最后一级先排反向、各级倒过来、对调两级、W 排在它的 B 前面）会卡住；计算题和对比题的数；顺序和 `torch` 2.12.0、2.15.0 排的逐个比（`Schedule1F1B` 用一个只记账的假 stage 跑它真正执行的 `_step_microbatches`，$m \ge p$；`ScheduleInterleaved1F1B` 的 $v$ 取 1 到 4、$m$ 是 $p$ 的倍数，`ScheduleInterleavedZeroBubble` 每张卡一个 stage，两个都直接调排计算顺序的私有方法 `_calculate_single_rank_operations`），不建进程组、不发消息，构造函数里的检查、动作的字母、`ScheduleZBVZeroBubble` 和 `ScheduleDualPipeV` 的文档字符串和检查用 `inspect` 读；守卫的两侧，不改调用者的输入；图的孪生和 `src/lib/pipeline-schedule.ts` 的读数在全部 36 种设定上逐个对上，守卫和错误信息一样（`_js` 打印的数按字面的值核对），占一步的比例离四舍五入的中点最近的是 $7/39 = 17.948\ldots\%$，差末位的 1/78。

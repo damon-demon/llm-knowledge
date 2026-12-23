@@ -101,7 +101,7 @@ papers:
   - { title: "Flattening Every Memory Peak in Long-Context Mixture-of-Experts Training", arxiv: "2609.14306", year: 2026 }
   - { title: "SlackSwap: Bandwidth-Aware Activation Swapping and Recomputation for Memory-Efficient DNN Training", arxiv: "2610.13003", year: 2026 }
   - { title: "Know What You Need: Efficient Activation Checkpointing", arxiv: "2611.09614", year: 2026 }
-related: [zero-fsdp, tensor-parallel, mlp-backprop, flash-attention]
+related: [zero-fsdp, tensor-parallel, mlp-backprop, flash-attention, pipeline-parallel]
 reviewed: false
 updated: 2026-12-22
 ---
@@ -134,7 +134,7 @@ import ActMemExplorer from '@/components/viz/ActMemExplorer';
 
 ## 推导
 
-**记号。** $s$ 是序列长度，$b$ 是 micro-batch 的大小（序列条数），$h$ 是隐藏维度，$a$ 是 attention 的头数，$L$ 是层数，$t$ 是张量并行度（2205.05198 的写法；「参数量与 FLOPs（6ND）」那一页把隐藏维度记作 $d$、头数记作 $H$，$N$ 是参数量、$T$ 是上下文长度；「ZeRO-1/2/3 与 FSDP」那一页的 $N$ 是卡数、$\Psi$ 是参数量）。$p$ 是流水线的级数，$m$ 是交错的调度的交错级数（论文的 interleaving stages），$v$ 是词表大小，$B$ 只出现在论文附录 A 的 FLOPs 式子里，论文说它和 $b$ 一样是 micro-batch 的大小（本页只用这些式子的比值，$B$ 约掉了）。「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页的 $B$ 是一步的 batch 大小。$Q$、$K$、$V$ 是 attention 的三个投影，$S = QK^\top$ 是分数，$P = \operatorname{softmax}(S)$（2205.14135 把序列长度记作 $N$）。$n$ 是 1604.06174 里网络的层数（本页的解法里是块数），$k$ 是分成的段数，$g(n)$ 是它递归分段时的显存。「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页的 $V$ 是词表的大小、$B$ 是 MLP 的第二个矩阵、$m$ 是一个位置上 logit 的最大值、$n = sb$ 是代码里的行数（token 数），$g$ 是 Megatron 的一个通信算子（前向 all-reduce、反向恒等）。「ZeRO-1/2/3 与 FSDP」那一页的 $k$ 是 `reshard_after_forward` 重新切到的小组的卡数，它的代码里 `n` 是卡数、$s$ 是 ring 的第几轮，$K$ 是每个参数的优化器状态占的字节数。「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的 $g$ 是每个节点的卡数，$s$ 是 ring 的步号，$k$ 是 recursive doubling 的步号，$n$ 是 Thakur 等的字节数，$p$ 是 Thakur 等的卡数，$a$ 是第几个 micro-batch。字节数按 16 位的激活每个元素 2 字节、dropout 的 mask 每个元素 1 字节算，GB 是 $10^9$ 字节。
+**记号。** $s$ 是序列长度，$b$ 是 micro-batch 的大小（序列条数），$h$ 是隐藏维度，$a$ 是 attention 的头数，$L$ 是层数，$t$ 是张量并行度（2205.05198 的写法；「参数量与 FLOPs（6ND）」那一页把隐藏维度记作 $d$、头数记作 $H$，$N$ 是参数量、$T$ 是上下文长度；「ZeRO-1/2/3 与 FSDP」那一页的 $N$ 是卡数、$\Psi$ 是参数量）。$p$ 是流水线的级数，$m$ 是交错的调度的交错级数（论文的 interleaving stages），$v$ 是词表大小，$B$ 只出现在论文附录 A 的 FLOPs 式子里，论文说它和 $b$ 一样是 micro-batch 的大小（本页只用这些式子的比值，$B$ 约掉了）。「流水线并行：GPipe、1F1B、交错调度、zero bubble 与 DualPipe」那一页照 Megatron 的写法把交错的 chunk 数记作 $v$、一步的 micro-batch 数记作 $m$，引 GPipe 论文的式子时把级数记作 $K$，$B$ 只用作 DeepSeek-V3 技术报告表 2 里一个完整的反向 chunk 的时间，不把全局 batch 的大小记作 $B$。「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页的 $B$ 是一步的 batch 大小。$Q$、$K$、$V$ 是 attention 的三个投影，$S = QK^\top$ 是分数，$P = \operatorname{softmax}(S)$（2205.14135 把序列长度记作 $N$）。$n$ 是 1604.06174 里网络的层数（本页的解法里是块数），$k$ 是分成的段数，$g(n)$ 是它递归分段时的显存。「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页的 $V$ 是词表的大小、$B$ 是 MLP 的第二个矩阵、$m$ 是一个位置上 logit 的最大值、$n = sb$ 是代码里的行数（token 数），$g$ 是 Megatron 的一个通信算子（前向 all-reduce、反向恒等）。「ZeRO-1/2/3 与 FSDP」那一页的 $k$ 是 `reshard_after_forward` 重新切到的小组的卡数，它的代码里 `n` 是卡数、$s$ 是 ring 的第几轮，$K$ 是每个参数的优化器状态占的字节数。「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的 $g$ 是每个节点的卡数，$s$ 是 ring 的步号，$k$ 是 recursive doubling 的步号，$n$ 是 Thakur 等的字节数，$p$ 是 Thakur 等的卡数，$a$ 是第几个 micro-batch。字节数按 16 位的激活每个元素 2 字节、dropout 的 mask 每个元素 1 字节算，GB 是 $10^9$ 字节。
 
 **一层的账。** 2205.05198 v1 §4.1 逐项列了一层要为反向存的张量（字节）。
 
@@ -196,7 +196,7 @@ $$
 g(n) = k + g\Big(\frac{n}{k + 1}\Big) = k\log_{k+1}n
 $$
 
-**流水线。** 1F1B 的调度里第一级要存 $p$ 个 micro-batch 的激活，每级 $L/p$ 层，所以是 $L$ 层的量，和 $p$ 无关；交错的调度要存 $L(1 + (p - 1)/(pm))$ 层的量（§4.2.3）。
+**流水线。** 1F1B 的调度里第一级要存 $p$ 个 micro-batch 的激活，每级 $L/p$ 层，所以是 $L$ 层的量，和 $p$ 无关；交错的调度要存 $L(1 + (p - 1)/(pm))$ 层的量（§4.2.3）。四种调度怎样排、每级最多同时存几个 micro-batch 的激活，见「流水线并行：GPipe、1F1B、交错调度、zero bubble 与 DualPipe」那一页，那一页把交错的 chunk 数记作 $v$，这个式子写成 $L(1 + (p - 1)/(pv))$。
 
 **FLOPs。** 论文式 7 的模型 FLOPs 是 $72BLsh^2(1 + s/6h + v/12hL)$（论文说 $B$ 是 micro-batch 的大小，前向占 1/3）。整层重算多做一遍前向，
 

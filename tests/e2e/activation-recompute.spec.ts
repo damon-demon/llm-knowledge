@@ -412,15 +412,16 @@ test('the figure fits, the bars and the axis carry their labels, and no label le
   await expectFiguresFit(page);
 });
 
-test('zero-fsdp, tensor-parallel, mlp-backprop and flash-attention list it as related both ways, three of them point here, and it is the fourth page of the module', async ({ page }) => {
+test('zero-fsdp, tensor-parallel, mlp-backprop, flash-attention and pipeline-parallel list it as related both ways, four of them point here, and it is the fourth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['zero-fsdp', 'tensor-parallel', 'mlp-backprop', 'flash-attention']);
+  expect(related).toEqual(['zero-fsdp', 'tensor-parallel', 'mlp-backprop', 'flash-attention', 'pipeline-parallel']);
   const CASES = [
     ['coding/mlp-backprop/', '#interview', `一层 Transformer 存多少激活、选择性重算和整层重算各省多少，见${TITLE}。`],
     ['distributed/zero-fsdp/', '#interview', `每层的激活怎样记账、这几种办法各省多少，见${TITLE}。`],
     ['distributed/tensor-parallel/', '.prose', `张量并行以外怎样再省激活（选择性重算、整层重算和 offload），见${TITLE}。`],
     ['inference/flash-attention/', null, ''],
+    ['distributed/pipeline-parallel/', '.prose', `每级存下的激活怎样记账、交错时第一级存多少层的量，见${TITLE}。`],
   ] as const;
   for (const [p, where, text] of CASES) {
     await page.goto(p);
@@ -431,7 +432,4 @@ test('zero-fsdp, tensor-parallel, mlp-backprop and flash-attention list it as re
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 4)).toEqual(['collectives-ddp', 'zero-fsdp', 'tensor-parallel', 'activation-recompute']);
   await expect(page.locator('article[data-topic="activation-recompute"]')).toContainText('5 道面试题 · 含手撕');
-  // 首页的「分布式训练 / Infra」卡片：4 个知识点、6 + 6 + 6 + 5 = 23 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="distributed"]')).toContainText('4 个知识点 · 23 题');
 });

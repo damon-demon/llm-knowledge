@@ -135,6 +135,13 @@ export const GLOSSARY: GlossaryData = {
       topic: 'tensor-parallel',
     },
     {
+      term: 'PP',
+      full: 'Pipeline Parallelism',
+      zh: '流水线并行',
+      desc: '把模型的层按顺序切成几段（级），放到不同的卡上，一个 batch 再切成若干 micro-batch 依次流过各级；相邻两级之间点对点传激活和它的梯度。',
+      topic: 'pipeline-parallel',
+    },
+    {
       term: 'BF16',
       full: 'bfloat16 (Brain Floating Point)',
       zh: '16 位脑浮点数',
