@@ -2770,3 +2770,30 @@ html[data-hl-active]:not(:has(.crx__set--full[data-hl-on])) .viz-svg .crx__pair-
 html[data-hl-active]:not(:has(.crx__set--diag[data-hl-on])) .viz-svg .crx__pair--diag { opacity: 0.25; }
 html[data-hl-active]:not(:has(.crx__set--skip[data-hl-on])) .viz-svg :is(.crx__pair--skip, .crx__pair--held) { opacity: 0.25; }
 .crx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- EpA2aStepper（expert-parallel 的分步图；数据和几何在 src/lib/ep-a2a.ts） ---------- */
+/* 颜色都是 expert 所在的卡：GPU 0 灰、GPU 1 主色、GPU 2 绿、GPU 3 紫，都按 0.35 的不透明度填，格里的字用正文色；虚线框是留在本卡、不过网络的份；输出的格子不分卡，用浅底 */
+/* 看得见的格子、段、柱和字都不接指针；接指针的是每个格子上面一样大的透明矩形（eax__hit），点亮时格子描 2px 的 --link-hl，透明矩形不描边，描边宽也是 0（pointer-events: all 时描边那一圈也接指针） */
+.viz-svg .eax__gpu, .viz-svg .eax__title, .viz-svg .eax__name { font-family: var(--font-sans); font-size: 9px; fill: var(--text); }
+.viz-svg .eax__label, .viz-svg .eax__glabel { font-family: var(--font-sans); font-size: 8.5px; fill: var(--text); }
+.viz-svg .eax__tok, .viz-svg .eax__elabel { font-family: var(--font-sans); font-size: 8px; fill: var(--text-2); }
+.viz-svg .eax__ctext, .viz-svg .eax__sum, .viz-svg .eax__count { font-family: var(--font-sans); font-size: 8.5px; fill: var(--text); }
+.viz-svg .eax__count { font-weight: 700; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.viz-svg .eax__glabel--max { font-weight: 700; fill: var(--accent); }
+.viz-svg .eax__gpu, .viz-svg .eax__title, .viz-svg .eax__label, .viz-svg .eax__name, .viz-svg .eax__glabel, .viz-svg .eax__tok, .viz-svg .eax__elabel, .viz-svg .eax__ctext, .viz-svg .eax__sum, .viz-svg .eax__count, .viz-svg .eax__cell, .viz-svg .eax__seg, .viz-svg .eax__mcell, .viz-svg .eax__ocell, .viz-svg .eax__bar, .viz-svg .eax__sw, .viz-svg .eax__chip, .viz-svg .eax__cap { pointer-events: none; }
+.eax__c0 { fill: var(--viz-muted); fill-opacity: 0.35; }
+.eax__c1 { fill: var(--accent); fill-opacity: 0.35; }
+.eax__c2 { fill: var(--ok); fill-opacity: 0.35; }
+.eax__c3 { fill: var(--viz-latent); fill-opacity: 0.35; }
+.eax__cell, .eax__seg, .eax__mcell, .eax__bar { stroke: var(--text-2); stroke-width: 0.5; }
+.eax__cell--local, .eax__seg--local, .eax__mcell--local, .eax__chip { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 2; }
+.eax__chip { fill: none; }
+.eax__ocell { fill: var(--surface-2); stroke: var(--text-2); stroke-width: 0.5; }
+.eax__cap { stroke: var(--text); stroke-width: 1; stroke-dasharray: 4 2; }
+.viz-svg .eax__hit, .viz-svg [data-hl-on] .eax__hit { fill: transparent; stroke: none; stroke-width: 0; pointer-events: all; }
+.viz-svg [data-hl-on] .eax__cell, .viz-svg [data-hl-on] .eax__seg, .viz-svg [data-hl-on] .eax__mcell, .viz-svg [data-hl-on] .eax__ocell, .viz-svg [data-hl-on] .eax__bar { stroke: var(--link-hl); stroke-width: 2px; }
+.eax__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.eax__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.eax__read b { color: var(--accent); white-space: nowrap; }
+.eax__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+.eax__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
