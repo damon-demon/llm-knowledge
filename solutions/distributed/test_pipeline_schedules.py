@@ -1,12 +1,13 @@
-"""pipeline_schedules.py 的测试：四种调度的顺序（小流水线逐个写出来；p = 1 到 8、m = 1 到 40 时每个动作恰好一次、热身的个数）、
-模拟（每个动作都在它的这一级空出来、依赖的动作也做完的那一刻开始），每级的空闲和最多存几个 micro-batch 的激活和闭式一样
-（2104.04473 v5 §2.2 的 (p − 1)/m 和 (p − 1)/(vm)，交错的 v 取 1 到 4；GPipe v5 §2.3 的 (p − 1)/(m + p − 1)；2401.10241 v1 表 2 的 (p − 1)(T_F + T_B − T_W)，
+"""pipeline_schedules.py 的测试：四种调度的顺序（小流水线逐个写出来；p = 1 到 8、m = 1 到 40 时每个动作恰好一次、热身的个数，交错的 min(vm, ·) 在 p = 8、m = 8 时封顶）、
+模拟（p 取 1、2、3、4、8，m 取 1 到 5、8、16 时每个动作都在它的这一级空出来、依赖的动作也做完的那一刻开始），每级的空闲和最多存几个 micro-batch 的激活和闭式一样
+（2104.04473 v5 §2.2 的 (p − 1)/m 和 (p − 1)/(vm)，交错的 v 取 1 到 4，一步用时、每级空闲和比例都按 v 的闭式比；GPipe v5 §2.3 的 (p − 1)/(m + p − 1)；2401.10241 v1 表 2 的 (p − 1)(T_F + T_B − T_W)，
 三组 T_W < T_F < T_B 的单位时间也是；DeepSeek-V3（2412.19437 v2）表 2 的两行换成 2401.10241 的字母是同一个式子），
-2205.05198 表 3 的 GPT-3（p = 8、交错 3 个 chunk、96 层）第一级存 124 层的量，1F1B 的热身缺一个前向时一步变长、多一个时多存一个，
-手撕题答案里的代码和解法的结果一样，排错的顺序会卡住，计算题和对比题的数；
+2205.05198 表 3 的 GPT-3（p = 8、交错 3 个 chunk、96 层）第一级存 124 层的量，1F1B 的热身缺一个前向时一步变长、多一个时每级多存一个、最多 m 个（p 取 2 到 8，m 取 p 到 24），
+手撕题答案里的代码和解法的结果一样，排错的顺序会卡住，计算题和对比题的数（p2p_bytes 的每个元素的字节数也换成 1 和 4）；
 `torch` 2.12.0 和 2.15.0 的顺序：用只记账的假 stage 跑 Schedule1F1B 真正执行的 _step_microbatches，调 ScheduleInterleaved1F1B 和
 ScheduleInterleavedZeroBubble 排每张卡计算顺序的私有方法 _calculate_single_rank_operations（不建进程组，不发消息），构造函数里的检查、动作的字母、ScheduleZBVZeroBubble 和 ScheduleDualPipeV 的文档字符串和检查用 inspect 读；
-守卫的两侧，不改调用者的输入；图的孪生和 src/lib/pipeline-schedule.ts、tests/unit/pipeline-schedule.test.tsx 的读数在 36 种设定上逐个对上，守卫和错误信息一样。
+守卫的两侧，不改调用者的输入；图的孪生和 src/lib/pipeline-schedule.ts、tests/unit/pipeline-schedule.test.tsx 的读数在 36 种设定上逐个对上
+（读单元测试里的那张表和 lib 的常数来比），守卫和错误信息一样（每一句也在 lib 里找）。
 在 torch 2.12.0 和 2.15.0 上跑过。"""
 import copy
 import inspect
@@ -50,6 +51,7 @@ from pipeline_schedules import (
 )
 
 BAD_INTS = (0, -1, 1.5, float('nan'), float('inf'), True, '2')
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 def seq(lane, chunks=False):
@@ -76,7 +78,7 @@ def test_the_orders_written_out_for_small_pipelines():
         'F0 F1 B0 F2 B1 F3 B2 W0 F4 B3 W1 F5 B4 W2 F6 B5 W3 F7 B6 W4 B7 W5 W6 W7',
         'F0 B0 F1 B1 F2 B2 F3 B3 W0 F4 B4 W1 F5 B5 W2 F6 B6 W3 F7 B7 W4 W5 W6 W7',
     ]
-    # 交错（v = 2）：先做 2(p − r − 1) + (v − 1)p 个前向，前向每 p 个 micro-batch 换一个 chunk，反向的 chunk 倒过来
+    # 交错（v = 2）：先做 min(vm, 2(p − r − 1) + (v − 1)p) 个前向，前向每 p 个 micro-batch 换一个 chunk，反向的 chunk 倒过来
     assert [seq(x, True) for x in interleaved(2, 4)] == [
         'F0.0 F1.0 F0.1 F1.1 F2.0 B0.1 F3.0 B1.1 F2.1 B0.0 F3.1 B1.0 B2.1 B3.1 B2.0 B3.0',
         'F0.0 F1.0 F0.1 B0.1 F1.1 B1.1 F2.0 B0.0 F3.0 B1.0 F2.1 B2.1 F3.1 B3.1 B2.0 B3.0',
@@ -108,7 +110,7 @@ def test_every_order_holds_each_action_once_and_warms_up_by_its_rule():
                         'gpipe': m,
                         '1f1b': min(m, p - r),
                         'zbh1': min(m, p - r),
-                        # 热身的 2(p − r − 1) + (v − 1)p 个，再加稳态的第一个前向
+                        # 热身的 2(p − r − 1) + (v − 1)p 个，再加稳态的第一个前向，最多 vm 个
                         'inter': min(v * m, 2 * (p - r - 1) + (v - 1) * p + 1),
                     }[kind], tag
                     pos = {a: i for i, a in enumerate(lane)}
@@ -125,6 +127,9 @@ def test_every_order_holds_each_action_once_and_warms_up_by_its_rule():
                             waiting += {'B': 1, 'W': -1, 'F': 0}[a[0]]
                             if a[0] == 'F':
                                 assert waiting <= r, tag
+    # 交错的热身取 min(vm, ·)：p = 8、m = 8 时第 0 到 2 级的 2(p − r − 1) + (v − 1)p 是 22、20、18，可一共只有 vm = 16 个 chunk 的前向
+    warm = [next(i for i, a in enumerate(lane) if a[0] == 'B') for lane in interleaved(8, 8)]
+    assert [2 * (8 - r - 1) + 8 for r in range(4)] == [22, 20, 18, 16] and warm[:5] == [16, 16, 16, 16, 15]
 
 
 def test_each_action_starts_as_soon_as_its_stage_and_inputs_are_ready():
@@ -194,7 +199,10 @@ def test_the_interleaved_bubble_for_v_from_1_to_4_and_the_first_stage_of_gpt3():
                 order, runs = run('inter', p, m, v)
                 span, idle = bubble(runs)
                 assert idle == [Fraction(3 * (p - 1), v)] * p, (v, p, m)
-                assert peak_in_flight(runs, v) == closed_form('inter', p, m, v)['peak'], (v, p, m)
+                c = closed_form('inter', p, m, v)
+                assert peak_in_flight(runs, v) == c['peak'], (v, p, m)
+                # 一步用时、每级空闲和占理想时间的比例也按 v 的闭式
+                assert idle == [c['idle']] * p and span == c['span'] and c['rel'] == Fraction(p - 1, v * m), (v, p, m)
                 if m >= 2 * p:
                     # 第一级最多存 vp + p − 1 个 chunk 的激活，就是 p + (p − 1)/v 个 micro-batch
                     assert peak_in_flight(runs, v)[0] == p + Fraction(p - 1, v), (v, p, m)
@@ -334,6 +342,8 @@ def test_the_calc_and_compare_answers():
     assert 2 * m * p2p_bytes(1, 4096, 8192) == 4 * 2**30
     assert 2 * 2 * m * p2p_bytes(1, 4096, 8192) == 8 * 2**30
     assert p2p_bytes(1, 4096, 8192, t=8) == 8 * MiB
+    # 每个元素的字节数换一个值：FP8 是 1 字节，FP32 是 4 字节
+    assert p2p_bytes(1, 4096, 8192, t=8, nbytes=1) == 4 * MiB and p2p_bytes(2, 3, 5, nbytes=4) == 120
     # 对比题：p = 8、m = 32 时图上的一步用时、每级空闲、第一级最多存几个
     assert [rows[k]['span'] for k in KINDS] == [117, 117, Fraction(213, 2), 103]
     assert [rows[k]['idle'] for k in KINDS] == [21, 21, Fraction(21, 2), 7]
@@ -553,6 +563,13 @@ def test_figure_settings_and_table_match_the_typescript():
         assert (r['kind'], r['p'], r['m']) == (FIG_NAMES[KINDS[ki]], str(FIG_PS[pi]), str(FIG_MS[mi]))
         lines.append(f"{KINDS[ki]} {r['p']} {r['m']} " + '/'.join(r[k] for k in KEYS).replace('、', ','))
     assert lines == TABLE
+    # 这张表和设定就是 TypeScript 那边的：读单元测试里的 TABLE 和 lib 导出的常数
+    unit = (ROOT / 'tests/unit/pipeline-schedule.test.tsx').read_text(encoding='utf-8')
+    assert re.search(r"const TABLE = `([^`]*)`\.split\('\\n'\);", unit).group(1).split('\n') == TABLE
+    lib = (ROOT / 'src/lib/pipeline-schedule.ts').read_text(encoding='utf-8')
+    for const in ("PS_KINDS: readonly PsKind[] = ['gpipe', '1f1b', 'inter', 'zbh1'];", 'PS_PS: readonly number[] = [2, 4, 8];', 'PS_MS: readonly number[] = [8, 16, 32];', 'PS_V = 2;',
+                  "PS_NAMES: Record<PsKind, string> = { gpipe: 'GPipe', '1f1b': '1F1B', inter: '交错 1F1B（v = 2）', zbh1: 'ZB-H1' };"):
+        assert f'export const {const}' in lib, const
     assert figure_readouts(0, 1, 0) == {'kind': 'GPipe', 'p': '4', 'm': '8', 'nf': '8', 'df': '1', 'fwd': '8', 'nb': '8', 'db': '2', 'bwd': '16', 'nw': '0', 'dw': '0', 'wgrad': '0', 'span': '33', 'idle': '9', 'share': '27.3%', 'rel': '3/8', 'peak': '8、8、8、8'}
     # 占一步的比例取三位有效数字：精确值离进位的中点最近的是 7/39 = 17.948…%（179.487… 离 179.5 差 1/78 个末位），三个设定都是它；这里按分数精确算
     dist = {}
@@ -626,3 +643,12 @@ def test_figure_twins_have_the_same_guards_and_messages():
         with pytest.raises(ValueError, match=rf'^the micro-batch slider is an integer in \[0, 2\], got {_js(bad)}$'):
             figure_readouts(0, 1, bad)
     assert figure_readouts(3, 2, 2)['kind'] == 'ZB-H1' and figure_readouts(2, 2, 2)['kind'] == '交错 1F1B（v = 2）'
+    # 上面每一句错误信息在 src/lib/pipeline-schedule.ts 里也是这样写的（数换成 TypeScript 的插值）
+    lib = (ROOT / 'src/lib/pipeline-schedule.ts').read_text(encoding='utf-8')
+    for msg in ('only zbh1 splits off W, got W in ${kind}', 'an action is F, B or W, got ${op}', 'the schedule is gpipe, 1f1b, inter or zbh1, got ${kind}',
+                'the number of stages p must be a positive integer, got ${p}', 'the number of micro-batches m must be a positive integer, got ${m}',
+                'the interleaved schedule needs m to be a multiple of p, got m = ${m}, p = ${p}', 'zbh1 here needs m >= p, got m = ${m}, p = ${p}',
+                'the order has one list per stage, got ${order.length} lists for p = ${p}', DEADLOCK, 'a time is a non-negative multiple of 1/2, got ${x}',
+                'the numerator is a non-negative integer, got ${num}', 'the denominator is a positive integer, got ${den}', 'a ratio in [1e-8, 1], got ${r}',
+                'the schedule slider is an integer in [0, 3], got ${ki}', 'the stage slider is an integer in [0, 2], got ${pi}', 'the micro-batch slider is an integer in [0, 2], got ${mi}'):
+        assert msg in lib, msg

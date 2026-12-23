@@ -60,6 +60,16 @@ const group = (html: string, cls: string) => {
   return m ? { key: m[1], body: m[2] } : null;
 };
 const texts = (html: string, cls: string) => [...html.matchAll(new RegExp(`<text class="${cls}"[^>]*>([^<]*)</text>`, 'g'))].map((m) => m[1]);
+/** 一种字的 [x, y, 内容]，按文档的顺序 */
+const textsAt = (html: string, cls: string) =>
+  [...html.matchAll(new RegExp(`<text class="${cls}" x="([^"]+)" y="([^"]+)"[^>]*>([^<]*)</text>`, 'g'))].map((m) => [Number(m[1]), Number(m[2]), m[3]] as const);
+/** 每个格子和紧跟着它的字：[格子, 字的 x, 字的 y] */
+const cellTexts = (html: string) =>
+  [...html.matchAll(/<rect class="([^"]+)" x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)" rx="2"><\/rect><text class="eax__ctext" x="([^"]+)" y="([^"]+)"/g)].map((m) => ({
+    r: { cls: m[1], x: Number(m[2]), y: Number(m[3]), w: Number(m[4]), h: Number(m[5]) },
+    tx: Number(m[6]),
+    ty: Number(m[7]),
+  }));
 const v = (html: string, key: string) => new RegExp(`data-v="${key}">([^<]*)<`).exec(html)?.[1];
 const strip = (s: string) => s.replace(/<[^>]+>/g, '');
 const geo = (r: R) => [r.x, r.y, r.w, r.h];
@@ -114,12 +124,12 @@ const READS: Record<string, string> = {
 /** 每一行读数显示从第几步起 */
 const ROW_TEXT: Record<string, string> = {
   route: nb('16~个 token 各选 2~个 expert，一共 32~份；8~个 expert 平均各 4~份，4~张卡平均各 8~份'),
-  permute: nb('每张卡发给 GPU~0 / 1 / 2 / 3 的份数：GPU~0 2 / 4 / 1 / 1，GPU~1 2 / 3 / 1 / 2，GPU~2 1 / 4 / 1 / 2，GPU~3 1 / 3 / 2 / 2'),
+  permute: nb('每张卡发给 GPU~0 / 1 / 2 / 3 的份数：GPU~0~2 / 4 / 1 / 1，GPU~1~2 / 3 / 1 / 2，GPU~2~1 / 4 / 1 / 2，GPU~3~1 / 3 / 2 / 2'),
   dispatch: nb('dispatch：对角线上的 8~份留在本卡，24~份过网络，每份 14~KiB（7,168~个 BF16），共 336~KiB；从别的卡收得最多的是 GPU~1，11~份（154~KiB），平均每张卡 6~份'),
   expert: nb('每个 expert 收到 4 / 2 / 9 / 5 / 3 / 2 / 4 / 3~份，每张卡 6 / 14 / 5 / 7~份；GPU~1 要算 14~份，是平均的 1.75~倍；容量因子取 1 时 C = 4，超出的有 6~份'),
   combine: nb('combine：份数矩阵是 dispatch 的转置，往别的卡发得最多的是 GPU~1，11~份；过网络的份数、字节数和 dispatch 一样'),
   unpermute: nb('t0 的门：softmax 以后 e2 0.437、e0 0.161，只留这两个、再除以它们的和，得 0.731、0.269；y0 就是 e2、e0 的输出按这两个权重相加（e2 那份从 GPU~1 回来，e0 那份没离开 GPU~0）'),
-  bwd: nb('训练时每层每一步 4~次 all-to-all，过网络 96~份、1,344~KiB，平均每个 token 84~KiB'),
+  bwd: nb('MoE 层不重算时，训练时每层每一步 4~次 all-to-all，过网络 96~份、1,344~KiB，平均每个 token 84~KiB'),
 };
 const TITLES = [
   '① 路由：每个 token 选 2 个 expert',
@@ -137,7 +147,7 @@ const ARIA = [
   nb('每张卡算 6 / 14 / 5 / 7~份，GPU~1 最忙，是平均的 1.75~倍；容量 4 时超出 6~份'),
   nb('份数矩阵是 dispatch 的转置，GPU~1 往别的卡发 11~份'),
   't0 的门权重 0.731、0.269',
-  nb('每层每一步 4~次 all-to-all，过网络 96~份、1,344~KiB'),
+  nb('MoE 层不重算时每层每一步 4~次 all-to-all，过网络 96~份、1,344~KiB'),
 ];
 
 describe('ep-a2a data: 4 GPUs, 8 experts, 16 tokens, top-2', () => {
@@ -172,6 +182,8 @@ describe('ep-a2a data: 4 GPUs, 8 experts, 16 tokens, top-2', () => {
     expect(eaRoute([[0, 1, 1, 0]], 2).idx).toEqual([[1, 2]]);
     expect(eaRoute([[1, 1, 1, 1]], 3).idx).toEqual([[0, 1, 2]]);
     expect(eaRoute([[0.5, 2, 1]], 1)).toEqual({ idx: [[1]], prob: [[eaSoftmax([0.5, 2, 1])[1]]], gate: [[1]] });
+    // k 可以等于 expert 数：全选，按分数从高到低
+    expect(eaRoute([[0.5, 2, 1]], 3).idx).toEqual([[1, 2, 0]]);
   });
   it('the placement: expert e on GPU ⌊e/2⌋, token t on GPU ⌊t/4⌋', () => {
     expect(Array.from({ length: 8 }, (_, e) => eaGpuOf(e))).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
@@ -197,6 +209,9 @@ describe('ep-a2a data: 4 GPUs, 8 experts, 16 tokens, top-2', () => {
     expect(eaCapacity(10, 8, 2, 1.25)).toBe(4); // ⌈3.125⌉
     expect(eaCapacity(16, 8, 1, 1)).toBe(2);
     expect(eaCapacity(16, 3, 2, 1)).toBe(11); // ⌈10.67⌉
+    // 容量因子在 (0, 1) 里也收：0.5 时是 2，最小的正数时向上取整成 1
+    expect(eaCapacity(16, 8, 2, 0.5)).toBe(2);
+    expect(eaCapacity(16, 8, 2, Number.MIN_VALUE)).toBe(1);
   });
   it('the formats: KiB from copies, three decimals in [0, 1]', () => {
     expect([0, 1, 24, 96, 10 ** 6].map(eaKiB)).toEqual(['0~KiB', '14~KiB', '336~KiB', '1,344~KiB', '14,000,000~KiB'].map(nb));
@@ -205,6 +220,12 @@ describe('ep-a2a data: 4 GPUs, 8 experts, 16 tokens, top-2', () => {
   });
   it('the guards, with their messages', () => {
     expect(() => eaSoftmax([])).toThrow('a row of finite logits, got ');
+    // 一个、两个 logit 的行也收
+    expect(eaSoftmax([3])).toEqual([1]);
+    const two = eaSoftmax([0, Math.log(3)]);
+    expect(two).toHaveLength(2);
+    expect(two[0]).toBeCloseTo(0.25, 15);
+    expect(two[1]).toBeCloseTo(0.75, 15);
     expect(() => eaSoftmax([1, Number.NaN])).toThrow('a row of finite logits, got 1, NaN');
     expect(() => eaRoute([], 2)).toThrow('at least one token, got 0');
     expect(() => eaRoute([[1, 2], [1]], 1)).toThrow('every token has the same number of logits');
@@ -213,6 +234,7 @@ describe('ep-a2a data: 4 GPUs, 8 experts, 16 tokens, top-2', () => {
     for (const e of [-1, 8, 1.5]) expect(() => eaGpuOf(e)).toThrow(`an expert in [0, 7], got ${e}`);
     for (const t of [-1, 16, 0.5]) expect(() => eaHomeOf(t)).toThrow(`a token in [0, 15], got ${t}`);
     expect(() => eaSendCounts(ROUTE.slice(1))).toThrow('one row per token (16), got 15');
+    expect(() => eaSendCounts([...ROUTE, [0, 1]])).toThrow('one row per token (16), got 17');
     expect(() => eaSendCounts([[8, 0], ...ROUTE.slice(1)])).toThrow('an expert in [0, 7], got 8');
     expect(() => eaExpertLoads([[2, -1]])).toThrow('an expert in [0, 7], got -1');
     expect(() => eaCapacity(0, 8, 2, 1)).toThrow('tokens, experts and k must be positive integers, got 0, 8, 2');
@@ -223,7 +245,11 @@ describe('ep-a2a data: 4 GPUs, 8 experts, 16 tokens, top-2', () => {
     for (const x of [-0.001, 1.001, Number.NaN]) expect(() => eaF3(x)).toThrow(`a probability in [0, 1], got ${x}`);
     for (const s of [-1, 7, 1.5]) expect(() => eaShown(s)).toThrow(`step must be an integer in [0, 6], got ${s}`);
     expect(() => eaMatrix('none')).toThrow('no matrix at mat = none');
-    for (const g of [-1, 4]) expect(() => eaxSegs(g, SEND)).toThrow(`a GPU in [0, 3], got ${g}`);
+    for (const g of [-1, 4, 1.5]) {
+      expect(() => eaxSegs(g, SEND)).toThrow(`a GPU in [0, 3], got ${g}`);
+      expect(() => eaxMatX(g)).toThrow(`a GPU in [0, 3], got ${g}`);
+      expect(() => eaxMatY(g)).toThrow(`a GPU in [0, 3], got ${g}`);
+    }
     for (const n of [-1, 0.5]) expect(() => eaxBarY(n)).toThrow(`copies must be a non-negative integer, got ${n}`);
     expect(() => render(7)).toThrow('step must be an integer in [0, 6], got 7');
   });
@@ -267,27 +293,31 @@ describe('EpA2aFigure', () => {
     for (const s of STEPS) {
       const html = render(s);
       expect(html.startsWith(`<div class="eax" data-step="${s}" data-mat="${MATS[s]}">`)).toBe(true);
-      expect(html).toContain(`aria-label="专家并行第 ${s + 1} 步：${TITLES[s]}；${ARIA[s]}"`);
-      const title = texts(html, 'eax__title');
-      const want = [s >= 1 ? '按目的卡排好、要发出去的份（格里是份数）' : null, s >= 5 ? '收回来、放回原位、按门权重加起来的输出' : null, { none: null, dispatch: 'dispatch 的份数（行发，列收）', combine: 'combine 的份数（行发，列收）', bwd: '反向第一次的份数（和 dispatch 同向）' }[MATS[s]], s >= 3 ? '每个 expert 收到的份数（虚线是容量 4）' : null].filter((x) => x !== null);
-      expect(title, `step ${s}`).toEqual(want);
+      expect(html).toContain(`aria-label="专家并行第 ${s + 1} 步，${TITLES[s]}；${ARIA[s]}"`);
+      // 四个标题和它们的位置：段在 (4, 63)，输出在 (4, 93)，矩阵在 (4, 124)，柱在 (186, 124)
+      const matTitle = { none: null, dispatch: 'dispatch 的份数（行发，列收）', combine: 'combine 的份数（行发，列收）', bwd: '反向第一次的份数（和 dispatch 同向）' }[MATS[s]];
+      const want = [s >= 1 ? [4, 63, '按目的卡排好、要发出去的份（格里是份数）'] : null, s >= 5 ? [4, 93, '收回来、放回原位、按门权重加起来的输出'] : null, matTitle === null ? null : [4, 124, matTitle], s >= 3 ? [186, 124, '每个 expert 收到的份数（虚线是容量 4）'] : null].filter((x) => x !== null);
+      expect(textsAt(html, 'eax__title'), `step ${s}`).toEqual(want);
       expect(html).not.toContain('<!-- -->');
     }
     expect(EA_ARIA).toEqual(ARIA);
   });
 
-  it('the panel headers, the token names and the 32 token cells with their colours, local outlines and labels', () => {
-    const html = render(0);
-    expect(texts(html, 'eax__gpu')).toEqual(['GPU 0 · e0 e1', 'GPU 1 · e2 e3', 'GPU 2 · e4 e5', 'GPU 3 · e6 e7']);
-    expect(rects(html).filter((r) => r.cls.startsWith('eax__sw')).map((r) => [r.cls, r.x, r.y, r.w, r.h])).toEqual([0, 1, 2, 3].map((g) => [`eax__sw eax__c${g}`, 4 + 100 * g, 3, 8, 8]));
-    expect(texts(html, 'eax__tok')).toEqual(Array.from({ length: 16 }, (_, t) => `t${t}`));
-    const g = group(html, 'eax__route')!;
-    expect(g.key).toBe('route');
-    const cells = rects(g.body).filter((r) => r.cls.startsWith('eax__cell'));
-    const want = ROUTE.flatMap((pair, t) => pair.map((e, slot) => ({ cls: `eax__cell eax__c${gpuOf(e)}${gpuOf(e) === homeOf(t) ? ' eax__cell--local' : ''}`, x: 4 + 100 * homeOf(t) + 24 * (t % 4), y: [26, 40][slot], w: 20, h: 12 })));
-    expect(cells).toEqual(want);
-    expect(cells.filter((c) => c.cls.includes('--local'))).toHaveLength(8);
-    expect(texts(g.body, 'eax__ctext')).toEqual(ROUTE.flat().map((e) => `e${e}`));
+  it('the panel headers, the token names and the 32 token cells with their colours, local outlines and labels, at every step and in place', () => {
+    for (const s of STEPS) {
+      const html = render(s);
+      // 面板标题在色块右边 3，基线 10；token 的名字在它那一列的正中，基线 22
+      expect(textsAt(html, 'eax__gpu'), `${s}`).toEqual([0, 1, 2, 3].map((g) => [15 + 100 * g, 10, `GPU ${g} · e${2 * g} e${2 * g + 1}`]));
+      expect(rects(html).filter((r) => r.cls.startsWith('eax__sw')).map((r) => [r.cls, r.x, r.y, r.w, r.h]), `${s}`).toEqual([0, 1, 2, 3].map((g) => [`eax__sw eax__c${g}`, 4 + 100 * g, 3, 8, 8]));
+      expect(textsAt(html, 'eax__tok'), `${s}`).toEqual(Array.from({ length: 16 }, (_, t) => [14 + 100 * homeOf(t) + 24 * (t % 4), 22, `t${t}`]));
+      const g = group(html, 'eax__route')!;
+      expect(g.key).toBe('route');
+      const cells = rects(g.body).filter((r) => r.cls.startsWith('eax__cell'));
+      const want = ROUTE.flatMap((pair, t) => pair.map((e, slot) => ({ cls: `eax__cell eax__c${gpuOf(e)}${gpuOf(e) === homeOf(t) ? ' eax__cell--local' : ''}`, x: 4 + 100 * homeOf(t) + 24 * (t % 4), y: [26, 40][slot], w: 20, h: 12 })));
+      expect(cells, `${s}`).toEqual(want);
+      expect(cells.filter((c) => c.cls.includes('--local'))).toHaveLength(8);
+      expect(texts(g.body, 'eax__ctext'), `${s}`).toEqual(ROUTE.flat().map((e) => `e${e}`));
+    }
   });
 
   it('the permuted segments from step 2 on: one per destination, coloured by it, the GPU’s own one outlined', () => {
@@ -326,6 +356,11 @@ describe('EpA2aFigure', () => {
       expect(sums).toEqual([...rows, ...cols].map(String));
       expect(rows).toEqual(MATS[s] === 'combine' ? [6, 14, 5, 7] : [8, 8, 8, 8]);
       expect(texts(html, 'eax__label')).toEqual(['GPU 0', 'GPU 1', 'GPU 2', 'GPU 3', 'GPU 0', 'GPU 1', 'GPU 2', 'GPU 3', '发', '收']);
+      // 每个名字和合计的位置：列名在格子正上方 y = 136，行名在格子左边 4，「发」在合计那一列上面，「收」在合计那一行左边
+      const at = (j: number) => 54 + 30 * j;
+      const mid = (i: number) => 148 + 18 * i;
+      expect(textsAt(html, 'eax__label'), `step ${s}`).toEqual([...[0, 1, 2, 3].map((j) => [at(j), 136, `GPU ${j}`]), ...[0, 1, 2, 3].map((i) => [36, mid(i), `GPU ${i}`]), [170, 136, '发'], [36, 222, '收']]);
+      expect(textsAt(html, 'eax__sum'), `step ${s}`).toEqual([...rows.map((n, i) => [170, mid(i), String(n)]), ...cols.map((n, j) => [at(j), 222, String(n)])]);
       // 行的名字在格子左边 4、竖直居中；列的名字在格子上面，合计在 x = 170 那一列和 y = 222 那一行
       expect(html).toContain('<text class="eax__label" x="36" y="148" text-anchor="end" dominant-baseline="central">GPU 0</text>');
       expect(html).toContain('<text class="eax__label" x="54" y="136" text-anchor="middle">GPU 0</text>');
@@ -350,6 +385,8 @@ describe('EpA2aFigure', () => {
       expect([...g.body.matchAll(/<text class="eax__count" x="([^"]+)" y="([^"]+)"[^>]*>([^<]*)</g)].map((m) => [Number(m[1]), Number(m[2]), m[3]])).toEqual(LOADS.map((n, e) => [186 + 54 * gpuOf(e) + 20 * (e % 2) + 8, 210 - 7 * n - 3, String(n)]));
       expect(html).toContain('<line class="eax__cap" x1="180" y1="182" x2="390" y2="182"></line>');
       expect(texts(html, 'eax__elabel')).toEqual(['e0', 'e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7']);
+      // expert 的名字在它那根柱的正下方，基线 220
+      expect(textsAt(html, 'eax__elabel'), `step ${s}`).toEqual(LOADS.map((_, e) => [194 + 54 * gpuOf(e) + 20 * (e % 2), 220, `e${e}`]));
       expect([...html.matchAll(/<text class="(eax__glabel[^"]*)" x="([^"]+)"[^>]*>([^<]*)</g)].map((m) => [m[1], Number(m[2]), m[3]])).toEqual([
         ['eax__glabel', 204, nb('GPU 0 6~份')],
         ['eax__glabel eax__glabel--max', 258, nb('GPU 1 14~份')],
@@ -383,6 +420,11 @@ describe('EpA2aFigure', () => {
         expect(hits.map(geo), `${s} ${cls}`).toEqual(vis.map(geo));
         // 透明矩形都画在看得见的后面（盖在上面）
         expect(rs.findIndex((r) => r.cls === 'eax__hit')).toBe(vis.length);
+        // 格里的字在它自己那一格的正中（柱上没有格里的字，份数写在柱顶上面）
+        const pairs = cellTexts(g.body);
+        expect(pairs.map((p) => p.r), `${s} ${cls}`).toEqual(cls === 'eax__exp' ? [] : vis);
+        for (const p of pairs) expect([p.tx, p.ty], `${s} ${cls} ${geo(p.r)}`).toEqual([p.r.x + p.r.w / 2, p.r.y + p.r.h / 2]);
+        expect(texts(g.body, 'eax__ctext')).toHaveLength(pairs.length);
         for (const r of hits) all.push({ key: g.key, r });
       }
       expect(all.length).toBe([32, s >= 1 ? 16 : 0, s >= 5 ? 16 : 0, s >= 2 ? 16 : 0, s >= 3 ? 8 : 0].reduce((a, b) => a + b, 0));
@@ -414,11 +456,15 @@ describe('EpA2aFigure', () => {
     expect(render(6).match(/data-v="/g)).toHaveLength(Object.keys(READS).length);
   });
 
-  it('the legend and the note', () => {
-    const html = render(0);
-    expect(html).toContain('<rect class="eax__chip" x="4" y="238" width="12" height="9" rx="2"></rect>');
-    expect(texts(html, 'eax__name')).toEqual(['颜色是 expert 所在的卡；虚线框是 expert 就在本卡上，这一份不过网络']);
-    expect(html).toContain('<p class="eax__note">示意：16 个 token 的 router 打分是假设的（偏向 e2），份数和字节数按这张表精确算出。每份是一个 token 的隐状态，按 DeepSeek-V3 的隐藏维度 7,168、BF16 算是 14,336 字节，就是 14 KiB（1 KiB 是 1,024 字节）；第 ⑦ 步的 4 次都按 BF16 算。一个 token 选了同一张卡上的两个 expert 时算两份（t9），是上界。</p>');
+  it('the legend and the note, at every step', () => {
+    for (const s of STEPS) {
+      const html = render(s);
+      expect(html, `${s}`).toContain('<rect class="eax__chip" x="4" y="238" width="12" height="9" rx="2"></rect>');
+      // 图例的字在色块右边 4，基线 246
+      expect(textsAt(html, 'eax__name'), `${s}`).toEqual([[20, 246, '颜色是 expert 所在的卡；虚线框是 expert 就在本卡上，这一份不过网络']]);
+      expect(html.match(/<p class="eax__note">/g), `${s}`).toHaveLength(1);
+      expect(html, `${s}`).toContain('<p class="eax__note">示意：16 个 token 的 router 打分是假设的（偏向 e2），份数和字节数按这张表精确算出。每份是一个 token 的隐状态，按 DeepSeek-V3 的隐藏维度 7,168、BF16 算是 14,336 字节，就是 14 KiB（1 KiB 是 1,024 字节）；第 ⑦ 步的 4 次都按 BF16 算。一个 token 选了同一张卡上的两个 expert 时算两份（t9），是上界。容量线只是对照，图里的几步都不丢 token。</p>');
+    }
   });
 
   it('seven steps with their titles; the captions cite only papers from before June 2026, with versions', () => {
@@ -432,6 +478,7 @@ describe('EpA2aFigure', () => {
     expect(EA_STEPS[3].caption).toContain('GPU 1 要算 14 份，平均是 8 份');
     expect(EA_STEPS[3].caption).toContain('丢掉超出的 6 份');
     expect(EA_STEPS[1].caption).toContain('t9 选的 e3、e2 都在 GPU 1');
+    expect(EA_STEPS[6].caption).toContain('所以 MoE 层不重算时，训练时每层每一步有 4 次；');
     expect(ROUTE[9].map(gpuOf)).toEqual([1, 1]);
   });
 

@@ -18,6 +18,8 @@ const LEGEND: Record<'plain' | 'zb', readonly (readonly [PsKey, number, string])
 };
 const BWD_ROW = { plain: '反向（B 和 W 一起）', zb: 'B（对输入的梯度）' } as const;
 const REL = { gpipe: '(p − 1)/m', '1f1b': '(p − 1)/m', inter: '(p − 1)/(vm)', zbh1: '(p − 1)/(3m)' } as const;
+/** 最多同时存的个数怎么数：交错的一个 chunk 算半个，ZB-H1 只等 W 的 micro-batch 也算一个；读数和读屏说明都写 */
+const PEAK_NOTE = { gpipe: '', '1f1b': '', inter: '（一个 chunk 的算 1/2 个）', zbh1: '（只等 W 的也算一个）' } as const;
 
 /**
  * p 条泳道，每条是一级（一张卡），横轴是时间，长度按同样 p、m 时 GPipe 的一步（psxScale）画；每个动作一个方块，空着的时间画成灰的方块。
@@ -41,7 +43,7 @@ export function PipelinePlot({ ki, pi, mi }: { ki: number; pi: number; mi: numbe
       <Board
         width={PSX.W}
         height={PSX.H}
-        label={`${rd.kind}，p = ${p}、m = ${m}：一步用时 ${rd.span}，每级空闲 ${rd.idle}，占一步的 ${rd.share}，是理想时间 3m 的 ${rd.rel}；每级最多同时存 ${rd.peak}\u00a0个 micro-batch 的激活`}
+        label={`${rd.kind}，p = ${p}、m = ${m}：一步用时 ${rd.span}，每级空闲 ${rd.idle}，占一步的 ${rd.share}，是理想时间 3m 的 ${rd.rel}；每级最多同时存 ${rd.peak}\u00a0个 micro-batch 的激活${PEAK_NOTE[kind]}`}
       >
         <text className="psx__title" x={4} y={PSX.TITLE_Y}>
           {`每一级在一步里做什么（${rd.kind}，横轴是时间）`}
@@ -93,16 +95,16 @@ export function PipelinePlot({ ki, pi, mi }: { ki: number; pi: number; mi: numbe
       </Board>
       <div className="psx__read">
         <p className="psx__row-read" data-hl="fwd">
-          {`前向 F：每级 ${rd.nf} 次、每次 ${rd.df}，共 `}
+          {`前向 F：每级 ${rd.nf}\u00a0次、每次 ${rd.df}，共 `}
           <b data-v="fwd">{rd.fwd}</b>
         </p>
         <p className="psx__row-read" data-hl="bwd">
-          {`${BWD_ROW[kind === 'zbh1' ? 'zb' : 'plain']}：每级 ${rd.nb} 次、每次 ${rd.db}，共 `}
+          {`${BWD_ROW[kind === 'zbh1' ? 'zb' : 'plain']}：每级 ${rd.nb}\u00a0次、每次 ${rd.db}，共 `}
           <b data-v="bwd">{rd.bwd}</b>
         </p>
         {kind === 'zbh1' ? (
           <p className="psx__row-read" data-hl="wgrad">
-            {`W（对权重的梯度）：每级 ${rd.nw} 次、每次 ${rd.dw}，共 `}
+            {`W（对权重的梯度）：每级 ${rd.nw}\u00a0次、每次 ${rd.dw}，共 `}
             <b data-v="wgrad">{rd.wgrad}</b>
           </p>
         ) : null}
@@ -120,7 +122,7 @@ export function PipelinePlot({ ki, pi, mi }: { ki: number; pi: number; mi: numbe
           <b data-v="span">{rd.span}</b>
           {'；每级最多同时存 '}
           <b data-v="peak">{rd.peak}</b>
-          {kind === 'inter' ? '\u00a0个 micro-batch 的激活（一个 chunk 的算 1/2 个）' : '\u00a0个 micro-batch 的激活'}
+          {`\u00a0个 micro-batch 的激活${PEAK_NOTE[kind]}`}
         </p>
       </div>
     </div>
@@ -141,7 +143,7 @@ export default function PipelineExplorer() {
         <>
           <PipelinePlot ki={k} pi={p} mi={m} />
           <p className="psx__note">
-            示意：每一行是一级（一张卡），横轴是时间。前向 T_F = 1，整个反向 2（2104.04473 v5 图 3 假设反向是前向的两倍）；ZB-H1 把反向拆成 B（对输入的梯度）和 W（对权重的梯度），各 1（2401.10241 v1 §2 假设 T_F = T_B = T_W）；交错 1F1B 每张卡两个 chunk，每个 chunk 的前向 1/2、反向 1，第二个 chunk 画得浅一些。不计级间传激活和梯度的时间。每一级按本页的规则排顺序，一个动作等它依赖的动作做完才开始，图里的数都按这些设定精确算出。横轴按同样 p、m 时 GPipe 的一步画，短的调度右边空着。m = 8 时 GPipe、1F1B 和 ZB-H1 的方块里写着第几个 micro-batch（从 0 数），交错的方块太窄，不写。窄的方块也可以指着图例里它的色块。
+            示意：每一行是一级（一张卡），横轴是时间。前向 T_F = 1，整个反向 2（2104.04473 v5 图 3 假设反向是前向的两倍）；ZB-H1 把反向拆成 B（对输入的梯度）和 W（对权重的梯度），各 1（2401.10241 v1 §2 假设 T_F = T_B = T_W）；交错 1F1B 每张卡两个 chunk，每个 chunk 的前向 1/2、反向 1，第二个 chunk 画得淡一些。不计级间传激活和梯度的时间。每一级按本页的规则排顺序，一个动作等它依赖的动作做完才开始，图里的数都按这些设定精确算出。横轴按同样 p、m 时 GPipe 的一步画，短的调度右边空着。每级最多同时存的个数里，交错的一个 chunk 算 1/2 个，ZB-H1 只等 W 的 micro-batch 也算一个。m = 8 时 GPipe、1F1B 和 ZB-H1 的方块里写着第几个 micro-batch（从 0 数），交错的方块太窄，不写。窄的方块也可以指着图例里它的色块。DualPipe 不在图里。
           </p>
         </>
       )}

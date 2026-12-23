@@ -41,17 +41,17 @@ const ARIA = [
   nb('每张卡算 6 / 14 / 5 / 7~份，GPU~1 最忙，是平均的 1.75~倍；容量 4 时超出 6~份'),
   nb('份数矩阵是 dispatch 的转置，GPU~1 往别的卡发 11~份'),
   't0 的门权重 0.731、0.269',
-  nb('每层每一步 4~次 all-to-all，过网络 96~份、1,344~KiB'),
+  nb('MoE 层不重算时每层每一步 4~次 all-to-all，过网络 96~份、1,344~KiB'),
 ];
 /** 每一行读数的字（textContent，保留不断行的空格） */
 const ROW_TEXT: Record<Key, string> = {
   route: nb('16~个 token 各选 2~个 expert，一共 32~份；8~个 expert 平均各 4~份，4~张卡平均各 8~份'),
-  permute: nb('每张卡发给 GPU~0 / 1 / 2 / 3 的份数：GPU~0 2 / 4 / 1 / 1，GPU~1 2 / 3 / 1 / 2，GPU~2 1 / 4 / 1 / 2，GPU~3 1 / 3 / 2 / 2'),
+  permute: nb('每张卡发给 GPU~0 / 1 / 2 / 3 的份数：GPU~0~2 / 4 / 1 / 1，GPU~1~2 / 3 / 1 / 2，GPU~2~1 / 4 / 1 / 2，GPU~3~1 / 3 / 2 / 2'),
   dispatch: nb('dispatch：对角线上的 8~份留在本卡，24~份过网络，每份 14~KiB（7,168~个 BF16），共 336~KiB；从别的卡收得最多的是 GPU~1，11~份（154~KiB），平均每张卡 6~份'),
   expert: nb('每个 expert 收到 4 / 2 / 9 / 5 / 3 / 2 / 4 / 3~份，每张卡 6 / 14 / 5 / 7~份；GPU~1 要算 14~份，是平均的 1.75~倍；容量因子取 1 时 C = 4，超出的有 6~份'),
   combine: nb('combine：份数矩阵是 dispatch 的转置，往别的卡发得最多的是 GPU~1，11~份；过网络的份数、字节数和 dispatch 一样'),
   unpermute: nb('t0 的门：softmax 以后 e2 0.437、e0 0.161，只留这两个、再除以它们的和，得 0.731、0.269；y0 就是 e2、e0 的输出按这两个权重相加（e2 那份从 GPU~1 回来，e0 那份没离开 GPU~0）'),
-  bwd: nb('训练时每层每一步 4~次 all-to-all，过网络 96~份、1,344~KiB，平均每个 token 84~KiB'),
+  bwd: nb('MoE 层不重算时，训练时每层每一步 4~次 all-to-all，过网络 96~份、1,344~KiB，平均每个 token 84~KiB'),
 };
 /** 每一步有哪几行读数（从第几步起显示） */
 const ROWS: readonly (readonly Key[])[] = [1, 2, 3, 4, 5, 6, 7].map((n) => KEYS.slice(0, n));
@@ -122,7 +122,7 @@ test('the stepper walks the seven steps with their titles, aria-labels, cells, m
     await expect(fig.locator('.viz-stepper__title'), tag).toHaveText(TITLES[n]);
     await expect(box, tag).toHaveAttribute('data-step', String(n));
     await expect(box, tag).toHaveAttribute('data-mat', MATS[n]);
-    await expect(box.locator('svg.viz-svg'), tag).toHaveAttribute('aria-label', `专家并行第 ${n + 1} 步：${TITLES[n]}；${ARIA[n]}`);
+    await expect(box.locator('svg.viz-svg'), tag).toHaveAttribute('aria-label', `专家并行第 ${n + 1} 步，${TITLES[n]}；${ARIA[n]}`);
     // 每一步画了哪几组：token 的格子一直在，段从 ② 起，矩阵从 ③ 起，柱从 ④ 起，输出从 ⑥ 起；每个格子一个接指针的矩形
     const counts = { cell: 32, seg: n >= 1 ? 16 : 0, mcell: MATS[n] === 'none' ? 0 : 16, bar: n >= 3 ? 8 : 0, ocell: n >= 5 ? 16 : 0 };
     for (const [k, c] of Object.entries(counts)) await expect(box.locator(`rect.eax__${k}`), `${tag} ${k}`).toHaveCount(c);
@@ -201,13 +201,13 @@ test('pointing at every kind of cell lights its group, its readout row and its c
     await page.emulateMedia({ colorScheme: scheme });
     const fig = await open(page);
     const [muted, accent, ok, latent, text2, text, hl] = await Promise.all(['--viz-muted', '--accent', '--ok', '--viz-latent', '--text-2', '--text', '--link-hl'].map((t) => tokenColor(page, t)));
-    // 颜色是 expert 所在的卡（矩阵：dispatch 按列、combine 按行）；点亮的描边和四种填色都不一样
+    // 颜色是 expert 所在的卡（矩阵：dispatch 按列、combine 按行）；点亮的描边和四种填色都不一样；GPU 3 的紫按 0.55 填（0.35 时和 GPU 1 的主色太近），别的按 0.35
     const FILL = [muted, accent, ok, latent];
     for (const c of FILL) expect(hl, scheme).not.toBe(c);
     await stepTo(fig, 3, mobile);
     for (const [g, c] of FILL.entries()) {
       const sw = fig.locator(`rect.eax__sw.eax__c${g}`);
-      expect([await style(sw, 'fill'), await style(sw, 'fillOpacity')], `${scheme} GPU ${g}`).toEqual([c, '0.35']);
+      expect([await style(sw, 'fill'), await style(sw, 'fillOpacity')], `${scheme} GPU ${g}`).toEqual([c, g === 3 ? '0.55' : '0.35']);
     }
     const cell = (t: number, slot: number) => fig.locator('.eax__route rect.eax__cell').nth(2 * t + slot);
     // t1 选的 e2（GPU 1）不在本卡；t0 选的 e0 在本卡，虚线框
@@ -323,6 +323,7 @@ test('the figure fits, every label fits its cell, and no label leaves the board 
   await expect(fig.locator('text.eax__gpu')).toHaveText(['GPU 0 · e0 e1', 'GPU 1 · e2 e3', 'GPU 2 · e4 e5', 'GPU 3 · e6 e7']);
   await expect(fig.locator('text.eax__name')).toHaveText('颜色是 expert 所在的卡；虚线框是 expert 就在本卡上，这一份不过网络');
   await expect(fig.locator('.eax__note')).toContainText('按 DeepSeek-V3 的隐藏维度 7,168、BF16 算是 14,336 字节，就是 14 KiB（1 KiB 是 1,024 字节）；第 ⑦ 步的 4 次都按 BF16 算。');
+  await expect(fig.locator('.eax__note')).toContainText('是上界。容量线只是对照，图里的几步都不丢 token。');
   // 说明里的论文都带版本
   const caps: string[] = [];
   for (let n = 0; n < 7; n++) {
@@ -384,11 +385,21 @@ test('every number in the five answers is there, each on its own item', async ({
     for (const s of texts) await expect(li, `${id} ${label}: ${s}`).toContainText(s);
     for (const s of maths) await tex(li, s);
   };
+  /** 一道题的各条按这个顺序 */
+  const order = async (id: string, labels: readonly string[]) => {
+    const lis = await q(id).locator('.answer__body > ul > li').evaluateAll((els) => els.map((e) => (e.textContent ?? '').trimStart()));
+    expect(labels.map((l) => lis.findIndex((t) => t.startsWith(l))), id).toEqual(labels.map((_, i) => i));
+  };
+  await order('calc', ['一次 all-to-all。', '一层一步四次。', 'FP8 的一份。', '一层一步。', '跨节点的份数。', '追问：']);
+  await order('steps', ['放法。', '路由和 permute。', 'dispatch。', 'expert 计算。', 'combine 和 unpermute。', '反向。', '权重的梯度。', '追问：']);
+  await order('compare', ['在图上看。', 'dispatch 和 combine。', '最忙的卡。', '容量因子取 1。', '怎样缓解。', '追问：']);
+  await order('a2a-heavy', ['先分清是带宽还是等人。', '少发。', '藏起来。', '换通信库。', '减不均衡。', '改模型。', '追问：']);
+  await order('handwrite', ['代码。', '要点。', '易错。', '反向。', '怎样验证。']);
   for (const s of ['h = 7168', 'k = 8']) await tex(q('calc').locator('.qi__q'), s);
-  await has('calc', '一次 all-to-all。', ['就是 14 KiB（1 KiB 是 1,024 字节）', '字节，110.25 KiB（本页算的）'], ['7168\\times2 = 14336', '8\\times14336\\times63/64 = 112896']);
-  await has('calc', '一层一步四次。', ['字节，正好 441 KiB', '64 张卡时是 225,792 字节，训练再乘 2', '「MoE 推理：大规模专家并行、负载均衡与 attention–FFN 分离」那一页的'], ['4\\times112896 = 451584', '2\\cdot k\\cdot 2d\\cdot(G-1)/G']);
+  await has('calc', '一次 all-to-all。', ['就是 14 KiB（1 KiB 是 1,024 字节）', '路由和 token 在哪张卡无关时，8 份里平均', '字节，110.25 KiB（本页算的）'], ['7168\\times2 = 14336', '8\\times14336\\times63/64 = 112896']);
+  await has('calc', '一层一步四次。', ['MoE 层不重算时，前向的 dispatch、combine，反向两次，共', '字节，正好 441 KiB', '64 张卡时是 225,792 字节，训练再乘 2', '「MoE 推理：大规模专家并行、负载均衡与 attention–FFN 分离」那一页的'], ['4\\times112896 = 451584', '2\\cdot k\\cdot 2d\\cdot(G-1)/G']);
   await has('calc', 'FP8 的一份。', ['2412.19437 v2 §3.3.3', '前向和反向的 combine 都留在 BF16', '2603.13606 v3 §IV-B', 'FP8 的 7,168 字节加 56 个缩放因子 224 字节，共 7,392 字节', '（低延迟模式 dispatch 的每份前面还有一个记着源 token 编号的头，本页不算）', '是 BF16 的 0.516 倍，不是正好一半'], ['8\\times7392\\times63/64 = 58212']);
-  await has('calc', '一层一步。', ['2603.13606 v3 §III-F1', '约 334 KiB，是全用 BF16 的 75.8%；不算缩放因子是 75%'], ['2\\times58212 + 2\\times112896 = 342216']);
+  await has('calc', '一层一步。', ['2603.13606 v3 §III-F1', '本页把 2412.19437 v2 §3.3.3 读成前向和反向的 dispatch 用 FP8', '约 334 KiB，是全用 BF16 的 75.8%；不算缩放因子是 75%'], ['2\\times58212 + 2\\times112896 = 342216']);
   await has('calc', '跨节点的份数。', ['最多送到 4 个节点', '（本页按 §3.2.2 算的）', '平均每个节点选 3.2 个 expert', 'expert 最多可以选到 13 个（'], ['4\\times7392 = 29568', '4\\times3.2']);
   await has('calc', '追问：', ['2026 年的 2608.28511（2 位作者，只看了摘要）', 'CE-MoE', '2B 到 31.5B', '31.5B 时它少用 33.3% 的 GPU 小时']);
   await has('steps', '放法。', ['GShard（2006.16668 v1）图 3', '2504.14960 v3 §3.2', '只要求两边的流水线并行一样'], ['E/G']);
@@ -402,10 +413,11 @@ test('every number in the five answers is there, each on its own item', async ({
   // 对比题：「在图上看」的每个数都对着图
   const cmp = q('compare');
   await expect(cmp.locator('.qi__q')).toContainText(/^对照本页「图示」一节，/);
+  await expect(cmp.locator('.qi__q')).toContainText('16 个 token 的路由偏向 e2 时（图里的打分是假设的），');
   await expect(item('compare', '在图上看。')).toHaveText(
-    '在图上看。 一共 32 份，8 个 expert 平均各 4 份，4 张卡平均各 8 份。第 ② 步每张卡发给 GPU 0 / 1 / 2 / 3 的份数是 GPU 0 2 / 4 / 1 / 1，GPU 1 2 / 3 / 1 / 2，GPU 2 1 / 4 / 1 / 2，GPU 3 1 / 3 / 2 / 2。第 ③ 步 dispatch 对角线上的 8 份留在本卡，24 份过网络，每份 14 KiB，共 336 KiB；从别的卡收得最多的是 GPU 1，11 份（154 KiB），平均每张卡 6 份。第 ④ 步每个 expert 收到 4 / 2 / 9 / 5 / 3 / 2 / 4 / 3 份，每张卡 6 / 14 / 5 / 7 份，GPU 1 要算 14 份，是平均的 1.75 倍；容量因子取 1 时容量是 4，超出的有 6 份。第 ⑤ 步 combine 的矩阵是转置，往别的卡发得最多的是 GPU 1，11 份。第 ⑥ 步 t0 的两个 expert 是 e2 和 e0，softmax 的概率是 0.437 和 0.161，归一化以后的门权重是 0.731 和 0.269。第 ⑦ 步一层一步 4 次 all-to-all，96 份过网络，1,344 KiB，平均每个 token 84 KiB。',
+    '在图上看。 一共 32 份（示意，16 个 token 的 router 打分是假设的，偏向 e2），8 个 expert 平均各 4 份，4 张卡平均各 8 份。第 ② 步每张卡发给 GPU 0 / 1 / 2 / 3 的份数是 GPU 0 2 / 4 / 1 / 1，GPU 1 2 / 3 / 1 / 2，GPU 2 1 / 4 / 1 / 2，GPU 3 1 / 3 / 2 / 2。第 ③ 步 dispatch 对角线上的 8 份留在本卡，24 份过网络，每份 14 KiB，共 336 KiB；从别的卡收得最多的是 GPU 1，11 份（154 KiB），平均每张卡 6 份。第 ④ 步每个 expert 收到 4 / 2 / 9 / 5 / 3 / 2 / 4 / 3 份，每张卡 6 / 14 / 5 / 7 份，GPU 1 要算 14 份，是平均的 1.75 倍；容量因子取 1 时容量是 4，超出的有 6 份。第 ⑤ 步 combine 的矩阵是转置，往别的卡发得最多的是 GPU 1，11 份。第 ⑥ 步 t0 的两个 expert 是 e2 和 e0，softmax 的概率是 0.437 和 0.161，归一化以后的门权重是 0.731 和 0.269。第 ⑦ 步 MoE 层不重算时一层一步 4 次 all-to-all，96 份过网络，1,344 KiB，平均每个 token 84 KiB。',
   );
-  await has('compare', 'dispatch 和 combine。', ['（GPU 1）在 combine 时发得最多', '（本页算的）', 'GPU 1 从别的卡收 11 份，平均是 6 份'], ['32\\times3/4']);
+  await has('compare', 'dispatch 和 combine。', ['（GPU 1）在 combine 时发得最多', '正好是路由和 token 在哪张卡无关时的平均', '（本页算的）', 'GPU 1 从别的卡收 11 份，平均是 6 份'], ['32\\times3/4']);
   await has('compare', '最忙的卡。', ['GPU 1 要算 14 份（e2 的 9 份加 e3 的 5 份）', `（见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页）`, '2412.19437 v2 §2.1.2']);
   await has('compare', '容量因子取 1。', ['和「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页一样', 'e2 留下 t0、t1、t4、t6，丢掉 t8、t12 的第一选择和 t9、t11、t15 的第二选择', 'e3 留下 t2、t9、t14 的第一选择和 t3 的第二选择，丢掉 t5 的第二选择（本页的测试逐个核对）', 'GPU 1 只算 8 份，要发的份少了 6 份，过网络的从 24 份降到 19 份（t5 的那一份本来就留在本卡）', 't8、t12 只剩第二选择'], ['C = \\lceil 1\\times2\\times16/8\\rceil = 4']);
   await has('compare', '怎样缓解。', [
@@ -458,6 +470,12 @@ test('the prose, the callout, the notation, the overview and the 测试 paragrap
     'all-to-all 这个原语见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。',
     '第 ③ 步的矩阵行是发、列是收，对角线上的 8 份留在本卡，24 份过网络；第 ④ 步 GPU 1 要算 14 份，是平均的 1.75 倍，别的卡等它；第 ⑤ 步的矩阵是第 ③ 步的转置；第 ⑦ 步的矩阵和第 ③ 步一样',
     'DeepSeek-V3 的设定下按 BF16 是一次 112,896 字节、一层一步 451,584 字节（计算题）',
+    '训练时反向还要再来两次，MoE 层不重算时一层一步四次。',
+    '（GPU 0 放 e0 和 e1，GPU 1 放 e2 和 e3，依此类推）、16 个 token（GPU 0 上是 t0 到 t3，GPU 1 上是 t4 到 t7，依此类推）',
+    '和本页「手撕」一节里做这一步的一两行代码一起高亮',
+    'token 平均分在各卡上、路由和 token 在哪张卡无关时，一份落在本卡的概率是',
+    '训练时 MoE 层不重算的话一层一步四次；',
+    '和 _split（按份数矩阵的一行切块），文件开头还有 expert_gpu、token_gpu。文件后面还有不切分的同一层 moe_forward_dense、按定义数份数矩阵的 send_counts、wire_copies、',
     '（2412.19437 v2 §3.2.2）',
     'GShard 把 token 分成组、每组各自排队（2006.16668 v1 §2.2），2504.14960 v3 §3.3 说按整条序列丢和按子序列丢两种都可以，它默认按子序列丢',
     '2412.19437 v2 §2.1.2 说 DeepSeek-V3 训练和推理都不丢 token',
@@ -475,18 +493,18 @@ test('the prose, the callout, the notation, the overview and the 测试 paragrap
   expect(first.startsWith('记号。')).toBe(true);
   const note = page.locator('.prose p', { hasText: '记号。' });
   await expect(note).toHaveCount(1);
-  await expect(note.locator(ANN)).toHaveText(['G', 'E', 'k', 'e', '\\lfloor e/(E/G)\\rfloor', 'h', 's', 'b', 'sb', 'C', '\\text{cf}', 'd', 'T', 'T', 's', 'd', 'd', 'B', 'f', 'N', 'N', 'K', 'k', 'k', 's', 'k', 's', 'E_i', 'i', 'N', 'k', 'G', 'G', 'G', 'C', 'h', 'd', 'G']);
-  for (const t of ['1 KiB 是 1,024 字节', '（2412.19437 v2 也写', '「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页的', '是分成的段数', 'reshard_after_forward 重新切到的小组的卡数', '是 recursive doubling 的步号', '「上下文并行：Ring Attention、Ulysses 与因果负载均衡」那一页的', '「MHA / MQA / GQA / MLA」那一页的', 'GShard（2006.16668 v1）的', '「FFN 与 GLU 变体（SwiGLU）」那一页的', '是 router 的打分', '它的代码里', '是 ring 的第几轮', '是 ring 的步号', '是 2405.07719 v5 说的 GQA 组数', '表示 KV head 数'])
+  await expect(note.locator(ANN)).toHaveText(['G', 'E', 'k', 'e', '\\lfloor e/(E/G)\\rfloor', 'i', 'j', 'r', 'i', 'j', 'h', 's', 'b', 'sb', 'C', '\\text{cf}', 'd', 'T', 'T', 's', 'd', 'd', 'B', 'f', 's', 'N', 's', 'b', 'N', 'K', 'G', 'k', 'k', 's', 'k', 's', 'E_i', 'i', 'N', 'k', 'G', 'G', 'G', 'C', 'h', 'd', 'G', 'C']);
+  for (const t of ['1 KiB 是 1,024 字节', '（2412.19437 v2 也写', '「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页的', '是分成的段数', 'reshard_after_forward 重新切到的小组的卡数', '是 recursive doubling 的步号', '「上下文并行：Ring Attention、Ulysses 与因果负载均衡」那一页的', '「MHA / MQA / GQA / MLA」那一页的', 'GShard（2006.16668 v1）的', '「FFN 与 GLU 变体（SwiGLU）」那一页的', '是 router 的打分', '它的代码里', '是 ring 的第几轮', '是 ring 的步号', '是 USP 论文说的 GQA 组数', '表示 KV head 数', '是卡的编号（从 0 起），第', '张卡发给第', '是最忙的那张卡。', '是 router 的打分，', '是按负载调的偏置。', '是细粒度（granularity）。', '表示训练的算力。'])
     await expect(note, t).toContainText(t);
   // 测试那一段说的都是 test_expert_parallel.py 核对过的
   const tests = article.locator('p', { hasText: '测试（solutions/distributed/test_expert_parallel.py' });
   await expect(tests).toHaveCount(1);
-  for (const t of ['在 torch 2.12.0 和 2.15.0 上跑过', '不丢和容量因子 0.5、1、1.25 时都和不切分的层逐位一样（整数值的数据）', '容量的 4、160、5，图里丢掉的 6 份逐个对上', '图的容量因子取 1 时 GPU 1 只算 8 份、过网络 19 份', '（实测最大', '计算题的 112,896、451,584、58,212、342,216 字节，0.516、75.8%、75%、334 KiB', 'solutions/inference/moe_inference.py 的 a2a_bytes_per_token（按文件路径读）的前向两次对得上，经 InfiniBand 最多 29,568 字节', '本页「手撕」题里的代码在 1、2、4、8 张卡上和不切分的层逐位一样', '的 32 个读数逐个对上'])
+  for (const t of ['在 torch 2.12.0 和 2.15.0 上跑过', '不丢和容量因子 0.5、1、1.25 时都和不切分的层逐位一样（整数值的数据）', '容量的 4、160、5，图里丢掉的 6 份逐个对上', '图的容量因子取 1 时 GPU 1 只算 8 份、过网络 19 份', '（实测最大', '计算题的 112,896、451,584、58,212、342,216 字节，0.516、75.8%、75%、334 KiB', 'solutions/inference/moe_inference.py 的 a2a_bytes_per_token（按文件路径读）的前向两次对得上，经 InfiniBand 最多 29,568 字节', '本页「手撕」题里的代码在 1、2、4、8 张卡上和不切分的层逐位一样', '的 32 个读数逐个对上', '前向、反向的四次 all-to-all（解法里不重算）的份数矩阵依次是', 'torch 的 all_to_all_single 和 all_to_all 只用 inspect 读（参数和默认值、两个实验性的说明、', 'grouped_mm 的文档也这样读，不建进程组'])
     await expect(tests, t).toContainText(t);
   for (const s of ['10^{-13}', '3.6\\times10^{-15}', '\\lfloor e/(E/G)\\rfloor']) await tex(tests, s);
   // 速览：三个数，五条要点
   await expect(page.locator('#overview .stat__v')).toHaveText(['4 次', '441 KiB', '1:1']);
-  for (const t of ['（2412.19437 v2 图 4）', '全按 BF16（本页算的）', '2412.19437 v2 §3.2.1 说跨节点的专家并行让计算和通信约是 1:1', 'DISPATCH(F)、DISPATCH(B)、COMBINE(F)、COMBINE(B)', '按 BF16 是一次 112,896 字节，一层一步四次 451,584 字节，正好 441 KiB', '时是 342,216 字节，是全用 BF16 的 75.8%（本页对 2412.19437 v2 §3.3.3 的读法）', '2,048 张 H800，16 路流水线并行、跨 8 个节点的 64 路专家并行、ZeRO-1 数据并行，不用张量并行', '（NVLink 160 GB/s，约是 InfiniBand 50 GB/s 的 3.2 倍）', '20 个流式多处理器', 'dispatch 在 2 到 8 个节点上不慢于 DeepEP、单节点慢约 4%，combine 在 1 到 4 个节点上慢 5% 到 12%', '（DeepEP 这时换成 NCCL 2.29 做网络后端，两边走同一套传输）'])
+  for (const t of ['（2412.19437 v2 图 4）', '全按 BF16（本页算的）', '2412.19437 v2 §3.2.1 说跨节点的专家并行让计算和通信约是 1:1', 'DISPATCH(F)、DISPATCH(B)、COMBINE(F)、COMBINE(B)', '按 BF16 是一次 112,896 字节，MoE 层不重算时一层一步四次 451,584 字节，正好 441 KiB', '路由和 token 在哪张卡无关时，每次 all-to-all', 'MoE 层不重算时一层一步共四次（', '224 字节的缩放因子，不算低延迟模式 dispatch 每份的头，2603.13606 v3 §IV-B）', 'combine 在 1 到 4 个节点上慢 5% 到 12%、8 个节点时持平（NCCL EP 报的是主机上调 C 接口的时间，DeepEP 报的是 GPU 上 kernel 的时间）；高吞吐模式还没有测', 'MoE 层不重算时，训练时每层每步的 all-to-all', '（GShard，2006.16668 v1 图 3）', '2504.14960 v3 §3.1.2 把它们分成 token dispatching、expert computation 和 token restore 三个阶段', '用的是 All-to-All-V（§3.3）', 'torch 2.12.0 和 2.15.0 带自动求导的 all_to_all_single 在反向时把两组 split sizes 对调', '每个 token 最多送到 4 个节点，先经 InfiniBand 送到目标节点上同号的卡', '它不丢 token（§2.1.2）', 'MoE 层不重算时一层一步四次。每个 token 每次发出 k 份隐状态，路由和 token 在哪张卡无关时平均 (G − 1)/G 份过网络', '时是 342,216 字节，是全用 BF16 的 75.8%（本页对 2412.19437 v2 §3.3.3 的读法）', '2,048 张 H800，16 路流水线并行、跨 8 个节点的 64 路专家并行、ZeRO-1 数据并行，不用张量并行', '（NVLink 160 GB/s，约是 InfiniBand 50 GB/s 的 3.2 倍）', '20 个流式多处理器', 'dispatch 在 2 到 8 个节点上不慢于 DeepEP、单节点慢约 4%，combine 在 1 到 4 个节点上慢 5% 到 12%', '（DeepEP 这时换成 NCCL 2.29 做网络后端，两边走同一套传输）'])
     await expect(page.locator('#overview'), t).toContainText(t);
   // 2026 年 6 月以后的论文只在答案的追问里，速览、正文（含说明框）和图里都没有
   for (const id of WINDOW) {
@@ -525,16 +543,18 @@ test('the glossary EP points here, the MoE pages and collectives-ddp point here,
     await expect(page.locator('#related a[href$="distributed/expert-parallel/"]'), p).toHaveCount(rel);
   }
   // 本页的「记号」点名的四页，它们的「记号」也说了本页的 E、k（collectives-ddp、zero-fsdp 还说了 s，context-parallel 还说了 G）
-  for (const [p, texts] of [
-    ['distributed/collectives-ddp/', ['是 expert 数，', '是每个 token 选的 expert 数，', '是序列长度）']],
-    ['distributed/activation-recompute/', ['是每个 token 选的 expert 数）']],
-    ['distributed/zero-fsdp/', ['是每个 token 选的 expert 数，', '表示序列长度；']],
-    ['distributed/context-parallel/', ['是每个 token 选的 expert 数，', '是专家并行的卡数。']],
+  // 字母也按顺序钉住（前后各带一个邻居）：zero-fsdp 的在它自己的 spec 里按整串核对
+  for (const [p, texts, letters] of [
+    ['distributed/collectives-ddp/', ['是 expert 数，', '是每个 token 选的 expert 数，', '是序列长度）'], '|i|E|k|s|p|'],
+    ['distributed/activation-recompute/', ['是每个 token 选的 expert 数）'], '|k|k|g(n)|'],
+    ['distributed/zero-fsdp/', ['是每个 token 选的 expert 数，', '表示序列长度；'], null],
+    ['distributed/context-parallel/', ['是每个 token 选的 expert 数，', '是专家并行的卡数。'], '|c|r|k|G|'],
   ] as const) {
     await page.goto(p);
     const note = page.locator('.prose p').filter({ hasText: `${TITLE}的` });
     await expect(note, p).toHaveCount(1);
     for (const t of texts) await expect(note, `${p} ${t}`).toContainText(t);
+    if (letters) expect(`|${(await note.locator(ANN).allTextContents()).join('|')}|`, p).toContain(letters);
   }
   await page.goto('distributed/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));

@@ -20,7 +20,7 @@ export const EA_CF = 1;
 /** 第 ⑥ 步拿来说明门权重的 token */
 export const EA_FEAT = 0;
 
-/** 16 个 token 对 8 个 expert 的 router logits（示意）：第一选择 1.6 到 2.3，第二选择 1.0 到 1.2，别的不超过 0.6 */
+/** 16 个 token 对 8 个 expert 的 router logits（示意）：第一选择 1.6 到 2.3，第二选择 0.9 到 1.2，别的不超过 0.6 */
 export const EA_LOGITS: readonly (readonly number[])[] = [
   [1.0, 0.2, 2.0, 0.5, -0.3, 0.1, 0.4, -0.5],
   [-0.2, -0.4, 1.6, -0.5, 1.1, -0.2, -0.5, 0.0],
@@ -306,9 +306,14 @@ export interface EaxSeg {
   x: number;
   w: number;
 }
+/** GPU 的编号：0 到 3 的整数，不是就抛错（段、矩阵的行和列共用） */
+function eaxGpu(g: number): number {
+  if (!(Number.isInteger(g) && g >= 0 && g < EA_G)) throw new Error(`a GPU in [0, ${EA_G - 1}], got ${g}`);
+  return g;
+}
 /** GPU g 按目的卡排好的段：份数是 0 的不画，每段 n · UNIT − SGAP 宽 */
 export function eaxSegs(g: number, send: readonly (readonly number[])[]): EaxSeg[] {
-  if (!(Number.isInteger(g) && g >= 0 && g < EA_G)) throw new Error(`a GPU in [0, ${EA_G - 1}], got ${g}`);
+  eaxGpu(g);
   const out: EaxSeg[] = [];
   let cum = 0;
   send[g].forEach((n, dst) => {
@@ -318,8 +323,9 @@ export function eaxSegs(g: number, send: readonly (readonly number[])[]): EaxSeg
   });
   return out;
 }
-export const eaxMatX = (j: number): number => EAX.MX + j * EAX.MSTEP;
-export const eaxMatY = (i: number): number => EAX.MY + i * EAX.MYSTEP;
+/** 份数矩阵第 j 列的左边、第 i 行的上边 */
+export const eaxMatX = (j: number): number => EAX.MX + eaxGpu(j) * EAX.MSTEP;
+export const eaxMatY = (i: number): number => EAX.MY + eaxGpu(i) * EAX.MYSTEP;
 /** expert e 那根柱的左边 */
 export function eaxBarX(e: number): number {
   return EAX.EX + eaGpuOf(e) * EAX.ESTEP + (e % EA_EPG) * EAX.EPAIR;

@@ -2711,11 +2711,11 @@ html[data-hl-active]:not(:has(.amx__set--mask[data-hl-on])) .viz-svg .amx__pair-
 /* ---------- PipelineExplorer（pipeline-parallel 的 Explorable；调度、模拟和几何在 src/lib/pipeline-schedule.ts） ---------- */
 /* p 条泳道，每条是一级；方块的颜色：前向主色、反向（ZB-H1 里是 B）绿、W 紫、空闲淡灰；交错时第二个 chunk 的方块淡一些 */
 /* 方块和图例的色块自己接指针，只接内部（pointer-events: fill），描边不算，所以接指针的地方就是看得见的那一块；点亮时描 1.5px 的 --link-hl */
-/* 图例的名字不接指针，点亮别的 key 时变淡 */
+/* 图例的名字不接指针，点亮别的 key 时变淡；方块里的 micro-batch 编号用 --on-accent（前向、反向、W 三种填色上的对比度见 tests/unit/contrast.test.ts），只写在放得下的方块里 */
 .viz-svg .psx__title, .viz-svg .psx__lane, .viz-svg .psx__name { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
 .viz-svg .psx__lane { font-size: 9px; fill: var(--text-2); }
 .viz-svg .psx__tick { font-family: var(--font-sans); font-size: 9px; fill: var(--text-2); }
-.viz-svg .psx__mb { font-family: var(--font-sans); font-size: 8px; fill: var(--surface); }
+.viz-svg .psx__mb { font-family: var(--font-sans); font-size: 8px; fill: var(--on-accent); }
 .viz-svg .psx__title, .viz-svg .psx__lane, .viz-svg .psx__name, .viz-svg .psx__tick, .viz-svg .psx__mb, .viz-svg .psx__axis { pointer-events: none; }
 .psx__axis { stroke: var(--border); stroke-width: 1; }
 .psx__act, .psx__chip { stroke: var(--surface); stroke-width: 0.5; }
@@ -2772,7 +2772,7 @@ html[data-hl-active]:not(:has(.crx__set--skip[data-hl-on])) .viz-svg :is(.crx__p
 .crx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
 
 /* ---------- EpA2aStepper（expert-parallel 的分步图；数据和几何在 src/lib/ep-a2a.ts） ---------- */
-/* 颜色都是 expert 所在的卡：GPU 0 灰、GPU 1 主色、GPU 2 绿、GPU 3 紫，都按 0.35 的不透明度填，格里的字用正文色；虚线框是留在本卡、不过网络的份；输出的格子不分卡，用浅底 */
+/* 颜色都是 expert 所在的卡：GPU 0 灰、GPU 1 主色、GPU 2 绿、GPU 3 紫，GPU 3 按 0.55 的不透明度填（0.35 时和 GPU 1 的主色太近），别的按 0.35，格里的字用正文色；虚线框是留在本卡、不过网络的份；输出的格子不分卡，用 --surface-2 的底 */
 /* 看得见的格子、段、柱和字都不接指针；接指针的是每个格子上面一样大的透明矩形（eax__hit），点亮时格子描 2px 的 --link-hl，透明矩形不描边，描边宽也是 0（pointer-events: all 时描边那一圈也接指针） */
 .viz-svg .eax__gpu, .viz-svg .eax__title, .viz-svg .eax__name { font-family: var(--font-sans); font-size: 9px; fill: var(--text); }
 .viz-svg .eax__label, .viz-svg .eax__glabel { font-family: var(--font-sans); font-size: 8.5px; fill: var(--text); }
@@ -2784,7 +2784,7 @@ html[data-hl-active]:not(:has(.crx__set--skip[data-hl-on])) .viz-svg :is(.crx__p
 .eax__c0 { fill: var(--viz-muted); fill-opacity: 0.35; }
 .eax__c1 { fill: var(--accent); fill-opacity: 0.35; }
 .eax__c2 { fill: var(--ok); fill-opacity: 0.35; }
-.eax__c3 { fill: var(--viz-latent); fill-opacity: 0.35; }
+.eax__c3 { fill: var(--viz-latent); fill-opacity: 0.55; }
 .eax__cell, .eax__seg, .eax__mcell, .eax__bar { stroke: var(--text-2); stroke-width: 0.5; }
 .eax__cell--local, .eax__seg--local, .eax__mcell--local, .eax__chip { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 2; }
 .eax__chip { fill: none; }

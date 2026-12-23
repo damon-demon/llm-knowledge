@@ -253,7 +253,7 @@ def ulysses_attention(q, k, v, n, causal=True, log=None):
     if a_kv % n and n % a_kv:
         raise ValueError(f'the KV heads and the GPU count must divide one another, got {a_kv} KV heads on {int(n)} GPUs')
     if a_kv % n:
-        # GQA、MQA：K、V 的 head 不够分，每个复制 n/a_kv 份，GPU i 拿到它那几个 query head 要用的那一个（本页推的）
+        # GQA、MQA：K、V 的 head 不够分，每个复制 n/a_kv 份，GPU r 拿到它那几个 query head 要用的那一个（本页推的）
         k, v = np.repeat(k, n // a_kv, axis=0), np.repeat(v, n // a_kv, axis=0)
     s = q.shape[1]
     _check_seq(s, n)

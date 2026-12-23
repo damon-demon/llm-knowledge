@@ -1,9 +1,10 @@
 """expert_parallel.py 的测试：路由（softmax 取最大的 k 个、一样大时取编号小的、在这 k 个上归一化）和放法（expert e 在 GPU ⌊e/(E/G)⌋，token t 在 GPU ⌊t/(T/G)⌋）；
 permute 的份数矩阵和按定义数的一样，排好的顺序是目的卡、token、第几选择；all_to_all 是块的转置，做两次回到原样；
-专家并行的前向在 1、2、4、8 张卡上和不切分的层逐位一样（整数值的数据，不丢和容量因子 0.5、1、1.25 都一样），任意的浮点数据差在 1e-13 以内；
-容量按「MoE 基础」那一页的规则丢（图里的 6 份逐个核对），反向的 dx、router 打分和 expert 权重的梯度和 torch 2.12.0、2.15.0 的自动求导（float64）对得上，
-前向两次、反向两次 all-to-all 的份数矩阵依次是 send、它的转置、send、它的转置；字节数和计算题里的数，和 solutions/inference/moe_inference.py 的 a2a_bytes_per_token 对得上；
-torch 的 all_to_all_single 只用 inspect 读（不建进程组）；守卫的两侧，不改调用者的输入；图的孪生和 src/lib/ep-a2a.ts、tests/unit/ep-a2a.test.tsx 的读数逐个对上，守卫和错误信息一样。"""
+专家并行的前向在 1、2、4、8 张卡（E = 4、8、16，k = 1、2、4、8）上和不切分的层逐位一样（整数值的数据，不丢和容量因子 0.5、1、1.25 都一样），
+任意的浮点数据差在 1e-13 以内；容量按「MoE 基础」那一页的规则丢（图里的 6 份逐个核对，图的容量因子取 1 时 GPU 1 只算 8 份、过网络 19 份），
+反向的 dx、router 打分和 expert 权重的梯度在 1、2、4、8 张卡、不丢和容量因子 1 时和 torch 2.12.0、2.15.0 的自动求导（float64）对得上（实测最大 3.6e-15），
+没选中的打分梯度是 0，前向两次、反向两次 all-to-all 的份数矩阵依次是 send、它的转置、send、它的转置；字节数和计算题里的数，
+和 solutions/inference/moe_inference.py 的 a2a_bytes_per_token 对得上；torch 的 all_to_all_single、all_to_all 和 grouped_mm 只用 inspect 读（不建进程组）；守卫的两侧，不改调用者的输入；图的孪生和 src/lib/ep-a2a.ts、tests/unit/ep-a2a.test.tsx 的读数逐个对上，守卫和错误信息一样。"""
 import copy
 import importlib.util
 import inspect
@@ -259,6 +260,11 @@ def test_torch_all_to_all_single_is_read_with_inspect_only():
     assert [p[n].default for n in ('output_split_sizes', 'input_split_sizes', 'group', 'async_op')] == [None, None, None, False]
     assert list(inspect.signature(dist.all_to_all).parameters) == ['output_tensor_list', 'input_tensor_list', 'group', 'async_op']
     assert '`all_to_all_single` is experimental and subject to change' in dist.all_to_all_single.__doc__
+    assert '`all_to_all` is experimental and subject to change' in dist.all_to_all.__doc__
+    # grouped_mm 的文档：分组的矩阵乘，各个 expert 的权重形状一样、token 数可以不一样，目前要 SM ≥ 80 的 CUDA 卡上的 BF16
+    doc = ' '.join(torch.nn.functional.grouped_mm.__doc__.split())
+    assert 'Computes a grouped matrix multiply that shares weight shapes across experts but allows jagged token counts per expert, which is common in Mixture-of-Experts (MoE) layers.' in doc
+    assert 'Inputs are currently expected to be ``torch.bfloat16`` values on CUDA devices with :math:`SM \\ge 80`.' in doc
     src = inspect.getsource(dnf._AlltoAllSingle)
     assert 'ctx.output_split_sizes = input_split_sizes' in src and 'ctx.input_split_sizes = output_split_sizes' in src
     back = src[src.index('def backward'):]
@@ -270,9 +276,9 @@ def test_byte_counts_and_the_calc_answer():
     # 一次 all-to-all，BF16，DeepSeek-V3 的 k = 8、hidden 7168、64 路专家并行：8 × 14336 × 63/64
     one = a2a_bytes_per_token(8, 64, 2 * 7168)
     assert one == 112896 and one / 1024 == Fraction(441, 4)
-    # 一层每步四次：451,584 字节 = 441 KiB
+    # MoE 层不重算时一层每步四次：451,584 字节 = 441 KiB
     assert training_bytes_per_token(8, 64, 7168) == 4 * one == 451584 == 441 * 1024
-    # FP8 每份 7,168 字节加 56 个 FP32 缩放因子（224 字节）：一次 58,212 字节，是 BF16 的 0.516 倍
+    # FP8 每份 7,168 字节加 56 个 FP32 缩放因子（224 字节），不算低延迟模式 dispatch 每份的头：一次 58,212 字节，是 BF16 的 0.516 倍
     assert 224 == 7168 // 128 * 4
     fp8 = a2a_bytes_per_token(8, 64, 7168 + 224)
     assert fp8 == 58212 and f'{float(fp8 / one):.3f}' == '0.516'
@@ -291,7 +297,7 @@ def test_byte_counts_and_the_calc_answer():
     for k, g in ((8, 64), (8, 8), (4, 8), (2, 4), (8, 1)):
         assert mi.a2a_bytes_per_token(k, g) == 2 * a2a_bytes_per_token(k, g, 2 * 7168)
     assert mi.a2a_bytes_per_token(8, 64) == 225792 and mi.a2a_bytes_per_token(8, 8) == 200704
-    # 图：16 个 token 各 2 份、4 张卡，过网络 24 份，正好是均匀时的 32 × 3/4；一次 336 KiB，四次 1,344 KiB，每个 token 84 KiB
+    # 图：16 个 token 各 2 份、4 张卡，过网络 24 份，正好是路由和 token 在哪张卡无关时的平均 32 × 3/4；一次 336 KiB，四次 1,344 KiB，每个 token 84 KiB
     assert 16 * a2a_bytes_per_token(2, 4, 1) == 24
     assert 24 * 14336 == 336 * 1024 and 4 * 24 * 14336 / 16 == 84 * 1024
 

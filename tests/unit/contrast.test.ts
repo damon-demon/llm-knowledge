@@ -36,14 +36,18 @@ const PAIRS: [string, string, string?][] = [
   ['--accent', '--accent-soft', '--bg'],
   ['--warn-text', '--bg'],
 ];
+// 同一个前景还写在别的不透明填色上：PipelineExplorer 方块里的 micro-batch 编号（psx__mb）写在前向（主色）、反向（--ok）和 W（--viz-latent）的方块上，
+// 和 --on-accent 在 --accent 上的那一对一起查（不另加测试）
+const ALSO: Record<string, string[]> = { '--on-accent --accent': ['--ok', '--viz-latent'] };
 
 describe('theme tokens', () => {
   const css = readFileSync('src/styles/tokens.css', 'utf8');
   for (const selector of [':root', "html[data-theme='dark']"]) {
     const t = readTokens(css, selector);
     for (const [fg, bg, base = '--surface'] of PAIRS) {
-      it(`${selector}: ${fg} on ${bg}${base === '--surface' ? '' : ` over ${base}`} is at least 4.5:1`, () => {
-        expect(contrast(t[fg], t[bg], t[base])).toBeGreaterThanOrEqual(4.5);
+      const also = ALSO[`${fg} ${bg}`] ?? [];
+      it(`${selector}: ${fg} on ${[bg, ...also].join(', ')}${base === '--surface' ? '' : ` over ${base}`} is at least 4.5:1`, () => {
+        for (const b of [bg, ...also]) expect(contrast(t[fg], t[b], t[base]), b).toBeGreaterThanOrEqual(4.5);
       });
     }
   }

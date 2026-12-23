@@ -25,8 +25,8 @@ export const RING_STEPS: StepDef[] = [
     caption: `GPU r 手里是 GPU r − 1 的 K、V。按顺序切时，这些 key 都在 GPU 1、GPU 2、GPU 3 的 query 前面，各是 4 个整块；GPU 0 拿到的是 GPU 3 的第 ${crChunks('contig', CR_N - 1).join('、')} 块，全在上三角，这一轮没有要算的。头尾配对时每卡 2 个整块、2 个不用算。`,
   },
   {
-    title: '④ 第 3 轮：空等的卡多了一张',
-    caption: '按顺序切时 GPU 0、GPU 1 拿到的 key 都在自己的 query 后面，空等；GPU 2、GPU 3 各算 4 个整块。每一轮要等最慢的卡算完（2311.09431 v1 §1），所以按顺序切每轮都是 4 个整块的时间，头尾配对每卡仍是 2 个。',
+    title: '④ 第 3 轮：按顺序切时空等的卡多了一张',
+    caption: '按顺序切时 GPU 0、GPU 1 拿到的 key 都在自己的 query 后面，空等；GPU 2、GPU 3 各算 4 个整块。每一轮要等最慢的卡算完（2311.09431 v1 §1），所以按顺序切从第 2 轮起每轮都要 4 个整块的时间，头尾配对每轮仍是 2 个。',
   },
   {
     title: `⑤ 第 ${CR_N} 轮：传了 ${CR_N - 1} 次，算完`,
@@ -97,7 +97,7 @@ function shapesOf(kind: CrKind, step: number): Shape[] {
 
 /**
  * 第 step 步：左右两张 8 × 8 的块网格（行 query 块 q，列 key 块 k），格子的颜色是这一行的 query 所在的卡；下面每卡一根条，是到这一步累计的计算量。
- * 联动 key：full、diag、skip，各是两张网格里那一种块（和条里的那一段）、它们接指针的透明形状、一行读数；ring 是「手里的 K、V 来自哪张卡」那一行读数。
+ * 联动 key：full、diag、skip，各是两张网格里那一种块（full、diag 还有条里的那一段）、它们接指针的透明形状、一行读数；ring 是「手里的 K、V 来自哪张卡」那一行读数。
  * 看得见的格子和条不接指针，每个上面叠一个和它一样大的透明形状接指针（对角块是三角形）；图例没有 key，点亮别的项时变淡。
  */
 export function RingAttnFigure({ step }: { step: number }) {
@@ -108,7 +108,7 @@ export function RingAttnFigure({ step }: { step: number }) {
   const sets = CR_KINDS.map((kind) => [kind, shapesOf(kind, step)] as const);
   return (
     <div className="crx" data-step={step}>
-      <Board width={CRX.W} height={CRX.H} label={`Ring Attention 第 ${step + 1} 步，${RING_STEPS[step].title}；每卡累计的计算量，按顺序切 ${rd['work-c']}，头尾配对 ${rd['work-h']}`}>
+      <Board width={CRX.W} height={CRX.H} label={`Ring Attention 第 ${step + 1} 步，${RING_STEPS[step].title}；每卡${step === 0 ? '一共' : '累计'}的计算量（对角块记 1/2），按顺序切 ${rd['work-c']}，头尾配对 ${rd['work-h']}；每轮等最忙的卡，共 ${rd['time-c']}\u00a0块和 ${rd['time-h']}\u00a0块的时间`}>
         {CR_LAYOUTS.map((l, li) => (
           <g key={l} className="crx__frame">
             <text className="crx__title" x={CRX.GX[li] + (CHUNKS * CRX.C) / 2} y={CRX.TITLE_Y} textAnchor="middle">
@@ -190,7 +190,7 @@ export function RingAttnFigure({ step }: { step: number }) {
         {step === 0 ? (
           <>
             <p className="crx__row-read" data-hl="ring">
-              {`每卡先只有自己那两块的 K、V；之后每轮发给下一张卡（GPU ${CR_N - 1} 发给 GPU 0），${CR_N}\u00a0轮传 ${CR_N - 1}\u00a0次`}
+              {`每卡先只有自己那两块的 K、V；之后每轮发给下一张卡（GPU\u00a0${CR_N - 1} 发给 GPU\u00a00），${CR_N}\u00a0轮传 ${CR_N - 1}\u00a0次`}
             </p>
             <p className="crx__row-read" data-hl="full">
               {'整块（k < q）一共：按顺序切 '}
@@ -214,7 +214,7 @@ export function RingAttnFigure({ step }: { step: number }) {
         ) : (
           <>
             <p className="crx__row-read" data-hl="ring">
-              {`第 ${step} 轮，GPU 0 到 GPU ${CR_N - 1} 手里的 K、V 来自 GPU `}
+              {`第 ${step}\u00a0轮，GPU\u00a00 到 GPU\u00a0${CR_N - 1} 手里的 K、V 来自 GPU\u00a0`}
               <b data-v="src">{rd.src}</b>
             </p>
             <p className="crx__row-read" data-hl="full">
@@ -250,7 +250,7 @@ export function RingAttnFigure({ step }: { step: number }) {
           <b data-v="work-c">{rd['work-c']}</b>
           {'，头尾配对 '}
           <b data-v="work-h">{rd['work-h']}</b>
-          {step === 0 ? `；每轮等最忙的卡，${CR_N}\u00a0轮要 ` : '；每轮等最忙的卡，到这一轮共 '}
+          {step === 0 ? `；每轮等最忙的卡，${CR_N}\u00a0轮要 ` : '；每轮等最忙的卡，共 '}
           <b data-v="time-c">{rd['time-c']}</b>
           {'\u00a0块和 '}
           <b data-v="time-h">{rd['time-h']}</b>
@@ -258,7 +258,7 @@ export function RingAttnFigure({ step }: { step: number }) {
         </p>
       </div>
       <p className="crx__note">
-        {`示意：${CR_N} 张卡、序列切成 ${CHUNKS} 块，每格是一块 query 对一块 key 的分数，行号旁的色块是这一行的 query 在哪张卡上，格子和条的颜色同它。块数都是数出来的；对角块记半块、每轮的时间按最忙的卡算是本页的规则（块里有 c 个 token 时对角块要算 c(c + 1)/2 个分数，c 大时约一半）。`}
+        {`示意：${CR_N} 张卡、序列切成 ${CHUNKS} 块，每格是一块 query 对一块 key 的分数，行号旁的色块是这一行的 query 在哪张卡上，要算的格子和条的颜色同它。每根条前一段是整块（每块记 1），后面淡一些的一段是对角块（每块记 1/2）。块数都是数出来的；对角块记半块、每轮的时间按最忙的卡算是本页的规则（块里有 c 个 token 时对角块要算 c(c + 1)/2 个分数，c 大时约一半）。时间只数计算、不算传输（第 2 步说了传输藏得住的条件）。图里只有 Ring Attention：Llama 3 先 all-gather K、V，不绕环；Ulysses 和 Striped Attention 都不在图里。`}
       </p>
     </div>
   );

@@ -116,7 +116,7 @@ def one_f_one_b(p, m, split=False):
 
 
 def interleaved(p, m, v=2):
-    # @step:3 交错 1F1B 每张卡 v 个 chunk，第 r 级先做 2(p − r − 1) + (v − 1)p 个前向，然后一个前向、一个反向交替；前向每 p 个 micro-batch 换一个 chunk，反向的 chunk 倒过来
+    # @step:3 交错 1F1B 每张卡 v 个 chunk，第 r 级先做 min(vm, 2(p − r − 1) + (v − 1)p) 个前向，然后一个前向、一个反向交替；前向每 p 个 micro-batch 换一个 chunk，反向的 chunk 倒过来
     _check_pm(p, m)
     _check_inter(p, m, v)
 

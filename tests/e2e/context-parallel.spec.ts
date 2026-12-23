@@ -13,7 +13,7 @@ const LINES = {
   diag: 'o_b, l_b = block_attention(*args, qp, pos[src][kb])',
   ring: 'kv = [kv[(r - 1) % n] for r in range(n)]',
 } as const;
-const TITLES = ['① 两种切法：每卡两块 query', '② 第 1 轮：先算自己的 K、V', '③ 第 2 轮：按顺序切时 GPU 0 空等', '④ 第 3 轮：空等的卡多了一张', '⑤ 第 4 轮：传了 3 次，算完'] as const;
+const TITLES = ['① 两种切法：每卡两块 query', '② 第 1 轮：先算自己的 K、V', '③ 第 2 轮：按顺序切时 GPU 0 空等', '④ 第 3 轮：按顺序切时空等的卡多了一张', '⑤ 第 4 轮：传了 3 次，算完'] as const;
 /** 每一步的读数（和 src/lib/cp-ring.ts 的 crReadouts、单元测试的表一样） */
 const READS: Record<string, string>[] = [
   { 'full-c-sum': '1 / 5 / 9 / 13', 'full-h-sum': '7 / 7 / 7 / 7', 'diag-c-sum': '2 / 2 / 2 / 2', 'diag-h-sum': '2 / 2 / 2 / 2', 'skip-c-sum': '13 / 9 / 5 / 1', 'skip-h-sum': '7 / 7 / 7 / 7', 'work-c': '2 / 6 / 10 / 14', 'work-h': '8 / 8 / 8 / 8', 'time-c': '14', 'time-h': '8' },
@@ -104,7 +104,9 @@ test('the stepper walks the totals and the ring’s four rounds: counter, data-s
     await expect(fig.locator('.viz-stepper__title'), `${s}`).toHaveText(TITLES[s]);
     await expect(fig.locator('.crx'), `${s}`).toHaveAttribute('data-step', String(s));
     const rd = READS[s];
-    await expect(fig.locator('.crx svg'), `${s}`).toHaveAttribute('aria-label', `Ring Attention 第 ${s + 1} 步，${TITLES[s]}；每卡累计的计算量，按顺序切 ${rd['work-c']}，头尾配对 ${rd['work-h']}`);
+    await expect(fig.locator('.crx svg'), `${s}`).toHaveAttribute('aria-label', `Ring Attention 第 ${s + 1} 步，${TITLES[s]}；每卡${s === 0 ? '一共' : '累计'}的计算量（对角块记 1/2），按顺序切 ${rd['work-c']}，头尾配对 ${rd['work-h']}；每轮等最忙的卡，共 ${rd['time-c']}\u00a0块和 ${rd['time-h']}\u00a0块的时间`);
+    // 「GPU」和它的号、轮数和「轮」之间是不断行的空格（手机上不拆开）
+    if (s > 0) expect(await fig.locator('.crx__row-read[data-hl="ring"]').textContent(), `${s}`).toBe(`第 ${s}\u00a0轮，GPU\u00a00 到 GPU\u00a03 手里的 K、V 来自 GPU\u00a0${rd.src}`);
     for (const [k, v] of Object.entries(rd)) await expect(fig.locator(`[data-v="${k}"]`), `${s} ${k}`).toHaveText(v);
     // 每张网格 64 格：28 个整块、8 个对角块、28 个不用算的块
     await expect(fig.locator('.crx__cell--full'), `${s}`).toHaveCount(56);
@@ -173,7 +175,7 @@ test('every kind of shape takes the pointer on its own visible extent and lights
       expect(await style(hits.nth(n), 'strokeWidth'), `${n}`).toBe('0px');
     }
     const hit = (kind: string, n: number) => fig.locator(`.crx__set--${kind} .crx__hit`).nth(n);
-    // 相邻两次指的 key 都不一样（触屏上再点一次同一个 key 会取消）：左边的整块、两张网格的对角块、虚线框、两种条、右边的整块
+    // 相邻两次指的 key 都不一样（触屏上再点一次同一个 key 会取消，换一步时也接着上一步的最后一个）：左边的整块、两张网格的对角块、虚线框、两种条、右边的整块
     const TARGETS = [
       ['full', hit('full', 0), 'centre'],
       ['diag', hit('diag', 0), 'lower'],
@@ -181,35 +183,44 @@ test('every kind of shape takes the pointer on its own visible extent and lights
       ['full', hit('full', 63), 'centre'],
       ['diag', hit('diag', 23), 'centre'],
       ['skip', hit('skip', 55), 'centre'],
-      ['diag', hit('diag', 15), 'lower'],
       ['full', hit('full', 28), 'centre'],
+      ['diag', hit('diag', 15), 'lower'],
     ] as const;
-    for (const [i, [kind, el, where]] of TARGETS.entries()) {
-      const at = `${scheme} ${i} ${kind}`;
-      expect(await pointAt(page, el, mobile, where), at).toBe(true);
-      await expect(fig.locator(`.crx__set--${kind}`), at).toHaveAttribute('data-hl-on', '');
-      await expect(fig.locator('.crx__set[data-hl-on]'), at).toHaveCount(1);
-      await expect(fig.locator(`.crx__row-read[data-hl="${kind}"]`), at).toHaveAttribute('data-hl-on', '');
-      await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`), at).toContainText(LINES[kind]);
-      for (const sel of ['.crx__cell', ...(kind === 'skip' ? [] : ['.crx__bar'])]) {
-        const lit = fig.locator(`.crx__set--${kind} ${sel}`).first();
-        expect(await style(lit, 'stroke'), `${at} ${sel}`).toBe(hl);
-        expect(await style(lit, 'strokeWidth'), `${at} ${sel}`).toBe('1.5px');
-        expect(await style(lit, 'strokeDasharray'), `${at} ${sel}`).toBe('none');
+    // 每一步都指一遍：从第 2 步走到第 5 步（ring 的 4 轮），再退回第 1 步（一共要算的）
+    const next = fig.getByRole('button', { name: '下一步 →' });
+    const prev = fig.getByRole('button', { name: '← 上一步' });
+    for (const [n, step] of [1, 2, 3, 4, 0].entries()) {
+      if (step === 0) for (let i = 0; i < 4; i++) await press(prev, mobile);
+      else if (n > 0) await press(next, mobile);
+      await expect(fig.locator('.viz-stepper__count'), `${scheme} ${step}`).toHaveText(`${step + 1} / 5`);
+      for (const [i, [kind, el, where]] of TARGETS.entries()) {
+        const at = `${scheme} 第 ${step + 1} 步 ${i} ${kind}`;
+        expect(await pointAt(page, el, mobile, where), at).toBe(true);
+        await expect(fig.locator(`.crx__set--${kind}`), at).toHaveAttribute('data-hl-on', '');
+        await expect(fig.locator('.crx__set[data-hl-on]'), at).toHaveCount(1);
+        await expect(fig.locator(`.crx__row-read[data-hl="${kind}"]`), at).toHaveAttribute('data-hl-on', '');
+        await expect(page.locator(`${CODE} .ac__ln[data-hl-on]`), at).toContainText(LINES[kind]);
+        for (const sel of ['.crx__cell', ...(kind === 'skip' ? [] : ['.crx__bar'])]) {
+          const lit = fig.locator(`.crx__set--${kind} ${sel}`).first();
+          expect(await style(lit, 'stroke'), `${at} ${sel}`).toBe(hl);
+          expect(await style(lit, 'strokeWidth'), `${at} ${sel}`).toBe('1.5px');
+          expect(await style(lit, 'strokeDasharray'), `${at} ${sel}`).toBe('none');
+        }
+        expect(await style(el, 'strokeWidth'), at).toBe('0px');
+        expect(await style(el, 'stroke'), at).toBe('none');
       }
-      expect(await style(el, 'strokeWidth'), at).toBe('0px');
+      // 对角块的右上半不接指针（那一半不算）
+      const diag = hit('diag', 3);
+      await diag.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      const upper = await diag.evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        return document.elementFromPoint(r.left + 0.85 * r.width, r.top + 0.15 * r.height)?.closest('.crx__set--diag') ?? null;
+      });
+      expect(upper, `${scheme} ${step}`).toBeNull();
     }
-    // 对角块的右上半不接指针（那一半不算）
-    const diag = hit('diag', 3);
-    await diag.evaluate((e) => e.scrollIntoView({ block: 'center' }));
-    const upper = await diag.evaluate((e) => {
-      const r = e.getBoundingClientRect();
-      return document.elementFromPoint(r.left + 0.85 * r.width, r.top + 0.15 * r.height)?.closest('.crx__set--diag') ?? null;
-    });
-    expect(upper, scheme).toBeNull();
     if (mobile) {
-      // 再点一次同一个整块：全部取消
-      expect(await pointAt(page, hit('full', 28), mobile), scheme).toBe(true);
+      // 再点一次同一个对角块：全部取消
+      expect(await pointAt(page, hit('diag', 15), mobile, 'lower'), scheme).toBe(true);
       await expect(page.locator('[data-hl-on]'), scheme).toHaveCount(0);
     }
   }
@@ -223,6 +234,8 @@ test('the figure fits and no label leaves the board, covers another or sits on a
   await expect(fig.locator('text.crx__title')).toHaveText(['按顺序切', '头尾配对', '每卡的计算量（整块记 1，对角块记 1/2）']);
   await expect(fig.locator('text.crx__name')).toHaveText(['GPU 0', 'GPU 1', 'GPU 2', 'GPU 3', '整块', '对角块', '不用算', '本轮在算', '之前的轮', '还没轮到', '拿到但不用算']);
   await expect(fig.locator('.crx__note')).toContainText('示意：4 张卡、序列切成 8 块，每格是一块 query 对一块 key 的分数');
+  for (const t of ['要算的格子和条的颜色同它。', '后面淡一些的一段是对角块（每块记 1/2）。', '时间只数计算、不算传输', 'Llama 3 先 all-gather K、V，不绕环；Ulysses 和 Striped Attention 都不在图里。'])
+    await expect(fig.locator('.crx__note'), t).toContainText(t);
   const next = fig.getByRole('button', { name: '下一步 →' });
   for (let s = 0; s < 5; s++) {
     if (s > 0) await next.click();
@@ -242,7 +255,7 @@ test('the code is the 手撕 of the page, the page has five questions, and every
     await expect(code, t).toContainText(t);
   await expect(code.locator('.ac__seg[data-step]')).toHaveCount(8); // 7 个 @step，加上第 1 步之前的 def 一行
   expect(await code.locator('.ac__ln[data-hl]').evaluateAll((els) => els.map((el) => el.getAttribute('data-hl')))).toEqual(['skip', 'full', 'diag', 'ring']);
-  for (const t of ['def figure_readouts', 'def _js', 'def _num', 'def _check_shards', 'def _check_heads', 'def _check_seq', 'def all_to_all', 'def ulysses_attention', 'def causal_pairs', 'def ring_kv_elements', 'def overlap_block', 'def attention(', 'class Log']) await expect(code, t).not.toContainText(t);
+  for (const t of ['def figure_readouts', 'def _js', 'def _num', 'def _check_shards', 'def _check_heads', 'def _check_seq', 'def all_to_all', 'def ulysses_attention', 'def causal_pairs', 'def ring_kv_elements', 'def overlap_block', 'def attention(', 'class Log', 'def _check_gpus', 'def _check_chunks', 'def _check_qkv', 'def _check_ring', 'def unshard', 'def ulysses_elements']) await expect(code, t).not.toContainText(t);
   await expect(page.locator('.prose h2[data-key]')).toHaveText(['直觉', '图示', '推导', '手撕']);
   await expect(page.locator('#interview .qi')).toHaveCount(5);
   for (const [type, n] of [['概念', 2], ['计算', 1], ['对比', 1], ['手撕', 1]] as const) await expect(page.locator(`#interview .qi[data-type="${type}"]`), type).toHaveCount(n);
@@ -252,19 +265,21 @@ test('the code is the 手撕 of the page, the page has five questions, and every
   const cmp = q('compare');
   await expect(cmp.locator('.qi__fig')).toHaveCount(1);
   await expect(cmp.locator('.qi__q')).toContainText(/^对照本页「图示」一节，/);
-  await has(await item(cmp, '在图上看。'), ['按顺序切每卡 1 / 5 / 9 / 13 个整块，头尾配对每卡 7 个，两种切法每卡都有 2 个对角块。', '依次是 0 / 1 / 2 / 3、3 / 0 / 1 / 2、2 / 3 / 0 / 1、1 / 2 / 3 / 0', '4 轮传 3 次', '拿到但不用算的是 4 / 0 / 0 / 0，第 4、5 步空等的卡多到 2 张、3 张', '按顺序切要 14 块的时间，头尾配对 8 块']);
+  await has(await item(cmp, '在图上看。'), ['（示意，4 张卡、8 块）', '第 3 步按顺序切时 GPU 0 拿到的 4 块都在上三角，', '按顺序切每卡 1 / 5 / 9 / 13 个整块，头尾配对每卡 7 个，两种切法每卡都有 2 个对角块。', '依次是 0 / 1 / 2 / 3、3 / 0 / 1 / 2、2 / 3 / 0 / 1、1 / 2 / 3 / 0', '4 轮传 3 次', '拿到但不用算的是 4 / 0 / 0 / 0，第 4、5 步空等的卡多到 2 张、3 张', '按顺序切要 14 块的时间，头尾配对 8 块']);
   await has(await item(cmp, 'Megatron 的序列并行。'), ['（2205.05198 v1 §4.2.2）', '一层的前向 2 次 all-gather、2 次 reduce-scatter', '本页按张量并行那一页的式子取前向的一半'], ['4\\frac{t-1}{t}sh']);
-  await has(await item(cmp, 'Ulysses。'), ['（2309.14509 v2 §3.1）', '论文 §3.2 说每条链路的量是', '（本页推的）', '正好是它的 1/8，论文说 Megatron 的是 P 倍'], ['a/N', '4sh/N', '4Nh/P', '4\\frac{N-1}{N^2}sh', 'N = t = 8', '3.5sh', '0.4375sh']);
-  await has(await item(cmp, 'Ring Attention。'), ['（2310.01889 v4 §3、算法 1）', '论文附录的代码记的是还没归一化的分子、分母和每行的最大值', '和 all-gather K、V 一样多'], ['2\\frac{N-1}{N}sh_{kv}', '1.75sh']);
+  await has(await item(cmp, 'Ulysses。'), ['（2309.14509 v2 §3.1）', '论文 §3.2 说每条链路的量是', '（本页推的）', '正好是它的 1/8，论文说 Megatron 的是', '倍。限制是 head 数'], ['a/N', '4sh/N', '4Nh/P', '4\\frac{N-1}{N^2}sh', 'N = t = 8', '3.5sh', '0.4375sh']);
+  // P 是卡数，在它写的 4Nh/P 之后单独出现两次（「P 是卡数」和「P 倍」）
+  await expect((await item(cmp, 'Ulysses。')).locator('annotation[encoding="application/x-tex"]').filter({ hasText: /^P$/ })).toHaveCount(2);
+  await has(await item(cmp, 'Ring Attention。'), ['（2310.01889 v4 §3、算法 1）', '（本页的数法：最后一轮收到的不再往下传；算法 1 的循环写的是', '轮、每轮之后都传）', '论文附录的代码记的是还没归一化的分子、分母和每行的最大值', '和 all-gather K、V 一样多'], ['2\\frac{N-1}{N}sh_{kv}', '1.75sh']);
   await has(await item(cmp, '怎么组合。'), ['2405.07719 v5 §3 把卡排成二维', 'Ulysses 是 8 次 all-to-all', 'Ring 是点对点的 4 份', '6 次 all-gather 和 4 次 reduce-scatter，共 10 份', '（2407.21783 v3 §3.3.2，见计算题）'], ['8/N']);
 
   const rm = q('ring-merge');
   await has(await item(rm, '合并。'), ['split-KV 的合并是同一个式子', 'torch 2.12.0 和 2.15.0', '代数上一样（本页推的，测试按数核对）'], ['\\mathrm{lse} = \\log(e^{\\mathrm{lse}_1} + e^{\\mathrm{lse}_2})', 'o - \\sigma(\\mathrm{lse}_b - \\mathrm{lse})(o - o_b)', '\\mathrm{lse} - \\log\\sigma(\\mathrm{lse} - \\mathrm{lse}_b)']);
   await has(await item(rm, '为什么对。'), ['2310.01889 v4 §3 说这是内层循环对 K、V 块的置换不变性', '更早的 2105.13120 v3 也沿环传 K、V，但先传 K 算出整行的分数、再传 V']);
   await has(await item(rm, '因果。'), ['算出来是 0/0', '两块这样的合并起来是 nan', '（本页的写法）'], ['(0, -\\infty)']);
-  await has(await item(rm, '藏住传输。'), ['A100 的 312 TFLOPs、NVLink 300 GB/s 时', '表里写 1.0K，再乘 6 说每卡的序列最短要 6.2K（论文没有推这个 6）', '走 12.5 GB/s 的 InfiniBand 时', '是 24,960，v4 的表 2 印的是 24.5K 和 149.5K', '每卡的块要大一倍（本页推的）'], ['4hc^2', '4ch\\beta', 'c \\ge F\\beta', 'F/B', 'c \\ge 1040']);
+  await has(await item(rm, '藏住传输。'), ['A100 的 312 TFLOPs、NVLink 300 GB/s 时', '表里写 1.0K，再乘上 6 说每卡的序列最短要 6.2K（论文没有推这个 6）', '走 12.5 GB/s 的 InfiniBand 时', '是 24,960，v4 的表 2 印的是 24.5K 和 149.5K', '每卡的块要大一倍（本页推的）'], ['4hc^2', '4ch\\beta', 'c \\ge F\\beta', 'F/B', 'c \\ge 1040']);
   await has(await item(rm, '反向。'), ['论文说反向也一样重叠', '反向总是用 all-to-all 的调用把 dK、dV 发给下一张卡（还是沿环传）']);
-  await has(await item(rm, '追问：能不能把传输放进 attention 的 kernel 里？'), ['2026 年的 2612.04363（7 位作者，只看了摘要）：摘要说，', '13 个开源 CP 库里最快的那个的 1.12、1.23、1.39 倍', '最多降了 15%（双向视频）、28%（流式视频）、35%（图像扩散）和 4% 到 17%（LLM 的 prefill）']);
+  await has(await item(rm, '追问：能不能把传输放进 attention 的 kernel 里？'), ['2026 年的 2612.04363（7 位作者，只看了摘要）：摘要说，', '在双向、流式、因果 prefill 和 chunked prefill 几种负载上，用 2、4、8 张 B200 时，', '13 个开源 CP 库里最快的那个的 1.12、1.23、1.39 倍', '最多降了 15%（双向视频）、28%（流式视频）、35%（图像扩散）和 4% 到 17%（LLM 的 prefill）']);
 
   const cc = q('causal-calc');
   await expect(cc.locator('.qi__q')).toContainText('131,072 个 token 的序列（2407.21783 v3 表 4）');
@@ -285,17 +300,20 @@ test('the code is the 手撕 of the page, the page has five questions, and every
 
   const ul = q('ulysses');
   await has(await item(ul, '为什么。'), ['2309.14509 v2 没写这个条件；2405.07719 v5 §3 说 Ulysses 的度不能超过 head 数，2310.01889 v4 §6 也说它受 head 数限制']);
-  await has(await item(ul, 'GQA、MQA。'), ['Llama 3 8B 的 KV head 是 8，Ulysses 的度最多 8', '（本页推的，测试在'], ['N/a_{kv}', 'a_{kv} = 2', 'a_{kv} = 1']);
+  await has(await item(ul, 'GQA、MQA。'), ['Llama 3 8B 的 KV head 是 8，Ulysses 的度最多 8', '（本页推的，测试在', '代价是每卡收发的 K、V 变成原来的'], ['a_{kv} = 2', 'a_{kv} = 1']);
+  // 复制的份数和收发变多的倍数都是 N/a_kv
+  await expect((await item(ul, 'GQA、MQA。')).locator('annotation[encoding="application/x-tex"]').filter({ hasText: /^N\/a_\{kv\}$/ })).toHaveCount(2);
   await has(await item(ul, '二维。'), ['Llama 3 8B 要 16 路时，Ulysses 取 8、Ring 取 2']);
   await has(await item(ul, '和张量并行。'), ['2405.07719 v5 §3 说两者冲突', '（本页推的）', '张量并行、Ulysses、Ring、ZeRO 数据并行、流水线并行', '（2407.21783 v3 §3.3.2）'], ['a/t', 'a_{kv}/t']);
-  await has(await item(ul, '通信。'), ['2309.14509 v2 §3.2', '2405.07719 v5 §4 说'], ['1/G', 'a/a_{kv}']);
-  await has(await item(ul, '追问：Ulysses 的 all-to-all 和计算能重叠吗？'), ['2026 年的 2607.01817（4 位作者，只看了摘要）：摘要说，', '比 Ulysses 快 10% 到 17.5%，比 Ring Attention 快 5% 到 14.5%，在 Wan2.2 上端到端快 6.8%', '比例超过 20% 时推荐用']);
+  await has(await item(ul, '通信。'), ['2309.14509 v2 §3.2', '2405.07719 v5 §4 说', '这是本页的读法）'], ['1/G', 'a/a_{kv}']);
+  await has(await item(ul, '追问：Ulysses 的 all-to-all 和计算能重叠吗？'), ['2026 年的 2607.01817（4 位作者，只看了摘要）：摘要说，', '比 Ulysses 快 10% 到 17.5%，比 Ring Attention 快 5% 到 14.5%，在 Wan2.2 上端到端快 6.8%', '摘要说，理论分析表明收益和通信占的比例正相关', '比例超过 20% 时推荐用']);
 
   const hw = q('handwrite');
   await expect(hw.locator('.answer__body pre')).toContainText('def ring_attention(q, k, v, n):');
   await expect(hw.locator('.answer__body pre')).toContainText('chunks = [[r, 2 * n - 1 - r] for r in range(n)]');
   await has(await item(hw, '易错。'), ['（结果不变，但和图里每轮的 K、V 来源对不上）'], ['2N - 2 - r']);
-  await has(await item(hw, '怎样验证。'), ['float64 下', '每块 1 或 3 个 token'], ['2.2\\times10^{-15}']);
+  await has(await item(hw, '要点。'), ['每卡开始时手里是自己的 K、V', 'K、V 要带着「来自哪张卡」一起转，才知道这几块 key 的编号。', '同一块是对角块、按全局位置加 mask，在后面的整块不算。', '合并按 lse 加权，第一块直接当状态。', '收到的', '段按序列的顺序拼起来，head 数要能被'], ['(r - j) \\bmod N', 'N - 1']);
+  await has(await item(hw, '怎样验证。'), ['float64 下', '到 8、两种切法、每块 1 或 3 个 token', '分数放大到 lse 有 861 时也不溢出', '对角线上和以下的块各算一次，上三角的一块也没算'], ['N = 1', '2.2\\times10^{-15}']);
 
   // 2026 年 6 月以后的论文只在答案里，速览、正文（含说明框）和图里都没有
   for (const id of WINDOW) {
@@ -326,15 +344,57 @@ test('the overview, the prose, the callout and the derivation carry their number
     '的 block size）',
     '「ZeRO-1/2/3 与 FSDP」那一页的',
     '「参数量与 FLOPs（6ND）」那一页的',
-    '是 2412.19437 表 2 里一个完整的反向 chunk 的时间，',
+    '是 DeepSeek-V3 技术报告表 2 里一个完整的反向 chunk 的时间，',
+    '是词表的大小，',
+    '是词的编号，',
+    '是 MLP 的第二个矩阵。',
+    '是 split-KV 的段号（',
+    '也是 head 的维度）',
+    '是参数量，',
+    '是上下文长度，',
+    '是隐藏维度，',
+    '是 head 数，',
+    '是 KV head 数。「MHA / MQA / GQA / MLA」那一页的',
+    '是 GQA 的组数；这两页的',
+    '都是本页的',
+    '也是卡数（数据并行的），',
+    '重新切到的小组的卡数，',
+    '是分片的编号。',
+    '是 ring 的步号，',
+    '是 recursive doubling 的步号，',
+    '是缓冲区切成的片的序号。',
+    '是分成的段数，',
+    '是论文附录 A 里的 micro-batch 大小。',
+    '是 chunk 的序号，',
+    '是级的序号。',
+    '是一个 head 的维度（手撕题里',
+    '是 token 的序号，',
+    '的下标是第几块 key，',
+    '是一行里的一个分数；',
+    '是已经合并的状态，',
+    '是新来的一块，',
+    '是 sigmoid。',
+    '只在 Ulysses 那道题里，是 2405.07719 v5 说的 GQA 组数，本页读作每组的 query head 数',
     '一条序列、一层的前向，每张卡发出的元素数（本页推的）',
     'A100 的 312 TFLOPs、NVLink 300 GB/s 时',
     '（本页推的）。按 (query, key) 对精确地数',
     '_attention 模块里的 set_rotate_method("alltoall") 换成',
     '这时不加因果 mask 的 attention 会报错',
+    '一个 head 时 q、k、v 写成二维也一样，「手撕」题答案里的代码也一样，',
+    '每卡发出的元素数是上面 Ring 那一行（V 和 K 一样宽、不一样宽时都对）；',
+    '的输出和不切的逐位相等（加不加 mask 都是），',
+    '（58 比 10，头尾配对每卡 34；ring 上每卡一块时 GPU 3 和 GPU 0 按块数是 3.5 比 0.5）',
+    '每块归哪张卡在',
+    '（16 个 token、4 张卡和 8 个 token、2 张卡各一次），不起进程组。',
+    '文件开头还有不切的 attention，文件后面还有 unshard（',
+    'attention 的激活有一项和序列长度成正比，',
   ], [
     'h_{kv} = h\\,a_{kv}/a',
     'B = 1/\\beta',
+    'o_b',
+    '\\mathrm{lse}_b',
+    '\\sigma',
+    'a/a_{kv}',
     '\\text{序列并行} &= 4\\,\\frac{t-1}{t}\\,sh',
     '\\text{Ulysses} &= \\frac{N-1}{N}\\cdot\\frac{s}{N}\\,(2h + 2h_{kv})',
     '\\text{Ring} &= 2\\,\\frac{N-1}{N}\\,s\\,h_{kv}',
@@ -357,7 +417,7 @@ test('tensor-parallel, flash-attention, pipeline-parallel and expert-parallel li
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
   expect(related).toEqual(['tensor-parallel', 'flash-attention', 'pipeline-parallel', 'expert-parallel']);
   const CASES = [
-    ['distributed/tensor-parallel/', '.prose', `序列并行只切 attention 以外的部分，attention 本身按序列切（Ring Attention、Ulysses），见${TITLE}。`],
+    ['distributed/tensor-parallel/', '.prose', `序列并行只切 attention 以外的部分；attention 本身也分到多张卡上的做法（Ring Attention 按序列切，Ulysses 换成按 head 切），见${TITLE}。`],
     ['distributed/tensor-parallel/', '.prose', `${TITLE}的`],
     ['inference/flash-attention/', '.prose', `上下文并行的 Ring Attention 每收到一块 K、V 也这样合并，见${TITLE}。`],
     ['inference/flash-attention/', '.prose', `${TITLE}的`],
@@ -369,24 +429,24 @@ test('tensor-parallel, flash-attention, pipeline-parallel and expert-parallel li
   }
   await page.goto('distributed/tensor-parallel/');
   await expect(page.locator('.prose p', { hasText: `${TITLE}的` })).toContainText('是 attention 的值投影，');
-  await expect(page.locator('.prose p', { hasText: `${TITLE}的` })).toContainText('是 ring 的第几轮）');
+  await expect(page.locator('.prose p', { hasText: `${TITLE}的` })).toContainText('是 ring 的第几轮，');
+  await expect(page.locator('.prose p', { hasText: `${TITLE}的` })).toContainText('是 Ring Attention 论文记的带宽）');
   await expect(page.locator('#gl-sp')).toContainText('DeepSpeed Ulysses 的论文（2309.14509 v2）把自己叫作 DeepSpeed sequence parallelism（§1、图 2）。');
   await page.goto('inference/flash-attention/');
   await expect(page.locator('.prose p', { hasText: `${TITLE}的` })).toContainText('是卡数，序列长度记作');
   await page.goto('distributed/pipeline-parallel/');
   await expect(page.locator('#related a[href$="distributed/context-parallel/"]')).toHaveCount(1);
   // 本页的「记号」点名的四页，它们的「记号」也点名本页
-  for (const [p, text] of [
-    ['distributed/zero-fsdp/', '也是卡数（上下文并行一组里的）'],
-    ['distributed/collectives-ddp/', '也是卡数（上下文并行一组里的）'],
-    ['distributed/activation-recompute/', '是上下文并行一组里的卡数'],
-    ['distributed/pipeline-parallel/', '是一块的 token 数'],
-    ['distributed/pipeline-parallel/', '是 2310.01889 记的带宽'],
-    ['distributed/zero-fsdp/', '是每字节的传输时间'],
+  for (const [p, texts] of [
+    ['distributed/zero-fsdp/', ['也是卡数（上下文并行一组里的）', '也是序列长度，', '是 ring 的第几轮，', '是 key 块的编号，', '是每字节的传输时间']],
+    ['distributed/collectives-ddp/', ['也是卡数（上下文并行一组里的）', '也是卡的序号，', '是序列长度，', '是 ring 的第几轮，', '是 key 块的编号。']],
+    ['distributed/activation-recompute/', ['是上下文并行一组里的卡数', '是 key 块的编号，', '是 Ring Attention 论文记的带宽，', '和本页一样。']],
+    ['distributed/pipeline-parallel/', ['是卡的序号，', '是上下文并行一组里的卡数，', '是一块的 token 数', '是每张卡每秒的浮点运算数，', '是 Ring Attention 论文记的带宽']],
   ] as const) {
     await page.goto(p);
-    await expect(page.locator('.prose p').filter({ hasText: `${TITLE}的` }), p).toHaveCount(1);
-    await expect(page.locator('.prose p').filter({ hasText: `${TITLE}的` }), p).toContainText(text);
+    const note = page.locator('.prose p').filter({ hasText: `${TITLE}的` });
+    await expect(note, p).toHaveCount(1);
+    for (const t of texts) await expect(note, `${p} ${t}`).toContainText(t);
   }
   await page.goto('position-encoding/rope/');
   await expect(page.locator('#related a[href$="distributed/context-parallel/"]')).toHaveCount(0);

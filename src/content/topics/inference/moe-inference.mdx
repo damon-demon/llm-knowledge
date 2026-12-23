@@ -184,7 +184,7 @@ $$
 
 这一层读的权重正比于 $E_{act}$，被选中的 expert 平均分到 $Bk/E_{act}$ 个 token，这是图里的「算术强度」。$B = 1$ 时 $E_{act} = k$，强度是 1；$B$ 很大时 $E_{act}$ 趋于 $E$。
 
-**专家并行和 all-to-all。** $G$ 张卡各放 $E/G$ 个 expert（图里按编号连续地放）。每个 MoE 层，dispatch 把每个 token 的激活送给它的 $k$ 个 expert，combine 再把 $k$ 份结果送回来，每份 $d$ 个 BF16。expert 均匀地分在各卡上时，平均 $(G - 1)/G$ 份在别的卡上，每个 token 每层跨卡的字节数是
+**专家并行和 all-to-all。** $G$ 张卡各放 $E/G$ 个 expert（图里按编号连续地放）。每个 MoE 层，dispatch 把每个 token 的激活送给它的 $k$ 个 expert，combine 再把 $k$ 份结果送回来，每份 $d$ 个 BF16。token 平均分在各卡上、路由和 token 在哪张卡无关时，平均 $(G - 1)/G$ 份在别的卡上，每个 token 每层跨卡的字节数是
 
 $$
 2 \cdot k \cdot 2d \cdot \frac{G - 1}{G}

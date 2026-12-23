@@ -145,6 +145,7 @@ test('the code is the model of the figure plus the replication, and the comparis
   await expect(page.locator('#interview .qi[data-type="手撕"]')).toHaveCount(1);
   await expect(page.locator('#interview .qi__fig')).toHaveCount(1);
   await expect(page.locator('.article')).toContainText('「PD 分离：prefill 与 decode 分到不同的 GPU」那一页');
+  await expect(page.locator('.article')).toContainText('token 平均分在各卡上、路由和 token 在哪张卡无关时，平均'); // 和专家并行那一页的条件一样
 });
 
 test('the hot experts keep the accent colour, the ridge the warning colour and the GPUs the latent colour in dark mode', async ({ page }) => {

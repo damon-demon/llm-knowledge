@@ -65,7 +65,7 @@ export const EA_STEPS: StepDef[] = [
   {
     title: '⑦ 反向：再两次 all-to-all',
     caption:
-      '反向传播把这条路倒着走一遍。输出的梯度先按 dispatch 的方向送到 expert（combine 的反向），expert 算完梯度，再按 combine 的方向送回 token（dispatch 的反向）。一次 all-to-all 的梯度就是一次方向相反的 all-to-all，所以训练时每个 MoE 层每一步有 4 次；DeepSeek-V3（2412.19437 v2）图 4 的通信那一行也是 dispatch、combine 的前向和反向各一次。',
+      '反向传播把这条路倒着走一遍。输出的梯度先按 dispatch 的方向送到 expert（combine 的反向），expert 算完梯度，再按 combine 的方向送回 token（dispatch 的反向）。一次 all-to-all 的梯度就是一次方向相反的 all-to-all，所以 MoE 层不重算时，训练时每层每一步有 4 次；DeepSeek-V3（2412.19437 v2）图 4 的通信那一行也是 dispatch、combine 的前向和反向各一次。',
   },
 ];
 
@@ -90,7 +90,7 @@ export const EA_ARIA: readonly string[] = [
   `每张卡算 ${RD.gpus}\u00a0份，${RD.busyGpu} 最忙，是平均的 ${RD.ratio}\u00a0倍；容量 ${RD.cap} 时超出 ${RD.over}\u00a0份`,
   `份数矩阵是 dispatch 的转置，${RD.backGpu} 往别的卡发 ${RD.backN}\u00a0份`,
   `t${EA_FEAT} 的门权重 ${RD.w1}、${RD.w2}`,
-  `每层每一步 ${RD.a2a}\u00a0次 all-to-all，过网络 ${RD.wire4}\u00a0份、${RD.wire4KiB}`,
+  `MoE 层不重算时每层每一步 ${RD.a2a}\u00a0次 all-to-all，过网络 ${RD.wire4}\u00a0份、${RD.wire4KiB}`,
 ];
 
 const MAT_TITLE: Record<Exclude<EaMat, 'none'>, string> = {
@@ -115,7 +115,7 @@ function Cell({ cls, x, y, w, h, text }: { cls: string; x: number; y: number; w:
  * 第 step 步（从 0 起）：上面是四张卡的 token（每个 token 两格，写着它选的 expert），第 ② 步起是按目的卡排好的段，第 ⑥ 步起是放回原位的输出；
  * 下面左边是份数矩阵（③④ dispatch，⑤⑥ combine，⑦ 反向的第一次），右边是每个 expert 收到的份数（第 ④ 步起）。
  * 颜色都是 expert 所在的卡：token 的格子、段是目的卡，dispatch 的矩阵按列（收的卡），combine 的按行（发的卡），柱是 expert 自己的卡；虚线框是留在本卡、不过网络的份。
- * 联动 key：route（token 的格子）、permute（段）、unpermute（输出）、dispatch / combine / bwd（矩阵的格子）、expert（柱），各有一行读数和一行代码。
+ * 联动 key：route（token 的格子）、permute（段）、unpermute（输出）、dispatch / combine / bwd（矩阵的格子）、expert（柱），各有一行读数和解法里的一两行代码。
  * 看得见的图元不接指针，接指针的是每个格子上面一样大的透明矩形（eax__hit），所以指着哪个格子就点亮它那一组。
  */
 export function EpA2aFigure({ step }: { step: number }) {
@@ -127,7 +127,7 @@ export function EpA2aFigure({ step }: { step: number }) {
   const segs = GPUS.flatMap((g) => eaxSegs(g, SEND).map((s) => ({ ...s, g })));
   return (
     <div className="eax" data-step={step} data-mat={sh.mat}>
-      <Board width={EAX.W} height={EAX.H} label={`专家并行第 ${step + 1} 步：${EA_STEPS[step].title}；${EA_ARIA[step]}`}>
+      <Board width={EAX.W} height={EAX.H} label={`专家并行第 ${step + 1} 步，${EA_STEPS[step].title}；${EA_ARIA[step]}`}>
         {GPUS.map((g) => (
           <g key={g} className="eax__head">
             <rect className={`eax__sw eax__c${g}`} x={EAX.PX + g * EAX.PSTEP} y={EAX.HEAD_Y - EAX.SW + 1} width={EAX.SW} height={EAX.SW} />
@@ -273,7 +273,7 @@ export function EpA2aFigure({ step }: { step: number }) {
             {'每张卡发给 GPU\u00a00 / 1 / 2 / 3 的份数：'}
             {GPUS.map((g) => (
               <span key={g}>
-                {`${g === 0 ? '' : '，'}GPU\u00a0${g} `}
+                {`${g === 0 ? '' : '，'}GPU\u00a0${g}\u00a0`}
                 <b data-v={`send${g}`}>{RD.send[g]}</b>
               </span>
             ))}
@@ -343,7 +343,7 @@ export function EpA2aFigure({ step }: { step: number }) {
         )}
         {step === 6 && (
           <p className="eax__row" data-hl="bwd">
-            {'训练时每层每一步 '}
+            {'MoE 层不重算时，训练时每层每一步 '}
             <b data-v="a2a">{RD.a2a}</b>
             {'\u00a0次 all-to-all，过网络 '}
             <b data-v="wire4">{RD.wire4}</b>
@@ -355,7 +355,7 @@ export function EpA2aFigure({ step }: { step: number }) {
         )}
       </div>
       <p className="eax__note">
-        示意：16 个 token 的 router 打分是假设的（偏向 e2），份数和字节数按这张表精确算出。每份是一个 token 的隐状态，按 DeepSeek-V3 的隐藏维度 7,168、BF16 算是 14,336 字节，就是 14 KiB（1 KiB 是 1,024 字节）；第 ⑦ 步的 4 次都按 BF16 算。一个 token 选了同一张卡上的两个 expert 时算两份（t9），是上界。
+        示意：16 个 token 的 router 打分是假设的（偏向 e2），份数和字节数按这张表精确算出。每份是一个 token 的隐状态，按 DeepSeek-V3 的隐藏维度 7,168、BF16 算是 14,336 字节，就是 14 KiB（1 KiB 是 1,024 字节）；第 ⑦ 步的 4 次都按 BF16 算。一个 token 选了同一张卡上的两个 expert 时算两份（t9），是上界。容量线只是对照，图里的几步都不丢 token。
       </p>
     </div>
   );

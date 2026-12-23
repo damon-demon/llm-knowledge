@@ -9,7 +9,9 @@ const v = (html: string, key: string) => new RegExp(`data-v="${key}">([^<]*)<`).
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 const cnt = (full: number, diag: number, skip: number): CrCount => ({ full, diag, skip });
 const TAG = { contig: 'c', headtail: 'h' } as const;
-// torch 2.12.0 和 2.15.0 的私有类 _HeadTailLoadBalancer(16, 4, "cpu")._generate_indices() 的结果（facts-cp §9 在两个版本里调用过，一样）：16 个 token 分给 4 张卡，每卡 4 个；这里只写成常数，不 import torch
+// 图下的说明：要算的格子和条是卡的颜色，条的两段，时间不算传输，图里没画的做法
+const NOTE = '示意：4 张卡、序列切成 8 块，每格是一块 query 对一块 key 的分数，行号旁的色块是这一行的 query 在哪张卡上，要算的格子和条的颜色同它。每根条前一段是整块（每块记 1），后面淡一些的一段是对角块（每块记 1/2）。块数都是数出来的；对角块记半块、每轮的时间按最忙的卡算是本页的规则（块里有 c 个 token 时对角块要算 c(c + 1)/2 个分数，c 大时约一半）。时间只数计算、不算传输（第 2 步说了传输藏得住的条件）。图里只有 Ring Attention：Llama 3 先 all-gather K、V，不绕环；Ulysses 和 Striped Attention 都不在图里。';
+// torch 2.12.0 和 2.15.0 的私有类 _HeadTailLoadBalancer(16, 4, "cpu")._generate_indices() 的结果（solutions/distributed/test_context_parallel.py 在两个版本上调用它核对，一样）：16 个 token 分给 4 张卡，每卡 4 个；这里只写成常数，不 import torch
 const TORCH_HEAD_TAIL_16_4 = [0, 1, 14, 15, 2, 3, 12, 13, 4, 5, 10, 11, 6, 7, 8, 9];
 // 每一步的读数，「键=值」用「|」隔开；第 0 步是一共要算的，之后是 ring 的第 0 到 3 轮（c 按顺序切，h 头尾配对，每个值是 GPU 0 到 GPU 3）
 const TABLE = [
@@ -199,6 +201,10 @@ describe('the causal ring (data)', () => {
     expect([crList([0]), crList([2 ** 53 - 1, 3])]).toEqual(['0', '9007199254740991 / 3']);
     for (const bad of [[-1], [2 ** 53], [1.5], [], [NaN], [2, Infinity]]) expect(() => crList(bad)).toThrow(`the counts are non-negative safe integers, got ${bad.join(', ')}`);
     for (const bad of [cnt(-1, 0, 0), cnt(0, 0.5, 0), cnt(0, 0, NaN)]) expect(() => crxBar('contig', 0, bad)).toThrow(`the counts are non-negative safe integers, got ${bad.full}, ${bad.diag}, ${bad.skip}`);
+    // crxBar 的同一个守卫，接受的一侧：0 和 2⁵³ − 1 收，2⁵³ 不收
+    expect(crxBar('contig', 0, cnt(0, 0, 0))).toEqual({ y: 178, full: { x: 40, y: 178, w: 0, h: 9 }, diag: { x: 40, y: 178, w: 0, h: 9 }, end: 40 });
+    expect(crxBar('contig', 0, cnt(0, 0, 2 ** 53 - 1)).end).toBe(40);
+    expect(() => crxBar('contig', 0, cnt(0, 0, 2 ** 53))).toThrow(`the counts are non-negative safe integers, got 0, 0, ${2 ** 53}`);
   });
 });
 
@@ -330,9 +336,8 @@ describe('RingAttnFigure', () => {
     expect([...render(2).matchAll(/<text class="crx__val" x="([^"]+)" y="[^"]+" dominant-baseline="central">(\d+)</g)].map((m) => `${m[2]}@${m[1]}`)).toEqual(['2@59', '6@91', '6@91', '6@91', '4@267', '4@267', '4@267', '4@267']);
   });
 
-  it('the legend: four GPU colours, three kinds and four states, without keys', () => {
-    const html = render(0);
-    expect(html).toContain(
+  it('the legend: four GPU colours, three kinds and four states, without keys, at every step', () => {
+    for (const s of range(CR_STEP_COUNT)) expect(render(s), `step ${s}`).toContain(
       '<g class="crx__key"><g class="crx__pair crx__pair--g0"><rect class="crx__swatch crx__g0" x="4" y="232" width="8" height="8"></rect><text class="crx__name" x="15" y="240">GPU 0</text></g><g class="crx__pair crx__pair--g1"><rect class="crx__swatch crx__g1" x="50" y="232" width="8" height="8"></rect><text class="crx__name" x="61" y="240">GPU 1</text></g><g class="crx__pair crx__pair--g2"><rect class="crx__swatch crx__g2" x="96" y="232" width="8" height="8"></rect><text class="crx__name" x="107" y="240">GPU 2</text></g><g class="crx__pair crx__pair--g3"><rect class="crx__swatch crx__g3" x="142" y="232" width="8" height="8"></rect><text class="crx__name" x="153" y="240">GPU 3</text></g>' +
         '<g class="crx__pair crx__pair--full"><rect class="crx__swatch crx__swatch--kind" x="192" y="232" width="8" height="8"></rect><text class="crx__name" x="203" y="240">整块</text></g><g class="crx__pair crx__pair--diag"><polygon class="crx__swatch crx__swatch--kind" points="234,232 234,240 242,240"></polygon><text class="crx__name" x="245" y="240">对角块</text></g><g class="crx__pair crx__pair--skip"><rect class="crx__swatch crx__swatch--skip" x="287" y="233" width="6" height="6"></rect><text class="crx__name" x="297" y="240">不用算</text></g>' +
         '<g class="crx__pair crx__pair--now"><rect class="crx__swatch crx__swatch--kind crx__st--now" x="4" y="246" width="8" height="8"></rect><text class="crx__name" x="15" y="254">本轮在算</text></g><g class="crx__pair crx__pair--done"><rect class="crx__swatch crx__swatch--kind crx__st--done" x="70" y="246" width="8" height="8"></rect><text class="crx__name" x="81" y="254">之前的轮</text></g><g class="crx__pair crx__pair--todo"><rect class="crx__swatch crx__swatch--kind crx__st--todo" x="136" y="246" width="8" height="8"></rect><text class="crx__name" x="147" y="254">还没轮到</text></g><g class="crx__pair crx__pair--held"><rect class="crx__swatch crx__swatch--skip crx__st--now" x="203" y="247" width="6" height="6"></rect><text class="crx__name" x="213" y="254">拿到但不用算</text></g></g>',
@@ -347,17 +352,17 @@ describe('RingAttnFigure', () => {
     const rows = (s: number) => {
       const r = crReadouts(s);
       const b = (k: string) => `<b data-v="${k}">${r[k]}</b>`;
-      const work = `<p class="crx__row-read">对角块按半块算，每卡${s === 0 ? '一共' : '累计'}：按顺序切 ${b('work-c')}，头尾配对 ${b('work-h')}；每轮等最忙的卡，${s === 0 ? `4${nb}轮要 ` : '到这一轮共 '}${b('time-c')}${nb}块和 ${b('time-h')}${nb}块的时间</p>`;
+      const work = `<p class="crx__row-read">对角块按半块算，每卡${s === 0 ? '一共' : '累计'}：按顺序切 ${b('work-c')}，头尾配对 ${b('work-h')}；每轮等最忙的卡，${s === 0 ? `4${nb}轮要 ` : '共 '}${b('time-c')}${nb}块和 ${b('time-h')}${nb}块的时间</p>`;
       if (s === 0)
         return [
-          `<p class="crx__row-read" data-hl="ring">每卡先只有自己那两块的 K、V；之后每轮发给下一张卡（GPU 3 发给 GPU 0），4${nb}轮传 3${nb}次</p>`,
+          `<p class="crx__row-read" data-hl="ring">每卡先只有自己那两块的 K、V；之后每轮发给下一张卡（GPU${nb}3 发给 GPU${nb}0），4${nb}轮传 3${nb}次</p>`,
           `<p class="crx__row-read" data-hl="full">整块（k &lt; q）一共：按顺序切 ${b('full-c-sum')}，头尾配对 ${b('full-h-sum')}</p>`,
           `<p class="crx__row-read" data-hl="diag">对角块（k = q，只算下三角）一共：按顺序切 ${b('diag-c-sum')}，头尾配对 ${b('diag-h-sum')}</p>`,
           `<p class="crx__row-read" data-hl="skip">拿到但不用算的块（k &gt; q）一共：按顺序切 ${b('skip-c-sum')}，头尾配对 ${b('skip-h-sum')}</p>`,
           work,
         ].join('');
       return [
-        `<p class="crx__row-read" data-hl="ring">第 ${s} 轮，GPU 0 到 GPU 3 手里的 K、V 来自 GPU ${b('src')}</p>`,
+        `<p class="crx__row-read" data-hl="ring">第 ${s}${nb}轮，GPU${nb}0 到 GPU${nb}3 手里的 K、V 来自 GPU${nb}${b('src')}</p>`,
         `<p class="crx__row-read" data-hl="full">整块（k &lt; q）本轮：按顺序切 ${b('full-c')}，头尾配对 ${b('full-h')}；累计 ${b('full-c-sum')}、${b('full-h-sum')}</p>`,
         `<p class="crx__row-read" data-hl="diag">对角块（k = q，只算下三角）本轮：按顺序切 ${b('diag-c')}，头尾配对 ${b('diag-h')}；累计 ${b('diag-c-sum')}、${b('diag-h-sum')}</p>`,
         `<p class="crx__row-read" data-hl="skip">拿到但不用算的块（k &gt; q）本轮：按顺序切 ${b('skip-c')}，头尾配对 ${b('skip-h')}</p>`,
@@ -369,16 +374,17 @@ describe('RingAttnFigure', () => {
       const r = crReadouts(s);
       expect(html, `step ${s}`).toContain(`<div class="crx__read">${rows(s)}</div>`);
       expect(html).toContain(`<div class="crx" data-step="${s}">`);
-      expect(html).toContain(`aria-label="Ring Attention 第 ${s + 1} 步，${RING_STEPS[s].title}；每卡累计的计算量，按顺序切 ${r['work-c']}，头尾配对 ${r['work-h']}"`);
+      expect(html).toContain(`aria-label="Ring Attention 第 ${s + 1} 步，${RING_STEPS[s].title}；每卡${s === 0 ? '一共' : '累计'}的计算量（对角块记 1/2），按顺序切 ${r['work-c']}，头尾配对 ${r['work-h']}；每轮等最忙的卡，共 ${r['time-c']}${nb}块和 ${r['time-h']}${nb}块的时间"`);
+      // 说明在每一步都在
+      expect(html, `step ${s}`).toContain(`<p class="crx__note">${NOTE}</p>`);
       // 每一个读数都在：第 0 步 10 个，之后 15 个
       expect(Object.keys(r).map((k) => v(html, k))).toEqual(Object.values(r));
       expect(count(html, /data-v=/g)).toBe(s === 0 ? 10 : 15);
     }
-    expect(render(2)).toContain('aria-label="Ring Attention 第 3 步，③ 第 2 轮：按顺序切时 GPU 0 空等；每卡累计的计算量，按顺序切 2 / 6 / 6 / 6，头尾配对 4 / 4 / 4 / 4"');
+    expect(render(2)).toContain('aria-label="Ring Attention 第 3 步，③ 第 2 轮：按顺序切时 GPU 0 空等；每卡累计的计算量（对角块记 1/2），按顺序切 2 / 6 / 6 / 6，头尾配对 4 / 4 / 4 / 4；每轮等最忙的卡，共 6\u00a0块和 4\u00a0块的时间"');
+    expect(render(0)).toContain('aria-label="Ring Attention 第 1 步，① 两种切法：每卡两块 query；每卡一共的计算量（对角块记 1/2），按顺序切 2 / 6 / 10 / 14，头尾配对 8 / 8 / 8 / 8；每轮等最忙的卡，共 14\u00a0块和 8\u00a0块的时间"');
     expect(['src', 'full-c', 'skip-c', 'full-h', 'time-c', 'time-h'].map((k) => v(render(2), k))).toEqual(['3 / 0 / 1 / 2', '0 / 4 / 4 / 4', '4 / 0 / 0 / 0', '2 / 2 / 2 / 2', '6', '4']);
-    expect(render(0)).toContain(
-      '<p class="crx__note">示意：4 张卡、序列切成 8 块，每格是一块 query 对一块 key 的分数，行号旁的色块是这一行的 query 在哪张卡上，格子和条的颜色同它。块数都是数出来的；对角块记半块、每轮的时间按最忙的卡算是本页的规则（块里有 c 个 token 时对角块要算 c(c + 1)/2 个分数，c 大时约一半）。</p>',
-    );
+    expect(count(render(4), /<p class="crx__note">/g)).toBe(1);
   });
 
   it('the five steps’ titles and captions, with the numbers the lib computes', () => {
@@ -386,14 +392,14 @@ describe('RingAttnFigure', () => {
       '① 两种切法：每卡两块 query',
       '② 第 1 轮：先算自己的 K、V',
       '③ 第 2 轮：按顺序切时 GPU 0 空等',
-      '④ 第 3 轮：空等的卡多了一张',
+      '④ 第 3 轮：按顺序切时空等的卡多了一张',
       '⑤ 第 4 轮：传了 3 次，算完',
     ]);
     expect(RING_STEPS.map((s) => s.caption)).toEqual([
       '序列切成 8 块，4 张卡各拿两块的 Q、K、V。左边按顺序切，GPU r 拿第 2r、2r + 1 块；右边头尾配对，GPU r 拿第 r、7 − r 块（Llama 3 的上下文并行这样切，2407.21783 v3 §3.3.2）。第 q 块 query 只看 k ≤ q 的 key：k < q 是整块，k = q 的对角块按 mask 只算下三角，k > q 不用算。按顺序切时 GPU 3 一共 13 个整块，GPU 0 只有 1 个；头尾配对每卡都是 7 个。',
       '每卡先用自己那两块的 K、V，算 1 个整块和 2 个对角块，剩下一块在上三角，不用算。算的同时把这两块 K、V 发给下一张卡（GPU 3 发给 GPU 0），收上一张卡的。只要算一块的时间不短于传一块 K、V 的时间，传输就藏在计算后面（2310.01889 v4 §3）。',
       'GPU r 手里是 GPU r − 1 的 K、V。按顺序切时，这些 key 都在 GPU 1、GPU 2、GPU 3 的 query 前面，各是 4 个整块；GPU 0 拿到的是 GPU 3 的第 6、7 块，全在上三角，这一轮没有要算的。头尾配对时每卡 2 个整块、2 个不用算。',
-      '按顺序切时 GPU 0、GPU 1 拿到的 key 都在自己的 query 后面，空等；GPU 2、GPU 3 各算 4 个整块。每一轮要等最慢的卡算完（2311.09431 v1 §1），所以按顺序切每轮都是 4 个整块的时间，头尾配对每卡仍是 2 个。',
+      '按顺序切时 GPU 0、GPU 1 拿到的 key 都在自己的 query 后面，空等；GPU 2、GPU 3 各算 4 个整块。每一轮要等最慢的卡算完（2311.09431 v1 §1），所以按顺序切从第 2 轮起每轮都要 4 个整块的时间，头尾配对每轮仍是 2 个。',
       '最后一轮收到的 K、V 不再往下传，4 轮一共传 3 次。按顺序切一共 1、5、9、13 个整块，每轮等最忙的卡，共 14 块的时间；头尾配对每卡 7 个整块，共 8 块的时间，按顺序切是它的 1.75 倍（对角块按半块算）。每卡把各轮的结果按每行的 lse 合并，和不切的因果 attention 一样（只差浮点舍入）。',
     ]);
     // 说明里的数和 lib 算的一样：第 1 轮每卡 1 个整块、2 个对角块；第 2、3 轮按顺序切空等的卡和 4 个整块，头尾配对每卡 2 个
@@ -401,6 +407,9 @@ describe('RingAttnFigure', () => {
     expect([crRound('contig', 0, 1), crRound('contig', 1, 1), crRound('headtail', 0, 1)]).toEqual([cnt(0, 0, 4), cnt(4, 0, 0), cnt(2, 0, 2)]);
     expect([0, 1, 2, 3].map((r) => crRound('contig', r, 2).full)).toEqual([0, 0, 4, 4]);
     expect(crChunks('contig', crSrc(0, 1))).toEqual([6, 7]);
+    // 第 ④ 步：每轮等最忙的卡，按顺序切第 1 轮是 2，从第 2 轮起每轮 4；头尾配对每轮 2
+    const perRound = (l: CrLayout) => range(4).map((j) => crTime(l, j) - (j ? crTime(l, j - 1) : 0));
+    expect([perRound('contig'), perRound('headtail')]).toEqual([[2, 4, 4, 4], [2, 2, 2, 2]]);
   });
 
   it('the stepper starts at step 1 with its label, count, title and the figure', () => {

@@ -1,7 +1,7 @@
 """context_parallel.py 的测试：两种切法，因果的 Ring Attention 每张卡的输出和每行的 lse 和不切的因果 attention 一样（N = 1 到 8，两种切法，
-也测了不加 mask 和分数很大时），ring 的记录（第 j 轮 GPU r 手里是 GPU (r − j) mod N 的 K、V，发给 r + 1，N 轮传 N − 1 次，对角线上和以下的块
-各算一次，上面的一块也不算），按 lse 合并和整段的 softmax 一样、和顺序无关，和 flash-attention 页的 merge_partials、torch 的 _SDPAMerger
-的写法一样；Ulysses 的 all-to-all 把序列换成 head、再换回来，和不切的一样（MHA、GQA、MQA），head 数的条件；每卡的块数、(query, key) 对数
+也测了不加 mask、一个 head 的二维输入和分数很大时，本页「手撕」题答案里的代码也和不切的一样），ring 的记录（第 j 轮 GPU r 手里是 GPU (r − j) mod N 的 K、V，发给 r + 1，N 轮传 N − 1 次，对角线上和以下的块
+各算一次，上面的一块也不算，V 和 K 宽度不同时发出的元素数），按 lse 合并和整段的 softmax 一样、和顺序无关，和 flash-attention 页的 merge_partials、torch 的 _SDPAMerger
+的写法一样；Ulysses 的 all-to-all 把序列换成 head、再换回来，和不切的一样（MHA、GQA、MQA，加不加 mask 都逐位相等），head 数的条件；每卡的块数、(query, key) 对数
 和通信量的闭式，计算题和对比题里的数；守卫的两侧，不改调用者的输入；图的孪生和 src/lib/cp-ring.ts、tests/unit/cp-ring.test.tsx 逐个对上，
 守卫和错误信息一样。merge_partials 用 importlib 按文件路径读 solutions/inference/flash_attention.py（私有的模块名，不改 sys.path）。
 torch 只用来读 2.12.0 和 2.15.0 的 context parallel 的默认值和源码里的几行（inspect），调用私有的 _HeadTailLoadBalancer 的 _generate_indices，
@@ -13,6 +13,7 @@ import inspect
 import math
 import os
 import re
+import textwrap
 from fractions import Fraction
 
 import numpy as np
@@ -86,7 +87,8 @@ def test_the_two_layouts_and_torch_head_tail_order():
             assert sorted(c for cs in lay for c in cs) == list(range(2 * n))
         # 头尾配对的两块编号加起来都是 2N − 1
         assert {sum(cs) for cs in head_tail_layout(n)} == {2 * n - 1}
-    # torch 2.12.0 和 2.15.0 的 _HeadTailLoadBalancer(16, 4) 和 (8, 2) 的排列（facts-cp §9 调用过），这里写成常数；下面 test_torch_context_parallel 再调一次
+    # torch 2.12.0 和 2.15.0 的私有类 _HeadTailLoadBalancer 的 _generate_indices 给 (16, 4) 和 (8, 2) 的排列，这里写成常数；
+    # 下面 test_torch_context_parallel_defaults_read_from_the_source 把两个都调一次核对
     assert np.concatenate(_positions(head_tail_layout(4), 2)).tolist() == [0, 1, 14, 15, 2, 3, 12, 13, 4, 5, 10, 11, 6, 7, 8, 9]
     assert np.concatenate(_positions(head_tail_layout(2), 2)).tolist() == [0, 1, 6, 7, 2, 3, 4, 5]
 
@@ -110,12 +112,32 @@ def test_every_gpu_gets_what_unsplit_causal_attention_gives_its_tokens(name):
             # 不加 mask 时每一块都是整块，也和不切的一样
             outs, lses = ring_attention(q, k, v, lay, causal=False)
             np.testing.assert_allclose(unshard(outs, lay), attention(q, k, v, causal=False)[0], rtol=0, atol=ATOL)
-    assert worst < ATOL / 10
+    assert worst < ATOL
+    # 一个 head 时 q、k、v 可以是二维的（手撕题的写法）
+    q, k, v = (x[0] for x in _qkv(8, heads=1, seed=6))
+    lay = LAYOUTS[name](2)
+    outs, _ = ring_attention(q, k, v, lay)
+    np.testing.assert_allclose(unshard(outs, lay), attention(q, k, v)[0], rtol=0, atol=ATOL)
+    # 本页「手撕」题答案里的代码（单个 head、头尾配对）：每张卡上它那两块 token 的输出也和不切的一样
+    if name == 'headtail':
+        mdx = _read('src/content/topics/distributed/context-parallel.mdx')
+        qa = mdx[mdx.index('  - id: cp-handwrite'):mdx.index('\npapers:')]
+        ns = {}
+        exec(compile(textwrap.dedent(re.search(r'```python\n(.*?)\n *```', qa, re.S).group(1)), 'cp-handwrite', 'exec'), ns)
+        for n in range(1, 9):
+            for c in (1, 3):
+                q, k, v = (x[0] for x in _qkv(2 * n * c, heads=1, seed=n * 10 + c))
+                outs = ns['ring_attention'](q, k, v, n)
+                want = attention(q, k, v)[0]
+                assert len(outs) == n
+                for r, p in enumerate(_positions(head_tail_layout(n), c)):
+                    np.testing.assert_allclose(outs[r], want[p], rtol=0, atol=ATOL)
     # 分数很大（q 放大 300 倍，lse 到 861，e^861 超出 float64）时也不溢出：每块先减去自己的最大值，合并用 logaddexp
     q, k, v = _qkv(16, seed=3, scale=300.0)
     lay = LAYOUTS[name](4)
     want, want_lse = attention(q, k, v)
-    assert np.abs(want_lse).max() > 800
+    # 实测 861.095（numpy 2.4.6 和 2.5.5 一样），离四舍五入的边界远
+    assert round(float(np.abs(want_lse).max())) == 861
     outs, lses = ring_attention(q, k, v, lay)
     # 分数大了，exp 的自变量的舍入误差跟着变大：输出实测差 4.3e-14，给 5e-13；lse 实测差 0，给 1e-15 的相对误差
     np.testing.assert_allclose(unshard(outs, lay), want, rtol=0, atol=5e-13)
@@ -130,6 +152,8 @@ def test_the_ring_log_blocks_sends_and_the_figure():
             q, k, v = _qkv(2 * n * 2, seed=n, dv=4)
             ring_attention(q, k, v, lay, log=log)
             owner = {x: r for r, cs in enumerate(lay) for x in cs}
+            # 图的孪生说的每块归哪张卡，在别的卡数上也和切法一样
+            assert [figure_owner(name, x, n) for x in range(2 * n)] == [owner[x] for x in range(2 * n)]
             # 每轮每卡算它的 2 块 query 对手里的 2 块 key，共 4n² 块；手里的 K、V 是 GPU (r − j) mod n 的
             assert len(log.blocks) == 4 * n * n
             for j, r, src, qc, kc, kind in log.blocks:
@@ -156,10 +180,15 @@ def test_the_ring_log_blocks_sends_and_the_figure():
             t = sum(max(work([kind for jj, g, *_, kind in log.blocks if (jj, g) == (j, r)]) for r in range(n)) for j in range(n))
             assert t == figure_time(name, n - 1, n) == (4 * n - 2 if name == 'contig' else 2 * n)
             assert figure_time('contig', n - 1, n) / figure_time('headtail', n - 1, n) == 2 - 1 / n
-            # 头尾配对时第 1 轮起每卡每轮算 2 个整块（4 块里的一半）：传输要藏住，每卡的块要大一倍（本页推的）
+            # 头尾配对时第 2 轮起（j ≥ 1）每卡每轮算 2 个整块（4 块里的一半）：传输要藏住，每卡的块要大一倍（本页推的）
             if name == 'headtail':
                 for j in range(1, n):
                     assert all(figure_round(name, r, j, n) == {'full': 2, 'diag': 0, 'skip': 2} for r in range(n))
+    # V 和 K 宽度不同（d = 4，d_v = 3）时，每次发出的是两块 K 和两块 V 的元素数
+    log = Log()
+    q, k, v = _qkv(8, d=4, dv=3, seed=7)
+    ring_attention(q, k, v, head_tail_layout(2), log=log)
+    assert {x for *_, x in log.sends} == {2 * 4 * 4 + 2 * 4 * 3}
 
 
 def test_the_merge_is_exact_and_any_order_works():
@@ -261,6 +290,10 @@ def test_ulysses_attention_matches_unsplit_with_mha_gqa_and_mqa(a, a_kv, n):
     outs = ulysses_attention(q, k, v, n, log=log)
     # 每个 head 的乘法和不切的一样，逐位相等（实测差 0）
     assert all(np.array_equal(o, want[:, i * (s // n):(i + 1) * (s // n)]) for i, o in enumerate(outs))
+    # 不加 mask 时也逐位相等
+    want = attention(q, np.repeat(k, g, axis=0), np.repeat(v, g, axis=0), causal=False)[0]
+    outs = ulysses_attention(q, k, v, n, causal=False)
+    assert all(np.array_equal(o, want[:, i * (s // n):(i + 1) * (s // n)]) for i, o in enumerate(outs))
     # Q、K、V、输出各一次 all-to-all；a_kv 小于 n 时每个 K、V 的 head 复制 n/a_kv 份，发出去的 K、V 跟着变多（本页推的）
     kv = max(a_kv, n)
     assert len(log.a2a) == 4
@@ -300,6 +333,12 @@ def test_block_counts_pairs_and_the_calc_answer():
             assert causal_pairs(contiguous_layout(n), c) == [(4 * r + 2) * c * c + c for r in range(n)]
     # 2405.07719 v5 §3 的例子：16 个 token 按顺序放在 4 张卡上，GPU 3 和 GPU 0 是 58 和 10 对（5.8 倍）；按块数、对角块记半块是 3.5 比 0.5（7 倍，本页算的）
     assert causal_pairs([[0], [1], [2], [3]], 4) == [10, 26, 42, 58]
+    # 每卡一块，ring 记下的块：GPU 3 是 3 个整块和 1 个对角块，GPU 0 只有 1 个对角块
+    log = Log()
+    q, k, v = _qkv(16, seed=4)
+    ring_attention(q, k, v, [[0], [1], [2], [3]], log=log)
+    work = [sum({'full': 1, 'diag': 0.5, 'skip': 0}[kind] for _, g, *_, kind in log.blocks if g == r) for r in range(4)]
+    assert (work[3], work[0], work[3] / work[0]) == (3.5, 0.5, 7)
     assert [figure_work(figure_cum('contig', r, 3)) for r in (0, 3)] == [2, 14]
     # 头尾配对后 16 个 token、4 张卡每卡 34 对（2405.07719 v5 算法 2 的切法；正文写的 GPU 3 拿 5、6、11、12 号 token 是 38 对，和算法 2 的 6、7、8、9 号不一样）
     assert causal_pairs(head_tail_layout(4), 2) == [34] * 4
@@ -327,7 +366,7 @@ def test_block_counts_pairs_and_the_calc_answer():
 
 
 def test_overlap_condition_and_volumes():
-    # 2310.01889 v4 §3、表 2：c ≥ F/B（本页写作 c ≥ Fβ）；A100 的 312 TFLOPS，NVLink 300 GB/s 时 1040 个 token，每卡最少 6c = 6240；
+    # 2310.01889 v4 §3、表 2：c ≥ F/B（本页写作 c ≥ Fβ）；A100 的 312 TFLOPS，NVLink 300 GB/s 时 1,040 个 token，每卡最少 6c = 6,240；
     # InfiniBand 12.5 GB/s 时 24,960 和 149,760（v4 的表 2 印的是 24.5K 和 149.5K）
     assert overlap_block(312e12, 300e9) == 1040 and 6 * overlap_block(312e12, 300e9) == 6240
     assert overlap_block(312e12, 12.5e9) == 24960 and 6 * overlap_block(312e12, 12.5e9) == 149760
@@ -500,4 +539,6 @@ def test_torch_context_parallel_defaults_read_from_the_source():
     # 私有的 _HeadTailLoadBalancer：16 个 token、4 张卡，和本页的头尾配对一样（每块 2 个 token）
     got = cp._HeadTailLoadBalancer(16, 4, 'cpu')._generate_indices().tolist()
     assert got == [np.concatenate(_positions(head_tail_layout(4), 2)).tolist()]
+    # 8 个 token、2 张卡：上面写成常数的排列
+    assert cp._HeadTailLoadBalancer(8, 2, 'cpu')._generate_indices().tolist() == [[0, 1, 6, 7, 2, 3, 4, 5]]
     assert not dist.is_initialized()

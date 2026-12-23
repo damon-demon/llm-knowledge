@@ -457,7 +457,10 @@ describe('PipelinePlot', () => {
       const rd = psReadouts(ki, pi, mi);
       expect(html, tag).toContain(`级</text>${groups}<line class="psx__axis" x1="40" y1="156" x2="392" y2="156"></line>`);
       expect(html, tag).toContain(`<div class="psx" data-kind="${kind}" data-p="${p}" data-m="${m}">`);
-      expect(html, tag).toContain(`aria-label="${rd.kind}，p = ${p}、m = ${m}：一步用时 ${rd.span}，每级空闲 ${rd.idle}，占一步的 ${rd.share}，是理想时间 3m 的 ${rd.rel}；每级最多同时存 ${rd.peak}\u00a0个 micro-batch 的激活"`);
+      // 最多同时存的个数怎么数，读屏说明和读数写一样的话：交错的一个 chunk 算半个，ZB-H1 只等 W 的也算一个
+      const note = kind === 'inter' ? '（一个 chunk 的算 1/2 个）' : kind === 'zbh1' ? '（只等 W 的也算一个）' : '';
+      expect(html, tag).toContain(`aria-label="${rd.kind}，p = ${p}、m = ${m}：一步用时 ${rd.span}，每级空闲 ${rd.idle}，占一步的 ${rd.share}，是理想时间 3m 的 ${rd.rel}；每级最多同时存 ${rd.peak}\u00a0个 micro-batch 的激活${note}"`);
+      expect(html, tag).toContain(`<b data-v="peak">${rd.peak}</b>\u00a0个 micro-batch 的激活${note}</p></div>`);
       const KEYS = ['fwd', 'bwd', ...(kind === 'zbh1' ? ['wgrad'] : []), 'idle', 'share', 'rel', 'span', 'peak'] as const;
       expect(
         KEYS.map((k) => v(html, k)),
@@ -516,7 +519,7 @@ describe('PipelinePlot', () => {
     expect(zb).toContain('<rect class="psx__chip psx__act--wgrad" x="172" y="192" width="10" height="8"></rect>');
     const inter = render(2, 0, 0);
     expect(inter).toContain('<text class="psx__title" x="4" y="14">每一级在一步里做什么（交错 1F1B（v = 2），横轴是时间）</text>');
-    // 第 0 级第三个前向是 micro-batch 0 的第二个 chunk，画得浅一些
+    // 第 0 级第三个前向是 micro-batch 0 的第二个 chunk，画得淡一些
     expect(inter).toContain('<rect class="psx__act psx__act--fwd" x="40" y="22" width="6.52" height="62"></rect><rect class="psx__act psx__act--fwd" x="46.52" y="22" width="6.52" height="62"></rect><rect class="psx__act psx__act--fwd psx__act--c1" x="53.04" y="22" width="6.52" height="62"></rect>');
     expect(count(inter, /<text class="psx__mb"/g)).toBe(0);
   });
@@ -524,8 +527,8 @@ describe('PipelinePlot', () => {
   it('the readout rows carry their keys, the counts and the formula of each schedule', () => {
     const h0 = render(0, 1, 0);
     // 一行一行核对，前后接着的那一行的开头也带上
-    expect(h0).toContain('<div class="psx__read"><p class="psx__row-read" data-hl="fwd">前向 F：每级 8 次、每次 1，共 <b data-v="fwd">8</b></p><p class="psx__row-read" data-hl="bwd">');
-    expect(h0).toContain('<p class="psx__row-read" data-hl="bwd">反向（B 和 W 一起）：每级 8 次、每次 2，共 <b data-v="bwd">16</b></p><p class="psx__row-read" data-hl="idle">');
+    expect(h0).toContain('<div class="psx__read"><p class="psx__row-read" data-hl="fwd">前向 F：每级 8\u00a0次、每次 1，共 <b data-v="fwd">8</b></p><p class="psx__row-read" data-hl="bwd">');
+    expect(h0).toContain('<p class="psx__row-read" data-hl="bwd">反向（B 和 W 一起）：每级 8\u00a0次、每次 2，共 <b data-v="bwd">16</b></p><p class="psx__row-read" data-hl="idle">');
     expect(h0).toContain(
       '<p class="psx__row-read" data-hl="idle">每级空闲（气泡）<b data-v="idle">9</b>，占一步的 <b data-v="share">27.3%</b>，是理想时间 3m 的 <b data-v="rel">3/8</b>，就是 (p − 1)/m</p><p class="psx__row-read">一步用时 <b data-v="span">33</b>；每级最多同时存 <b data-v="peak">8、8、8、8</b>\u00a0个 micro-batch 的激活</p></div>',
     );
@@ -534,22 +537,25 @@ describe('PipelinePlot', () => {
       '<p class="psx__row-read" data-hl="idle">每级空闲（气泡）<b data-v="idle">21</b>，占一步的 <b data-v="share">17.9%</b>，是理想时间 3m 的 <b data-v="rel">7/32</b>，就是 (p − 1)/m</p><p class="psx__row-read">一步用时 <b data-v="span">117</b>；每级最多同时存 <b data-v="peak">8、7、6、5、4、3、2、1</b>\u00a0个 micro-batch 的激活</p>',
     );
     const inter = render(2, 2, 2);
-    expect(inter).toContain('<div class="psx__read"><p class="psx__row-read" data-hl="fwd">前向 F：每级 64 次、每次 1/2，共 <b data-v="fwd">32</b></p><p class="psx__row-read" data-hl="bwd">');
+    expect(inter).toContain('<div class="psx__read"><p class="psx__row-read" data-hl="fwd">前向 F：每级 64\u00a0次、每次 1/2，共 <b data-v="fwd">32</b></p><p class="psx__row-read" data-hl="bwd">');
     expect(inter).toContain(
-      '<p class="psx__row-read" data-hl="bwd">反向（B 和 W 一起）：每级 64 次、每次 1，共 <b data-v="bwd">64</b></p><p class="psx__row-read" data-hl="idle">每级空闲（气泡）<b data-v="idle">10.5</b>，占一步的 <b data-v="share">9.86%</b>，是理想时间 3m 的 <b data-v="rel">7/64</b>，就是 (p − 1)/(vm)</p><p class="psx__row-read">一步用时 <b data-v="span">106.5</b>；每级最多同时存 <b data-v="peak">11.5、10.5、9.5、8.5、7.5、6.5、5.5、4.5</b>\u00a0个 micro-batch 的激活（一个 chunk 的算 1/2 个）</p></div>',
+      '<p class="psx__row-read" data-hl="bwd">反向（B 和 W 一起）：每级 64\u00a0次、每次 1，共 <b data-v="bwd">64</b></p><p class="psx__row-read" data-hl="idle">每级空闲（气泡）<b data-v="idle">10.5</b>，占一步的 <b data-v="share">9.86%</b>，是理想时间 3m 的 <b data-v="rel">7/64</b>，就是 (p − 1)/(vm)</p><p class="psx__row-read">一步用时 <b data-v="span">106.5</b>；每级最多同时存 <b data-v="peak">11.5、10.5、9.5、8.5、7.5、6.5、5.5、4.5</b>\u00a0个 micro-batch 的激活（一个 chunk 的算 1/2 个）</p></div>',
     );
     expect(inter).toContain('<div class="psx" data-kind="inter" data-p="8" data-m="32">');
     const zb = render(3, 1, 0);
-    expect(zb).toContain('<div class="psx__read"><p class="psx__row-read" data-hl="fwd">前向 F：每级 8 次、每次 1，共 <b data-v="fwd">8</b></p><p class="psx__row-read" data-hl="bwd">');
-    expect(zb).toContain('<p class="psx__row-read" data-hl="bwd">B（对输入的梯度）：每级 8 次、每次 1，共 <b data-v="bwd">8</b></p><p class="psx__row-read" data-hl="wgrad">');
+    expect(zb).toContain('<div class="psx__read"><p class="psx__row-read" data-hl="fwd">前向 F：每级 8\u00a0次、每次 1，共 <b data-v="fwd">8</b></p><p class="psx__row-read" data-hl="bwd">');
+    expect(zb).toContain('<p class="psx__row-read" data-hl="bwd">B（对输入的梯度）：每级 8\u00a0次、每次 1，共 <b data-v="bwd">8</b></p><p class="psx__row-read" data-hl="wgrad">');
     expect(zb).toContain(
-      '<p class="psx__row-read" data-hl="wgrad">W（对权重的梯度）：每级 8 次、每次 1，共 <b data-v="wgrad">8</b></p><p class="psx__row-read" data-hl="idle">每级空闲（气泡）<b data-v="idle">3</b>，占一步的 <b data-v="share">11.1%</b>，是理想时间 3m 的 <b data-v="rel">1/8</b>，就是 (p − 1)/(3m)</p><p class="psx__row-read">一步用时 <b data-v="span">27</b>；每级最多同时存 <b data-v="peak">4、4、4、4</b>\u00a0个 micro-batch 的激活</p></div>',
+      '<p class="psx__row-read" data-hl="wgrad">W（对权重的梯度）：每级 8\u00a0次、每次 1，共 <b data-v="wgrad">8</b></p><p class="psx__row-read" data-hl="idle">每级空闲（气泡）<b data-v="idle">3</b>，占一步的 <b data-v="share">11.1%</b>，是理想时间 3m 的 <b data-v="rel">1/8</b>，就是 (p − 1)/(3m)</p><p class="psx__row-read">一步用时 <b data-v="span">27</b>；每级最多同时存 <b data-v="peak">4、4、4、4</b>\u00a0个 micro-batch 的激活（只等 W 的也算一个）</p></div>',
     );
     for (const [ki, pi, mi] of SETTINGS) {
       const html = render(ki, pi, mi);
       const zbh = PS_KINDS[ki] === 'zbh1';
       expect([...html.matchAll(/<p class="psx__row-read"(?: data-hl="(\w+)")?>/g)].map((g) => g[1] ?? '-')).toEqual(zbh ? ['fwd', 'bwd', 'wgrad', 'idle', '-'] : ['fwd', 'bwd', 'idle', '-']);
       expect(count(html, /data-hl=/g)).toBe(zbh ? 8 : 6);
+      // 每一行的次数和「次」之间是不断行的空格
+      expect(count(html, /[0-9]\u00a0次、/g)).toBe(zbh ? 3 : 2);
+      expect(count(html, / 次/g)).toBe(0);
     }
   });
 
@@ -557,7 +563,7 @@ describe('PipelinePlot', () => {
     const html = renderToStaticMarkup(<PipelineExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="流水线的四种调度：拖动调度、级数 p 和 micro-batch 数 m，看每一级什么时候空着、最多同时存几个 micro-batch 的激活">');
     expect(html).toContain(
-      '<p class="psx__note">示意：每一行是一级（一张卡），横轴是时间。前向 T_F = 1，整个反向 2（2104.04473 v5 图 3 假设反向是前向的两倍）；ZB-H1 把反向拆成 B（对输入的梯度）和 W（对权重的梯度），各 1（2401.10241 v1 §2 假设 T_F = T_B = T_W）；交错 1F1B 每张卡两个 chunk，每个 chunk 的前向 1/2、反向 1，第二个 chunk 画得浅一些。不计级间传激活和梯度的时间。每一级按本页的规则排顺序，一个动作等它依赖的动作做完才开始，图里的数都按这些设定精确算出。横轴按同样 p、m 时 GPipe 的一步画，短的调度右边空着。m = 8 时 GPipe、1F1B 和 ZB-H1 的方块里写着第几个 micro-batch（从 0 数），交错的方块太窄，不写。窄的方块也可以指着图例里它的色块。</p>',
+      '<p class="psx__note">示意：每一行是一级（一张卡），横轴是时间。前向 T_F = 1，整个反向 2（2104.04473 v5 图 3 假设反向是前向的两倍）；ZB-H1 把反向拆成 B（对输入的梯度）和 W（对权重的梯度），各 1（2401.10241 v1 §2 假设 T_F = T_B = T_W）；交错 1F1B 每张卡两个 chunk，每个 chunk 的前向 1/2、反向 1，第二个 chunk 画得淡一些。不计级间传激活和梯度的时间。每一级按本页的规则排顺序，一个动作等它依赖的动作做完才开始，图里的数都按这些设定精确算出。横轴按同样 p、m 时 GPipe 的一步画，短的调度右边空着。每级最多同时存的个数里，交错的一个 chunk 算 1/2 个，ZB-H1 只等 W 的 micro-batch 也算一个。m = 8 时 GPipe、1F1B 和 ZB-H1 的方块里写着第几个 micro-batch（从 0 数），交错的方块太窄，不写。窄的方块也可以指着图例里它的色块。DualPipe 不在图里。</p>',
     );
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((g) => g[1])).toEqual(['调度', '流水线级数 p', 'micro-batch 数 m']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((g) => g[1])).toEqual(['GPipe', '4', '8']);

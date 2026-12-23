@@ -238,8 +238,8 @@ def ep_moe_backward(dy, cache):
         for e in np.unique(es):
             m, w = es == e, experts[g * epg:(g + 1) * epg][e - g * epg]
             a = xs[m] @ w['wi']
-            # 💡 expert 的权重梯度只在它自己的卡上算，专家并行不为它通信；数据并行的副本之间照常 all-reduce
             dh = (dys[m] @ w['wo'].T) * (a > 0)
+            # 💡 expert 的权重梯度只在它自己的卡上算，专家并行不为它通信；数据并行的副本之间照常 all-reduce
             grads[e]['wo'] += np.maximum(a, 0).T @ dys[m]
             grads[e]['wi'] += xs[m].T @ dh
             dxs[m] = dh @ w['wi'].T
@@ -290,7 +290,7 @@ def wire_copies(send):
 
 
 def a2a_bytes_per_token(k, gpus, bytes_per_copy):
-    """expert 均匀地分在 G 张卡上时，一次 all-to-all 平均每个 token 过网络的字节：k 份里平均 (G − 1)/G 份在别的卡上，精确的分数"""
+    """token 平均分在各卡上、路由和 token 在哪张卡无关时，一次 all-to-all 平均每个 token 过网络的字节：k 份里平均 (G − 1)/G 份在别的卡上，精确的分数"""
     _check_pos_int('k', k)
     _check_pos_int('the number of GPUs', gpus)
     _check_pos_int('the bytes per copy', bytes_per_copy)
@@ -298,7 +298,7 @@ def a2a_bytes_per_token(k, gpus, bytes_per_copy):
 
 
 def training_bytes_per_token(k, gpus, hidden, fp8=False, scale_bytes=0):
-    """一层每步的四次 all-to-all（前向 dispatch、combine，反向两次）平均每个 token 过网络的字节。
+    """MoE 层不重算时一层每步的四次 all-to-all（前向 dispatch、combine，反向两次）平均每个 token 过网络的字节。
     都按 BF16（每个元素 2 字节）；fp8 时前向的 dispatch 和反向第一次（送进 down-projection 的梯度）按每个元素 1 字节、
     另加 scale_bytes 字节的缩放因子，两次 combine 留在 BF16（本页对 2412.19437 v2 §3.3.3 的读法）"""
     _check_pos_int('the hidden size', hidden)
