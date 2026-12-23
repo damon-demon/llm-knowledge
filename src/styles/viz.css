@@ -2679,3 +2679,31 @@ html[data-hl-active]:not(:has(.clx__set--bwd[data-hl-on])) .viz-svg .clx__pair--
 html[data-hl-active]:not(:has(.clx__set--comm[data-hl-on])) .viz-svg .clx__pair--comm { opacity: 0.25; }
 html[data-hl-active]:not(:has(.clx__set--exposed[data-hl-on])) .viz-svg .clx__pair--exposed { opacity: 0.25; }
 .clx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- ActMemExplorer（activation-recompute 的 Explorable；数据和几何在 src/lib/act-memory.ts） ---------- */
+/* 两根横条同一个比例尺：上面「什么都不开」，下面当前设置；五段各一个颜色：分数和 softmax 紫、attention 的线性部分主色、MLP 绿、LayerNorm 灰、dropout 的 mask 淡灰 */
+/* 看得见的段不接指针，每段上面垫一个透明的矩形接指针（宽度不小于 8，窄的段往右借位置）；点亮时段描 2px 的 --link-hl，垫的矩形不描边 */
+/* 图例没有 key：每一对讲它那一项，点亮别的项时变淡 */
+.viz-svg .amx__name, .viz-svg .amx__title, .viz-svg .amx__label, .viz-svg .amx__total { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .amx__total { fill: var(--text-2); }
+.viz-svg .amx__tick { font-size: 9px; fill: var(--text-2); }
+.viz-svg .amx__name, .viz-svg .amx__title, .viz-svg .amx__label, .viz-svg .amx__total, .viz-svg .amx__tick, .viz-svg .amx__axis, .viz-svg .amx__seg, .viz-svg .amx__swatch { pointer-events: none; }
+.amx__axis { stroke: var(--border); stroke-width: 1; }
+.amx__seg { stroke: var(--surface); stroke-width: 0.5; }
+.amx__seg--score { fill: var(--viz-latent); }
+.amx__seg--attn { fill: var(--accent); }
+.amx__seg--mlp { fill: var(--ok); }
+.amx__seg--ln { fill: var(--viz-muted); }
+.amx__seg--mask { fill: var(--viz-muted); fill-opacity: 0.45; }
+.viz-svg .amx__hit, .viz-svg [data-hl-on] .amx__hit { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg [data-hl-on] .amx__seg { stroke: var(--link-hl); stroke-width: 2px; }
+.amx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.amx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.amx__read b { color: var(--accent); white-space: nowrap; }
+.amx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active]:not(:has(.amx__set--score[data-hl-on])) .viz-svg .amx__pair--score { opacity: 0.25; }
+html[data-hl-active]:not(:has(.amx__set--attn[data-hl-on])) .viz-svg .amx__pair--attn { opacity: 0.25; }
+html[data-hl-active]:not(:has(.amx__set--mlp[data-hl-on])) .viz-svg .amx__pair--mlp { opacity: 0.25; }
+html[data-hl-active]:not(:has(.amx__set--ln[data-hl-on])) .viz-svg .amx__pair--ln { opacity: 0.25; }
+html[data-hl-active]:not(:has(.amx__set--mask[data-hl-on])) .viz-svg .amx__pair--mask { opacity: 0.25; }
+.amx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
