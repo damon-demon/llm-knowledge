@@ -2638,3 +2638,44 @@ html[data-hl-active]:not(:has(.bnx__set--crit[data-hl-on])) .viz-svg .bnx__pair-
 html[data-hl-active]:not(:has(.bnx__set--lin[data-hl-on])) .viz-svg .bnx__pair--lin { opacity: 0.25; }
 html[data-hl-active]:not(:has(.bnx__set--sqrt[data-hl-on])) .viz-svg .bnx__pair--sqrt { opacity: 0.25; }
 .bnx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- CollectivesExplorer（collectives-ddp 的 Explorable；数据和几何在 src/lib/collectives.ts） ---------- */
+/* 左边 ring 主色、recursive doubling 绿色虚线、分层紫色；三条线的热区是剪开的透明带子（clxBands），互不重叠，线和刻度自己不接指针 */
+/* 交点是一个圈（垫一个透明的大圆接指针）；右边反向是灰的、通信是主色，相邻的桶深浅交替，反向结束以后的那一截是正文色（不用和 --link-hl 一样的 --warn）；反向结束的竖线不在组里 */
+/* 图例没有 key：每一对讲它那一组，点亮别的组时变淡；「反向结束」点亮哪一组都变淡 */
+.viz-svg .clx__name, .viz-svg .clx__title { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .clx__ytick, .viz-svg .clx__tick { font-family: var(--font-sans); font-size: 9px; fill: var(--text-2); }
+.viz-svg .clx__name, .viz-svg .clx__title, .viz-svg .clx__ytick, .viz-svg .clx__tick { pointer-events: none; }
+.clx__frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.clx__grid { stroke: var(--border); stroke-width: 1; }
+.clx__end { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 2; }
+.clx__ring { fill: none; stroke: var(--text); stroke-width: 1.25; }
+.clx__curve { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.clx__curve--ring { stroke: var(--accent); }
+.clx__curve--rd { stroke: var(--ok); stroke-dasharray: 4 3; }
+.clx__curve--hier { stroke: var(--viz-latent); }
+.clx__seg { stroke: var(--surface); stroke-width: 0.5; }
+.clx__seg--bwd.clx__seg--a { fill: color-mix(in srgb, var(--text-2) 55%, transparent); }
+.clx__seg--bwd.clx__seg--b { fill: color-mix(in srgb, var(--text-2) 30%, transparent); }
+.clx__seg--comm.clx__seg--a { fill: var(--accent); }
+.clx__seg--comm.clx__seg--b { fill: color-mix(in srgb, var(--accent) 50%, transparent); }
+.clx__exposed { fill: var(--text); }
+.viz-svg .clx__frame, .viz-svg .clx__grid, .viz-svg .clx__end, .viz-svg .clx__ring, .viz-svg .clx__curve, .viz-svg .clx__swatch { pointer-events: none; }
+.viz-svg .clx__set .clx__seg, .viz-svg .clx__set .clx__exposed { pointer-events: all; }
+.viz-svg .clx__hitband, .viz-svg [data-hl-on] .clx__hitband { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg .clx__hitring, .viz-svg [data-hl-on] .clx__hitring { fill: transparent; stroke: none; pointer-events: all; }
+.viz-svg [data-hl-on] .clx__curve, .viz-svg [data-hl-on] .clx__ring { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .clx__seg, .viz-svg [data-hl-on] .clx__exposed { stroke: var(--link-hl); stroke-width: 1.5px; }
+.clx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.clx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.clx__read b { color: var(--accent); white-space: nowrap; }
+.clx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active] .viz-svg .clx__pair--end { opacity: 0.25; }
+html[data-hl-active]:not(:has(.clx__set--ring[data-hl-on])) .viz-svg .clx__pair--ring { opacity: 0.25; }
+html[data-hl-active]:not(:has(.clx__set--rd[data-hl-on])) .viz-svg .clx__pair--rd { opacity: 0.25; }
+html[data-hl-active]:not(:has(.clx__set--hier[data-hl-on])) .viz-svg .clx__pair--hier { opacity: 0.25; }
+html[data-hl-active]:not(:has(.clx__set--cross[data-hl-on])) .viz-svg .clx__pair--cross { opacity: 0.25; }
+html[data-hl-active]:not(:has(.clx__set--bwd[data-hl-on])) .viz-svg .clx__pair--bwd { opacity: 0.25; }
+html[data-hl-active]:not(:has(.clx__set--comm[data-hl-on])) .viz-svg .clx__pair--comm { opacity: 0.25; }
+html[data-hl-active]:not(:has(.clx__set--exposed[data-hl-on])) .viz-svg .clx__pair--exposed { opacity: 0.25; }
+.clx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
