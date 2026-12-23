@@ -708,8 +708,8 @@ export const GLOSSARY: GlossaryData = {
       term: 'EP',
       full: 'Expert Parallelism',
       zh: '专家并行',
-      desc: '把一层 MoE 的 expert 分到多张卡上，每张卡只放其中几个；每个 MoE 层前后各做一次 all-to-all，把 token 送到它选的 expert 所在的卡，再把结果收回来。',
-      topic: 'moe-inference',
+      desc: '把一层 MoE 的 expert 分到多张卡上，每张卡只放其中几个；前向时每个 MoE 层前后各做一次 all-to-all，把 token 送到它选的 expert 所在的卡，再把结果收回来，训练的反向再做两次。',
+      topic: 'expert-parallel',
     },
     {
       term: 'MDP',

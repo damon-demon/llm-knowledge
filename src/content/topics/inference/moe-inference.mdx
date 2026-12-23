@@ -37,7 +37,7 @@ questions:
 
       - **prefill。** 最小单元 4 个节点 32 张卡。attention 用 4 路张量并行加序列并行、8 路数据并行，张量并行只开 4 路，通信开销不大；MoE 用 32 路专家并行，报告说这样能保证每个 expert 处理的 batch 足够大。all-to-all 和训练时一样，先经 InfiniBand 跨节点，再在节点内经 NVLink 转发。
       - **decode。** 最小单元 40 个节点 320 张卡。attention 用 4 路张量并行加序列并行、80 路数据并行，MoE 用 320 路专家并行，每张卡只放一个 expert，另外 64 张卡放冗余 expert 和共享 expert（报告没说两者各占几张）。dispatch 和 combine 直接点对点地走 InfiniBand，为了延迟低。decode 时把共享 expert 当成一个总会被选中的 routed expert，每个 token 选 9 个。
-      - 训练时是 64 路专家并行、跨 8 个节点（§3.2），和推理时的 32 路、320 路不是一回事。
+      - 训练时是 64 路专家并行、跨 8 个节点（§3.2），和推理时的 32 路、320 路不是一回事，训练时的专家并行见「专家并行与 all-to-all：dispatch / combine、DeepEP 与训练时的负载」那一页。
 
       **代价。**
 
@@ -120,7 +120,7 @@ questions:
       **追问：投机解码碰上 MoE 呢？** 一次验证一棵草稿树时，各个节点选的 expert 的并集都可能要算，真正被接受的只是其中一小部分节点。2026 年的 AcceptMoE（2608.02989，以 v2 为准）在验证一侧按 router 的分数和离线估计的「会被接受」的概率挑 expert，自动定每个验证块用几个；这改变了模型的分布，不是无损的。12 组模型和任务上，全部 expert 都在显存里时平均准确率 90.63%，自然路由的 `EAGLE-3` 投机解码是 90.90%；SGLang、batch 1 时吞吐是后者的 1.290 倍，卸载 expert 时 2.06 倍（摘要没写模型和 GPU）。2026 年的 `RIVET`（2612.01990）的摘要说它不训练、无损：草稿走一条稀疏的路径（跳过一些 FFN 层、每层按 router 的统计定 expert 的个数、按分数挑 expert），再由完整的模型按标准的接受规则验证，相对不投机的 MoE 解码最多快 1.55 倍（摘要没写模型、硬件和 batch）。两篇都只看了摘要。
 
       **追问：能不能干脆剪掉一些 expert？** 2026 年的 2609.04453（只看了摘要）说，路由「过度分散」时（它和训练时激进的负载均衡有关，token 几乎均匀地分给各个 expert），router 的概率不再能当 expert 重要性的信号，见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页的追问。
-related: [moe-basics, moe-load-balancing, pd-disaggregation]
+related: [moe-basics, moe-load-balancing, pd-disaggregation, expert-parallel]
 papers:
   - { title: "ExpertFlow: Efficient Mixture-of-Experts Inference via Predictive Expert Caching and Token Scheduling", arxiv: "2410.17954", year: 2024 }
   - { title: "HOBBIT: A Mixed Precision Expert Offloading System for Fast MoE Inference", arxiv: "2411.01433", year: 2024 }

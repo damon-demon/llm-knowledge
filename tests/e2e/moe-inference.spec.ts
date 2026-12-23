@@ -194,11 +194,11 @@ test('the figure fits, the labels fit their slots, and the sliders line up', asy
   for (const r of sameColumn) expect(Math.abs(r.left - rows[0].left)).toBeLessThan(1);
 });
 
-test('the glossary sends EP here; moe-basics points here in its trade-offs, and moe-basics, moe-load-balancing and pd-disaggregation are related both ways', async ({ page }) => {
+test('the glossary sends EP to expert-parallel; moe-basics points here in its trade-offs, and moe-basics, moe-load-balancing, pd-disaggregation and expert-parallel are related both ways', async ({ page }) => {
   await page.goto(URL);
   await expect(page.locator('#gl-ep')).toHaveCount(1);
-  await expect(page.locator('#gl-ep .gl-pop__link')).toHaveCount(0); // 当前页就是详解
-  const others = ['architectures/moe-basics', 'architectures/moe-load-balancing', 'inference/pd-disaggregation'];
+  await expect(page.locator('#gl-ep .gl-pop__link')).toHaveAttribute('href', /\/distributed\/expert-parallel\/$/); // 详解在专家并行那一页
+  const others = ['architectures/moe-basics', 'architectures/moe-load-balancing', 'inference/pd-disaggregation', 'distributed/expert-parallel'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);

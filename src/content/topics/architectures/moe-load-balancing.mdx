@@ -23,7 +23,7 @@ questions:
       不均衡的代价：
 
       - **丢 token**：有容量的 MoE（见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页），最忙的 expert 超出容量的分配被丢掉，只走残差。
-      - **等最忙的**：不丢 token 时，专家并行把 expert 放在不同的卡上，最忙的那张卡决定这一层要算多久。
+      - **等最忙的**：不丢 token 时，专家并行把 expert 放在不同的卡上，最忙的那张卡决定这一层要算多久。最忙的卡也是 dispatch 时收的份数最多的卡，见「专家并行与 all-to-all：dispatch / combine、DeepEP 与训练时的负载」那一页。
       - **expert 白放着**：很少被选中的 expert 几乎学不到东西。
 
       **不是越强越好。** 2408.15664 把辅助损失的系数在 $10^{-2}$、$10^{-3}$、$10^{-4}$ 和 0 之间调：系数小了路由塌缩，可能有的 expert 训练不足；系数大了负载是均衡了，效果明显变差。论文说大的辅助损失会给训练带来不可忽视的干扰梯度，这是 aux-loss-free 想解决的（本页「推导」一节）。
@@ -104,7 +104,7 @@ questions:
       - **aux-loss-free**：按 $s + b$ 选，门权重从原始的 $s$ 里取；更新只看负载和平均之差的符号。
       - **统计范围**：按 micro-batch 时每块各算一次再平均；按整个 batch 时 $f$ 在所有 token 上一起数。
       - **测试**：均匀时是 1、塌缩时是 $N$；top-2 按 $kT$ 次分配算；对概率的梯度是 $N f_i / T$；z-loss 的值、logits 都加 5 以后变大；两项加权的总和；偏置改变选择、不改门权重；更新的方向；本页图里的玩具例子 3 次更新均衡；只有 1 个 micro-batch 时两种统计一样；第 6 步的 1.341 对 1.000。
-related: [moe-basics, moe-fine-grained-shared, moe-inference, training-stability]
+related: [moe-basics, moe-fine-grained-shared, moe-inference, training-stability, expert-parallel]
 papers:
   - { title: "Outrageously Large Neural Networks: The Sparsely-Gated Mixture-of-Experts Layer", arxiv: "1701.06538", year: 2017 }
   - { title: "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity", arxiv: "2101.03961", year: 2021 }

@@ -1,0 +1,188 @@
+---
+title: 专家并行与 all-to-all：dispatch / combine、DeepEP 与训练时的负载
+module: distributed
+order: 7
+summary: 专家并行把一层 MoE 的 expert 分到多张卡上，每张卡只放其中几个，MoE 层以外的层照常每张卡一份。前向先把每个 token 要发的份按目的卡排好，用一次 all-to-all（dispatch）送到它选的 expert 所在的卡，算完再用一次 all-to-all（combine）原路送回、按门权重加起来；all-to-all 的梯度是方向反过来的 all-to-all，所以训练的反向还有两次，一层一步四次。每个 token 每次发出 k 份隐状态，expert 均匀分布时平均 (G − 1)/G 份过网络，按 DeepSeek-V3 的设定一层一步约 441 KiB；DeepSeek-V3 把 dispatch 改成 FP8、让每个 token 最多去 4 个节点，并把通信藏到计算后面。路由不均匀时，最忙的那张卡收得最多、算得也最多，不丢 token 时这一层要等它。DeepSeek 开源的 DeepEP 和 NCCL EP 是专门做 dispatch 和 combine 的通信库。
+keyPoints:
+  - '放法和前向的五步：$G$ 张卡各放 $E/G$ 个 expert，本页按编号连续地放，expert $e$ 在 GPU $\lfloor e/(E/G)\rfloor$ 上，MoE 层以外的层每张卡一份（GShard，2006.16668 v1 图 3）。前向是 permute（按目的卡排好）、dispatch 的 all-to-all、各卡只算自己的 expert、combine 的 all-to-all（原路送回）和 unpermute（放回原位、按门权重加起来），2504.14960 v3 §3.1.2 把它们分成 token dispatching、expert computation 和 token restore 三个阶段，各卡收发的份数不一样，用的是 All-to-All-V（§3.3）。'
+  - '反向再两次：all-to-all 只是把块换个位置，是线性的，它的梯度是方向反过来的 all-to-all。combine 的反向把输出的梯度送到 expert 所在的卡，dispatch 的反向把输入的梯度送回 token 所在的卡，一层一步共四次（2412.19437 v2 图 4 的通信那一行有 `DISPATCH(F)`、`DISPATCH(B)`、`COMBINE(F)`、`COMBINE(B)`）。`torch` 2.12.0 和 2.15.0 带自动求导的 `all_to_all_single` 在反向时把两组 split sizes 对调。'
+  - '字节数（本页算的）：每份是一个 token 的隐状态，$h$ 个元素；expert 均匀分布时，每次 all-to-all 每个 token 平均有 $k(G-1)/G$ 份过网络。DeepSeek-V3 的 $h = 7168$、$k = 8$、64 路专家并行（2412.19437 v2 §3.2、§4.2）按 BF16 是一次 112,896 字节，一层一步四次 451,584 字节，正好 441 KiB。前向和反向的 dispatch 用 FP8（每份 7,168 字节加 224 字节的缩放因子，2603.13606 v3 `§IV-B`）时是 342,216 字节，是全用 BF16 的 75.8%（本页对 2412.19437 v2 §3.3.3 的读法）。'
+  - 'DeepSeek-V3 的训练（2412.19437 v2 §3.1、§3.2）：2,048 张 H800，16 路流水线并行、跨 8 个节点的 64 路专家并行、ZeRO-1 数据并行，不用张量并行。论文说跨节点的专家并行让计算和通信约是 1:1，DualPipe 把一对前向、反向块里的计算和通信重叠起来。每个 token 最多送到 4 个节点，先经 InfiniBand 送到目标节点上同号的卡，再经 NVLink 转给放着它的 expert 的卡（NVLink 160 GB/s，约是 InfiniBand 50 GB/s 的 3.2 倍），论文说 20 个流式多处理器就够用满两种带宽（§3.2.2）。它不丢 token（§2.1.2）。'
+  - 'DeepEP 和 NCCL EP：DeepSeek 开源的 DeepEP 是专门做 dispatch 和 combine 的通信库，2603.13606 v3 说它用 `NVSHMEM` 和 `IBGDA` 从 GPU 上直接发起 RDMA，低延迟和高吞吐两种模式各有一套 Python 接口。同一篇的 NCCL EP 把两种模式放进 NCCL 的一套接口，低延迟模式在 1 到 8 个节点的 H100 上测过（DeepEP 这时换成 NCCL 2.29 做网络后端，两边走同一套传输），dispatch 在 2 到 8 个节点上不慢于 DeepEP、单节点慢约 4%，combine 在 1 到 4 个节点上慢 5% 到 12%；高吞吐模式还没有测，接口还是实验性的。'
+stats:
+  - { value: "4 次", label: "训练时每个 MoE 层每步的 all-to-all，前向 dispatch、combine 各一次，反向两次（2412.19437 v2 图 4）" }
+  - { value: "441 KiB", label: "DeepSeek-V3 的设定下一层一步平均每个 token 经 all-to-all 发出的字节，全按 BF16（本页算的）" }
+  - { value: "1:1", label: "2412.19437 v2 §3.2.1 说跨节点的专家并行让计算和通信约是 1:1，所以要把通信藏到计算后面" }
+questions:
+  - id: ep-calc
+    type: 计算
+    q: 按 DeepSeek-V3 的设定（隐藏维度 $h = 7168$，每个 token 选 $k = 8$ 个 routed expert，跨 8 个节点的 64 路专家并行），一个 MoE 层在一个训练步里，平均每个 token 要经 all-to-all 发出多少字节？前向和反向的 dispatch 改用 FP8 以后呢？
+    a: |
+      - **一次 all-to-all。** 每份是一个 token 的隐状态，BF16 是 $7168\times2 = 14336$ 字节，就是 14 KiB（1 KiB 是 1,024 字节）。expert 均匀地分在 64 张卡上时，8 份里平均 $63/64$ 在别的卡上，一次是 $8\times14336\times63/64 = 112896$ 字节，110.25 KiB（本页算的）。
+      - **一层一步四次。** 前向的 dispatch、combine，反向两次，共 $4\times112896 = 451584$ 字节，正好 441 KiB。「MoE 推理：大规模专家并行、负载均衡与 attention–FFN 分离」那一页的 $2\cdot k\cdot 2d\cdot(G-1)/G$ 是前向的两次，64 张卡时是 225,792 字节，训练再乘 2。
+      - **FP8 的一份。** 2412.19437 v2 §3.3.3 说 MoE 的 up-projection 之前的激活先量化成 FP8 再 dispatch，down-projection 之前的激活梯度也一样，前向和反向的 combine 都留在 BF16。2603.13606 v3 `§IV-B` 给的 DeepSeek-V3 的一份是 FP8 的 7,168 字节加 56 个缩放因子 224 字节，共 7,392 字节（低延迟模式 dispatch 的每份前面还有一个记着源 token 编号的头，本页不算）。一次 FP8 的 all-to-all 是 $8\times7392\times63/64 = 58212$ 字节，是 BF16 的 0.516 倍，不是正好一半。
+      - **一层一步。** 按 2603.13606 v3 `§III-F1` 的叫法，反向也是先 dispatch（把输出的梯度送到 expert）、再 combine（把输入的梯度收回来）。本页把 §3.3.3 读成前向和反向的 dispatch 用 FP8、两次 combine 用 BF16，一层一步是 $2\times58212 + 2\times112896 = 342216$ 字节，约 334 KiB，是全用 BF16 的 75.8%；不算缩放因子是 75%。
+      - **跨节点的份数。** 上面按（token, expert）一份一份地算，是上界。2412.19437 v2 §3.2.2 让每个 token 最多送到 4 个节点，先经 InfiniBand 送到目标节点上同号的那张卡，再在节点内经 NVLink 转发，所以一次 dispatch 经 InfiniBand 的每个 token 最多 4 份，FP8 时最多 $4\times7392 = 29568$ 字节（本页按 §3.2.2 算的），其余的走 NVLink。论文说这样每个 token 平均每个节点选 3.2 个 expert 也不多花 NVLink 的开销，expert 最多可以选到 13 个（$4\times3.2$）而通信的开销不变。
+      - **追问：all-to-all 太贵，能不能少放几层 MoE？** 2026 年的 2608.28511（2 位作者，只看了摘要）：摘要说，用专家并行训练 MoE 语言模型时，dispatch 和 combine 的 all-to-all 能占端到端训练时间的很大一部分。摘要说，`CE-MoE` 把 expert 的容量集中在少数几层 routed MoE 层里，用额外的 token-mixing 层和稠密的 FFN 层保持深度；在 2B 到 31.5B 总参数的一组规模上、总参数和激活参数都对齐时，训练成本更低，验证 loss 和下游评测和全 MoE 的基线相当。摘要说，31.5B 时它少用 33.3% 的 GPU 小时，下游的平均分和推理吞吐也更高。
+  - id: ep-steps
+    type: 概念
+    q: 专家并行下，一个 MoE 层的前向分哪几步，每一步在哪张卡上、要不要通信？训练的反向为什么还要两次 all-to-all，方向怎样？
+    a: |
+      - **放法。** $G$ 张卡各放 $E/G$ 个 expert，attention 和别的层不切，每张卡一份，各算各的 token。GShard（2006.16668 v1）图 3 的说明是 MoE 层分到各个设备上、别的层都复制。2504.14960 v3 §3.2 说以前的做法把专家并行组放在数据并行组的一个子组里，专家并行的度受数据并行的度限制；它的 MoE Parallel Folding 让 attention 层按张量并行、上下文并行、数据并行和流水线并行切，MoE 层另按张量并行、专家并行、数据并行和流水线并行切，只要求两边的流水线并行一样。
+      - **路由和 permute。** 每张卡给自己的 token 算 router 的打分、选 top-$k$，不用通信。permute 把要发给同一张卡、同一个 expert 的份排在一起，内存连续，好整块发出去（2504.14960 v3 §3.1.2）。
+      - **dispatch。** 一次 all-to-all，第 $i$ 张卡排好的第 $j$ 段送到第 $j$ 张卡，每张卡只收到自己的 expert 要的份。各卡发多少不一样，2504.14960 v3 §3.3 用的是 All-to-All-V。`torch` 2.12.0 和 2.15.0 的 `torch.distributed.all_to_all_single` 用 `output_split_sizes`、`input_split_sizes` 给出各段的大小，`torch.distributed.all_to_all` 收两个张量的列表（每张卡一个），没有这两个参数，两个的文档都说是实验性的。
+      - **expert 计算。** 不通信。每张卡把收到的份按 expert 分组，各做各的矩阵乘；`torch` 2.12.0 和 2.15.0 的 `torch.nn.functional.grouped_mm` 的文档说它做分组的矩阵乘，各个 expert 的权重形状一样、token 数可以不一样，这在 MoE 层里常见；目前要求输入是计算能力 8.0 起的 CUDA 卡上的 BF16。不丢 token 时，份数最多的那张卡决定这一层算多久。
+      - **combine 和 unpermute。** 第二次 all-to-all 把结果原路送回，份数矩阵是 dispatch 的转置；unpermute 按 permute 的逆把每份放回原来的位置，再按门权重加起来（2504.14960 v3 §3.1.2 的 token restore）。门权重也可以在 combine 里乘，2603.13606 v3 `§III-B` 说给了 top-$k$ 的权重时，combine 先加权求和、再送回 token 所在的卡。
+      - **反向。** all-to-all 只是把块换个位置，是线性的，它的梯度是把同样大小的块按反方向送回去（本页的测试按内积核对）。所以 combine 的反向把输出的梯度送到 expert 所在的卡，方向和 dispatch 一样；dispatch 的反向把输入的梯度送回 token 所在的卡，方向和 combine 一样，一层一步共四次。`torch` 2.12.0 和 2.15.0 的 `torch.distributed.nn.functional.all_to_all_single` 在前向时把两组 split sizes 对调着存下来，反向时就按对调以后的大小做一次 all-to-all。2603.13606 v3 `§III-F1` 的训练伪代码在反向里也是先 dispatch、再 combine。整层重算激活时（见「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页），反向做到这一层要先把它的前向再跑一遍，前向的两次 all-to-all 也再做一遍，一层一步就是六次（本页推的；2412.19437 v2 §3.2.3 说 DeepSeek-V3 重算的是 RMSNorm 和 MLA 的 up-projection）。
+      - **权重的梯度。** expert 的权重梯度只在它自己的卡上算，专家并行不为它通信；同一个 expert 在几个数据并行的副本上各有一份时，照常在这些副本之间 all-reduce，2504.14960 v3 §3.2 把 MoE 层的这一组叫 Expert-DP（`EDP`）。
+      - **追问：把热门的 expert 临时复制到闲的卡上，训练时要多做什么？** 2026 年的 2610.00671（7 位作者，只看了摘要）：摘要说，expert 的放法固定时，路由的偏斜让一些卡成为掉队者，忙的卡决定这一层的时间，别的卡闲着；复制热门的 expert 能把活分给闲的卡，但副本要先收到 expert 的权重才能算，训练时副本上的部分权重梯度还要在 expert 原来所在的卡上加起来。摘要说，`MegaFlux` 不改 router 的输出，在 8 张 B200 上每个方向 147 种配置里，前向的几何平均是固定放法的同一套 megakernel 的 1.45 倍，反向 1.28 倍，最高 2.14 倍和 2.64 倍；接进 vLLM 做 DeepSeek-V4-Pro 的 prefill，端到端的中位数是固定放法的 1.13 到 1.26 倍。
+  - id: ep-compare
+    type: 对比
+    q: 对照本页「图示」一节，16 个 token 的路由偏向 e2 时，dispatch 和 combine 各有多少份留在本卡、多少份过网络？哪张卡最忙，不丢 token 时为什么整层要等它？容量因子取 1 又会怎样？
+    a: |
+      - **在图上看。** 一共 32 份，8 个 expert 平均各 4 份，4 张卡平均各 8 份。第 ② 步每张卡发给 GPU 0 / 1 / 2 / 3 的份数是 GPU 0 2 / 4 / 1 / 1，GPU 1 2 / 3 / 1 / 2，GPU 2 1 / 4 / 1 / 2，GPU 3 1 / 3 / 2 / 2。第 ③ 步 dispatch 对角线上的 8 份留在本卡，24 份过网络，每份 14 KiB，共 336 KiB；从别的卡收得最多的是 GPU 1，11 份（154 KiB），平均每张卡 6 份。第 ④ 步每个 expert 收到 4 / 2 / 9 / 5 / 3 / 2 / 4 / 3 份，每张卡 6 / 14 / 5 / 7 份，GPU 1 要算 14 份，是平均的 1.75 倍；容量因子取 1 时容量是 4，超出的有 6 份。第 ⑤ 步 combine 的矩阵是转置，往别的卡发得最多的是 GPU 1，11 份。第 ⑥ 步 t0 的两个 expert 是 e2 和 e0，softmax 的概率是 0.437 和 0.161，归一化以后的门权重是 0.731 和 0.269。第 ⑦ 步一层一步 4 次 all-to-all，96 份过网络，1,344 KiB，平均每个 token 84 KiB。
+      - **dispatch 和 combine。** 两次的份数一样、方向相反，combine 的份数矩阵是 dispatch 的转置，dispatch 时收得最多的卡（GPU 1）在 combine 时发得最多。这张表里过网络的 24 份正好是均匀时的 $32\times3/4$（本页算的）；偏斜显在各卡收发得不一样，GPU 1 从别的卡收 11 份，平均是 6 份。
+      - **最忙的卡。** 不丢 token 时 GPU 1 要算 14 份（e2 的 9 份加 e3 的 5 份），别的卡算完也要等它，combine 才能发完，所以这一层的时间看最忙的卡，不看平均（见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页）。它也是 dispatch 时收得最多的卡，计算和通信都堵在它身上。2412.19437 v2 §2.1.2 说 DeepSeek-V3 训练时不丢 token，靠负载均衡让各卡差不多忙。
+      - **容量因子取 1。** 容量 $C = \lceil 1\times2\times16/8\rceil = 4$，定义和「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页一样。按那一页的规则先排所有 token 的第一选择、再排第二选择，e2 留下 t0、t1、t4、t6，丢掉 t8、t12 的第一选择和 t9、t11、t15 的第二选择；e3 留下 t2、t9、t14 的第一选择和 t3 的第二选择，丢掉 t5 的第二选择（本页的测试逐个核对）。丢了以后 GPU 1 只算 8 份，要发的份少了 6 份，过网络的从 24 份降到 19 份（t5 的那一份本来就留在本卡）；代价是这些 token 少经过一个 expert，t8、t12 只剩第二选择。
+      - **怎样缓解。** 辅助损失或按负载调的偏置让路由均匀些，见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页。推理时可以给热门的 expert 加副本，见「MoE 推理：大规模专家并行、负载均衡与 attention–FFN 分离」那一页。
+      - **追问：训练时能不能每个 micro-batch 都重新平衡？** 2026 年的 2606.04101（13 位作者，只看了摘要，v1 和 v2 已撤回，这里是 v3）：摘要说，大规模的专家并行把卡之间的负载不均放大成计算上的掉队者、all-to-all 的瓶颈和激活显存的尖峰，按历史负载定期重新分配 expert 的做法在负载变化时不可靠。摘要说，`UltraEP` 利用机架级节点里几十张卡之间的 scale-up 互连，在关键路径上每个 micro-batch、每一层都重新平衡；在最多 256 张卡、106B 到 671B 的 MoE 模型上，训练和推理的 prefill 平均达到强制均衡时理想吞吐的 94.3%，是不做平衡的 1.49 倍，卡之间最后的不均衡从 1.30 到 4.01 降到 1.01 到 1.04。同年的 2609.35481（6 位作者，只看了摘要）：摘要说，`TopoEP` 在每个 MoE 层、每个 micro-batch 把当前的路由结果变成复制热门 expert、把 token 改送别的卡的决定，执行时不用依赖数据的主机同步；在 32 张 H800 上接进 `Megatron-LM`，三个 MoE 模型的端到端训练吞吐提高 6.2% 到 11.4%。
+  - id: ep-a2a-heavy
+    type: 开放
+    q: 训练一个大的 MoE 模型，profile 发现每层的 all-to-all 占了一步的一大块时间。你会从哪里下手？
+    a: |
+      - **先分清是带宽还是等人。** all-to-all 要等所有卡都到齐，一张卡的 expert 份数多、算得慢，别的卡就在下一次 all-to-all 那里等它，profile 里看起来也像通信慢。先看各卡收到的份数差多少（本页的对比题），再按本页计算题的算法估每个 token 的字节数，和链路的带宽比。
+      - **少发。** dispatch 用 FP8，每份 7,392 字节，BF16 是 14,336 字节（不算记着源 token 编号的头；2412.19437 v2 §3.3.3，2603.13606 v3 `§IV-B`）；限制每个 token 去的节点数，跨节点只发一份、到了再在节点内转发（2412.19437 v2 §3.2.2）；同一张卡上的几个 expert 只送一份（本页的图把它算成两份，是上界）。专家并行组尽量放在 NVLink 连着的卡里，2504.14960 v3 §3.2 说折叠以后的并行组更紧凑，更容易放进节点内的高带宽互连。
+      - **藏起来。** 2412.19437 v2 §3.2.1 的 DualPipe 把每个块分成 attention、all-to-all dispatch、MLP、all-to-all combine 四段，一对前向、反向的块交错着跑，一个的通信和另一个的计算重叠，论文说 all-to-all 和流水线的通信都能完全藏住。通信的 kernel 占的流式多处理器要少，DeepSeek-V3 用 H800 的 132 个里的 20 个（§3.5.1），论文说这 20 个就够用满 InfiniBand 和 NVLink 的带宽（§3.2.2）。
+      - **换通信库。** DeepSeek 开源的 DeepEP（2603.13606 v3 的第 8 篇参考文献）：那篇论文说它用 `NVSHMEM` 和 `IBGDA` 从 GPU 上直接发起 RDMA，低延迟和高吞吐两种模式各有一套 Python 接口，有 FP8 量化、基于 hook 的重叠和对 DeepSeek-V3 分组受限路由的优化。NCCL EP 是同一篇做的 NCCL 上的同类库，低延迟模式（256 个 expert、隐藏维度 7,168、128 个 token、top-8、BF16）和换成 NCCL 2.29 做网络后端的 DeepEP 比，两边走同一套传输，dispatch 在 2 到 8 个节点上和 DeepEP 一样快或更快、单节点慢约 4%，combine 在 1 到 4 个节点上慢 5% 到 12%、8 个节点时持平；论文说 NCCL EP 报的是主机上调 C 接口的时间，含 kernel 启动的开销，DeepEP 报的是 GPU 上 kernel 的时间，所以 dispatch 的领先比报的大、combine 的差距比报的小。在 vLLM 0.10 上跑 `Qwen3-30B-A3B`，吞吐比 DeepEP 低 7% 到 10%（1、2、4 个节点；这里的 DeepEP 是 v1.2.1，用默认的 `NVSHMEM` 和 `IBGDA`）。论文说它的高吞吐模式（训练和推理的 prefill 用的）还在优化、没有测，接口还是实验性的。
+      - **减不均衡。** 辅助损失、按负载调的偏置，见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页；也可以把热门的 expert 复制到闲的卡上（概念题和对比题的追问）。
+      - **改模型。** 少放几层 MoE（计算题的追问），或者每个 token 少选几个 expert，都直接减少份数，但会改变模型的质量，要重新验证。
+      - **追问：把常被一起选中的 expert 放在一起有多大用？** 2026 年的 2610.09372（3 位作者，只看了摘要）：摘要说，专家并行下每个 MoE 层在前向和反向都要做 all-to-all，在每个节点 8 张 `MI300X` 的集群上，32 路专家并行、top-2 时这些集合通信能占训练一步的 45%，top-6 时 60%。摘要说，把常被一起选中的 expert 放在同一张卡上，再配一个对每张卡只发一次 token 的 dispatcher，最多去掉 58% 要发的行；序列并行把 token 分到专家并行组里时，token shuffling 在 attention 之后的 reduce-scatter 里把每个 token 送到预计放着它下一层 expert 的卡上，单节点上落在 token 自己的卡上的分配从 12.5% 升到 59%。摘要说，在 `Megatron-LM` 里、8 到 64 路专家并行、top-2 和 top-6 时，两种方法把 all-to-all 的时间降到原来的 1/2.63 到 1/1.16，一步的时间最多降到原来的 1/1.41，两种方法都不改路由的结果和 expert 的参数。同年的 2610.05744（11 位作者，只看了摘要）：摘要说，`CIPHER-MoE` 不改 router 在 token 一侧的 top-k 选择，从 expert 一侧按亲和度筛 token、显式控制容量，减轻热门 expert 的负载；在包括 DeepSeek-V4-Pro 在内的大模型上，top-1 expert 的负载最多降了 64.9 个百分点，训练速度是原来的 1.10 到 1.94 倍。
+  - id: ep-handwrite
+    type: 手撕
+    q: 手撕：用 NumPy 模拟专家并行的一层 MoE 的前向，从路由、permute、dispatch 到各卡的 expert、combine 和 unpermute；反向要几次 all-to-all，怎样验证它和不切分的层一样？
+    a: |
+      - **代码。**
+
+        ```python
+        import numpy as np
+
+        def route_topk(logits, k):
+            p = np.exp(logits - logits.max(axis=1, keepdims=True))
+            p /= p.sum(axis=1, keepdims=True)
+            idx = np.argsort(-p, axis=1, kind='stable')[:, :k]  # 一样大时取编号小的
+            top = np.take_along_axis(p, idx, axis=1)
+            return idx, top / top.sum(axis=1, keepdims=True)
+
+        def all_to_all(chunks):  # chunks[i][j] 是 GPU i 发给 GPU j 的块
+            g = len(chunks)
+            return [[chunks[i][j] for i in range(g)] for j in range(g)]
+
+        def ep_moe_forward(x, logits, experts, k, gpus):
+            idx, gate = route_topk(logits, k)
+            n, epg = len(x) // gpus, len(experts) // gpus
+            order, chunks = [], []
+            for r in range(gpus):  # permute，按目的卡排好
+                t, j = np.divmod(np.arange(n * k), k)
+                t = t + r * n
+                o = np.argsort(idx[t, j] // epg, kind='stable')
+                t, j = t[o], j[o]
+                cut = np.cumsum(np.bincount(idx[t, j] // epg, minlength=gpus))[:-1]
+                order.append((t, j))
+                chunks.append(list(zip(np.split(x[t], cut), np.split(idx[t, j], cut))))
+            outs = []
+            for g, blocks in enumerate(all_to_all(chunks)):  # dispatch
+                xs = np.concatenate([b[0] for b in blocks])
+                es = np.concatenate([b[1] for b in blocks])
+                ys = np.zeros(xs.shape)
+                for e in np.unique(es):  # 本卡只有 E/G 个 expert
+                    w = experts[g * epg:(g + 1) * epg][e - g * epg]
+                    ys[es == e] = np.maximum(xs[es == e] @ w['wi'], 0) @ w['wo']
+                outs.append(np.split(ys, np.cumsum([len(b[0]) for b in blocks])[:-1]))
+            back = all_to_all(outs)  # combine
+            o = np.zeros(idx.shape + (x.shape[1],))
+            for r, (t, j) in enumerate(order):  # unpermute
+                o[t, j] = np.concatenate(back[r])
+            return (gate[..., None] * o).sum(axis=1)
+        ```
+
+      - **要点。** expert $e$ 在 GPU $\lfloor e/(E/G)\rfloor$ 上，每张卡把自己的份按目的卡稳定排序，同一张目的卡里的顺序是 token、再第几选择。all-to-all 是「卡 × 卡」的块转置，GPU $j$ 收到的块按发出的卡排好；expert 算完块的大小不变，combine 原路送回以后，GPU $r$ 收到的顺序就是它 permute 以后的顺序，unpermute 照着 `order` 放回（token, 第几选择）那一格。门权重最后乘一次。
+      - **易错。** expert 放错卡（本卡的 expert 表里找不到它）；combine 时没有转置，按 dispatch 的份数切；门权重忘了乘、乘了两次，或者没在选中的 $k$ 个上归一化；unpermute 时按排序以后的顺序放回，没用 permute 的逆；top-$k$ 遇到一样大的打分时和不切分的层取的不一样；给了容量时丢错了 expert 或 token。
+      - **反向。** 两次，方向和前向反过来：combine 的反向把输出的梯度按 dispatch 的份数送到 expert 所在的卡，dispatch 的反向把输入的梯度按 combine 的份数送回来，一个 token 的几份梯度加起来。门权重是选中的 $k$ 个打分上的 softmax，梯度按 softmax 的公式传回这 $k$ 个打分，没选中的打分梯度是 0。
+      - **怎样验证。** 不切分的同一层逐个 token 算它的 $k$ 个 expert，和专家并行在 1、2、4、8 张卡上的输出比：x 和 expert 的权重取整数值时矩阵乘是精确的，门权重乘上去、按第几选择的顺序加起来，两边逐位一样；任意的浮点数据差在 $10^{-13}$ 以内。反向和 `torch` 的自动求导（float64）比 x、router 打分和 expert 权重的梯度。把 `all_to_all` 换成记账的版本，一层的前向加反向正好四次，份数矩阵依次是 dispatch 的、它的转置、dispatch 的、它的转置。
+papers:
+  - { title: "GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding", arxiv: "2006.16668", year: 2020 }
+  - { title: "DeepSeek-V3 Technical Report", arxiv: "2412.19437", year: 2024 }
+  - { title: "MoE Parallel Folding: Heterogeneous Parallelism Mappings for Efficient Large-Scale MoE Model Training with Megatron Core", arxiv: "2504.14960", year: 2025 }
+  - { title: "NCCL EP: Towards a Unified Expert Parallel Communication API for NCCL", arxiv: "2603.13606", year: 2026 }
+  - { title: "UltraEP: Unleash MoE Training and Inference on Rack-Scale Nodes with Near-Optimal Load Balancing", arxiv: "2606.04101", year: 2026 }
+  - { title: "Training Communication-Efficient Mixture-of-Experts Language Models with Layer Re-Configuration", arxiv: "2608.28511", year: 2026 }
+  - { title: "TopoEP: Topology-Aware Load Balancing for Expert-Parallel MoE Training", arxiv: "2609.35481", year: 2026 }
+  - { title: "MegaFlux: Skew-Resilient MoE Megakernels via Pipelined Expert Replication", arxiv: "2610.00671", year: 2026 }
+  - { title: "CIPHER-MoE: Balancing Efficiency and Routing Fidelity in Trillion-Scale MoE Training", arxiv: "2610.05744", year: 2026 }
+  - { title: "Expert Coupling in MoE Pretraining: Reducing All-to-All Overhead with Correlated Placement and Token Shuffling", arxiv: "2610.09372", year: 2026 }
+related: [moe-inference, moe-load-balancing, pipeline-parallel, context-parallel, collectives-ddp]
+reviewed: false
+updated: 2026-12-23
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import EpA2aStepper from '@/components/viz/EpA2aStepper';
+
+## 直觉
+
+MoE 的参数大部分在 expert 里。expert 一多，一张卡放不下一层的全部 expert，也算不完所有 token 的 expert；专家并行把一层的 expert 分到 $G$ 张卡上，每张卡只放 $E/G$ 个，attention 和别的层照常每张卡一份，各算各的 token。
+
+麻烦在于 token 选的 expert 可能在任何一张卡上。每个 MoE 层的前向要先把 token 的隐状态送到它选的 expert 所在的卡，算完再送回来，两次都是 all-to-all：每张卡给每张卡各发一块，块的大小由路由决定。训练时反向还要再来两次，一层一步四次。每个 token 每次要发 $k$ 份隐状态，卡一多，几乎每一份都要过网络。
+
+<mark>专家并行用两次 all-to-all 换来每张卡只放、只算一部分 expert：通信量跟着 $k$ 和隐藏维度走，时间看最忙的那张卡。</mark>
+
+路由不均匀时，最忙的卡既收得最多、又算得最多，别的卡等它；所以负载均衡在专家并行下不只是质量问题，也是速度问题。DeepSeek-V3 用了几种办法：dispatch 用 FP8，每个 token 最多去 4 个节点，跨节点先经 InfiniBand 再在节点内经 NVLink 转发，用 DualPipe 把通信藏到计算后面。DeepSeek 开源的 DeepEP 和 NCCL EP 是专门做这两次 all-to-all 的通信库。
+
+路由、top-$k$ 和容量见「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页。负载均衡的辅助损失和偏置见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页。推理时的大规模专家并行和热门 expert 的副本见「MoE 推理：大规模专家并行、负载均衡与 attention–FFN 分离」那一页。all-to-all 这个原语见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。
+
+## 图示
+
+<EpA2aStepper client:visible />
+
+4 张卡、8 个 expert（GPU g 放 e2g 和 e2g+1）、16 个 token（GPU r 上是 t4r 到 t4r+3），每个 token 选 2 个 expert。电脑上把鼠标移到格子、份数矩阵、柱子或下面的一行读数上（手机上点一下），同一组格子、读数里对应的一行和「手撕」里做这一步的那一行代码一起高亮。第 ③ 步的矩阵行是发、列是收，对角线上的 8 份留在本卡，24 份过网络；第 ④ 步 GPU 1 要算 14 份，是平均的 1.75 倍，别的卡等它；第 ⑤ 步的矩阵是第 ③ 步的转置；第 ⑦ 步的矩阵和第 ③ 步一样，因为反向的第一次和 dispatch 同向。
+
+<Callout type="warn">
+
+图是示意：16 个 token 的 router 打分是假设的（偏向 e2），份数和字节数按这张表精确算出。门权重是 8 个 expert 一起做 softmax、取最大的 2 个，再在这 2 个上归一化。份数按（token, expert）算，t9 选了同一张卡上的 e3 和 e2，算两份，是上界；每份按 DeepSeek-V3 的隐藏维度 7,168、BF16 算 14 KiB，第 ⑦ 步的四次都按 BF16 算。容量线只是对照，图里的几步都不丢 token。
+
+</Callout>
+
+## 推导
+
+**记号。** $G$ 是专家并行的卡数，$E$ 是一层的 routed expert 数，$k$ 是每个 token 选的 expert 数，expert $e$（从 0 起编号）放在 GPU $\lfloor e/(E/G)\rfloor$ 上。$h$ 是隐藏维度，$s$ 是序列长度，$b$ 是 micro-batch 的大小，每张卡一个 micro-batch 有 $sb$ 个 token。$C$ 是每个 expert 的容量，$\text{cf}$ 是容量因子。字节数按 BF16 每个元素 2 字节、FP8 每个元素 1 字节算，1 KiB 是 1,024 字节。「MoE 基础：稀疏 FFN、top-k 路由与容量」那一页的容量定义和本页一样，它用 $d$ 表示隐藏维度、$T$ 表示一起排队的 token 数（本页不用 $T$），$s$ 是 router 的打分。「MoE 推理：大规模专家并行、负载均衡与 attention–FFN 分离」那一页也用 $d$ 表示隐藏维度（2412.19437 v2 也写 $d$），它的 $B$ 是一步里进这一层的 token 数，$f$ 是 expert 矩阵的中间维度。「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页把 expert 数记作 $N$。「MoE 细粒度专家与共享专家（DeepSeekMoE）」那一页把 expert 数和每个 token 选的数记作 $N$、$K$。「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页的 $k$ 是分成的段数。「ZeRO-1/2/3 与 FSDP」那一页的 $k$ 是 `reshard_after_forward` 重新切到的小组的卡数，它的代码里 $s$ 是 ring 的第几轮。「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的 $k$ 是 recursive doubling 的步号，$s$ 是 ring 的步号，$E_i$ 是第 $i$ 个桶结束通信的时刻，卡数记作 $N$。「上下文并行：Ring Attention、Ulysses 与因果负载均衡」那一页的 $k$ 是 key 块的编号，$G$ 是 2405.07719 v5 说的 GQA 组数。「MHA / MQA / GQA / MLA」那一页的 $G$ 是 GQA 的组数，GShard（2006.16668 v1）的 $G$ 是一个 batch 分成的组数、$C$ 是每组的容量。「FFN 与 GLU 变体（SwiGLU）」那一页的 $h$ 是 FFN 的中间维度，「参数量与 FLOPs（6ND）」那一页用 $d$ 表示隐藏维度、$G$ 表示 KV head 数。
+
+**一层的五步。** 每张卡有 $sb$ 个 token，路由以后是 $sbk$ 份，每份是一个 token 的隐状态（$h$ 个元素）。
+
+1. permute：按目的卡 $\lfloor e/(E/G)\rfloor$ 把这 $sbk$ 份稳定地排好，数出发给每张卡的份数，就是份数矩阵的一行。
+2. dispatch：一次 all-to-all，第 $i$ 张卡的第 $j$ 段送到第 $j$ 张卡；第 $j$ 张卡收到的是份数矩阵的第 $j$ 列，按发出的卡排好。
+3. expert 计算：每张卡只算自己的 $E/G$ 个 expert，不通信。
+4. combine：结果原路送回，份数矩阵转置。
+5. unpermute：按 permute 的逆放回（token, 第几选择）那一格，按门权重加起来。
+
+对角线上的份（expert 就在 token 所在的卡上）不过网络。
+
+**字节数。** expert 均匀地分在 $G$ 张卡上时，一份落在本卡的概率是 $1/G$，所以一次 all-to-all 每个 token 平均有
+
+$$
+k\cdot\frac{G-1}{G}\cdot h\ \text{个元素}
+$$
+
+过网络，再乘每个元素的字节数；每张卡一个 micro-batch 再乘 $sb$。$G = 1$ 时是 0，$G$ 大时趋向 $kh$ 个元素。训练时一层一步四次；DeepSeek-V3 的设定下按 BF16 是一次 112,896 字节、一层一步 451,584 字节（计算题）。这是按（token, expert）一份一份算的上界：一个 token 选了同一张卡上的几个 expert 时可以只送一份，DeepSeek-V3 跨节点时每个目标节点只经 InfiniBand 送一份，到了再经 NVLink 转发（2412.19437 v2 §3.2.2）。
+
+**反向。** 把所有卡上排好的份连成一个长向量，all-to-all 就是乘一个只含 0 和 1 的置换矩阵，它的转置把每一块按原样送回去，就是块大小对调的那次 all-to-all。前向是 dispatch、expert、combine，反向倒着走。combine 的反向乘它的转置，块的大小是 dispatch 的份数矩阵，方向和 dispatch 一样；expert 在自己的卡上反传，权重的梯度也留在这张卡上；dispatch 的反向，块的大小是转置以后的份数矩阵，方向和 combine 一样。门权重是选中的 $k$ 个打分上的 softmax，梯度在 token 所在的卡上传回 router，不用通信。
+
+**负载和容量。** 不丢 token 时，一张卡要算的份数是份数矩阵那一列的和，这一层的时间看最大的一列；最大的一列是平均的几倍，这一层 expert 计算的时间大致就是均匀时的几倍。给容量时每个 expert 最多收 $C$ 份，$C$ 是一起排队的 token 数乘 $k$ 除以 $E$，再乘 $\text{cf}$，向上取整，超出的在 dispatch 之前就丢掉，不占带宽。本页的解法让整个 batch 一起排队，要知道所有卡的路由；GShard 把 token 分成组、每组各自排队（2006.16668 v1 §2.2），2504.14960 v3 §3.3 说按整条序列丢和按子序列丢两种都可以，它默认按子序列丢。2412.19437 v2 §2.1.2 说 DeepSeek-V3 训练和推理都不丢 token。
+
+## 手撕
+
+NumPy，本页的手撕题。`route_topk` 做路由，`capacity_keep` 按容量排队，`permute` 按目的卡排好并数出份数矩阵，`all_to_all` 是块的转置，`ep_moe_forward` 把一层的前向串起来，`ep_moe_backward` 是反向。代码里用到文件开头的 `_check_route`、`_softmax_rows`、`_check_forward`、`_check_dy`（守卫：打分是有限的数、每行一样长，$k$ 是 $[1, E]$ 里的整数，卡数是正整数，expert 和 token 能平分到各卡上）、`capacity`（$C$）、`ffn`（GShard 式 (2) 的两层 ReLU FFN）和 `_split`（按份数矩阵的一行切块）。文件后面还有不切分的同一层 `moe_forward_dense`、按定义数份数矩阵的 `send_counts`、`expert_gpu`、`token_gpu`、`wire_copies`、字节数的 `a2a_bytes_per_token` 和 `training_bytes_per_token`，以及图的孪生 `FIG_LOGITS` 和 `figure_*`；只用 NumPy 和标准库的 `math`、`numbers`、`decimal`、`fractions`。
+
+<AnnotatedCode src="distributed/expert_parallel.py" region="main" />
+
+测试（`solutions/distributed/test_expert_parallel.py`，在 `torch` 2.12.0 和 2.15.0 上跑过）核对：路由是 softmax 以后取最大的 $k$ 个（$k$ = 1、2、3、8），一样大时取编号小的，在这 $k$ 个上归一化，就是只在这 $k$ 个打分上做 softmax；expert $e$ 在 GPU $\lfloor e/(E/G)\rfloor$、token 按编号连续地分到各卡，`permute` 的份数矩阵和按定义数的一样，每张卡只发自己的、没被丢掉的份，顺序是目的卡、token、第几选择，图的份数矩阵不对称；`all_to_all` 是块的转置、做两次回到原样，份数不一样的块（整数）上它和反方向的那次满足内积相等；专家并行的前向在 1、2、4、8 张卡（$E$ = 4、8、16，$k$ = 1、2、4、8）上，不丢和容量因子 0.5、1、1.25 时都和不切分的层逐位一样（整数值的数据），任意的浮点数据差在 $10^{-13}$ 以内，去掉门权重或乘两次都不一样；容量的 4、160、5，图里丢掉的 6 份逐个对上，任意路由下每个 expert 留下的份数、丢掉的正好是排在容量之后的，丢掉的那份是 0、门权重不重新归一化，图的容量因子取 1 时 GPU 1 只算 8 份、过网络 19 份；反向的 x、router 打分和 expert 权重的梯度在 1、2、4、8 张卡、不丢和容量因子 1 时和 `torch` 的自动求导（float64）差在 $10^{-13}$ 以内（实测最大 $3.6\times10^{-15}$），没选中的打分梯度是 0，前向、反向四次 all-to-all 的份数矩阵依次是 dispatch 的、它的转置、dispatch 的、它的转置；`torch` 的 `all_to_all_single` 只用 `inspect` 读（参数和默认值、实验性的说明、带自动求导的那个在反向时对调两组 split sizes），不建进程组；计算题的 112,896、451,584、58,212、342,216 字节，0.516、75.8%、75%、334 KiB，和 `solutions/inference/moe_inference.py` 的 `a2a_bytes_per_token`（按文件路径读）的前向两次对得上，经 InfiniBand 最多 29,568 字节；本页「手撕」题里的代码在 1、2、4、8 张卡上和不切分的层逐位一样；守卫的两侧，不改调用者的输入；`_js` 打印的数按字面的值核对；图的孪生和 `src/lib/ep-a2a.ts`、`tests/unit/ep-a2a.test.tsx` 的 32 个读数逐个对上，守卫和错误信息一样。

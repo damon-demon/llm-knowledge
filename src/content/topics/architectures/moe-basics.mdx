@@ -72,7 +72,7 @@ questions:
       **代价**：
 
       1. **显存**：全部 expert 都要放下，`Mixtral 8x7B` 激活 13B，却要放 47B 的参数。
-      2. **通信**：expert 分在不同的卡上（专家并行），每个 MoE 层前后各一次 all-to-all，把 token 送到它的 expert、再收回来。
+      2. **通信**：expert 分在不同的卡上（专家并行），每个 MoE 层前后各一次 all-to-all，把 token 送到它的 expert、再收回来。训练时反向还要两次，这几次 all-to-all 怎样做、字节数怎样算，见「专家并行与 all-to-all：dispatch / combine、DeepEP 与训练时的负载」那一页。
       3. **负载**：router 会偏向少数 expert，要加约束（辅助损失、按负载调偏置，见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页，那一页也讲管训练稳定的 router z-loss）；容量和丢 token 是另一层折中（本页「推导」一节）。
       4. **不稳定**：路由是离散的，一点数值差就换掉 expert。RL 里同一条回答在训练端和推理端可能走不同的 expert，见「训推不一致与修正」那一页；GSPO 的论文说，在 48 层的 `Qwen3-30B-A3B-Base` 上，每次梯度更新以后同一条回答激活的 expert 约有 10% 变了，GRPO 要靠 Routing Replay 才能正常收敛，见「GRPO 变体：RLOO / Dr. GRPO / DAPO / GSPO / CISPO」那一页。
       5. **小 batch 推理**：每个 expert 分到的 token 少，矩阵乘的算术强度低。推理时怎样把 batch 凑大、怎样均衡各卡的负载，见「MoE 推理：大规模专家并行、负载均衡与 attention–FFN 分离」那一页。

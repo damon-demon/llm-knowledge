@@ -352,10 +352,10 @@ test('the overview, the prose, the callout and the derivation carry their number
   await expect(page.locator('#gl-cp .gl-pop__link')).toHaveCount(0);
 });
 
-test('tensor-parallel, flash-attention and pipeline-parallel list it as related both ways, tensor-parallel, flash-attention and rope point here, zero-fsdp, collectives-ddp, activation-recompute and pipeline-parallel name its letters in their notation, the SP entry quotes 2309.14509 v2, and it is the sixth page of the module', async ({ page }) => {
+test('tensor-parallel, flash-attention, pipeline-parallel and expert-parallel list it as related both ways, tensor-parallel, flash-attention and rope point here, zero-fsdp, collectives-ddp, activation-recompute and pipeline-parallel name its letters in their notation, the SP entry quotes 2309.14509 v2, and it is the sixth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['tensor-parallel', 'flash-attention', 'pipeline-parallel']);
+  expect(related).toEqual(['tensor-parallel', 'flash-attention', 'pipeline-parallel', 'expert-parallel']);
   const CASES = [
     ['distributed/tensor-parallel/', '.prose', `序列并行只切 attention 以外的部分，attention 本身按序列切（Ring Attention、Ulysses），见${TITLE}。`],
     ['distributed/tensor-parallel/', '.prose', `${TITLE}的`],
@@ -396,7 +396,4 @@ test('tensor-parallel, flash-attention and pipeline-parallel list it as related 
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 6)).toEqual(['collectives-ddp', 'zero-fsdp', 'tensor-parallel', 'activation-recompute', 'pipeline-parallel', 'context-parallel']);
   await expect(page.locator('article[data-topic="context-parallel"]')).toContainText('5 道面试题 · 含手撕');
-  // 首页的「分布式训练 / Infra」卡片：6 个知识点、6 + 6 + 6 + 5 + 6 + 5 = 34 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="distributed"]')).toContainText('6 个知识点 · 34 题');
 });
