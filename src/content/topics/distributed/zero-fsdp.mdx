@@ -5,7 +5,7 @@ order: 2
 summary: 把数据并行中每张卡都存一份的优化器状态、梯度和参数切成 N 份，用 reduce-scatter 和 all-gather 换显存
 keyPoints:
   - 混合精度 Adam 每个参数要 $2 + 2 + 12 = 16$ 字节，优化器状态独占 12 字节（$K = 12$）
-  - ZeRO-1 切优化器状态，ZeRO-2 再切梯度，每步通信量都和 DDP 一样是 $2\Psi$
+  - ZeRO-1 切优化器状态，ZeRO-2 再切梯度，不累积梯度时每步通信量都和 DDP 一样是 $2\Psi$
   - ZeRO-3 / FSDP 连参数也切，每卡只剩 $16\Psi/N$；代价是每层用前要 all-gather，通信变成 $3\Psi$
   - FSDP2 把每个参数沿第 0 维切成 DTensor，取代 FSDP1 把整组参数拼平的 FlatParameter
   - ZeRO-1/2/3 只切模型状态；激活值要靠 activation checkpointing、张量并行或序列切分（ZeRO 论文的 ZeRO-R 另外处理激活值分片、缓冲和碎片）
@@ -28,17 +28,15 @@ questions:
       这只是模型状态。还要加上激活值（和 batch、序列长度成正比，长序列下常常比模型状态还大）、通信缓冲、FSDP 当前正在用的那一两层的完整参数，以及显存碎片。所以面试时要接着说：ZeRO-1/2 在这里已经能放下模型状态，剩下的余量够不够放激活值，要看 micro-batch 和序列长度，不够时加 activation checkpointing 或换 ZeRO-3。
   - id: zero-comm-volume
     type: 对比
-    q: 为什么 ZeRO-1 / ZeRO-2 的通信量和 DDP 一样，而 ZeRO-3 是它的 1.5 倍？
+    q: 对照本页「图示」一节，四个面板每多切一种状态，每步的通信量怎样变？为什么 ZeRO-1、ZeRO-2 和 DDP 一样是 $2\Psi$，ZeRO-3 是它的 1.5 倍？累积 $A$ 个 micro-batch 时又怎样？
     a: |
-      按 ZeRO 论文的口径，每张卡每步收发的数据量用 $\Psi$（参数个数）衡量，忽略 $(N-1)/N$：
-
-      - **DDP**：ring all-reduce 梯度 = reduce-scatter（$\Psi$）+ all-gather（$\Psi$）= $2\Psi$。
-      - **ZeRO-1 / ZeRO-2**：把 all-reduce 拆开用。先 reduce-scatter 梯度（$\Psi$），每张卡只拿到自己负责的那一片梯度的和；用它更新自己那一片参数；再 all-gather 更新后的参数（$\Psi$）。合计还是 $2\Psi$，只是把「先汇总、再更新」变成了「各自更新一片、再汇总参数」。ZeRO-2 让完整梯度一算完就 reduce-scatter 掉，所以不需要额外通信就省了梯度显存。
-      - **ZeRO-3**：参数平时也是分片的。forward 每层用前 all-gather 一次（$\Psi$），backward 每层用前再 all-gather 一次（$\Psi$），梯度 reduce-scatter（$\Psi$），合计 $3\Psi$。更新完不用再 all-gather 参数，下一次 forward 自然会拼，所以是 $3\Psi$ 而不是 $4\Psi$。
-
-      追问：通信量是 1.5 倍，不代表时间是 1.5 倍。FSDP 会预取下一层的参数，和当前层的计算重叠；每卡算力足够、batch 足够大时，多出来的通信基本能被盖住。
-
-      **梯度累积**：DDP 和 ZeRO-1 可以在本地累积完整梯度，每个 optimizer step 只通信一次；ZeRO-2 每个 micro-batch 都要 reduce-scatter，ZeRO-3 每个 micro-batch 还要 all-gather 参数。所以累积 $A$ 个 micro-batch 时，每个 optimizer step 的通信量是：DDP / ZeRO-1 仍为 $2\Psi$，ZeRO-2 约 $(A+1)\Psi$，ZeRO-3 约 $3A\Psi$。
+      - **在图上看。** 四个面板从左到右每个多切一种状态，DDP 什么都不切，ZeRO-1 切优化器状态，ZeRO-2 再切梯度，ZeRO-3 / FSDP 连参数也切。$N = 4$ 时底部条的每卡模型状态是 16Ψ（基准）、7Ψ（DDP 的 44%）、5.5Ψ（DDP 的 34%）、4Ψ（DDP 的 25%）；表里「7.5B、N = 64」一列是 120 GB、31.4 GB、16.6 GB、1.88 GB（1910.02054 v3 的表 1）。表的最后一列「每步通信」前三行都是 $2\Psi$，只有 ZeRO-3 一行是 $3\Psi$。
+      - **口径。** 按 1910.02054 v3 §7 的算法，每张卡每步收发的数据量用 $\Psi$（参数个数）衡量，忽略 $(N-1)/N$，一步只有一个 micro-batch。
+      - **DDP（第一个面板）。** ring all-reduce 梯度 = reduce-scatter（$\Psi$）+ all-gather（$\Psi$）= $2\Psi$。
+      - **ZeRO-1、ZeRO-2（第二、三个面板）。** 把 all-reduce 拆开用。先 reduce-scatter 梯度（$\Psi$），每张卡只拿到自己负责的那一片梯度的和；用它更新自己那一片参数；再 all-gather 更新后的参数（$\Psi$）。合计还是 $2\Psi$，只是把「先汇总、再更新」变成了「各自更新一片、再汇总参数」。ZeRO-2 的面板里梯度也只剩本卡的一格，因为完整梯度一算完就 reduce-scatter 掉，不需要额外通信就省了梯度显存。
+      - **ZeRO-3（第四个面板）。** 参数平时也只存本卡的一格。forward 每层用前 all-gather 一次（$\Psi$），backward 每层用前再 all-gather 一次（$\Psi$），梯度 reduce-scatter（$\Psi$），合计 $3\Psi$，就是 1910.02054 v3 §7.2.2 说的 1.5 倍；下面的分步图里第 2、4 步是这两次 all-gather，第 6 步是 reduce-scatter。更新完不用再 all-gather 参数，下一次 forward 自然会拼，所以是 $3\Psi$ 而不是 $4\Psi$。
+      - **通信量不是时间。** 通信量是 1.5 倍，不代表时间是 1.5 倍。FSDP 会预取下一层的参数，和当前层的计算重叠；每卡算力足够、batch 足够大时，多出来的通信基本能被盖住。
+      - **梯度累积。** DDP 和 ZeRO-1 可以在本地累积完整梯度，每个 optimizer step 只通信一次；ZeRO-2 要让梯度保持分片，每个 micro-batch 都 reduce-scatter，ZeRO-3 每个 micro-batch 还要 all-gather 两次参数。所以累积 $A$ 个 micro-batch 时，每个 optimizer step 的通信量是：DDP / ZeRO-1 仍为 $2\Psi$，ZeRO-2 约 $(A+1)\Psi$，ZeRO-3 约 $3A\Psi$。后两个数假设每个 micro-batch 都通信；2304.11277 v2 §3.3.4 说 FSDP 也可以不通信地累积，每张卡存完整的梯度，那样 ZeRO-3 约 $(2A+1)\Psi$（本页算的），代价是梯度不再分片。
   - id: zero-fsdp2-vs-fsdp1
     type: 概念
     q: FSDP1 和 FSDP2 在分片方式上有什么不同？为什么要改？
@@ -46,9 +44,13 @@ questions:
       - **FSDP1**：每个 FSDP unit 把里面所有参数拉平、拼成一个一维的 FlatParameter，补齐到能被卡数整除，再等分给各卡。通信一次处理一整个 unit，效率高；但单个参数在分片之后已经不是一个完整的张量了。例如 `use_orig_params=False` 时，一个 unit 里的参数必须全都冻结或者全都不冻结。
       - **FSDP2**（`fully_shard`）：每个参数单独沿第 0 维切开（`torch.chunk(dim=0)`），表示成 DTensor。通信时仍然把同一组的参数放在一次集合通信里：forward 前一起 all-gather，backward 后一起 reduce-scatter。
 
-      好处：参数还是参数，冻结一部分参数、不同 dtype、和张量并行组合（同样是 DTensor）、保存分片的 state dict 都更直接。TorchTitan 报告，在 Llama 2 7B 上 FSDP2 的显存平均比 FSDP1 低约 7%，吞吐平均高约 1.5%。原因之一是 FSDP2 不用 `record_stream`，显存释放是确定的；按参数切分也让 sharded state dict 不需要通信。
+      好处：参数还是参数，冻结一部分参数、不同 dtype、和张量并行组合（同样是 DTensor）、保存分片的 state dict 都更直接。TorchTitan（2410.06511 v3 附录 B.1）报告，在 Llama 2 7B 上 FSDP2 的显存平均比 FSDP1 低约 7%，吞吐平均高约 1.5%，没有写用了几张卡、什么硬件。显存低是因为 FSDP2 不用 `record_stream`，显存释放是确定的；吞吐高来自两处小改动，FP32 的 reduce-scatter 只跑一个除法的 kernel（先把本地的梯度除以卡数，不再前后各除一次卡数的平方根），TorchTitan 默认让最后一个 block 在 forward 以后不重新切分（backward 一开始就要再拼它）。按参数切分也让 sharded state dict 不需要通信。
 
-      相关参数：`reshard_after_forward=True` 时 forward 后立刻释放完整参数，backward 再 all-gather 一次（ZeRO-3 的做法）；`False` 时一直保留到 backward，省一次 all-gather、多占显存；整数 k：forward 后把参数重新切到 k 张卡的小组（如节点内 8 卡），backward 的 all-gather 只在组内做，显存介于 True 和 False 之间。
+      `torch` 2.12.0 和 2.15.0 的 `fully_shard` 有一个相关参数 `reshard_after_forward`。`True` 时 forward 后立刻释放完整参数，backward 再 all-gather 一次（ZeRO-3 的做法）；`False` 时一直保留到 backward，省一次 all-gather、多占显存；整数 $k$ 时（文档要求 $k$ 整除分片那一维的卡数，不取 1 和那一维的卡数本身）forward 后把参数重新切到 $k$ 张卡的小组（如节点内 8 卡），backward 的 all-gather 只在组内做，文档说代价是比 `True` 多占显存（比 `False` 少是本页的读法）；`None`（默认）对根模块是 `False`、对别的模块是 `True`。
+
+      **冻结的参数。** `torch` 2.12.0 和 2.15.0 的 FSDP1 文档说，`use_orig_params=False`（默认）时每个 FSDP 实例管的参数必须全都冻结或全都不冻结；`True` 时可以混着放，但建议避免，否则梯度占的显存会比预期多。同两版的 `fully_shard` 文档说，按参数切分放宽了对冻结参数的限制；FSDP2 的设计提案（pytorch/pytorch 的 issue #114299）说，冻结和不冻结的参数可以灵活地混在同一个通信组里，不用额外的显存。所以 LoRA 冻结的底座和可训练的低秩矩阵可以放进同一个 `fully_shard` 组（本页的读法，这几份文档都没有提到 LoRA）。LoRA 本身见「LoRA：低秩更新、α/r 与合并回去」那一页。
+
+      **追问：按参数切分以后，Muon 这类要整块矩阵的优化器怎么办？** Muon 的 Newton–Schulz 要整块的矩阵，参数按 ZeRO-1 切开时怎样做，见「Muon 与 MuonClip：Newton–Schulz 正交化」那一页。Shampoo 的分布式实现把每块的因子分给各个 worker 去存和算，见「Shampoo 与 Adafactor：Kronecker 预条件与分解的二阶矩」那一页。2026 年的 2606.27153（11 位作者，只看了摘要）：摘要说，按逐元素的优化器设计的分布式训练设施和 Muon 这样的矩阵级优化器不匹配，原生的 Muon 实现的开销是前向加反向的 2 倍以上（说的是实现的开销，不是 Newton–Schulz 的 FLOPs，本页的读法）。摘要说，它的 DMuon 作为即插即用的模块，在具身基础模型和大语言模型的训练里让端到端的每步快 1.48 到 3.01 倍、优化器步快 6.85 到 163.00 倍（摘要没写和哪种实现比），每步的延迟接近 AdamW。同年的 2609.21594（17 位作者，只看了摘要）：摘要说，Muon 对整块矩阵的正交化和参数的切分冲突，它按切分的布局做分布式的 Muon。摘要说，在 `Atlas 900 A3 SuperPoD` 上，整个系统平均每步的时间比 PyTorch FSDP2 少 29.7%，分布式 Muon 的 profiler 步时比别的系统少 5.4% 到 16.0%。同年的 2610.39412（3 位作者，只看了摘要）：摘要说，它的 Dobb 用分块对角的特征基，在参数的分片里本地算更新。摘要说，每个块都落在一个分片里时，除了在数据并行的各卡之间同步激活的二阶矩，不需要别的通信。
   - id: zero-what-remains
     type: 概念
     q: 用了 ZeRO-3 以后，显存还被什么占着？分别怎么处理？
@@ -57,7 +59,7 @@ questions:
 
       1. **激活值**：forward 存下来给 backward 用，和 micro-batch × 序列长度 × 层数成正比，长序列时往往是最大头。办法：activation checkpointing（只存部分层的输入，backward 时重算，Chen 等（2016）的方案可以把显存降到 $O(\sqrt n)$ 层）、张量并行或序列切分把激活值分到多卡上、减小 micro-batch 用梯度累积补回来。
       2. **临时的完整参数**：FSDP 正在计算的 unit，加上预取的下一个 unit，是完整的；unit 切得太粗，这一块就大。
-      3. **通信缓冲和碎片**：all-gather / reduce-scatter 的缓冲；频繁分配释放造成的碎片。ZeRO 论文里的 ZeRO-R 专门处理激活值分片、固定大小的缓冲和碎片整理。
+      3. **通信缓冲和碎片**：all-gather / reduce-scatter 的缓冲；频繁分配释放造成的碎片。1910.02054 v3 的 ZeRO-R 专门处理激活值分片（在模型并行的卡之间切掉重复的激活值）、固定大小的缓冲和碎片整理。
       4. **还放不下**：把优化器状态甚至参数放到 CPU 内存或 NVMe 上（ZeRO-Offload、ZeRO-Infinity），用 PCIe 带宽换显存。
   - id: zero-choose-70b
     type: 开放
@@ -72,7 +74,7 @@ questions:
 
       - **HSDP**（`HYBRID_SHARD`）：节点内 8 卡做 `FULL_SHARD`，节点之间只复制、做梯度 all-reduce，跨节点流量小很多。代价是每卡模型状态变成 $16\Psi/8 = 140$ GB，对 70B 不可行；更适合中等规模的模型，或者和张量并行一起用。
       - **TP + FSDP**：节点内 8 卡做张量并行（TP 的通信量大，必须走 NVLink），节点之间做 FSDP。每卡模型状态约 $16\Psi/64$，还把激活值切小了。这是 70B 级别常见的组合；再大就加流水线并行。
-      - 也可以用 ZeRO++ 这类方法压缩通信（论文报告通信量降到 ZeRO 的 1/4）。
+      - 也可以用 ZeRO++ 这类方法压缩通信：2306.10209 v1 报告，权重用 INT8、节点内多存一份权重、梯度用 INT4 时，每步跨节点的通信量从 ZeRO-3 的 $3\Psi$ 降到 $0.75\Psi$，即 1/4（不算节点内的通信）。
 
       **最后看计算能不能盖住通信。** 每卡 micro-batch 太小时，每层的计算时间短于 all-gather 时间，GPU 会空等；可以加大 micro-batch（配合 activation checkpointing）、调整 FSDP unit 的粒度、打开预取。答题时把「能不能放下 → 通信走哪条链路 → 能不能重叠」三步讲清楚，比给出唯一答案更重要。
   - id: zero-ring-reduce-scatter
@@ -91,7 +93,7 @@ questions:
 
       **通信量。** 每张卡发 $N-1$ 片，每片 $\Psi/N$，共 $\frac{N-1}{N}\Psi$。all-gather 也一样，所以 ring all-reduce 是 $2\frac{N-1}{N}\Psi$，几乎和卡数无关。
 
-      **为什么带宽最优。** 做 reduce-scatter 时，每张卡的 $N-1$ 片梯度都必须离开它，否则别的卡没法求和，所以每张卡至少要发 $\frac{N-1}{N}\Psi$；ring 正好达到这个下界。all-reduce 的下界 $2(N-1)/N \cdot \Psi$ 是已知结论（Patarasuk & Yuan 2009）；按 α-β 模型，ring 的总时间是 $2(N-1)\alpha + 2(N-1)/N \cdot \Psi\beta$，前一项就是下面说的延迟代价。
+      **为什么带宽最优。** 做 reduce-scatter 时，每张卡的 $N-1$ 片梯度都必须离开它，否则别的卡没法求和，所以每张卡要发的不少于 $\frac{N-1}{N}\Psi$；ring 正好达到这个下界。all-reduce 的下界 $2(N-1)/N \cdot \Psi$ 是已知结论（Patarasuk & Yuan 2009）；按 α-β 模型，ring 的总时间是 $2(N-1)\alpha + 2(N-1)/N \cdot \Psi\beta$，前一项就是下面说的延迟代价。
 
       **代价是延迟。** 一共 $2(N-1)$ 轮，每轮都有固定的启动开销。卡很多、消息很小时，树形或分层的算法更好，通信库会按消息大小和拓扑自动选。ring、recursive doubling 和分层的 all-reduce 各在什么时候快，见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。
 related: [ppo-dpo-grpo, mlp-backprop, rl-frameworks, lora, optimizer-memory, collectives-ddp]
@@ -105,8 +107,11 @@ papers:
   - { title: "PyTorch FSDP: Experiences on Scaling Fully Sharded Data Parallel", arxiv: "2304.11277", year: 2023 }
   - { title: "ZeRO++: Extremely Efficient Collective Communication for Giant Model Training", arxiv: "2306.10209", year: 2023 }
   - { title: "TorchTitan: One-stop PyTorch native solution for production ready LLM pre-training", arxiv: "2410.06511", year: 2024 }
+  - { title: "DMuon: Efficient Distributed Muon Training with Near-Adam Overhead", arxiv: "2606.27153", year: 2026 }
+  - { title: "HyperParallel-FSDP: Topology-Aware Fully Sharded Training with Layout-Driven Muon on Ascend SuperPods", arxiv: "2609.21594", year: 2026 }
+  - { title: "Dobb: Shard-Local Preconditioning in Block-Diagonal Eigenbases", arxiv: "2610.39412", year: 2026 }
 reviewed: false
-updated: 2026-12-15
+updated: 2026-12-22
 ---
 import Callout from '@/components/content/Callout.astro';
 import Compare from '@/components/compare/Compare.astro';
@@ -178,6 +183,8 @@ ZeRO-3 怎么做到「用时再拼」？下面是 FSDP（`FULL_SHARD`）处理�
 
 ## 推导
 
+**记号。** $\Psi$ 是模型的参数个数，这是 1910.02054 的写法，「优化器状态与显存：8-bit 优化器、GaLore 与主参数」那一页把它记作 $N$。「参数量与 FLOPs（6ND）」那一页的 $N$ 也是参数个数，本模块的 $N$ 是数据并行的卡数（1910.02054 记作 $N_d$）。$K$ 是每个参数的优化器状态占的字节数，混合精度 Adam 是 $K = 12$；每卡模型状态按字节算，1 GB 按 $10^9$ 字节算。每步通信量按每张卡收发的元素个数算，以 $\Psi$ 为单位，忽略 $(N-1)/N$；$A$ 是一个 optimizer step 里累积的 micro-batch 数。α-β 模型里 $\alpha$ 是每发一条消息的固定开销，$\beta$ 是每个元素的传输时间，本页的消息按元素数计；「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的消息按字节数 $M$ 计，那里的 $\beta$ 是每字节的时间。分步图里 $W$、$\nabla W$ 是一层的参数分片和梯度分片；手撕题的代码里卡数写作 $n$（就是 $N$），$r$ 是卡的编号，$s$ 是 ring 的第几轮，$j$ 是分片的编号；`reshard_after_forward` 的整数 $k$ 是 forward 以后重新切到的小组的卡数；激活值那道题里 $O(\sqrt n)$ 的 $n$ 是层数。本页读的论文版本是 1710.03740 v3、1910.02054 v3（v1 已撤回，ZeRO-R 只在 v3 里）、1604.06174 v2、2006.15704 v1、2101.06840 v1、2104.07857 v1、2304.11277 v2、2306.10209 v1、2410.06511 v3；7.5B、64 卡的 1.88 GB 是 1910.02054 v3 的表 1，同一篇的图 1 和 §5.3 写的是 1.9 GB。
+
 **每参数的字节数。** 混合精度训练里，前向和反向用 BF16（或 FP16）的参数和梯度，各 2 字节；Adam 更新要用 FP32 的主参数、一阶矩和二阶矩，各 4 字节，合计 $K = 12$。所以每个参数是 $2 + 2 + K = 16$ 字节。
 
 **每卡模型状态**（$N$ 张卡）：
@@ -188,7 +195,7 @@ $$
 
 $N$ 很大时，ZeRO-1 趋近 $4\Psi$，ZeRO-2 趋近 $2\Psi$（只剩完整的 BF16 参数），ZeRO-3 随 $N$ 线性下降。
 
-**每步通信量**（每张卡）。ring all-reduce 由 reduce-scatter 和 all-gather 两步组成，每步每张卡发送 $\frac{N-1}{N}\Psi$ 个数：
+**每步通信量**（每张卡，不累积梯度）。ring all-reduce 由 reduce-scatter 和 all-gather 两步组成，每步每张卡发送 $\frac{N-1}{N}\Psi$ 个数：
 
 - DDP：all-reduce 梯度，$2\Psi$。
 - ZeRO-1/2：reduce-scatter 梯度 $\Psi$，更新自己那一片之后 all-gather 参数 $\Psi$，共 $2\Psi$。
@@ -202,7 +209,7 @@ $\Psi$ 是**参数个数**，不是字节数。算显存时乘每参数字节数
 
 - **unit 粒度**：通常每个 Transformer block 包成一个 FSDP unit。峰值显存 ≈ 所有分片 + 正在计算的 unit 的完整参数 + 预取的下一个 unit。
 - **重叠**：all-gather 放在单独的 CUDA stream 上；backward 时在当前 reduce-scatter 之前先发出下一层的 all-gather（backward prefetch），forward 也可以预取。
-- **限流**：FSDP 有一个 rate limiter，限制同时在途的 all-gather 个数，FSDP1 的 `limit_all_gathers` 让 CPU 最多领先两个 all-gather，保证缓存分配器能跨 stream 复用显存块，避免 cudaMalloc retry；FSDP2 不用 `record_stream`，不再需要它。
+- **限流**：FSDP 有一个 rate limiter（2304.11277 v2 §3.4.2），限制同时在途的 all-gather 个数，`torch` 2.12.0 和 2.15.0 的 FSDP1 用 `limit_all_gathers=True`（默认）让 CPU 最多领先两个 all-gather，保证缓存分配器能跨 stream 复用显存块，避免 cudaMalloc retry；同两版的 `fully_shard` 文档说，FSDP2 不用 `record_stream`，不需要这样阻塞 CPU。
 - **FSDP2**：每个参数单独沿第 0 维切成 DTensor，不再拼成 FlatParameter；`reshard_after_forward` 控制 forward 之后是否立刻释放完整参数。
 
 ## 手撕
