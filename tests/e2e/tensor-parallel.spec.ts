@@ -130,7 +130,7 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
   await expect(overview.locator('.abbrs dt', { hasText: /^SP$/ })).toHaveCount(1);
   await expect(page.locator('#gl-sp')).toContainText('Sequence Parallelism · 序列并行');
   await expect(page.locator('#gl-sp')).toContainText('Ulysses 一类按序列切 attention 的做法属于上下文并行。');
-  await expect(page.locator('#gl-sp')).toContainText('DeepSpeed Ulysses 的论文（2309.14509）在摘要里把自己算作序列并行。');
+  await expect(page.locator('#gl-sp')).toContainText('DeepSpeed Ulysses 的论文（2309.14509 v2）把自己叫作 DeepSpeed sequence parallelism（§1、图 2）。');
   // 本页就是 SP、TP 的详解，弹出框里不再链回本页
   await expect(page.locator('#gl-sp .gl-pop__link, #gl-tp .gl-pop__link')).toHaveCount(0);
 
@@ -353,7 +353,7 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
 test('rl-frameworks and collectives-ddp list it as related both ways, rl-frameworks and zero-fsdp point here, TP links here from other pages, and it is the third page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['collectives-ddp', 'activation-recompute', 'rl-frameworks']);
+  expect(related).toEqual(['collectives-ddp', 'activation-recompute', 'rl-frameworks', 'context-parallel']);
   const CASES = [
     ['rl-gym/rl-frameworks/', '#interview', true, '张量并行怎样按列、按行切一层的矩阵', `，见${TITLE}。`],
     ['distributed/zero-fsdp/', '#interview', false, '张量并行每层怎样切、通信多少', `，见${TITLE}。`],

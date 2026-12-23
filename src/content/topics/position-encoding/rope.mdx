@@ -108,7 +108,7 @@ questions:
     q: 一个在 4K 长度上训练的模型，要支持 32K 上下文，你会怎么做？怎么验证效果？
     a: |
       1. **先定位置方案。** 一条路是调大 base，在长数据上接着训，Llama 3 预训练就用 $b = 5\times10^5$（2407.21783；见「RoPE 的 base 与训练长度：调大 base、base 的下界与 PoSE」那一页）。另一条路是用 PI 或 YaRN 改频率，$s = 8$，让低频对在 32K 以内转过的角度落回训练时见过的范围，再做少量长文本微调；YaRN 让转了很多圈的高频对不动，论文把 `Llama 2` 7B、13B 从 4k 扩到 64k 和 128k（$s = 16$ 在 `PG19` 上微调 400 步，$s = 32$ 接着再训 200 步），`ARC-Challenge`、`HellaSwag`、`MMLU`、`TruthfulQA` 这四项短上下文的 benchmark 和原来的 `Llama 2` 相比掉得很少（2309.00071 v3 §4.1、§4.4 表 3；见「RoPE 插值：PI、NTK-aware、YaRN 与 LongRoPE」那一页）。只在推理时改缩放、完全不训练也能用一些，但一般不如继续训练。
-      2. **数据、工程和验证。** 长文档（书、代码仓库、长对话）按比例混入，同时保留短数据，可以分几个阶段逐步加长；32K 下 attention 的计算随长度平方增长，激活显存也大，要用 FlashAttention、activation checkpointing 和按序列切分的并行（context parallel）；验证时看困惑度随位置的曲线在 4K 之后是否上翘，做大海捞针类的检索、长文档问答和多跳推理，同时回归短上下文的 benchmark。这几件事和位置编码无关，以后讲长上下文的模块会展开。FlashAttention 怎样分块算 attention，见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。
+      2. **数据、工程和验证。** 长文档（书、代码仓库、长对话）按比例混入，同时保留短数据，可以分几个阶段逐步加长；32K 下 attention 的计算随长度平方增长，激活显存也大，要用 FlashAttention、activation checkpointing 和按序列切分的并行（context parallel，见「上下文并行：Ring Attention、Ulysses 与因果负载均衡」那一页）；验证时看困惑度随位置的曲线在 4K 之后是否上翘，做大海捞针类的检索、长文档问答和多跳推理，同时回归短上下文的 benchmark。这几件事和位置编码无关，以后讲长上下文的模块会展开。FlashAttention 怎样分块算 attention，见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。
 
       追问「为什么不一开始就训 32K」：长序列的 attention 成本按平方增长，高质量长文本又少，所以通常先在短序列上训练大部分 token，最后再扩展长度。
 related: [attention-variants, attention-basics, rope-interpolation, partial-rope, absolute-position]

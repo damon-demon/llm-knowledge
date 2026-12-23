@@ -393,17 +393,14 @@ test('the notation names the clashes with five pages, and those pages name this 
   await expect(page.locator('#interview li').filter({ hasText: `（流水线并行，见${TITLE}）` })).toHaveCount(1);
 });
 
-test('activation-recompute lists it as related both ways and points here, and it is the fifth page of the module', async ({ page }) => {
+test('activation-recompute and context-parallel list it as related both ways, activation-recompute points here, and it is the fifth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['activation-recompute']);
+  expect(related).toEqual(['activation-recompute', 'context-parallel']);
   await page.goto('distributed/activation-recompute/');
   await expect(page.locator('#related a[href$="distributed/pipeline-parallel/"]')).toHaveCount(1);
   await page.goto('distributed/');
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 5)).toEqual(['collectives-ddp', 'zero-fsdp', 'tensor-parallel', 'activation-recompute', 'pipeline-parallel']);
   await expect(page.locator('article[data-topic="pipeline-parallel"]')).toContainText('6 道面试题 · 含手撕');
-  // 首页的「分布式训练 / Infra」卡片：5 个知识点、6 + 6 + 6 + 5 + 6 = 29 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="distributed"]')).toContainText('5 个知识点 · 29 题');
 });

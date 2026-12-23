@@ -148,6 +148,7 @@ related:
   - paged-attention
   - activation-fp8-fp4
   - activation-recompute
+  - context-parallel
 papers:
   - { title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness", arxiv: "2205.14135", year: 2022 }
   - { title: "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning", arxiv: "2307.08691", year: 2023 }
@@ -183,7 +184,7 @@ FlashAttention 不把 $S$、$P$ 写出去。它把 $Q$、$K$、$V$ 切成块，�
 
 ## 推导
 
-**记号。** 序列长 $N$，head 维度 $d$，SRAM 能放 $M$ 个数；Q 的块长 $B_r$，K、V 的块长 $B_c$，Q 切成 $T_r = \lceil N / B_r \rceil$ 块，K、V 切成 $T_c = \lceil N / B_c \rceil$ 块。HBM 读写按「数」计。
+**记号。** 序列长 $N$，head 维度 $d$，SRAM 能放 $M$ 个数；Q 的块长 $B_r$，K、V 的块长 $B_c$，Q 切成 $T_r = \lceil N / B_r \rceil$ 块，K、V 切成 $T_c = \lceil N / B_c \rceil$ 块。HBM 读写按「数」计。「上下文并行：Ring Attention、Ulysses 与因果负载均衡」那一页的 $N$ 是卡数，序列长度记作 $s$。
 
 **标准实现。** 读 $Q$、$K$ 写 $S$，读 $S$ 写 $P$，读 $P$、$V$ 写 $O$：
 
@@ -229,7 +230,7 @@ $$
 o = \sum_s e^{\mathrm{lse}_s - \mathrm{lse}}\, o_s
 $$
 
-FlashInfer（2501.01005）把一对 $[o; \mathrm{lse}]$ 叫作 attention state，两段的合并记作 $\oplus$；$\oplus$ 满足结合律和交换律，几段可以按任意顺序、任意分组合并。
+FlashInfer（2501.01005）把一对 $[o; \mathrm{lse}]$ 叫作 attention state，两段的合并记作 $\oplus$；$\oplus$ 满足结合律和交换律，几段可以按任意顺序、任意分组合并。上下文并行的 Ring Attention 每收到一块 K、V 也这样合并，见「上下文并行：Ring Attention、Ulysses 与因果负载均衡」那一页。
 
 <Callout type="warn">
 「FlashAttention 把 attention 变成了线性复杂度」是误解。额外的显存是 $O(N)$，计算仍是 $O(N^2 d)$，HBM 读写也仍随 $N^2$ 增长，只是常数小得多（K、V 重复读的遍数由块长、也就是 SRAM 大小决定）。FlashAttention 是精确的 attention，和标准实现只差浮点舍入的顺序；块稀疏 FlashAttention 按事先给定的块级稀疏图样跳过整块，那才是近似。

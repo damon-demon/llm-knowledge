@@ -131,7 +131,7 @@ export const GLOSSARY: GlossaryData = {
       term: 'SP',
       full: 'Sequence Parallelism',
       zh: '序列并行',
-      desc: 'Megatron 的 SP 和 TP 一起用：把 TP 没切的 LayerNorm、dropout 按序列切到各卡上，all-reduce 换成 reduce-scatter 和 all-gather。Ulysses 一类按序列切 attention 的做法属于上下文并行。DeepSpeed Ulysses 的论文（2309.14509）在摘要里把自己算作序列并行。',
+      desc: 'Megatron 的 SP 和 TP 一起用：把 TP 没切的 LayerNorm、dropout 按序列切到各卡上，all-reduce 换成 reduce-scatter 和 all-gather。Ulysses 一类按序列切 attention 的做法属于上下文并行。DeepSpeed Ulysses 的论文（2309.14509 v2）把自己叫作 DeepSpeed sequence parallelism（§1、图 2）。',
       topic: 'tensor-parallel',
     },
     {
@@ -140,6 +140,13 @@ export const GLOSSARY: GlossaryData = {
       zh: '流水线并行',
       desc: '把模型的层按顺序切成几段（级），放到不同的卡上，一个 batch 再切成若干 micro-batch 依次流过各级；相邻两级之间点对点传激活和它的梯度。',
       topic: 'pipeline-parallel',
+    },
+    {
+      term: 'CP',
+      full: 'Context Parallelism',
+      zh: '上下文并行',
+      desc: '把一条序列切到多张卡上，每卡算自己那段 token；attention 要的 K、V 沿环一块一块传过来，或者先 all-gather 再算。',
+      topic: 'context-parallel',
     },
     {
       term: 'BF16',

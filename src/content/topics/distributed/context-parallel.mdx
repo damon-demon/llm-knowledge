@@ -1,0 +1,206 @@
+---
+title: 上下文并行：Ring Attention、Ulysses 与因果负载均衡
+module: distributed
+order: 6
+summary: 序列长到一张卡放不下它的激活时，要把一条序列本身切到多张卡上，这就是上下文并行（CP）。难处在 attention，每个 query 要看它前面所有的 key。Megatron 的序列并行只切 attention 以外的部分；DeepSpeed Ulysses 在 attention 前后各做一次 all-to-all，换成每卡整条序列、几个 head，受 head 数限制；Ring Attention 让每卡留着自己那段 Q，K、V 沿环一块一块传过来，按每行的 lse 合并，和整段算的一样，块够大时传输藏在计算后面。因果 mask 下按顺序切时排在后面的卡活多，切成 2N 块、头尾配对就均衡了；Llama 3 这样切，先 all-gather K、V 再算。
+keyPoints:
+  - '三种按序列切的做法：Megatron 的序列并行（2205.05198 v1）只切 LayerNorm、dropout，attention 里每卡仍是整条序列、按 head 切；Ulysses（2309.14509 v2）在 attention 前后各做一次 all-to-all，换成每卡整条序列、$a/N$ 个 head；Ring Attention（2310.01889 v4）每卡留着自己那段 Q，K、V 沿环传 $N - 1$ 次。一层的前向每卡发出的元素数约是 $4sh$、$(2h + 2h_{kv})s/N$ 和 $2sh_{kv}$（本页推的；K、V 和 Q 一样宽时中间那个是 $4sh/N$）。'
+  - '合并：2310.01889 v4 §3 说一块 query 对几块 K、V 可以按任意顺序算，只要按每块的统计量正确地重新缩放。本页按每行的 lse 合并，每块算出归一化的输出 $o_i$ 和每行的 $\mathrm{lse}_i$，$\mathrm{lse} = \log(e^{\mathrm{lse}_1} + e^{\mathrm{lse}_2})$，$o = e^{\mathrm{lse}_1 - \mathrm{lse}}o_1 + e^{\mathrm{lse}_2 - \mathrm{lse}}o_2$，和 split-KV 的合并是同一个式子，结果和整段算的一样。一块 $c$ 个 token 的计算 $4hc^2/F$ 不短于传 K、V 的 $4ch\beta$，也就是 $c \ge F\beta$ 时，传输藏在计算后面；A100 走 NVLink 时 $c$ 约是 1K（表 2）。'
+  - '因果的负载（本页推的）：序列切成 $2N$ 块，按顺序切时 GPU $r$ 要算 $4r + 1$ 个整块和 2 个对角块，对角块记半块时最后一张卡是第一张的 $2N - 1$ 倍；头尾配对（GPU $r$ 拿第 $r$、$2N - 1 - r$ 块）每卡都是 $2N - 1$ 个整块。ring 每轮等最忙的卡，两种切法分别要 $4N - 2$ 和 $2N$ 块的时间。'
+  - 'Ulysses 的 head 数（2405.07719 v5 §3）：all-to-all 以后每卡算 $a/N$ 个 head，$N$ 不能超过 head 数；GQA 时还受 K、V 的 head 数限制，Llama 3 8B 的 8 个 KV head 让度最多是 8。张量并行也按 head 切，两者叠加时分的是同一批 head；Ring 不受这个限制，`USP` 把两者排成二维，16 路可以是 8 × 2。'
+  - 'Llama 3 和 `torch`：Llama 3 的 CP 按头尾配对切，先 all-gather K、V 再算，因为文档级的 mask 好写、GQA 时 K、V 小（2407.21783 v3 §3.3.2）。`torch` 2.12.0 和 2.15.0 的实验性接口 `context_parallel` 默认也是先 all-gather，可以换成 `"alltoall"`（还是沿环传），序列长度是卡数的 2 倍的整数倍时默认按头尾配对重排序列。'
+stats:
+  - { value: "1.75×", label: "4 张卡、序列切成 8 块时，ring 每轮等最忙的卡，按顺序切要 14 块的时间，头尾配对 8 块（示意，本页的规则，是 2 − 1/N 倍）" }
+  - { value: "1K", label: "A100 走 NVLink 时，每卡的块不短于约 1K 个 token，传 K、V 就藏在计算后面（2310.01889 v4 表 2）" }
+  - { value: "128K", label: "Llama 3 405B 用 16 路上下文并行训 131,072 个 token 的序列，按头尾配对切、先 all-gather K、V（2407.21783 v3 §3.3.2、表 4）" }
+questions:
+  - id: cp-compare
+    type: 对比
+    q: 对照本页「图示」一节，Megatron 的序列并行、DeepSpeed Ulysses 和 Ring Attention 各把什么按序列切开？每层用什么通信、每张卡发多少、受什么限制？
+    a: |
+      - **在图上看。** 第 1 步是两种切法一共要算的（示意，4 张卡、8 块）：按顺序切每卡 1 / 5 / 9 / 13 个整块，头尾配对每卡 7 个，两种切法每卡都有 2 个对角块。第 2 到 5 步是 ring 的 4 轮，手里的 K、V 来自哪张卡依次是 0 / 1 / 2 / 3、3 / 0 / 1 / 2、2 / 3 / 0 / 1、1 / 2 / 3 / 0，每轮发给下一张卡，4 轮传 3 次。第 3 步按顺序切时 GPU 0 拿到的 4 块都在上三角，拿到但不用算的是 4 / 0 / 0 / 0，第 4、5 步空等的卡多到 2 张、3 张。每轮等最忙的卡，按顺序切要 14 块的时间，头尾配对 8 块。
+      - **Megatron 的序列并行。** 和张量并行用同一组卡（2205.05198 v1 §4.2.2）。attention 和 MLP 里按 head、按列切，只把块外的 LayerNorm、dropout 按序列切开，attention 里每卡仍是整条序列。一层的前向 2 次 all-gather、2 次 reduce-scatter，按 ring 每卡发出 $4\frac{t-1}{t}sh$ 个元素（一条序列，本页按张量并行那一页的式子取前向的一半）。度就是张量并行的度，要整除 head 数，一般不超过一台服务器的卡数。
+      - **Ulysses。** 每卡一段序列走完 attention 以外的部分。attention 前对 Q、K、V 做 all-to-all，换成每卡整条序列、$a/N$ 个 head，算完对输出再做一次，换回每卡一段序列（2309.14509 v2 §3.1）。论文 §3.2 说每条链路的量是 $4sh/N$（它写作 $4Nh/P$，$N$ 是序列长度、$P$ 是卡数），序列长度和卡数按比例增长时不变；按每卡发出自己那一份的 $(N-1)/N$ 算，K、V 和 Q 一样宽时是 $4\frac{N-1}{N^2}sh$（本页推的）。$N = t = 8$ 时 Megatron 的序列并行每卡发 $3.5sh$，Ulysses 发 $0.4375sh$，正好是它的 1/8，论文说 Megatron 的是 P 倍。限制是 head 数，见 Ulysses 那道题。
+      - **Ring Attention。** attention 也按序列切，Q 留在本地，K、V 沿环每轮传一次（2310.01889 v4 §3、算法 1），$N$ 轮传 $N - 1$ 次（本页的数法：最后一轮收到的不再往下传；算法 1 的循环写的是 $N - 1$ 次，附录的代码是 $N$ 轮、每轮之后都传），每到一块就合并进去（本页按每行的 lse 合并，论文附录的代码记的是还没归一化的分子、分母和每行的最大值）。每卡一层的前向发出 $2\frac{N-1}{N}sh_{kv}$ 个元素（本页推的），和 all-gather K、V 一样多，不随 $N$ 变小；$N = 8$、K、V 和 Q 一样宽时是 $1.75sh$。好处是它和计算重叠，每卡的块够大时藏得住，也不受 head 数限制；因果 mask 下要按头尾配对切。
+      - **怎么组合。** 2405.07719 v5 §3 把卡排成二维，一维做 Ulysses、另一维做 Ring，两个度乘起来是序列并行的度。它的表 2 按一层前向加反向、以一层激活的大小为单位数：Ulysses 是 8 次 all-to-all，共 $8/N$ 份；Ring 是点对点的 4 份；张量并行加序列并行是 6 次 all-gather 和 4 次 reduce-scatter，共 10 份。Llama 3 的 CP 不绕环，先 all-gather K、V（2407.21783 v3 §3.3.2，见计算题）。
+  - id: cp-ring-merge
+    type: 概念
+    q: Ring Attention 每收到一块 K、V，怎样和已经算好的结果合并？为什么结果和整段算的一样？传输什么时候能藏在计算后面？
+    a: |
+      - **合并。** 一块 query 对一块 key 算出归一化的输出 $o_i$ 和每行的 $\mathrm{lse}_i$（这一行对这块里每个 key 的分数取 logsumexp）。两块合并成 $\mathrm{lse} = \log(e^{\mathrm{lse}_1} + e^{\mathrm{lse}_2})$、$o = e^{\mathrm{lse}_1 - \mathrm{lse}}\,o_1 + e^{\mathrm{lse}_2 - \mathrm{lse}}\,o_2$，和「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页 split-KV 的合并是同一个式子。`torch` 2.12.0 和 2.15.0 的 context parallel 写成 $o - \sigma(\mathrm{lse}_b - \mathrm{lse})(o - o_b)$ 和 $\mathrm{lse} - \log\sigma(\mathrm{lse} - \mathrm{lse}_b)$，代数上一样（本页推的，测试按数核对）。
+      - **为什么对。** softmax 的分母是一行对所有 key 的 $\sum e^x$，两块各自的分母是 $e^{\mathrm{lse}_1}$、$e^{\mathrm{lse}_2}$，加起来就是合起来的；归一化的输出是 $V$ 的加权平均，按两块分母的占比再加权，就是合起来的加权平均。所以只差浮点舍入，和合并的顺序、分组都无关，2310.01889 v4 §3 说这是内层循环对 K、V 块的置换不变性。每行只多存一个 lse，不存整行的分数；更早的 2105.13120 v3 也沿环传 K、V，但先传 K 算出整行的分数、再传 V，每卡要存整行的分数。
+      - **因果。** key 全在 query 后面的整块不算，它每行都看不见 key，算出来是 0/0；把它记成 $(0, -\infty)$ 和别的块合并不改结果，但两块这样的合并起来是 nan。对角块按全局位置加 mask。第 1 轮每卡手里是自己的 K、V，每块 query 都有自己的对角块可算，状态从第 1 轮就有了，之后的块都合并进这个状态，不会有两块 $(0, -\infty)$ 相合并（本页的写法）。
+      - **藏住传输。** 2310.01889 v4 §3：一块 $c$ 个 token，算分数和乘 $V$ 共 $4hc^2$ 次浮点运算（论文把隐藏维度记作 $d$），K、V 按 bf16 各 $2ch$ 字节，共 $4ch$；计算 $4hc^2/F$ 不短于传输 $4ch\beta$，就是 $c \ge F\beta$（论文写作 $F/B$，$B$ 是带宽）。表 2 里 A100 的 312 TFLOPs、NVLink 300 GB/s 时 $c \ge 1040$，表里写 1.0K，再乘 6 说每卡的序列最短要 6.2K（论文没有推这个 6）。走 12.5 GB/s 的 InfiniBand 时按 $F/B$ 是 24,960，v4 的表 2 印的是 24.5K 和 149.5K。头尾配对时第 2 轮起每卡每轮只算 4 块里的 2 块，要藏住传输，每卡的块要大一倍（本页推的）。
+      - **反向。** 论文说反向也一样重叠。`torch` 2.12.0 和 2.15.0 的 context parallel 前向默认先 all-gather K、V，反向总是用 all-to-all 的调用把 dK、dV 发给下一张卡（还是沿环传）。
+      - **追问：能不能把传输放进 attention 的 kernel 里？** 2026 年的 2612.04363（7 位作者，只看了摘要）：摘要说，现有的实现不改 attention 的 kernel，用单独的集合通信和布局拷贝交换数据，kernel 要么等传输，要么和放在另一个 stream 上的通信抢流式多处理器。摘要说，它把通信融进一个 FlashAttention-4 的 kernel，支持 Ulysses、K/V all-gather、pass-Q 和统一的 CP 几种算法，每个线程块里一个 FlashAttention-4 用不上的 warp 通过 NVLink 把 Q、K、V 按 attention 要的布局拷到别的卡上，算的 warp 一边收一边算。摘要说，在双向、流式、因果 prefill 和 chunked prefill 几种负载上，用 2、4、8 张 B200 时，kernel 的几何平均速度是 13 个开源 CP 库里最快的那个的 1.12、1.23、1.39 倍；在 vLLM-Omni、SGLang 和 FastFrames 里，Transformer 前向的延迟最多降了 15%（双向视频）、28%（流式视频）、35%（图像扩散）和 4% 到 17%（LLM 的 prefill）。
+  - id: cp-causal-calc
+    type: 计算
+    q: 因果 mask 下，Llama 3 405B 的长上下文阶段用 16 路上下文并行训 131,072 个 token 的序列（2407.21783 v3 表 4）。切成 32 块、按顺序切和按头尾配对时，每张卡各算几个块、几个 (query, key) 对？先 all-gather K、V 和沿环传时，各要多少块的时间？
+    a: |
+      - **切块。** 32 块，每块 4,096 个 token；两种切法每卡都是 8,192 个 token。下面整块记 1、对角块记 1/2（本页的规则）。
+      - **按顺序切。** GPU $r$ 拿第 $2r$、$2r + 1$ 块，要算它们对前面所有块的 $4r + 1$ 个整块和 2 个对角块（本页推的）。GPU 0 是 1 个整块，计算量 2；GPU 15 是 61 个，计算量 62，是 GPU 0 的 31 倍。按 (query, key) 对精确地数，GPU 0 是 33,558,528 对，GPU 15 是 1,040,191,488 对。
+      - **头尾配对。** GPU $r$ 拿第 $r$、$31 - r$ 块，每卡都是 31 个整块和 2 个对角块，计算量 32，(query, key) 对都是 536,875,008，正好是整条序列 $s(s + 1)/2$ 的 1/16。
+      - **时间。** Llama 3 先 all-gather K、V，每卡把自己的块一次算完，时间看最忙的卡，按顺序切是 62，头尾配对是 32，是它的 1.9375 倍，就是 $2 - 1/N$（本页推的）。沿环传时每轮等最忙的卡，按顺序切第 1 轮是 2，之后每轮都有卡算 4 个整块，共 $2 + 4\times15 = 62$；头尾配对每轮每卡一样，共 $2 + 2\times15 = 32$。一般地是 $4N - 2$ 和 $2N$。按 (query, key) 对数也是 1,040,191,488 比 536,875,008，约 1.937 倍。
+      - **别的切法。** 2311.09431 v1 的 Striped Attention 让第 $i$ 个 token 在第 $i \bmod N$ 张卡上，它说 ring 每一轮的时间由最慢的卡决定（§1）；摘要说 256K 的序列上端到端的吞吐最多是 Ring Attention 的 1.45 倍（A100 和 TPUv4），16 个 TPUv4 上 786K 时是 1.65 倍；它的表 2 里 256K 时 TPUv4 上 3B 的模型是 1.50 倍。2405.07719 v5 §3 说 4 张卡按顺序切时 GPU 3 的计算量差不多是 GPU 0 的 7 倍（按块数、对角块记半块是 3.5 比 0.5，本页算的），它的算法 2 和 Llama 3 一样头尾配对。
+      - **文档打包。** 一条序列里打包了很多文档、文档之间互相看不见时，计算量是每个文档自己的三角形，按位置头尾配对不一定均衡（本页推的）；2407.21783 v3 §3.3.2 说先 all-gather 的做法方便支持文档级的 mask。2605.08524 v1 的摘要说，训练数据里序列长短差得很远，现有的设计要么把短序列切得太碎、计算低效、通信多余，要么长短分开处理、不装箱、负载不均；它按块切分和调度，允许任意的点对点通信，把长短序列的块装箱，在最多 256 张卡上近于线性地扩展，attention 的 MFU 是原来的 1.13 到 2.21 倍。
+      - **追问：一条序列里打包了长短不一的文档，或者一个 prompt 带着很多条回答时，CP 还能怎样少传、少等？** 2026 年的 2606.08476（8 位作者，只看了摘要）：摘要说，现有的 CP 方法因为静态的序列切分和传 K、V，有负载不均、kernel 低效和多余的通信；它用知道切法的通信去掉多余的 K、V 传输，提出 Whole-Doc 的切法，再用启发式搜索把 Whole-Doc 和 Per-Doc 两种切法组合起来。摘要说，在多种数据集上速度最多是最好的 CP 框架的 1.63 倍。同年的 2609.33133（6 位作者，只看了摘要）：摘要说，标准的 CP 把每对 prompt 和回答拼成一条序列，同一个 prompt 的 K、V 每条回答都要重算一遍，或者在网络上重新转一遍；它先把共享的 prompt 的 K、V 算一次，再把各条回答排到几条回放的通道上。摘要说，在四个真实的后训练负载、最多 64 个加速器上，平均每步的时间降到动态 CP 的 1/1.18（最多 1/2.23），降到带 prompt 复用的 `Megatron` ring CP 基线的 1/2.63、不复用的 1/7.08。同年 `Journal of King Saud University Computer and Information Sciences` 的一篇（doi `10.1007/s44443-026-00910-4`，6 位作者，只看了摘要）：摘要说，真实的预训练语料里样本长短差得很远，现有的做法把上游的打包和下游的 CP 分开优化；它（`ATAC`）把打包文档的构造和 CP 的切分一起优化，切分时利用打包文档的 anchor-tail 结构减少块内的掉队者，同时控制多传的 K、V。摘要说，在按 A800 校准的流水线级评估里，归一化吞吐总的几何平均是它实现的基线里最强的那个的 1.93 倍。
+  - id: cp-ulysses
+    type: 概念
+    q: DeepSpeed Ulysses 为什么受 head 数限制？GQA、MQA 时怎么办？它和张量并行能不能叠加？
+    a: |
+      - **为什么。** all-to-all 以后每卡拿整条序列、$a/N$ 个 head，各算各的 head，所以 $N$ 要整除 $a$，不能超过 head 数。2309.14509 v2 没写这个条件；2405.07719 v5 §3 说 Ulysses 的度不能超过 head 数，2310.01889 v4 §6 也说它受 head 数限制、每卡要收齐整条序列。
+      - **GQA、MQA。** K、V 只有 $a_{kv}$ 个 head。2405.07719 v5 §3 说 Llama 3 8B 的 KV head 是 8，Ulysses 的度最多 8，MQA（1 个 KV head）时不能用。把每个 K、V 的 head 复制 $N/a_{kv}$ 份再换也算得对（本页推的，测试在 $a = 8$、$a_{kv} = 2$、$N = 4$ 和 8 与 $a_{kv} = 1$、$N = 4$ 上核对），代价是每卡收发的 K、V 变成原来的 $N/a_{kv}$ 倍。
+      - **二维。** 2405.07719 v5 §3 把卡排成二维，一维做 Ulysses、另一维做 Ring，两个度乘起来是序列并行的度：Llama 3 8B 要 16 路时，Ulysses 取 8、Ring 取 2。
+      - **和张量并行。** 张量并行也按 head 切，2405.07719 v5 §3 说两者冲突。$t$ 路张量并行以后每卡只剩 $a/t$ 个 head，Ulysses 的度最多是 $a/t$，GQA 时是 $a_{kv}/t$（本页推的）。Ring 不受 head 数限制，可以和张量并行叠在一起；2405.07719 v5 建议四维混合并行里进程组的维度从低到高依次是张量并行、Ulysses、Ring、ZeRO 数据并行、流水线并行，Llama 3 是张量并行、上下文并行、流水线并行、数据并行（FSDP），最里面的那一维要最高的带宽（2407.21783 v3 §3.3.2）。
+      - **通信。** 2309.14509 v2 §3.2 说 Ulysses 每条链路的量是 $4sh/N$，序列长度和卡数一起长时不变。2405.07719 v5 §4 说 GQA 让 Ulysses 和 Ring 里 K、V 的通信降到原来的 $1/G$（$G$ 是它说的 GQA 组数；K、V 降到 $1/G$ 时 $G$ 只能是每组的 query head 数，按本页的记号是 $a/a_{kv}$，这是本页的读法），张量并行加序列并行的不变。
+      - **追问：Ulysses 的 all-to-all 和计算能重叠吗？** 2026 年的 2607.01817（4 位作者，只看了摘要）：摘要说，基于 all-to-all 的序列并行处理中长的序列时，通信和计算严格串行；它利用多头 attention 各 head 互相独立，把 head 分成几块，用两个 CUDA stream 让一块的通信和另一块的计算重叠。摘要说，在四种 GPU 平台、2 到 8 张卡上，31K 到 56K 个 token 的视频生成序列比 Ulysses 快 10% 到 17.5%，比 Ring Attention 快 5% 到 14.5%，在 Wan2.2 上端到端快 6.8%。摘要说，理论分析表明收益和通信占的比例正相关，比例超过 20% 时推荐用。
+  - id: cp-handwrite
+    type: 手撕
+    q: 用 NumPy 写因果的 Ring Attention：序列切成 $2N$ 块、按头尾配对放在 $N$ 张卡上，每卡留着自己的 Q，K、V 沿环传，每块按 lse 合并。怎样验证它和整段的因果 attention 一样？
+    a: |
+      - **代码。** 单个 head，`q`、`k`、`v` 是 $(s, d)$ 的数组，返回每张卡上它那两块 token 的输出：
+
+        ```python
+        import numpy as np
+
+        def block(q, k, v, qp=None, kp=None):
+            s = q @ k.T / np.sqrt(q.shape[-1])
+            if qp is not None:  # 对角块按全局位置加因果 mask
+                s = np.where(kp[None, :] <= qp[:, None], s, -np.inf)
+            m = s.max(-1, keepdims=True)
+            p = np.exp(s - m)
+            l = p.sum(-1, keepdims=True)
+            return p @ v / l, (m + np.log(l))[:, 0]
+
+        def merge(o1, l1, o2, l2):
+            l = np.logaddexp(l1, l2)
+            return np.exp(l1 - l)[:, None] * o1 + np.exp(l2 - l)[:, None] * o2, l
+
+        def ring_attention(q, k, v, n):
+            c = len(q) // (2 * n)
+            chunks = [[r, 2 * n - 1 - r] for r in range(n)]
+            pos = [np.r_[a * c:(a + 1) * c, b * c:(b + 1) * c] for a, b in chunks]
+            kv = [(r, k[p], v[p]) for r, p in enumerate(pos)]
+            out = [{} for _ in range(n)]
+            for j in range(n):
+                for r, (src, kh, vh) in enumerate(kv):
+                    for a, qc in enumerate(chunks[r]):
+                        qp = pos[r][a * c:(a + 1) * c]
+                        for b, kc in enumerate(chunks[src]):
+                            if kc > qc:  # 整块被 mask 掉，不算
+                                continue
+                            kb = slice(b * c, (b + 1) * c)
+                            mask = (qp, pos[src][kb]) if kc == qc else ()
+                            o, l = block(q[qp], kh[kb], vh[kb], *mask)
+                            st = out[r].get(qc)
+                            out[r][qc] = (o, l) if st is None else merge(*st, o, l)
+                if j < n - 1:  # 发给下一张卡、收上一张卡的
+                    kv = [kv[(r - 1) % n] for r in range(n)]
+            return [np.concatenate([out[r][x][0] for x in chunks[r]]) for r in range(n)]
+        ```
+
+      - **要点。** 每卡开始时手里是自己的 K、V，第 $j$ 轮是 GPU $(r - j) \bmod N$ 的，K、V 要带着「来自哪张卡」一起转，才知道这几块 key 的编号。key 块在 query 块前面是整块，同一块是对角块、按全局位置加 mask，在后面的整块不算。合并按 lse 加权，第一块直接当状态。$N$ 轮只传 $N - 1$ 次。Ulysses 的 all-to-all 让每张卡把它那段序列的 head 分成 $N$ 组、第 $r$ 组发给 GPU $r$，收到的 $N$ 段按序列的顺序拼起来，head 数要能被 $N$ 整除。
+      - **易错。** mask 放在对角线的另一边；对角块当整块；key 在后面的块也算（每行都看不见 key，0/0）；合并时只取一边的 lse，或者不按 $e^{\mathrm{lse}_i - \mathrm{lse}}$ 重新加权；ring 的方向反了（结果不变，但和图里每轮的 K、V 来源对不上）或少传一轮；头尾配对写成 $2N - 2 - r$；Ulysses 把 head 和序列的方向换反，或不检查 head 数；就地改了输入。
+      - **怎样验证。** float64 下 $N = 1$ 到 8、两种切法、每块 1 或 3 个 token，每张卡的输出和每行的 lse 都和不切的因果 attention 在它那些 token 上一样，实测最多差 $2.2\times10^{-15}$；分数放大到 lse 有 861 时也不溢出。记录下每一轮每张卡算的块，对角线上和以下的块各算一次，上三角的一块也没算。
+papers:
+  - { title: "Sequence Parallelism: Long Sequence Training from System Perspective", arxiv: "2105.13120", year: 2021 }
+  - { title: "Reducing Activation Recomputation in Large Transformer Models", arxiv: "2205.05198", year: 2022 }
+  - { title: "DeepSpeed Ulysses: System Optimizations for Enabling Training of Extreme Long Sequence Transformer Models", arxiv: "2309.14509", year: 2023 }
+  - { title: "Ring Attention with Blockwise Transformers for Near-Infinite Context", arxiv: "2310.01889", year: 2023 }
+  - { title: "Striped Attention: Faster Ring Attention for Causal Transformers", arxiv: "2311.09431", year: 2023 }
+  - { title: "USP: A Unified Sequence Parallelism Approach for Long Context Generative AI", arxiv: "2405.07719", year: 2024 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+  - { title: "Unleashing Scalable Context Parallelism for Foundation Models Pre-Training via FCP", arxiv: "2605.08524", year: 2026 }
+  - { title: "FlashCP: Load-Balanced Communication-Efficient Context Parallelism for LLM Training", arxiv: "2606.08476", year: 2026 }
+  - { title: "HCMS: Head-Chunked Multi-Stream Pipeline for Communication-Computation Overlap in Long-Sequence Parallel Attention", arxiv: "2607.01817", year: 2026 }
+  - { title: "Splitting Prompt Prefill from Response Replay for Context-Parallel Long-Context LLM Post-Training", arxiv: "2609.33133", year: 2026 }
+  - { title: "Lightning Context Parallel", arxiv: "2612.04363", year: 2026 }
+  - { title: "ATAC: Anchor-tail aware context parallelism for LLM training", url: "https://doi.org/10.1007/s44443-026-00910-4", year: 2026 }
+related: [tensor-parallel, flash-attention, pipeline-parallel]
+reviewed: false
+updated: 2026-12-23
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import RingAttnStepper from '@/components/viz/RingAttnStepper';
+
+## 直觉
+
+attention 的激活和序列长度成正比，不用 FlashAttention 时还有一项和长度的平方成正比。张量并行加上序列并行以后，attention 里每张卡仍要看到整条序列；序列长到十几万个 token 时，一张卡放不下一条序列的激活，要把序列本身切到多张卡上，这就是上下文并行（CP）。<mark>难处在 attention：每个 query 要看它前面所有的 key，切开以后每张卡都要拿到别的卡上的 K、V。</mark>
+
+按序列切有三种做法。Megatron 的序列并行只切 attention 和 MLP 以外的 LayerNorm、dropout，attention 里仍按 head 切，是张量并行的一部分。DeepSpeed Ulysses 在 attention 前用一次 all-to-all，把「每卡一段序列、全部 head」换成「每卡整条序列、几个 head」，各算各的 head，算完再换回来，所以它的度受 head 数限制。Ring Attention 让每卡留着自己那段 Q，K、V 沿环一块一块传过来，每到一块就按每行的 lse 合并，和整段算的一样；一块够大时，传下一块的时间藏在算这一块的时间后面。
+
+因果 mask 让切法要紧起来。排在后面的 query 要看的 key 多，按顺序切时最后一张卡的活最多，ring 每一轮都要等最忙的卡。把序列切成 $2N$ 块、让第 $r$ 张卡拿第 $r$ 块和倒数第 $r + 1$ 块（头尾配对），每张卡的计算量就一样了。Llama 3 这样切，而且不绕环，先 all-gather K、V 再算：文档级的 mask 好写，GQA 下 K、V 也小。
+
+Megatron 的序列并行怎样和张量并行一起切、通信多少，见「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页。一块 attention 怎样用 online softmax 算、split-KV 怎样按 lse 合并，见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。all-gather、all-to-all 和 ring 上每张卡发多少，见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。每层的激活怎样随序列长度变、还能怎样省，见「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页。GQA、MQA 怎样让几个 query head 共用一组 K、V，见「MHA / MQA / GQA / MLA」那一页。
+
+## 图示
+
+<RingAttnStepper client:visible />
+
+左右两张 8 × 8 的块网格，行是 query 块、列是 key 块，格子的颜色是这一行的 query 所在的卡；左边按顺序切，右边头尾配对，网格下面每卡一根条，是到这一步累计的计算量。第 1 步是一共要算的，按顺序切每卡 1 / 5 / 9 / 13 个整块，头尾配对每卡 7 个。之后每一步是 ring 的一轮，本轮在算的块不透明，之前几轮算过的半透明，之后几轮的更淡；不用算的块是灰框，本轮拿到了却不用算的是虚线框，第 3 步按顺序切时 GPU 0 拿到的块都在上三角。4 轮下来，每轮等最忙的卡，按顺序切共 14 块的时间，头尾配对 8 块。
+
+<Callout type="warn">
+
+图是示意：4 张卡、序列切成 8 块，每格是一块 query 对一块 key 的分数，块数都是精确数出来的。对角块记半块、每轮的时间按最忙的卡算是本页的规则，真实的时间还看块的大小、kernel 的效率和传输藏不藏得住。头尾配对是 2407.21783 v3 §3.3.2 的切法，`torch` 2.12.0 和 2.15.0 的私有类 `_HeadTailLoadBalancer` 给的排列也一样；按 $i \bmod N$ 分 token 的 Striped Attention 不在图里。
+
+</Callout>
+
+## 推导
+
+**记号。** $N$ 是上下文并行一组里的卡数（2407.21783 写作 CP，2309.14509 写作 $P$），$r$ 是卡的编号，$j$ 是 ring 的第几轮，都从 0 数。$s$ 是序列长度（2309.14509 记作 $N$），$h$ 是隐藏维度（2310.01889 记作 $d$），$a$ 是 attention 的 head 数，$a_{kv}$ 是 K、V 的 head 数，$h_{kv} = h\,a_{kv}/a$ 是每个 token 的 K（或 V）的宽度，$t$ 是张量并行的度。这四个字母和「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页一样。「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页也这样记。$Q$、$K$、$V$ 是 attention 的三个投影，$d$ 是一个 head 的维度（手撕题里 `q`、`k`、`v` 的列数）。序列切成 $2N$ 块，图里的 $q$、$k$ 是 query 块和 key 块的编号；$c$ 是一块的 token 数，讲重叠时是每卡每轮算的那一段 query（2310.01889 的 block size）。$o$、$\mathrm{lse}$ 是一块算出的归一化输出和每行的 logsumexp，和「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页一样。$F$ 是每张卡每秒的浮点运算数，$\beta$ 是每字节的传输时间（2310.01889 写的是带宽 $B = 1/\beta$），$\beta$ 和「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页一样；「ZeRO-1/2/3 与 FSDP」那一页的 $\beta$ 是每个元素的时间。「流水线并行：GPipe、1F1B、交错调度、zero bubble 与 DualPipe」那一页的 $B$ 是 2412.19437 表 2 里一个完整的反向 chunk 的时间，$F$ 是一个前向 chunk 的时间。别的页里同一个字母的意思不同。「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页的 $V$ 是词表的大小，$j$ 是词的编号。「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页的 $N$ 是序列长度，$s$ 是 split-KV 的段号（$d$ 也是 head 的维度）。「参数量与 FLOPs（6ND）」那一页的 $N$ 是参数量，$T$ 是上下文长度，$d$ 是隐藏维度，$H$ 是 head 数。「ZeRO-1/2/3 与 FSDP」那一页的 $N$ 也是卡数（数据并行的），$k$ 是 `reshard_after_forward` 重新切到的小组的卡数，$s$ 是 ring 的第几轮，$j$ 是分片的编号。「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的 $N$ 也是卡数，$s$ 是 ring 的步号，$k$ 是 recursive doubling 的步号，$j$ 是缓冲区切成的片的序号。「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页的 $k$ 是分成的段数。「流水线并行：GPipe、1F1B、交错调度、zero bubble 与 DualPipe」那一页的 $c$ 是 chunk 的序号，$r$ 是级的序号。本页读的论文版本是 2105.13120 v3、2205.05198 v1、2309.14509 v2、2310.01889 v4、2311.09431 v1、2405.07719 v5、2407.21783 v3 和 2605.08524 v1。
+
+**三种切法的通信。** 一条序列、一层的前向，每张卡发出的元素数（本页推的）。Megatron 的序列并行前向是 2 次 all-gather 和 2 次 reduce-scatter，按 ring 每次每卡发 $\frac{t-1}{t}sh$。Ulysses 对 Q、K、V 和输出各做一次 all-to-all，每卡留下自己那一份的 $1/N$、发出其余的。Ring Attention 每轮把手里的 K、V（各 $\frac{s}{N}h_{kv}$ 个）发给下一张卡，传 $N - 1$ 次：
+
+$$
+\begin{aligned}
+\text{序列并行} &= 4\,\frac{t-1}{t}\,sh \\
+\text{Ulysses} &= \frac{N-1}{N}\cdot\frac{s}{N}\,(2h + 2h_{kv}) \\
+\text{Ring} &= 2\,\frac{N-1}{N}\,s\,h_{kv}
+\end{aligned}
+$$
+
+Ulysses 随 $N$ 变小，$N = t$、K、V 和 Q 一样宽时正好是 Megatron 的 $1/N$；Ring 和 all-gather K、V 一样多，不随 $N$ 变小，但它分 $N - 1$ 次、每次和一轮计算重叠。
+
+**合并。** 一行对两块 key 的 logsumexp 是 $\mathrm{lse}_1$、$\mathrm{lse}_2$，归一化的输出是 $o_1$、$o_2$：
+
+$$
+\begin{aligned}
+\mathrm{lse} &= \log\big(e^{\mathrm{lse}_1} + e^{\mathrm{lse}_2}\big) \\
+o &= e^{\mathrm{lse}_1 - \mathrm{lse}}\,o_1 + e^{\mathrm{lse}_2 - \mathrm{lse}}\,o_2
+\end{aligned}
+$$
+
+两个权重加起来是 1，满足结合律和交换律，几块可以按任意顺序合并。$\mathrm{lse}$ 用 logaddexp 算，先减去两者中大的那个，分数很大也不溢出。
+
+**藏住传输。** 2310.01889 v4 §3：每卡每轮算 $c$ 个 query 对 $c$ 个 key，分数和乘 $V$ 共 $4hc^2$ 次浮点运算，K、V 按 bf16 共 $4ch$ 字节，
+
+$$
+\frac{4hc^2}{F} \ge 4ch\,\beta \iff c \ge F\beta
+$$
+
+A100 的 312 TFLOPs、NVLink 300 GB/s 时 $F\beta = 1040$。因果 mask 下头尾配对第 2 轮起只算一半的块，左边减半，$c$ 要不小于 $2F\beta$（本页推的）。
+
+**因果的负载。** 按顺序切时 GPU $r$ 的两块是 $2r$、$2r + 1$，前面各有 $2r$、$2r + 1$ 块，共 $4r + 1$ 个整块；头尾配对的两块是 $r$、$2N - 1 - r$，共 $2N - 1$ 个，和 $r$ 无关。ring 的第 1 轮每卡算自己的 1 个整块和 2 个对角块，计算量是 2。之后按顺序切时 GPU $N - 1$ 手里总是前面的卡的块，每轮 4 个整块；头尾配对时每卡每轮正好 2 个整块、2 个不用算。所以每轮等最忙的卡时
+
+$$
+\begin{aligned}
+\text{按顺序切} &= 2 + 4(N - 1) = 4N - 2 \\
+\text{头尾配对} &= 2 + 2(N - 1) = 2N
+\end{aligned}
+$$
+
+两者之比是 $2 - 1/N$，$N$ 大时接近 2（本页推的）。按 (query, key) 对精确地数，头尾配对每卡正好是 $s(s + 1)/2$ 的 $1/N$。
+
+**Ulysses 的 head。** 一次 all-to-all 以后 GPU $r$ 拿的是第 $r$ 组 $a/N$ 个 query head 的整条序列，要 $N$ 整除 $a$。K、V 的 head 是 $a_{kv}$ 个：$a_{kv}$ 是 $N$ 的倍数时照样切；$N$ 是 $a_{kv}$ 的倍数时，每个 K、V 的 head 复制 $N/a_{kv}$ 份，GPU $r$ 拿到它那几个 query head 要用的那一个（本页推的）；别的情况分不开。
+
+**`torch`。** `torch` 2.12.0 和 2.15.0 的 `torch.distributed.tensor.experimental.context_parallel` 是实验性接口，在上下文里换掉 `scaled_dot_product_attention`，把给的缓冲区按序列切到 mesh 上。默认 `rotate_method` 是先 all-gather K、V；`_attention` 模块里的 `set_rotate_method("alltoall")` 换成用 all-to-all 的调用把每卡的 K、V 发给下一张卡，还是沿环传，反向总是这样传 dK、dV。默认 `enable_load_balance=True`，序列长度是卡数的 2 倍的整数倍时按头尾配对重排序列，这时不加因果 mask 的 attention 会报错。
+
+## 手撕
+
+NumPy，本页的手撕题。`contiguous_layout`、`head_tail_layout` 给出每张卡的块，`block_attention` 算一块 query 对一块 key（给了全局位置就加因果 mask），`merge` 按 lse 合并，`ring_attention` 在 $N$ 张卡的列表上模拟 ring，`ulysses_all_to_all` 和它的反向在列表上做 all-to-all。守卫用到文件开头的 `_check_gpus`、`_check_chunks`、`_check_qkv`、`_check_ring`、`_check_heads`、`_check_seq` 和文件后面的 `_check_shards`，`all_to_all`（也在后面）在列表上交换数组，`Log` 记下每一块、每一次传递和每一次 all-to-all 发出的元素数。文件后面还有不切的 `attention`、`unshard`（把每卡的一段拼回原来的顺序）、`ulysses_attention`（GQA 时复制 K、V 的 head）、`causal_pairs`、`ring_kv_elements`、`ulysses_elements`、`overlap_block` 和图的孪生 `figure_*`，测试用它们核对推导和图；只用 NumPy 和标准库的 `math`、`numbers`、`decimal`。
+
+<AnnotatedCode src="distributed/context_parallel.py" region="main" />
+
+测试（`solutions/distributed/test_context_parallel.py`，在 `torch` 2.12.0 和 2.15.0 上跑过）核对：$N = 1$ 到 8、两种切法、每块 1 或 3 个 token、两个 head，每张卡的输出和每行的 lse 和不切的因果 attention 在它那些 token 上一样（实测最多差 $2.2\times10^{-15}$），不加 mask 时也一样，分数放大到 lse 有 861 时不溢出；ring 的记录里第 $j$ 轮 GPU $r$ 手里是 GPU $(r - j) \bmod N$ 的 K、V，每轮发给 $r + 1$，传 $N - 1$ 轮，对角线上和以下的块各算一次、上三角的一块也不算，每卡的整块是 $4r + 1$ 或 $2N - 1$，每轮等最忙的卡是 $4N - 2$ 和 $2N$，每卡发出的元素数是上面 Ring 那一行；四种切点的合并按三种顺序和两两分组都和整段的一样，和 `solutions/inference/flash_attention.py` 的 `merge_partials`（按文件路径读进来）一样，和 `torch` 的 sigmoid、logsigmoid 写的合并一样，整块被 mask 掉时是 0/0、两块 $(0, -\infty)$ 合并是 nan；Ulysses 的 all-to-all 换过去再换回来不变，每卡发出 $(N-1)/N$，MHA、GQA（$a = 8$、$a_{kv} = 2$ 时 $N = 2$、4、8，$a = 12$、$a_{kv} = 4$ 时 $N = 2$，$a = 6$、$a_{kv} = 3$ 时 $N = 3$）和 MQA（$N = 4$）的输出和不切的逐位相等，四次 all-to-all 发出的是上面 Ulysses 那一行（复制以后的 K、V），head 数不合时报错；计算题的 61、31、62、32、33,558,528、1,040,191,488 和 536,875,008，2405.07719 的 16 个 token 的例子（58 比 10，头尾配对每卡 34），表 2 的 1,040 和 24,960，对比题的 $3.5sh$、$0.4375sh$、$1.75sh$；守卫的两侧，不改调用者的输入；图的孪生和 `src/lib/cp-ring.ts`、单元测试的读数和每一格的状态逐个对上，守卫和错误信息一样。`torch` 只读不跑：用 inspect 读 `context_parallel` 的默认值和源码里的几行，调一次私有的 `_HeadTailLoadBalancer(16, 4)` 的 `_generate_indices`，不起进程组。
