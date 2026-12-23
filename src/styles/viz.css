@@ -2707,3 +2707,36 @@ html[data-hl-active]:not(:has(.amx__set--mlp[data-hl-on])) .viz-svg .amx__pair--
 html[data-hl-active]:not(:has(.amx__set--ln[data-hl-on])) .viz-svg .amx__pair--ln { opacity: 0.25; }
 html[data-hl-active]:not(:has(.amx__set--mask[data-hl-on])) .viz-svg .amx__pair--mask { opacity: 0.25; }
 .amx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- PipelineExplorer（pipeline-parallel 的 Explorable；调度、模拟和几何在 src/lib/pipeline-schedule.ts） ---------- */
+/* p 条泳道，每条是一级；方块的颜色：前向主色、反向（ZB-H1 里是 B）绿、W 紫、空闲淡灰；交错时第二个 chunk 的方块淡一些 */
+/* 方块和图例的色块自己接指针，只接内部（pointer-events: fill），描边不算，所以接指针的地方就是看得见的那一块；点亮时描 1.5px 的 --link-hl */
+/* 图例的名字不接指针，点亮别的 key 时变淡 */
+.viz-svg .psx__title, .viz-svg .psx__lane, .viz-svg .psx__name { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .psx__lane { font-size: 9px; fill: var(--text-2); }
+.viz-svg .psx__tick { font-family: var(--font-sans); font-size: 9px; fill: var(--text-2); }
+.viz-svg .psx__mb { font-family: var(--font-sans); font-size: 8px; fill: var(--surface); }
+.viz-svg .psx__title, .viz-svg .psx__lane, .viz-svg .psx__name, .viz-svg .psx__tick, .viz-svg .psx__mb, .viz-svg .psx__axis { pointer-events: none; }
+.psx__axis { stroke: var(--border); stroke-width: 1; }
+.psx__act, .psx__chip { stroke: var(--surface); stroke-width: 0.5; }
+.psx__act--fwd { fill: var(--accent); }
+.psx__act--bwd { fill: var(--ok); }
+.psx__act--wgrad { fill: var(--viz-latent); }
+.psx__act--idle { fill: var(--viz-muted); fill-opacity: 0.3; }
+.psx__act--c1 { fill-opacity: 0.55; }
+.viz-svg .psx__act, .viz-svg .psx__chip { pointer-events: fill; }
+.viz-svg [data-hl-on] .psx__act, .viz-svg [data-hl-on] .psx__chip { stroke: var(--link-hl); stroke-width: 1.5px; }
+.psx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.psx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.psx__read b { color: var(--accent); white-space: nowrap; }
+.psx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active]:not(:has(.psx__set--fwd[data-hl-on])) .viz-svg .psx__pair--fwd { opacity: 0.25; }
+html[data-hl-active]:not(:has(.psx__set--bwd[data-hl-on])) .viz-svg .psx__pair--bwd { opacity: 0.25; }
+html[data-hl-active]:not(:has(.psx__set--wgrad[data-hl-on])) .viz-svg .psx__pair--wgrad { opacity: 0.25; }
+html[data-hl-active]:not(:has(.psx__set--idle[data-hl-on])) .viz-svg .psx__pair--idle { opacity: 0.25; }
+.psx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 调度的取值「交错 1F1B（v = 2）」约 10em 宽，比默认的 4.5em 宽；只给第一个滑块，另外两个照旧（两列时 m 的名字和轨道才放得下） */
+.viz-explorable:has(.psx) .viz-slider:first-child { grid-template-columns: auto minmax(100px, 1fr) 10.5em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.psx) .viz-slider:first-child { grid-template-columns: minmax(0, 1fr) auto; }
+}
