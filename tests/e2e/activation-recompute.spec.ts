@@ -119,23 +119,24 @@ test('every slider track is wider than 100px, every name and value fits, and the
   expect(errors).toEqual([]);
 });
 
-/** 指着一段的接指针的矩形：点在它的中心，那里最上面的就是它 */
+/** 指着一个元素的中心（一段看得见的颜色、一块接指针的矩形或一个小格）：那里最上面的是同一个 key 的接指针的矩形或小格 */
 async function pointAt(page: Page, hit: Locator, mobile: boolean) {
   await hit.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   const b = (await hit.boundingBox())!;
   const xy = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('class'), xy)).toBe('amx__hit');
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('class'), xy)).toMatch(/^amx__(hit|slot)$/);
   expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-hl]')?.getAttribute('data-hl'), xy)).toBe(await hit.evaluate((el) => el.closest('[data-hl]')!.getAttribute('data-hl')));
   if (mobile) await page.touchscreen.tap(xy.x, xy.y);
   else await page.mouse.move(xy.x, xy.y);
 }
-/** 每一项的接指针的矩形：n = 0 是「什么都不开」那根条，1 是当前设置 */
+/** 每一项盖住它自己那一段的接指针的矩形、它在条右边的小格：n = 0 是「什么都不开」那根条，1 是当前设置 */
 const hitOf = (fig: Locator, key: string, n: number) => fig.locator(`.amx__set--${key} rect.amx__hit`).nth(n);
+const slotOf = (fig: Locator, key: string, n: number) => fig.locator(`.amx__set--${key} rect.amx__slot`).nth(n);
 
 test('each readout row lights its group and its code line, and pointing at a segment of either bar lights the row', async ({ page }, info) => {
   test.slow();
   const mobile = info.project.name === 'mobile';
-  // 每个 key 在图里挂一组（两根条里的那一段和它接指针的矩形）、一行读数、解法里的一行；合计那一行没有 key。图例的五对没有 key：每一对讲它那一组，点亮别的组时变淡
+  // 每个 key 在图里挂一组（两根条里的那一段、它的小格和色块、它们接指针的矩形）、一行读数、解法里的一行；合计那一行没有 key。图例的五对没有 key：每一对讲它那一组，点亮别的组时变淡
   for (const key of KEYS) {
     const fig = await open(page);
     const row = fig.locator(`.amx__row-read[data-hl="${key}"]`);
@@ -149,24 +150,37 @@ test('each readout row lights its group and its code line, and pointing at a seg
   }
   const fig = await open(page);
   const lit = fig.locator('.amx__row-read[data-hl-on]');
-  // 默认设定下指着两根条上的每一段（窄的 attn、mlp、mask 在下面那根条上只有 6.84、9.12、4.57 宽，接指针的矩形不窄于 8）；触屏上再点一次同一个 key 会取消，所以相邻两次指的 key 都不一样
-  for (const [key, n] of [['score', 0], ['attn', 1], ['mlp', 1], ['ln', 1], ['mask', 1], ['score', 1], ['mask', 0], ['ln', 0], ['mlp', 0], ['attn', 0]] as const) {
-    await pointAt(page, hitOf(fig, key, n), mobile);
-    await expect(lit, `${key} ${n}`).toHaveAttribute('data-hl', key);
-    await expect(lit, `${key} ${n}`).toHaveCount(1);
-  }
+  // 默认设定下指着两根条上的每一段（接指针的矩形正好盖住它自己那一段，下面那根条上的 attn、mask 只有 6.32、4.21 宽），再按同样的次序指着每一段在条右边的小格（8 宽）；触屏上再点一次同一个 key 会取消，所以相邻两次指的 key 都不一样
+  const order = [['score', 0], ['attn', 1], ['mlp', 1], ['ln', 1], ['mask', 1], ['score', 1], ['mask', 0], ['ln', 0], ['mlp', 0], ['attn', 0]] as const;
+  for (const [where, at] of [['hit', hitOf], ['slot', slotOf]] as const)
+    for (const [key, n] of order) {
+      await pointAt(page, at(fig, key, n), mobile);
+      await expect(lit, `${where} ${key} ${n}`).toHaveAttribute('data-hl', key);
+      await expect(lit, `${where} ${key} ${n}`).toHaveCount(1);
+    }
+  // 表 2 的 359 MB 那一行（s = 2048、t = 8、开序列并行）：下面那根条上 MLP 那一段只有 4.74 宽，夹在 attention 和 LayerNorm 中间；指着它看得见的绿色点亮的是 MLP，不是 attention
+  await set(fig, 1, 3, 1, 0, 0);
+  await pointAt(page, fig.locator('.amx__set--mlp rect.amx__seg').nth(1), mobile);
+  await expect(lit).toHaveAttribute('data-hl', 'mlp');
+  await expect(lit).toHaveCount(1);
+  await expect(fig.locator('.amx__set--attn')).not.toHaveAttribute('data-hl-on', '');
+  // 指着 dropout 的 mask 的小格（那一段只有 0.53 宽）点亮的是 mask
+  await pointAt(page, slotOf(fig, 'mask', 1), mobile);
+  await expect(lit).toHaveAttribute('data-hl', 'mask');
+  await expect(lit).toHaveCount(1);
+  await set(fig, 1, 3, 0, 0, 0);
   // 代码的一行也点亮图里的那一组
   await point(page.locator(`${CODE} .ac__ln[data-hl="ln"] span`).first(), mobile);
   await expect(fig.locator('.amx__set--ln')).toHaveAttribute('data-hl-on', '');
   // 看得见的段、图例、轴和字都不接指针，接指针的矩形接
   const pe = (loc: Locator) => loc.evaluate((el) => getComputedStyle(el).pointerEvents);
-  for (const sel of ['rect.amx__seg', 'rect.amx__swatch', 'line.amx__axis', 'text.amx__name', 'text.amx__title', 'text.amx__label', 'text.amx__total', 'text.amx__tick'])
+  for (const sel of ['rect.amx__seg', 'rect.amx__chip', 'rect.amx__swatch', 'line.amx__axis', 'text.amx__name', 'text.amx__title', 'text.amx__label', 'text.amx__total', 'text.amx__tick'])
     expect(await pe(fig.locator(sel).first()), sel).toBe('none');
   await expect(fig.locator('rect.amx__hit').first()).toHaveCSS('pointer-events', 'all');
-  // 开了选择性重算，下面那根条没有分数那一段，也没有它接指针的矩形
+  await expect(fig.locator('rect.amx__slot').first()).toHaveCSS('pointer-events', 'all');
+  // 开了选择性重算，下面那根条没有分数那一段，也没有它的小格、色块和接指针的矩形
   await set(fig, 1, 3, 0, 1, 0);
-  await expect(fig.locator('.amx__set--score rect.amx__hit')).toHaveCount(1);
-  await expect(fig.locator('.amx__set--score rect.amx__seg')).toHaveCount(1);
+  for (const r of ['rect.amx__hit', 'rect.amx__seg', 'rect.amx__slot', 'rect.amx__chip']) await expect(fig.locator(`.amx__set--score ${r}`), r).toHaveCount(1);
 });
 
 test('the code is the 手撕 of the page, the page has five questions, and every number in the answers, the prose and the callout is there', async ({ page }) => {
@@ -180,7 +194,7 @@ test('the code is the 手撕 of the page, the page has five questions, and every
   await expect(code.locator('.ac__mark--warn')).toHaveCount(2);
   await expect(code.locator('.ac__mark--ask')).toHaveCount(2);
   expect(await code.locator('.ac__ln[data-hl]').evaluateAll((els) => els.map((el) => el.getAttribute('data-hl')))).toEqual(['score', 'attn', 'mlp', 'ln', 'mask']);
-  for (const t of ['def figure_readouts', 'def _js', 'def _check_shape', 'def chen_cost', 'def full_recompute_bytes', 'def _run']) await expect(code, t).not.toContainText(t);
+  for (const t of ['def figure_readouts', 'def figure_terms', 'def _js', 'def _num', 'def _int', 'def _check_shape', 'def _check_switches', 'def _check_segments', 'def _check_pos_int', 'def chen_cost', 'def full_recompute_bytes', 'def _run']) await expect(code, t).not.toContainText(t);
   await expect(page.locator('.prose h2[data-key]')).toHaveText(['直觉', '图示', '推导', '手撕']);
   await expect(page.locator('#interview .qi')).toHaveCount(5);
   for (const [type, n] of [['概念', 2], ['计算', 1], ['对比', 1], ['手撕', 1]] as const) await expect(page.locator(`#interview .qi[data-type="${type}"]`), type).toHaveCount(n);
@@ -198,7 +212,8 @@ test('the code is the 手撕 of the page, the page has five questions, and every
     [
       '在图上看。',
       '分数和 softmax 那一段是 252 MB（什么都不开时 2.01 GB），每层 579 MB，是什么都不开的 20.2%，96 层 55.6 GB',
-      'LayerNorm 的输入从 101 MB 降到 12.6 MB，两个 dropout 的 mask 从 50.3 MB 降到 6.29 MB，每层 359 MB',
+      'LayerNorm 的输入从 101 MB 降到 12.6 MB，两个 dropout 的 mask 从 50.3 MB 降到 6.29 MB，attention 的线性部分从 75.5 MB 降到 31.5 MB，MLP 从 101 MB 降到 56.6 MB（',
+      '共用的输入和 MLP 第一个线性层的输入也切了），每层 359 MB',
       '只开选择性重算，分数那一段没了，每层 327 MB',
       '两个都开是 107 MB，是什么都不开的 3.73%，96 层 10.3 GB',
       '拖到 32768',
@@ -208,26 +223,43 @@ test('the code is the 手撕 of the page, the page has five questions, and every
       '一层里 97.4% 是这一段（本页算的，515 GB 比 529 GB）',
       '4 次 all-reduce 换成 4 次 all-gather 加 4 次 reduce-scatter',
       '（3 位作者，只看了摘要）',
-      '涨了 141 倍，主机链路的带宽只涨了 3.9 倍',
+      '训练的峰值吞吐是原来的 141 倍，主机链路的带宽只是原来的 3.9 倍',
       '11% 到 38%',
       '96% 到 100% 的吞吐，是最好的基线的 1.10 到 1.11 倍',
       '基于 trace 的模拟',
     ],
     ['s = 2048', 't = 8', 's = 32768', 't = 1', '10sbh', 's^2'],
   );
+  // 每一条答案里的数和说法钉在它自己的那一条上（同一个式子在答案里出现几次时，只查出现过钉不住是哪一条的）
+  const item = (label: string) => cmp.locator('.answer__body li').filter({ hasText: label });
+  const texOf = (loc: Locator, s: string) => loc.locator('annotation[encoding="application/x-tex"]').filter({ hasText: new RegExp(`^${s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}$`) });
+  await expect(texOf(item('在图上看。'), 't = 8')).toHaveCount(2);
+  await expect(texOf(item('序列并行。'), 't = 1')).toHaveCount(1);
+  await expect(texOf(item('选择性重算和 FlashAttention。'), 't = 1')).toHaveCount(1);
+  await expect(texOf(item('整层重算。'), '2sbh')).toHaveCount(1);
+  for (const [label, s] of [
+    ['序列并行。', '代价是反向时 attention 和 MLP 各多一次 all-gather，每层两次'],
+    ['序列并行。', '（§4.2.2 只写了 MLP 的那一次，attention 的那一次是本页按式 4 推的）'],
+    ['选择性重算和 FlashAttention。', '2205.14135 §3.1 说这可以看作一种选择性的梯度检查点'],
+    ['整层重算。', '训 MT-NLG 时每张卡只有三层，能调的粒度太粗'],
+    ['offload。', '（pin_memory 默认是 False）'],
+    ['offload。', '（pin_memory=False 时是同步的 tensor.cpu()），反向用到时才拷回来，不预取，也不另开 stream（torch 2.12.0 和 2.15.0 的源码）'],
+    ['追问：主机链路', '2015 年的 Titan X 上'],
+    ['追问：主机链路', '用一半的激活显存保住了不限显存时 96% 到 100% 的吞吐'],
+  ] as const) await expect(item(label), s).toContainText(s);
   await has(
     q('calc'),
-    ['2.87 GB', '579 MB', '359 MB', '327 MB', '107 MB', '50.3 MB', '共 124 层', '71.8 GB、44.5 GB、40.6 GB、13.3 GB 和 6.24 GB', '每张卡 43.75 GB', '加起来约 57 GB', '是 1.332（本页推的', '预期多 33%', 'MFU 是 51.4%、HFU 是 52.8%', '（4 位作者，只看了摘要）', '120B 到 667B', '1M 的上下文长度', '8 到 32 倍', '10.4 倍'],
+    ['2.87 GB', '579 MB', '359 MB', '327 MB', '107 MB', '50.3 MB', '共 124 层', '71.8 GB、44.5 GB、40.6 GB、13.3 GB 和 6.24 GB', '每张卡 43.75 GB', '加起来约 57 GB', '是 1.332（本页推的', '预期多 33%', 'MFU 是 51.4%、HFU 是 52.8%', '（4 位作者，只看了摘要）', '120B 到 667B', '1M 的上下文长度', '8 到 32 倍', '吞吐最多是它的 10.4 倍', '这个长度是调好的 FSDP2 基线能训到的 8 到 32 倍'],
     ['sbh = 2048\\times12288 = 25165824', 'sbh(10 + 24/8 + 80/8) = 23sbh', 'sbh(34 + 80)/8 = 14.25sbh', 'sbh(10 + 24/8) = 13sbh', '34sbh/8 = 4.25sbh', '1 + (p - 1)/(pm) = 1 + 7/24', 't\\times p = 64', 'v = 51200', '1 + s/6h\\approx1.028'],
   );
   await has(
     q('checkpoint'),
-    ['往下取整的 2 段是 5.5', '是 10 段，共 19.6 层的量', 'Griewank 和 Walther 的 Revolve', 'torch 2.12.0 和 2.15.0', 'use_reentrant=False', 'early_stop=True', 'n // segments', 'Gradients will be None', 'preserve_rng_state=True', 'determinism_check', '附录 B.4'],
+    ['往下取整的 2 段是 5.5', '是 10 段，共 19.6 层的量', 'Griewank 和 Walther 的 Revolve', 'torch 2.12.0 和 2.15.0', 'use_reentrant=False', 'early_stop=True', 'n // segments', 'Gradients will be None', 'preserve_rng_state=True', 'determinism_check', '附录 B.4', '论文说所以可能不常用'],
     ['O(n/k) + O(k)', 'k = \\sqrt n', 'O(2\\sqrt n)', 'n/(k(k + 1)) - 1', 'k(k + 1)\\ge n', '16/3', 'n = 96', 'g(n) = k + g(n/(k + 1))', 'k\\log_{k+1}n', '\\log_2 n'],
   );
   await has(
     q('cost'),
-    ['预期多 33%', '从 19.6 ms 变成 27.2 ms，多 39%', '530B 和 1T 上是 36%', '多约 30% 的运行时间', '省 70% 的激活', '只多 2.7% 的 FLOPs', '65% 和 1.6%', '多 7%（再加序列并行是 4%）', '2% 对 36%', '只有约 0.9%', '312 TFLOPs', '约是 4/3（本页推的）', '29.0%、31.8%、29.7%、32.1%', '2240 张卡', '从 37.83 秒变成 39.15 秒', '从 56.0% 降到 54.2%', '42.1% 快 29%', '（2 位作者，只看了摘要）', '三分之二', '1.7%、1.2% 和 2.5%'],
+    ['预期多 33%', '从 19.6 ms 变成 27.2 ms，多 39%', '530B 和 1T 上是 36%', '多约 30% 的运行时间', '省 70% 的激活', '只多 2.7% 的 FLOPs', '65% 和 1.6%', '多 7%（再加序列并行是 4%）', '2% 对 36%', '只有约 0.9%', '312 TFLOPs', '约是 4/3（本页推的）', '29.0%、31.8%、29.7%、32.1%', '2240 张卡', '从 37.83 秒变成 39.15 秒', '从 56.0% 降到 54.2%', '42.1% 快 29%', '（2 位作者，只看了摘要）', '三分之二', '1.7%、1.2% 和 2.5%', '时是 43.5%）', '（图 7 的两种设定，不同层数的 ResNet 和不同展开步数的 LSTM）', '530B 和 1T 上序列并行加选择性重算对整层重算是 2% 对 36%（图 8）', '重算的开销少了 90% 以上', '可以只重算三分之二的层组件'],
     ['2sbh', '5as^2b', 's = 2048', '4Bs^2h', '1 + s/6h'],
   );
   await has(q('handwrite'), ['use_reentrant=False', 'preserve_rng_state', 'torch.equal', '训练 5 步', 'torch 2.12.0 和 2.15.0'], ['10sbh', '34sbh', '5as^2b', 'n/k + k', '2sbh']);
@@ -244,15 +276,18 @@ test('the code is the 手撕 of the page, the page has five questions, and every
       '每层 579 MB，是什么都不开的 20.2%',
       '开序列并行，每层 359 MB；再开选择性重算，每层 107 MB，96 层 10.3 GB',
       '上面那根条几乎全是分数和 softmax（515 GB），开 FlashAttention 以后每层只剩 13.7 GB',
+      '条的右边先是每段一个小色块（顺序和条里一样，窄的段也可以指着它的色块），再是一层的合计',
       '图是示意：按 2205.05198 v1 §4.1 的账算',
       'FlashAttention 去掉分数和 softmax 那一段是本页推的',
       '（本页推的，GPT-3 是 1.332）',
       'torch 2.12.0 和 2.15.0',
+      '一样是 micro-batch 的大小（本页只用这些式子的比值',
     ],
     ['11sbh + 5as^2b', '2as^2b + 2sbh', '19sbh', '2\\times2sbh = 4sbh', '\\text{每层} = sbh\\Big(34 + \\frac{5as}{h}\\Big)', '\\text{再加序列并行} &= \\frac{34sbh}{t}', '&= O(2\\sqrt n)\\quad (k = \\sqrt n)', '1 - \\frac{n}{k(k + 1)}', 'g(n) = k + g\\Big(\\frac{n}{k + 1}\\Big) = k\\log_{k+1}n', 'L(1 + (p - 1)/(pm))', '80/114 = 70.2\\%'],
   );
   // 速览的三个数
   await expect(page.locator('#overview .stat__v')).toHaveText(['80', '70%', '2√n']);
+  for (const t of ['时是 43.5%，本页算的', '从 48G 降到 7G', '（2205.05198 式 2、式 4）', '（2205.05198 §5）']) await expect(page.locator('#overview'), t).toContainText(t);
   // 2026 年 6 月以后的论文只在答案里，速览、正文（含说明框）和图里都没有
   for (const id of WINDOW) {
     await expect(article, id).not.toContainText(id);
@@ -285,9 +320,13 @@ test('the segments take their colours, the hit rects stay clear, and pointing li
         expect(await style(seg(k, n), 'fillOpacity'), `${scheme} ${k} ${n}`).toBe(OPACITY[k]);
         expect(await style(seg(k, n), 'stroke'), `${scheme} ${k} ${n}`).toBe(surface);
       }
-      // 图例的色块和条里的一样
+      // 图例的色块、条右边小格里的色块和条里的一样
       const sw = fig.locator(`.amx__pair--${k} rect.amx__swatch`);
       expect([await style(sw, 'fill'), await style(sw, 'fillOpacity')], `${scheme} ${k}`).toEqual([COLOR[k], OPACITY[k]]);
+      for (const n of [0, 1]) {
+        const chip = fig.locator(`.amx__set--${k} rect.amx__chip`).nth(n);
+        expect([await style(chip, 'fill'), await style(chip, 'fillOpacity'), await style(chip, 'stroke')], `${scheme} ${k} ${n} chip`).toEqual([COLOR[k], OPACITY[k], surface]);
+      }
     }
     await expect(fig.locator('.amx__key text')).toHaveText(['分数和 softmax', 'attention 的线性部分', 'MLP', 'LayerNorm', 'dropout 的 mask']);
     expect(await style(fig.locator('[data-v="layer"]'), 'color'), scheme).toBe(accent);
@@ -306,6 +345,13 @@ test('the segments take their colours, the hit rects stay clear, and pointing li
     for (const n of [0, 1]) {
       await expect(hitOf(fig, 'mask', n), `${scheme} ${n}`).toHaveCSS('stroke', 'none');
       await expect(hitOf(fig, 'mask', n), `${scheme} ${n}`).toHaveCSS('fill', CLEAR);
+      await expect(slotOf(fig, 'mask', n), `${scheme} ${n}`).toHaveCSS('stroke', 'none');
+      await expect(slotOf(fig, 'mask', n), `${scheme} ${n}`).toHaveCSS('fill', CLEAR);
+      // 描边宽也是 0：pointer-events: all 时描边那一圈也接指针，点亮时不能多占旁边的段
+      for (const r of [hitOf(fig, 'mask', n), slotOf(fig, 'mask', n), hitOf(fig, 'ln', n)]) await expect(r, `${scheme} ${n}`).toHaveCSS('stroke-width', '0px');
+      // 小格里的色块和段一起描 2px 的 --link-hl
+      await expect(fig.locator('.amx__set--mask rect.amx__chip').nth(n), `${scheme} ${n}`).toHaveCSS('stroke', hl);
+      await expect(fig.locator('.amx__set--mask rect.amx__chip').nth(n), `${scheme} ${n}`).toHaveCSS('stroke-width', '2px');
     }
     expect(await style(seg('ln', 1), 'stroke'), scheme).toBe(surface);
     expect(await style(fig.locator('.amx__pair--mask rect.amx__swatch'), 'stroke'), scheme).toBe(surface);
@@ -337,10 +383,10 @@ async function stray(fig: Locator): Promise<string[]> {
     for (const [i, [na, a]] of boxes.entries())
       for (const [nb, b] of boxes.slice(i + 1))
         if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) out.push(`${na} 压住 ${nb}`);
-    // 合计的字不压在接指针的矩形上
+    // 合计的字不压在接指针的矩形和小格上
     for (const t of svg.querySelectorAll<SVGTextElement>('text.amx__total')) {
       const b = t.getBBox();
-      for (const r of svg.querySelectorAll<SVGRectElement>('rect.amx__hit')) {
+      for (const r of svg.querySelectorAll<SVGRectElement>('rect.amx__hit, rect.amx__slot')) {
         const c = r.getBBox();
         if (b.x < c.x + c.width && c.x < b.x + b.width && b.y < c.y + c.height && c.y < b.y + b.height) out.push(`${t.textContent} 压住接指针的矩形`);
       }
@@ -357,6 +403,7 @@ test('the figure fits, the bars and the axis carry their labels, and no label le
   await expect(fig.locator('text.amx__label')).toHaveText(['什么都不开', '当前设置']);
   await expect(fig.locator('text.amx__tick')).toHaveText(['0', '25%', '50%', '75%', '100%', '占「什么都不开」那一层的比例']);
   await expect(fig.locator('text.amx__total')).toHaveText(['2.87 GB', '579 MB']);
+  await expect(fig.locator('.amx__note')).toContainText('每根条右边的小色块按条里从左往右的顺序各对应一段，窄的段也可以指着它的色块。');
   // 默认、两个滑块的四个角、开关全开，各查一次
   for (const [si, ti, sp, sel, fa] of [[1, 3, 0, 0, 0], [0, 0, 0, 0, 0], [5, 0, 0, 0, 0], [0, 3, 1, 1, 1], [5, 3, 0, 0, 0], [5, 3, 1, 1, 1], [5, 0, 0, 0, 1]] as const) {
     await set(fig, si, ti, sp, sel, fa);

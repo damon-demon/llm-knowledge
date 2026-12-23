@@ -101,11 +101,13 @@ describe('three all-reduce algorithms on a two-level α-β model (示意 constan
       // 分层：节点内 reduce-scatter 和 all-gather 各 7 步、每步 M/8；跨节点 ring 2(N/8 − 1) 步，每步 (M/8)/(N/8) = M/N
       expect(lat('hier')).toBe(2 * 7 * 2 + 2 * (n / 8 - 1) * 20);
       expect(bw('hier')).toBe(((2 * 7) / 8) * 5 + ((2 * (n / 8 - 1)) / n) * 30);
+      // 分层在 g 个跨节点的环上各传 M/g：跨节点的带宽项是 ring 的 (N/8 − 1)/(N − 1)（两边按不同的次序乘除，容一个末位；实测差 0）
+      expect(Math.abs((bw('hier') - ((2 * 7) / 8) * 5) / bw('ring') - (n / 8 - 1) / (n - 1))).toBeLessThan(1e-15);
     }
     // 16 卡（两个节点）时：ring 600 + 56.25 M，recursive doubling 26 + 45 M，分层 68 + 12.5 M（µs，M 按 MiB）
     expect([clTime('ring', 16, 4), clTime('rd', 16, 4), clTime('hier', 16, 4)]).toEqual([825, 206, 118]);
-    // 分层在 g 个跨节点的环上各传 M/g：跨节点的带宽项是 ring 的 (N/8 − 1)/(N − 1)
-    expect(clTime('hier', 1024, 1024) - clTime('hier', 1024, 0.5 ** 30)).toBeCloseTo((((2 * 7) / 8) * 5 + ((2 * 127) / 1024) * 30) * (1024 - 0.5 ** 30), 6);
+    // 1024 卡上 1 GiB 和 2⁻³⁰ MiB 的时间之差，就是分层的带宽项乘上两者之差（实测差 0）
+    expect(clTime('hier', 1024, 1024) - clTime('hier', 1024, 0.5 ** 30)).toBe((((2 * 7) / 8) * 5 + ((2 * 127) / 1024) * 30) * (1024 - 0.5 ** 30));
   });
 
   it('recursive doubling wins small messages, the hierarchical one large ones, and the flat ring never wins', () => {
@@ -125,8 +127,8 @@ describe('three all-reduce algorithms on a two-level α-β model (示意 constan
       if (n >= 32) expect(clTime('ring', n, CL_BIG)).toBeLessThan(clTime('rd', n, CL_BIG));
     }
     expect(CL_NS.map(clCross).map((c) => Number(c.toFixed(4)))).toEqual([1.2923, 1.6825, 2.6983, 4.5463, 7.7995, 13.5408, 23.7634]);
-    // 16 卡：交点是 (68 − 26)/(45 − 12.5) = 42/32.5 MiB
-    expect(clCross(16)).toBeCloseTo(42 / 32.5, 14);
+    // 16 卡：交点是 (68 − 26)/(45 − 12.5) = 42/32.5 MiB（实测差 0）
+    expect(clCross(16)).toBe(42 / 32.5);
   });
 
   it('the guards on the GPU count, the message size and the algorithm', () => {
@@ -205,9 +207,11 @@ describe('readouts', () => {
       `1.00${NB}s`,
       `2.50${NB}s`,
     ]);
-    for (const bad of [0.99, 1e9, NaN, -1]) expect(() => clFmtTime(bad)).toThrow(`a time in [1, 1e9) µs, got ${bad}`);
+    // 只收到 999.5e6 µs、999.5 MiB 为止：再大 toPrecision(3) 就进位成 1.00e+3
+    expect([999_499_999, 999.4].map((x, i) => (i ? clFmtSize : clFmtTime)(x))).toEqual([`999${NB}s`, `999${NB}MiB`]);
+    for (const bad of [0.99, 999.5e6, 1e9, NaN, -1]) expect(() => clFmtTime(bad)).toThrow(`a time in [1, 999.5e6) µs, got ${bad}`);
     expect([1, 2.698257, 23.76, 999.4].map(clFmtSize)).toEqual([`1.00${NB}MiB`, `2.70${NB}MiB`, `23.8${NB}MiB`, `999${NB}MiB`]);
-    for (const bad of [0.99, 1000, NaN]) expect(() => clFmtSize(bad)).toThrow(`a size in [1, 1000) MiB, got ${bad}`);
+    for (const bad of [0.99, 999.5, 1000, NaN]) expect(() => clFmtSize(bad)).toThrow(`a size in [1, 999.5) MiB, got ${bad}`);
   });
 
   it('every setting: the left readouts follow the GPU count, the right ones the bucket cap', () => {
@@ -217,6 +221,11 @@ describe('readouts', () => {
         expect(right(ni, ci)).toBe(TABLE_CAP[ci]);
         const r = clReadouts(ni, ci);
         expect([r.n, r.cap]).toEqual([String(CL_NS[ni]), String(CL_CAPS[ci])]);
+        // 画板的 aria-label 在每个设定上都跟着卡数、上限和读数变；数和单位、计数词之间是不断行的空格
+        const cross = TABLE_N[ni].split('/')[6];
+        const [buckets, , , comm, exposed] = TABLE_CAP[ci].split('/');
+        const nb = (x: string) => x.replace(' ', NB);
+        expect(render(ni, ci)).toContain(`aria-label="${CL_NS[ni]}${NB}张卡：消息小于 ${nb(cross)} 时 recursive doubling 最快，再大分层最快；64${NB}张卡、桶的上限 ${CL_CAPS[ci]}${NB}MiB 时 ${buckets}${NB}个桶，通信合计 ${nb(comm)}，反向结束以后还要等 ${nb(exposed)}"`);
       }
     for (const bad of [-1, 7, 1.5, NaN]) expect(() => clReadouts(bad, 2)).toThrow(`the GPU switch is an integer in [0, 6], got ${bad}`);
     for (const bad of [-1, 5, 0.5, NaN]) expect(() => clReadouts(2, bad)).toThrow(`the bucket switch is an integer in [0, 4], got ${bad}`);
@@ -267,7 +276,7 @@ describe('CollectivesPlot', () => {
     expect(Math.max(...CL_CAPS.map((c) => clTimeline(c).end))).toBe(6833);
   });
 
-  it('the curves: 161 points from 1 KiB to 1 GiB, and the hit bands that never overlap', () => {
+  it('the curves: 161 points from 1 KiB to 1 GiB, and the hit bands that do not overlap at the sample points', () => {
     for (const n of CL_NS) {
       for (const a of CL_ALGOS) {
         const c = clCurve(a, n);
@@ -288,6 +297,11 @@ describe('CollectivesPlot', () => {
         for (const a of CL_ALGOS) {
           const { x, top, bot } = b[a][i];
           expect(x).toBe(clxX(clCurve(a, n)[i][0]));
+          // 上沿是 y − 6 和上面每条线到这条线的中点里最低的一个，下沿同理（clxBands 按 0.001 取整）
+          const above = CL_ALGOS.filter((o) => o !== a && ys[o][i] <= ys[a][i]).map((o) => (ys[o][i] + ys[a][i]) / 2);
+          const below = CL_ALGOS.filter((o) => o !== a && ys[o][i] >= ys[a][i]).map((o) => (ys[o][i] + ys[a][i]) / 2);
+          expect(top).toBe(Number(Math.max(ys[a][i] - CLX.HB, ...above).toFixed(3)));
+          expect(bot).toBe(Number(Math.min(ys[a][i] + CLX.HB, ...below).toFixed(3)));
           // 带子包住自己的线，上下各不超过 6
           expect(top).toBeLessThanOrEqual(ys[a][i] + 1e-9);
           expect(bot).toBeGreaterThanOrEqual(ys[a][i] - 1e-9);
@@ -296,6 +310,8 @@ describe('CollectivesPlot', () => {
           // 和别的带子不重叠
           for (const o of CL_ALGOS) if (o !== a) expect(Math.min(bot, b[o][i].bot) - Math.max(top, b[o][i].top)).toBeLessThanOrEqual(1e-9);
         }
+      // 64 卡、1 MiB 处：ring 的带子不剪（上下各 6），recursive doubling 和分层的带子在两条线的中点 111.99 相接
+      if (n === 64) expect(CL_ALGOS.map((a) => [b[a][80].top, b[a][80].bot])).toEqual([[80.2, 92.2], [111.99, 121.42], [102.56, 111.99]]);
       // 每块热区都有面积：一半以上的点上宽度不小于 4
       for (const a of CL_ALGOS) expect(b[a].filter(({ top, bot }) => bot - top >= 4).length).toBeGreaterThan(80);
     }
@@ -407,11 +423,11 @@ describe('CollectivesPlot', () => {
     expect(h).toContain(`<p class="clx__row-read" data-hl="rd">recursive doubling：<b data-v="rdS">66.1${NB}µs</b>、<b data-v="rdB">108${NB}ms</b></p>`);
     expect(h).toContain(`<p class="clx__row-read" data-hl="hier">分层：<b data-v="hierS">308${NB}µs</b>、<b data-v="hierB">16.0${NB}ms</b></p>`);
     expect(h).toContain(`<p class="clx__row-read" data-hl="cross">消息小于 <b data-v="cross">2.70${NB}MiB</b> 时 recursive doubling 最快，再大分层最快</p>`);
-    expect(h).toContain(`<p class="clx__row-read" data-hl="bwd">反向 <b data-v="bwd">4.32${NB}ms</b>，梯度装进 <b data-v="buckets">4</b> 个桶：<b data-v="sizes">40、32、40、32</b>${NB}MiB</p>`);
-    expect(h).toContain(`<p class="clx__row-read" data-hl="comm">通信合计 <b data-v="comm">3.44${NB}ms</b>（这些桶在 64 卡上都是分层最快）</p>`);
+    expect(h).toContain(`<p class="clx__row-read" data-hl="bwd">反向 <b data-v="bwd">4.32${NB}ms</b>，梯度装进 <b data-v="buckets">4</b>${NB}个桶：<b data-v="sizes">40、32、40、32</b>${NB}MiB</p>`);
+    expect(h).toContain(`<p class="clx__row-read" data-hl="comm">通信合计 <b data-v="comm">3.44${NB}ms</b>（这些桶在 64${NB}卡上都是分层最快）</p>`);
     expect(h).toContain(`<p class="clx__row-read" data-hl="exposed">反向结束以后还要等 <b data-v="exposed">798${NB}µs</b></p>`);
     expect([...h.matchAll(/<p class="clx__row-read" data-hl="(\w+)"/g)].map((m) => m[1])).toEqual(['ring', 'rd', 'hier', 'cross', 'bwd', 'comm', 'exposed']);
-    expect(h).toContain(`aria-label="64 张卡：消息小于 2.70${NB}MiB 时 recursive doubling 最快，再大分层最快；64 张卡、桶的上限 25 MiB 时 4 个桶，通信合计 3.44${NB}ms，反向结束以后还要等 798${NB}µs"`);
+    expect(h).toContain(`aria-label="64${NB}张卡：消息小于 2.70${NB}MiB 时 recursive doubling 最快，再大分层最快；64${NB}张卡、桶的上限 25${NB}MiB 时 4${NB}个桶，通信合计 3.44${NB}ms，反向结束以后还要等 798${NB}µs"`);
     expect(h).toContain('<div class="clx" data-n="64" data-cap="25">');
     const lo = render(0, 0);
     expect(['ringS', 'rdS', 'hierB', 'cross', 'buckets', 'exposed'].map((k) => v(lo, k))).toEqual([`600${NB}µs`, `26.0${NB}µs`, `12.9${NB}ms`, `1.29${NB}MiB`, '12', `2.06${NB}ms`]);

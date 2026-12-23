@@ -113,7 +113,7 @@ def checkpointed(blocks, x, segments):
     lo = 0
     for k in sizes:
         # ⚠️ 写明 use_reentrant=False：不写时 torch 2.12.0 和 2.15.0 都警告，并按 True 跑；True 时输入不要梯度的话，段里参数的梯度传不回来
-        # 💡 默认 preserve_rng_state=True，重算时恢复进入这一段时的随机数状态，dropout 的 mask 和第一次一样
+        # 💡 torch 2.12.0 和 2.15.0 默认 preserve_rng_state=True，重算时恢复进入这一段时的随机数状态，dropout 的 mask 和第一次一样
         x = checkpoint(_run, list(blocks[lo:lo + k]), x, use_reentrant=False)
         lo += k
     return x
@@ -172,7 +172,7 @@ def figure_layer(s, t, sp, sel, fa):
 
 
 def _to_precision3(x):
-    """ECMAScript 的 toPrecision(3)：按 x 的精确值取三位有效数字，正好在中点时取大的；进位到 10 的下一个幂时少留一位小数（只用在 [0.1, 1000) 里）"""
+    """ECMAScript 的 toPrecision(3)：按 x 的精确值取三位有效数字，正好在中点时取大的；进位到 10 的下一个幂时少留一位小数（只用在 [10⁻⁶, 1000) 里，toPrecision 在这里不写成指数）"""
     d = decimal.Decimal(float(x))
     e = d.adjusted()
     q = d.quantize(decimal.Decimal(1).scaleb(e - 2), rounding=decimal.ROUND_HALF_UP)
@@ -195,9 +195,9 @@ def figure_fmt(x):
 
 
 def figure_pct(r):
-    """amPct 的孪生：三位有效数字的百分数"""
-    if not (_num(r) and 0 < r <= 1):
-        raise ValueError(f'a ratio in (0, 1], got {_js(r)}')
+    """amPct 的孪生：三位有效数字的百分数；只收 [10⁻⁸, 1]（再小 toPrecision 就写成指数了）"""
+    if not (_num(r) and 1e-8 <= r <= 1):
+        raise ValueError(f'a ratio in [1e-8, 1], got {_js(r)}')
     return f'{_to_precision3(100 * r)}%'
 
 

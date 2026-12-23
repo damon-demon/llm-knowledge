@@ -1,4 +1,4 @@
-"""collectives.py 的测试：三种 all-reduce 在整数值的浮点数上逐个卡数、逐个长度和 np.sum 正好相等，每张卡的结果一样，
+"""collectives.py 的测试：三种 all-reduce 在整数值的浮点数上对 1 到 17 张卡（ring 1 到 9 张、分层 12 组 (N, g)）、逐个长度和 np.sum 正好相等，每张卡的结果一样，
 每一次发送的发送方、接收方和元素数照算法核对（ring 只发给右边、recursive doubling 的伙伴是 rank ^ 2^k、分层只有 1/g 跨节点），
 α-β 模型的系数就是模拟里数出来的消息数和每张卡发的元素数；DDP 的装桶和 torch 自己的分桶函数一致，默认上限读 torch 的模块常数，
 梯度就绪的顺序是反着的层序，通信排队，梯度累积只同步一次、梯度和整个 batch 一起算的一样；守卫的两侧；
@@ -103,7 +103,7 @@ def test_ring_on_random_floats_is_bitwise_the_same_on_every_gpu():
         outs, _ = ring_all_reduce(bufs)
         assert all(np.array_equal(o, outs[0]) for o in outs)
         np.testing.assert_allclose(outs[0], np.sum(bufs, axis=0), rtol=0, atol=1e-13)
-        for f in (recursive_doubling_all_reduce, lambda b: hierarchical_all_reduce(b, 1)):
+        for f in (recursive_doubling_all_reduce, lambda b: hierarchical_all_reduce(b, 1), lambda b: hierarchical_all_reduce(b, 4 if len(b) % 4 == 0 else 1)):
             o2, _ = f(bufs)
             assert all(np.array_equal(o, o2[0]) for o in o2)
             np.testing.assert_allclose(o2[0], np.sum(bufs, axis=0), rtol=0, atol=1e-13)
@@ -190,12 +190,19 @@ def test_the_calc_answer():
     assert allreduce_time('ring', 8, m, 1, 0, 0, 0, 1) == 24.5e9
     # α = 10 µs、β = 1/(100 GB/s)：带宽项 0.245 s，延迟项 2 × 7 × 10 µs = 140 µs
     big = allreduce_time('ring', 8, m, 1, 0, 0, 10e-6, 1 / 100e9)
+    # 下面四个 approx：浮点乘加的舍入，容差约 4 个末位；实测 2.8 × 10⁻¹⁷、3.3 × 10⁻²⁴、0、3.4 × 10⁻²¹
     assert big == pytest.approx(0.245 + 140e-6, rel=0, abs=1e-15)
     # 1 KiB：ring 的带宽项只有 17.92 ns，延迟项还是 140 µs；recursive doubling 3 步，30.03 µs
     small = 1024
     assert allreduce_time('ring', 8, small, 1, 0, 0, 0, 1 / 100e9) == pytest.approx(17.92e-9, rel=0, abs=1e-22)
     assert allreduce_time('ring', 8, small, 1, 0, 0, 10e-6, 1 / 100e9) == pytest.approx(140.01792e-6, rel=0, abs=1e-18)
     assert allreduce_time('rd', 8, small, 1, 0, 0, 10e-6, 1 / 100e9) == pytest.approx(30.03072e-6, rel=0, abs=1e-18)
+    # 约是 ring 的 21%、12 个桶的延迟 3.70 ms、带宽项约 log₂N/2 倍（本页算的）
+    ring_s = allreduce_time('ring', 8, small, 1, 0, 0, 10e-6, 1 / 100e9)
+    assert round(allreduce_time('rd', 8, small, 1, 0, 0, 10e-6, 1 / 100e9) / ring_s, 2) == 0.21
+    assert figure_fmt_time(12 * allreduce_time('hier', 64, 1, 8, FIG_AI, 0, FIG_AO, 0)) == '3.70\u00a0ms'
+    for n in (8, 64, 1024):
+        assert allreduce_time('rd', n, 1, 1, 0, 0, 0, 1) / allreduce_time('ring', n, 1, 1, 0, 0, 0, 1) == math.log2(n) * n / (2 * (n - 1))
 
 
 def test_ddp_buckets_close_at_the_cap_and_never_split_a_tensor():
@@ -236,7 +243,6 @@ def test_the_default_caps_are_torchs():
     # 第一轮（find_unused_parameters=False 时）所有梯度在一个桶里；要找没用到的参数时第一轮就按 1 MiB、25 MiB 装
     assert default.compute_bucket_size_limits(static_graph=False, find_unused_parameters=False) == ([sys.maxsize], [])
     assert default.compute_bucket_size_limits(static_graph=False, find_unused_parameters=True) == ([DDP_FIRST_BUCKET_BYTES, DDP_BUCKET_BYTES], [])
-    assert not dist.is_initialized()
 
 
 def test_gradients_become_ready_in_reverse_layer_order_and_fill_the_default_buckets():
@@ -313,7 +319,7 @@ def test_the_inputs_are_not_changed():
 
 
 def test_guards_on_both_sides():
-    bad_lists = [np.zeros(3), [], (np.zeros(2), [1.0, 2.0]), [np.zeros(2), 'x']]
+    bad_lists = [np.zeros(3), np.zeros((2, 3)), [], (np.zeros(2), [1.0, 2.0]), [np.zeros(2), 'x']]
     bad_shapes = [[np.zeros(2), np.zeros(3)], [np.zeros((2, 2))], [np.zeros(0)]]
     bad_values = [[np.arange(3)], [np.array([1.0, np.nan])], [np.array([np.inf, 1.0])], [np.zeros(2), np.array([1, 2], dtype=np.int64)]]
     for f in ALL:
@@ -334,7 +340,7 @@ def test_guards_on_both_sides():
     hierarchical_all_reduce(_bufs(8, 4), 2.0)
     with pytest.raises(ValueError, match=r'^the algorithm is one of ring, rd, hier, got tree$'):
         allreduce_time('tree', 16, 1, 8, 1, 1, 1, 1)
-    for n, g in ((8, 8), (24, 8), (16, 3), (12, 3), (12, 2), (16.5, 8), (16, 0), (True, 1), (16, True)):
+    for n, g in ((8, 8), (24, 8), (20, 8), ('16', 8), (16, 3), (12, 3), (12, 2), (16.5, 8), (16, 0), (True, 1), (16, True)):
         with pytest.raises(ValueError, match=rf'^needs g a power of 2 and n = g times a power of 2, at least two nodes: n = {re.escape(_js(n))}, g = {re.escape(_js(g))}$'):
             allreduce_time('ring', n, 1, g, 1, 1, 1, 1)
     for m in (0, -1, float('nan'), float('inf'), True):
@@ -385,8 +391,8 @@ def test_figure_constants_and_guard_messages_match_the_typescript():
         'the algorithm is one of ring, rd, hier, got ',
         'a bucket cap must be a positive finite number of MiB, got ',
         'the gradient sizes must be a non-empty list of positive finite numbers',
-        'a time in [1, 1e9) µs, got ',
-        'a size in [1, 1000) MiB, got ',
+        'a time in [1, 999.5e6) µs, got ',
+        'a size in [1, 999.5) MiB, got ',
         'the GPU switch is an integer in [0, 6], got ',
         'the bucket switch is an integer in [0, 4], got ',
     ):
@@ -464,12 +470,12 @@ def test_figure_guards_on_both_sides():
     with pytest.raises(ValueError, match=r'^the algorithm is one of ring, rd, hier, got tree$'):
         figure_time('tree', 16, 1)
     assert figure_time('ring', 16.0, 1) == figure_time('ring', 16, 1) and figure_cross(2048) > 0
-    for bad in (0.999, 1e9, -1, float('nan'), float('inf'), True):
-        with pytest.raises(ValueError, match=rf'^a time in \[1, 1e9\) µs, got {re.escape(_js(bad))}$'):
+    for bad in (0.999, 999.5e6, 1e9, -1, float('nan'), float('inf'), True):
+        with pytest.raises(ValueError, match=rf'^a time in \[1, 999\.5e6\) µs, got {re.escape(_js(bad))}$'):
             figure_fmt_time(bad)
-    assert [figure_fmt_time(x) for x in (1, 999.4, 999.5, 1500, 999_499, 999_500, 5e8)] == ['1.00\u00a0µs', '999\u00a0µs', '1.00\u00a0ms', '1.50\u00a0ms', '999\u00a0ms', '1.00\u00a0s', '500\u00a0s']
-    for bad in (0.999, 1000, -1, float('nan'), True):
-        with pytest.raises(ValueError, match=rf'^a size in \[1, 1000\) MiB, got {re.escape(_js(bad))}$'):
+    assert [figure_fmt_time(x) for x in (1, 999.4, 999.5, 1500, 999_499, 999_500, 5e8, 999_499_999)] == ['1.00\u00a0µs', '999\u00a0µs', '1.00\u00a0ms', '1.50\u00a0ms', '999\u00a0ms', '1.00\u00a0s', '500\u00a0s', '999\u00a0s']
+    for bad in (0.999, 999.5, 1000, -1, float('nan'), True):
+        with pytest.raises(ValueError, match=rf'^a size in \[1, 999\.5\) MiB, got {re.escape(_js(bad))}$'):
             figure_fmt_size(bad)
     assert [figure_fmt_size(x) for x in (1, 23.7634, 999.4)] == ['1.00\u00a0MiB', '23.8\u00a0MiB', '999\u00a0MiB']
     for bad in (-1, 7, 0.5, float('nan'), True, np.True_):
@@ -478,3 +484,5 @@ def test_figure_guards_on_both_sides():
     for bad in (-1, 5, 0.5, float('nan'), True, np.True_):
         with pytest.raises(ValueError, match=rf'^the bucket switch is an integer in \[0, 4\], got {re.escape(_js(bad))}$'):
             figure_readouts(2, bad)
+    # 最后查：整个文件跑下来没有建过进程组
+    assert not dist.is_initialized()

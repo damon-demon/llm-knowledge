@@ -1,7 +1,7 @@
 """tensor_parallel.py 的测试：列表上模拟的集合通信和按 ring 算的通信量，列切 + 行切的 MLP（前向、反向）和不切的一样，
 f 的反向要 all-reduce，词表并行的交叉熵和 `torch` 2.12.0 和 2.15.0 的 cross_entropy 一样，序列并行的 reduce-scatter + all-gather 等于 all-reduce、
-通信量不变，一层的 f、g 前向、反向各 2 次（`torch` 的自动求导，float64），本页「图示」一节的表逐格对上，计算题和对比题里的数，守卫的两侧。
-不起进程组：`torch` 的 ColwiseParallel、RowwiseParallel 怎样切 nn.Linear 的权重，用 inspect 读它们的源码。"""
+模拟里通信量不变（不算反向多做的 all-gather），一层的 f、g 前向、反向各 2 次（`torch` 的自动求导，float64），本页「图示」一节的表逐格对上，计算题和对比题里的数，守卫的两侧。
+不起进程组：`torch` 2.12.0 和 2.15.0 的 ColwiseParallel、RowwiseParallel 怎样切 nn.Linear 的权重，用 inspect 读它们的源码。"""
 import ast
 import inspect
 import math
@@ -120,9 +120,11 @@ def test_splitting_a_by_rows_would_need_a_sync_before_gelu():
     a1, a2 = np.split(a, 2, axis=0)
     assert np.allclose(x1 @ a1 + x2 @ a2, x @ a, rtol=0, atol=1e-14)  # 实测最多 4.4 × 10⁻¹⁶
     assert np.max(np.abs(gelu(x1 @ a1) + gelu(x2 @ a2) - gelu(x @ a))) > 0.1  # 实测 0.80
-    # 按列切就不用同步：[GeLU(XA1), GeLU(XA2)] 拼起来就是 GeLU(XA)（式 (3)）
-    c1, c2 = np.split(a, 2, axis=1)
-    assert np.array_equal(np.concatenate([gelu(x @ c1), gelu(x @ c2)], axis=1), gelu(x @ a))
+    # 按列切就不用同步：[GeLU(XA1), GeLU(XA2)] 拼起来就是 GeLU(XA)（式 (3)）。这里用整数值的 X、A，
+    # 矩阵乘法没有舍入，不管 BLAS 对切开的列怎样分块都逐位相同；GeLU 是逐元素的
+    xi, ai = np.round(x), np.round(4 * a)
+    c1, c2 = np.split(ai, 2, axis=1)
+    assert np.array_equal(np.concatenate([gelu(xi @ c1), gelu(xi @ c2)], axis=1), gelu(xi @ ai))
 
 
 def test_gelu_is_torch_tanh_gelu_and_its_derivative_is_autograd():
@@ -141,8 +143,10 @@ def test_tp_mlp_backward_is_autograd_and_dx_needs_the_all_reduce(t):
     dz = _rng(3).standard_normal(x.shape)
     xt, at, bt = (torch.tensor(u, requires_grad=True) for u in (x, a, b))
     (F.gelu(xt @ at, approximate='tanh') @ bt * torch.tensor(dz)).sum().backward()
+    keep = [u.copy() for u in (x, a, b, dz)]
     comm = Comm()
     dx, das, dbs = tp_mlp_backward(x, a, b, t, dz, comm)
+    assert all(np.array_equal(u, k) for u, k in zip((x, a, b, dz), keep))
     # 和不切的自动求导只差浮点加法的次序；容差 10⁻¹³，两个 Python 上实测最多 1.3 × 10⁻¹⁵
     np.testing.assert_allclose(dx, xt.grad.numpy(), rtol=0, atol=1e-13)
     np.testing.assert_allclose(np.concatenate(das, axis=1), at.grad.numpy(), rtol=0, atol=1e-13)
@@ -233,7 +237,10 @@ def test_vocab_parallel_ce_never_moves_the_logits():
 def test_sp_mlp_gives_the_sequence_shards_of_the_unsplit_mlp_with_the_same_volume(t):
     x, a, b = _mlp_data(n=8, seed=5)
     comm = Comm()
-    out = sp_mlp(np.split(x, t, axis=0), a, b, comm)
+    x_seq = np.split(x, t, axis=0)
+    keep = [u.copy() for u in x_seq + [a, b]]
+    out = sp_mlp(x_seq, a, b, comm)
+    assert all(np.array_equal(u, k) for u, k in zip(x_seq + [a, b], keep))
     for z, ref in zip(out, np.split(_dense(x, a, b), t, axis=0)):
         np.testing.assert_allclose(z, ref, rtol=0, atol=1e-14)  # 两个 Python 上实测最多 3.3 × 10⁻¹⁶
     assert comm.kinds() == ['all_gather', 'reduce_scatter']
@@ -250,20 +257,26 @@ def _layer_case(t, sp, s=8, h=16, heads=4, seed=0):
     gy = torch.tensor(_rng(seed + 20).standard_normal((s, h)))
     (ref * gy).sum().backward()
     shards = shard_weights(w, t, heads)
+    keep = [{k: v.detach().clone() for k, v in sh.items()} for sh in shards]
     x2 = x.detach().clone().requires_grad_()
     comm = Comm()
     if sp:
         xs = [c.detach().clone().requires_grad_() for c in torch.chunk(x2.detach(), t, dim=0)]
+        xs_keep = [c.detach().clone() for c in xs]
         outs = tp_layer(xs, shards, heads, comm, sp=True)
+        assert all(torch.equal(c.detach(), k) for c, k in zip(xs, xs_keep))
         y = torch.cat(outs, dim=0)
         fwd = list(comm.calls)
         (y * gy).sum().backward()
         dx = torch.cat([c.grad for c in xs], dim=0)
     else:
         y = tp_layer(x2, shards, heads, comm)
+        assert torch.equal(x2.detach(), x.detach())
         fwd = list(comm.calls)
         (y * gy).sum().backward()
         dx = x2.grad
+    # tp_layer 不改调用者的输入和各卡的权重
+    assert all(torch.equal(sh[k].detach(), kk[k]) for sh, kk in zip(shards, keep) for k in kk)
     return x, w, ref, shards, y, dx, fwd, comm.calls[len(fwd):]
 
 
@@ -291,7 +304,7 @@ def test_f_and_g_two_all_reduces_forward_and_two_backward_and_sp_the_same_volume
     # 2205.05198 v1：序列并行时是 4 次 all-gather 和 4 次 reduce-scatter，前向是 g_sp、g_sp_bar 各 2 次，反向倒过来
     assert [c[0] for c in fwd_sp] == ['all_gather', 'reduce_scatter'] * 2
     assert [c[0] for c in bwd_sp] == ['all_gather', 'reduce_scatter'] * 2
-    # 每层每张卡的通信量（ring）：两种都是 8bsh(t − 1)/t（2104.04473 v5 §3.2；序列并行不多也不少）
+    # 每层每张卡的通信量（ring）：两种都是 8bsh(t − 1)/t（2104.04473 v5 §3.2；模拟里序列并行不多也不少，不算反向多做的 all-gather）
     assert ring_volume(fwd + bwd, t) == ring_volume(fwd_sp + bwd_sp, t) == 8 * sh * (t - 1) / t
 
 
@@ -318,7 +331,7 @@ def test_the_compare_cells_are_the_simulation_and_the_formulas():
     assert [c[1] for c in rows.values()] == ['$s\\times b\\times 4h$', '$s\\times b\\times \\tfrac{4h}{t}$', '$s\\times b\\times \\tfrac{4h}{t}$']
     assert [c[2] for c in rows.values()] == ['无', '4 次 all-reduce', '4 次 all-gather、4 次 reduce-scatter']
     assert [c[3] for c in rows.values()] == list(ACT)
-    # 形状：模拟里每张卡上 LayerNorm 的输入和 FC1 的输出（b = 1）
+    # 形状：按本页的切法，每张卡上 LayerNorm 的输入和 FC1 的输出（b = 1）
     s, h, t = 8, 16, 4
     x, a, b = _mlp_data(n=s, h=h, f=4 * h, seed=6)
     assert np.split(x, t, axis=0)[0].shape == (s // t, h)
@@ -336,7 +349,8 @@ def test_the_compare_cells_are_the_simulation_and_the_formulas():
         for tt in (1, 2, 8):
             got = [f(*shape, tt) for f in ACT.values()]
             want = [layer_activation_bytes(*shape), layer_activation_bytes(*shape, t=tt), layer_activation_bytes(*shape, t=tt, sp=True)]
-            assert all(math.isclose(g, w_, rel_tol=1e-15) for g, w_ in zip(got, want)), (shape, tt)
+            # 同一个式子、同样的运算次序，两边逐位相等（实测差 0）
+            assert got == want, (shape, tt)
             if tt == 1:
                 assert len({round(g) for g in got}) == 1
 
@@ -361,6 +375,8 @@ def test_the_calc_answer():
     assert r['per_layer'] == 8 * 2 ** 25 * 7 / 8 * 2
     rr = tp_comm_bytes(1, 4096, 8192, 8, 80, recompute=True)
     assert (rr['per_layer'], rr['total']) == (672 * MiB, 52.5 * GiB)
+    # b 和每个元素的字节数各加倍（FP32、两条序列），总量是 4 倍
+    assert tp_comm_bytes(2, 4096, 8192, 8, 80, nbytes=4)['total'] == 140 * GiB
     # 按题目给的示意带宽：NVLink 每张卡 300 GB/s、跨节点每张卡 25 GB/s
     assert f'{35 * GiB / 300e9:.3g}' == '0.125' and f'{35 * GiB / 25e9:.3g}' == '1.5'
     assert round(35 * GiB / 25e9, 3) == 1.503
@@ -373,9 +389,12 @@ def test_the_calc_answer():
     for b, s, h, t in ((1, 4096, 8192, 8), (2, 2048, 12288, 4), (4, 1024, 4096, 2)):
         comm = 8 * b * s * h * (t - 1) / t
         comp = 72 * b * s * h ** 2 * (1 + s / (6 * h)) / t
+        # 两边按不同的次序乘除，容差 10⁻¹⁴（约 45 个末位）；两个 Python 上实测差 0
         assert math.isclose(comm / comp, (t - 1) / (9 * h * (1 + s / (6 * h))), rel_tol=1e-14)
     # t = 1 时不通信
     assert tp_comm_bytes(1, 4096, 8192, 1, 80)['total'] == 0
+    # t 从 4 到 8：每张卡每层的通信从 8bsh·3/4 涨到 8bsh·7/8，只多 1/6（本页算的）
+    assert tp_comm_bytes(1, 4096, 8192, 8, 80)['total'] / tp_comm_bytes(1, 4096, 8192, 4, 80)['total'] == 7 / 6
 
 
 def test_vocab_padding():
@@ -447,7 +466,7 @@ def test_guards():
     for bad_x in (x[0], x.astype(np.float64) * np.nan, [list(r) for r in x]):
         with pytest.raises(ValueError, match=r'^x must be a 2-D array of finite numbers \(tokens × h\)$'):
             tp_mlp(bad_x, a, b, 2, Comm())
-    for aa, bb in ((a.T, b), (a, b.T), (a[:4], b), (a[:, :16], b), (list(a), b), (a, list(b)), (a[None], b)):
+    for aa, bb in ((a.T, b), (a, b.T), (a[:4], b), (a[:, :16], b), (list(a), b), (a, list(b)), (a[None], b), (a[:, :, None], b)):
         with pytest.raises(ValueError, match=r'^a must be h × f and b f × h with h = 8, got a '):
             tp_mlp(x, aa, bb, 2, Comm())
     for dz in (x[:3], x * np.inf, list(x)):
@@ -464,6 +483,8 @@ def test_guards():
             all_reduce([x], Comm(), op=bad)
     with pytest.raises(ValueError, match=r'^the first axis \(6\) must be divisible by t = 4$'):
         reduce_scatter([x] * 4, Comm())
+    with pytest.raises(ValueError, match=r'^every GPU must hold a finite array of the same shape$'):
+        reduce_scatter([x, x[:3]], Comm())
     # 序列并行的 MLP：all-gather 先查每张卡上的那一段，拼起来再查 MLP 的形状和宽度
     with pytest.raises(ValueError, match=r'^every GPU must hold a finite array of the same shape$'):
         sp_mlp([x[:4], x[4:]], a, b, Comm())
@@ -475,6 +496,8 @@ def test_guards():
     shards = np.split(full, 2, axis=1)
     with pytest.raises(ValueError, match=r'^each GPU holds an n × V/t array of logits$'):
         vocab_parallel_ce([s[0] for s in shards], targets, Comm())
+    with pytest.raises(ValueError, match=r'^every GPU must hold a finite array of the same shape$'):
+        vocab_parallel_ce([shards[0], shards[1][:, :5]], targets, Comm())
     for bad_t in (targets[:-1], np.append(targets, 0), targets.astype(np.float64), targets + 12, targets - 13, list(targets), targets[:, None]):
         with pytest.raises(ValueError, match=r'^targets must be 10 integers in \[0, 12\)$'):
             vocab_parallel_ce(shards, bad_t, Comm())

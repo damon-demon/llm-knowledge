@@ -122,17 +122,17 @@ export function clTimeline(cap: number): ClTimeline {
   return { buckets, bwd, comm, end, exposed: end - bwd };
 }
 
-/** 时间的读数：三位有效数字，小于 1000 µs 写 µs，再大写 ms，到 1000 ms 写 s；只收 [1 µs, 1000 s) */
+/** 时间的读数：三位有效数字，小于 1000 µs 写 µs，再大写 ms，到 1000 ms 写 s；只收 [1 µs, 999.5 s)（再大 toPrecision(3) 就进位成 1.00e+3 s） */
 export function clFmtTime(us: number): string {
-  if (!(us >= 1 && us < 1e9)) throw new Error(`a time in [1, 1e9) µs, got ${us}`);
+  if (!(us >= 1 && us < 999.5e6)) throw new Error(`a time in [1, 999.5e6) µs, got ${us}`);
   if (Number(us.toPrecision(3)) < 1000) return `${us.toPrecision(3)}\u00a0µs`;
   const ms = us / 1000;
   if (Number(ms.toPrecision(3)) < 1000) return `${ms.toPrecision(3)}\u00a0ms`;
   return `${(ms / 1000).toPrecision(3)}\u00a0s`;
 }
-/** 消息大小的读数（交点）：三位有效数字的 MiB；图里的交点在 1.29 到 23.8 MiB，只收 [1, 1000) */
+/** 消息大小的读数（交点）：三位有效数字的 MiB；图里的交点在 1.29 到 23.8 MiB，只收 [1, 999.5)（再大 toPrecision(3) 就进位成 1.00e+3） */
 export function clFmtSize(mib: number): string {
-  if (!(mib >= 1 && mib < 1000)) throw new Error(`a size in [1, 1000) MiB, got ${mib}`);
+  if (!(mib >= 1 && mib < 999.5)) throw new Error(`a size in [1, 999.5) MiB, got ${mib}`);
   return `${mib.toPrecision(3)}\u00a0MiB`;
 }
 
@@ -230,7 +230,7 @@ export function clCurve(algo: ClAlgo, n: number): [number, number][] {
     return [m, clTime(algo, n, m)];
   });
 }
-/** 三条线的热区：每条线上下各 HB 的带子，和相邻的线靠得更近时剪到两条线的中点（相等的地方带子宽 0），所以三块热区不重叠 */
+/** 三条线的热区：每条线上下各 HB 的带子，和相邻的线靠得更近时剪到两条线的中点（相等的地方带子宽 0），所以三块热区在 161 个采样点上互不重叠（两条线相交处，相邻两个采样点之间的直边会叠出一小条，最多约 6.2 高、0.94 宽） */
 export function clxBands(n: number): Record<ClAlgo, string> {
   const ys = Object.fromEntries(CL_ALGOS.map((a) => [a, clCurve(a, n).map(([, t]) => clxY(t))])) as Record<ClAlgo, number[]>;
   const xs = clCurve('ring', n).map(([m]) => clxX(m));

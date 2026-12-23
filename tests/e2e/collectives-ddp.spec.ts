@@ -86,8 +86,8 @@ test('every slider track is wider than 100px, every name and value fits, and bot
     `recursive doubling：66.1${NB}µs、108${NB}ms`,
     `分层：308${NB}µs、16.0${NB}ms`,
     `消息小于 2.70${NB}MiB 时 recursive doubling 最快，再大分层最快`,
-    `反向 4.32${NB}ms，梯度装进 4 个桶：40、32、40、32${NB}MiB`,
-    `通信合计 3.44${NB}ms（这些桶在 64 卡上都是分层最快）`,
+    `反向 4.32${NB}ms，梯度装进 4${NB}个桶：40、32、40、32${NB}MiB`,
+    `通信合计 3.44${NB}ms（这些桶在 64${NB}卡上都是分层最快）`,
     `反向结束以后还要等 798${NB}µs`,
   ]);
   await slider(fig, '卡数 N').press('Home');
@@ -197,7 +197,7 @@ test('the code is the 手撕 of the page, the page has six questions, and every 
   await expect(code.locator('.ac__mark--warn')).toHaveCount(1);
   await expect(code.locator('.ac__mark--ask')).toHaveCount(1);
   expect(await code.locator('.ac__ln[data-hl]').evaluateAll((els) => els.map((el) => el.getAttribute('data-hl')))).toEqual(['ring', 'rd', 'hier', 'comm']);
-  for (const t of ['def figure_readouts', 'def _js', 'def _check_bufs', 'def allreduce_time', 'def comm_timeline', 'def accumulate_and_sync', 'def grad_ready_order']) await expect(code, t).not.toContainText(t);
+  for (const t of ['def figure_readouts', 'def _js', 'def _check_bufs', 'def allreduce_time', 'def comm_timeline', 'def accumulate_and_sync', 'def grad_ready_order', 'def _check_nodes', 'def _check_sizes']) await expect(code, t).not.toContainText(t);
   await expect(page.locator('.prose h2[data-key]')).toHaveText(['直觉', '图示', '推导', '手撕']);
   await expect(page.locator('#interview .qi')).toHaveCount(6);
   for (const [type, n] of [['概念', 2], ['计算', 1], ['对比', 1], ['开放', 1], ['手撕', 1]] as const) await expect(page.locator(`#interview .qi[data-type="${type}"]`), type).toHaveCount(n);
@@ -236,14 +236,20 @@ test('the code is the 手撕 of the page, the page has six questions, and every 
       '是 50MB',
       '每个节点 8 条跨节点链路只用上 1 条',
       '（doi 10.1109/HPEC72120.2026.11802082，3 位作者，只看了摘要）',
-      '实测快 2.2 倍',
+      '实测把时间降到原来的 1/2.2',
+      '用 Gloo 时两个模型都是 5MB',
+      '§4.2',
+      '§6.1 说最优的桶大小可能随模型变大、但比线性慢',
+      '默认 64 张卡、桶的上限 25 MiB',
+      '从 16 张到 1024 张',
+      '4 MiB 时每个张量自成一桶',
     ],
     ['14\\alpha_{\\text{in}} + 14\\alpha_{\\text{out}} = 308', 'N-1', '2M\\beta_{\\text{out}}'],
   );
   await has(
     q('primitives'),
     ['nccl-tests', '只要用的是点对点的收发', '记在 Rabenseifner 名下', '见「ZeRO-1/2/3 与 FSDP」那一页。'],
-    ['2(n-1)/n', '(n-1)/n', '2\\frac{N-1}{N}M'],
+    ['2(N-1)/N', '(N-1)/N', '2\\frac{N-1}{N}M'],
   );
   await has(
     q('algorithms'),
@@ -253,7 +259,7 @@ test('the code is the 手撕 of the page, the page has six questions, and every 
   await has(
     q('calc'),
     ['（14 GB）', '也收 24.5 GB', '合计约 0.245 秒', '约是 ring 的 21%（本页算的）', '（doi 10.1145/3789240.3829152，41 位作者，只看了摘要）', '最多是机架内的 30 倍', '缩短到 1/11', '占用减半'],
-    ['1.4\\times10^{10}', '2\\times\\frac78\\times14 = 24.5', '2M = 28', '24.5\\times10^9\\times10^{-11} = 0.245', '= 140', '= 17.92', '3\\times(10\\text{ µs} + 10.24\\text{ ns})\\approx30.03'],
+    ['1.4\\times10^{10}', '2\\times\\frac78\\times14 = 24.5', '2M = 28', '24.5\\times10^9\\times10^{-11} = 0.245', '= 140', '= 17.92', '3\\times(10\\,\\mu\\text{s} + 10.24\\text{ ns})\\approx30.03'],
   );
   await has(
     q('low-bandwidth'),
@@ -367,6 +373,8 @@ test('the curves, the ring and the segments take their colours, and pointing lig
     const band = fig.locator('.clx__set--rd polygon.clx__hitband');
     await expect(band, scheme).toHaveCSS('stroke', 'none');
     await expect(band, scheme).toHaveCSS('fill', CLEAR);
+    // 描边宽也是 0：pointer-events: all 时描边那一圈也接指针，点亮时不能多占旁边的线
+    await expect(band, scheme).toHaveCSS('stroke-width', '0px');
     expect(await style(curveOf(fig, 'hier'), 'stroke'), scheme).toBe(latent);
     expect(await style(ring, 'stroke'), scheme).toBe(text);
     await expect(row('rd'), scheme).not.toHaveCSS('background-color', CLEAR);
@@ -378,6 +386,7 @@ test('the curves, the ring and the segments take their colours, and pointing lig
     await expect(ring, scheme).toHaveCSS('stroke-width', '2.5px');
     await expect(fig.locator('circle.clx__hitring'), scheme).toHaveCSS('stroke', 'none');
     await expect(fig.locator('circle.clx__hitring'), scheme).toHaveCSS('fill', CLEAR);
+    await expect(fig.locator('circle.clx__hitring'), scheme).toHaveCSS('stroke-width', '0px');
     expect(await style(curveOf(fig, 'rd'), 'stroke'), scheme).toBe(ok);
     await pairs('cross');
     // 指着一个通信的桶：这一组的每个桶描 1.5px 的 --link-hl，填色不变

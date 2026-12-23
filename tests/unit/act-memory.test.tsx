@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import ActMemExplorer, { ActMemPlot, AM_PARAMS } from '../../src/components/viz/ActMemExplorer';
-import { AM_INIT, AM_SEQS, AM_SHAPE, AM_TERMS, AM_TPS, AMX, amFmt, amHits, amLayer, amPct, amReadouts, amSegments, amTerms, amTotalX, amxX, type AmTerm } from '../../src/lib/act-memory';
+import { AM_INIT, AM_SEQS, AM_SHAPE, AM_TERMS, AM_TPS, AMX, amChipX, amFmt, amLayer, amPct, amReadouts, amSegments, amSlots, amTerms, amTotalX, amxX, type AmSeg } from '../../src/lib/act-memory';
 
 const render = (si: number, ti: number, sp = 0, sel = 0, fa = 0) => renderToStaticMarkup(<ActMemPlot si={si} ti={ti} sp={sp} sel={sel} fa={fa} />);
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
@@ -71,7 +71,7 @@ describe('the activations of one layer (2205.05198 v1 §4.1, GPT-3 175B)', () =>
     expect((5 * a * s) / h).toBe(80);
     expect(GB(34 * s * h)).toBe(0.856);
     expect(GB(amTerms(s, 1, NONE).score)).toBe(2.013);
-    expect([NONE, { sp: false, sel: false, fa: false }].map((o) => GB(amLayer(s, 1, o)))).toEqual([2.869, 2.869]);
+    expect([NONE, { sp: true, sel: false, fa: false }].map((o) => GB(amLayer(s, 1, o)))).toEqual([2.869, 2.869]);
     expect([
       [false, false],
       [true, false],
@@ -95,8 +95,9 @@ describe('the activations of one layer (2205.05198 v1 §4.1, GPT-3 175B)', () =>
     // 进位到 1000 时换下一个单位；TB 没有下一个，999.5 TB 起不收
     expect([0, 1e6, 999.4e6, 999.6e6, 1e9, 2.868903936e9, 999.6e9, 50792283242496, 999.4e12].map(amFmt)).toEqual(['0', '1.00\u00a0MB', '999\u00a0MB', '1.00\u00a0GB', '1.00\u00a0GB', '2.87\u00a0GB', '1.00\u00a0TB', '50.8\u00a0TB', '999\u00a0TB']);
     for (const bad of [999999, 999.5e12, 1e15, -1, NaN, Infinity]) expect(() => amFmt(bad)).toThrow(`bytes are 0 or in [1e6, 999.5e12), got ${bad}`);
-    expect([1, 0.5, 0.2016, 0.00323, 0.0574].map(amPct)).toEqual(['100%', '50.0%', '20.2%', '0.323%', '5.74%']);
-    for (const bad of [0, 1.0001, -0.5, NaN]) expect(() => amPct(bad)).toThrow(`a ratio in (0, 1], got ${bad}`);
+    // 比例收 [10⁻⁸, 1]：再小 toPrecision(3) 就写成指数（9e-9 是 9.00e-7%）
+    expect([1, 0.5, 0.2016, 0.00323, 0.0574, 1e-8].map(amPct)).toEqual(['100%', '50.0%', '20.2%', '0.323%', '5.74%', '0.00000100%']);
+    for (const bad of [0, 9e-9, 1.0001, -0.5, NaN]) expect(() => amPct(bad)).toThrow(`a ratio in [1e-8, 1], got ${bad}`);
   });
 
   it('the readouts at every setting, none near a rounding midpoint', () => {
@@ -108,7 +109,12 @@ describe('the activations of one layer (2205.05198 v1 §4.1, GPT-3 175B)', () =>
           const r = amReadouts(si, ti, sp, 1, 0);
           expect(amReadouts(si, ti, sp, 0, 1)).toEqual(r);
           expect(amReadouts(si, ti, sp, 1, 1)).toEqual(r);
-          expect([r.score0, r.layer0, r.model0]).toEqual([amReadouts(si, 0, 0, 0, 0).score, amReadouts(si, 0, 0, 0, 0).layer, amReadouts(si, 0, 0, 0, 0).model]);
+          // 「什么都不开」的七个读数只随 s 变：每种设定都和 t = 1、三个开关都关时的当前读数一样
+          const b = amReadouts(si, 0, 0, 0, 0);
+          for (const q of [r, amReadouts(si, ti, sp, 0, 0)]) {
+            expect([q.s, q.t]).toEqual([String(AM_SEQS[si]), String(AM_TPS[ti])]);
+            expect([q.score0, q.attn0, q.mlp0, q.ln0, q.mask0, q.layer0, q.model0]).toEqual([b.score, b.attn, b.mlp, b.ln, b.mask, b.layer, b.model]);
+          }
         }
     expect(amReadouts(1, 3, 0, 0, 0)).toEqual({
       s: '2048',
@@ -154,17 +160,20 @@ describe('the activations of one layer (2205.05198 v1 §4.1, GPT-3 175B)', () =>
             }
           }
     expect(worst).toBeGreaterThan(0.002);
-    expect(worst).toBeCloseTo(0.0022, 4);
+    // 准确值是 0.00220288（53150220288 字节取三位有效数字时，531.50220288 离中点 531.5 的距离）；这里的 worst 经过一次除法和取余，差的只是浮点的舍入（实测 8.7 × 10⁻¹⁴）
+    expect(Math.abs(worst - 0.00220288)).toBeLessThan(1e-9);
     expect(at).toBe('2048 2 false true model');
   });
 });
 
 describe('ActMemPlot', () => {
   it('the geometry helpers, with their guards and the layout', () => {
-    expect([0, 0.25, 0.5, 0.75, 1].map(amxX)).toEqual([68, 133, 198, 263, 328]);
+    expect([0, 0.25, 0.5, 0.75, 1].map(amxX)).toEqual([66, 126, 186, 246, 306]);
     for (const bad of [-0.01, 1.01, NaN]) expect(() => amxX(bad)).toThrow(`a fraction in [0, 1], got ${bad}`);
-    expect(AMX).toEqual({ W: 400, H: 140, TITLE_Y: 14, LABEL_X: 62, X0: 68, BW: 260, BAR_H: 16, Y_BASE: 22, Y_NOW: 46, AXIS_Y: 70, TICK_Y: 81, NAME_Y: 94, LEGEND_Y: 114, LEGEND_Y2: 130, MINW: 8 });
-    // 「什么都不开」（10px，5 个字）右对齐在 62，左端在 12；两根条隔 8，轴在第二根条下面 8；刻度的字（9px，基线以上约 0.8em）在 3 长的刻度线下面，轴的名字比刻度低 13
+    expect(AMX).toEqual({ W: 400, H: 140, TITLE_Y: 14, LABEL_X: 60, X0: 66, BW: 240, BAR_H: 16, Y_BASE: 22, Y_NOW: 46, AXIS_Y: 70, TICK_Y: 81, NAME_Y: 94, LEGEND_Y: 114, LEGEND_Y2: 130, GAP: 4, MINW: 8, CHIP_W: 6, CHIP_H: 10 });
+    // 小格里的色块在格子正中，比格子窄、比条矮
+    expect([AMX.CHIP_W < AMX.MINW, AMX.CHIP_H < AMX.BAR_H]).toEqual([true, true]);
+    // 「什么都不开」（10px，5 个字）右对齐在 60，左端在 10；两根条隔 8，轴在第二根条下面 8；刻度的字（9px，基线以上约 0.8em）在 3 长的刻度线下面，轴的名字比刻度低 13
     expect(AMX.LABEL_X - 5 * 10).toBeGreaterThanOrEqual(4);
     expect(AMX.Y_NOW - (AMX.Y_BASE + AMX.BAR_H)).toBe(8);
     expect(AMX.AXIS_Y - (AMX.Y_NOW + AMX.BAR_H)).toBe(8);
@@ -177,100 +186,145 @@ describe('ActMemPlot', () => {
     expect(AMX.TITLE_Y + 2.7 + 4).toBeLessThanOrEqual(AMX.Y_BASE);
   });
 
-  it('the segments run left to right in the order of AM_TERMS, zero terms dropped; the hits are at least 8 wide, in the same order, without gaps or overlaps', () => {
+  it('the segments run left to right in the order of AM_TERMS, zero terms dropped; each takes the pointer over its own extent and has an 8-wide slot right of the bar', () => {
     const scale = amLayer(2048, 1, NONE);
+    const str = (gs: readonly AmSeg[]) => gs.map((g) => `${g.key}@${g.x}+${g.w}`);
     expect(amSegments(amTerms(2048, 1, NONE), scale)).toEqual([
-      { key: 'score', x: 68, w: 182.46 },
-      { key: 'attn', x: 250.46, w: 22.8 },
-      { key: 'mlp', x: 273.26, w: 41.06 },
-      { key: 'ln', x: 314.32, w: 9.12 },
-      { key: 'mask', x: 323.44, w: 4.56 },
+      { key: 'score', x: 66, w: 168.42 },
+      { key: 'attn', x: 234.42, w: 21.05 },
+      { key: 'mlp', x: 255.47, w: 37.9 },
+      { key: 'ln', x: 293.37, w: 8.42 },
+      { key: 'mask', x: 301.79, w: 4.21 },
     ]);
-    expect(amHits(amSegments(amTerms(2048, 1, NONE), scale)).map((g) => `${g.key}@${g.x}+${g.w}`)).toEqual(['score@68+182.46', 'attn@250.46+22.8', 'mlp@273.26+41.06', 'ln@314.32+9.12', 'mask@323.44+8']);
-    expect(amHits(amSegments(amTerms(2048, 8, { sp: true, sel: false, fa: false }), scale)).map((g) => `${g.key}@${g.x}+${g.w}`)).toEqual(['score@68+22.81', 'attn@90.81+8', 'mlp@98.81+8', 'ln@106.81+8', 'mask@114.81+8']);
+    // 小格从条的右端（306）空 4 起，每段一格、每格 8 宽
+    expect(str(amSlots(amSegments(amTerms(2048, 1, NONE), scale)))).toEqual(['score@310+8', 'attn@318+8', 'mlp@326+8', 'ln@334+8', 'mask@342+8']);
+    // 表 2 的 359 MB 那一行（s = 2048、t = 8、开序列并行）：MLP 那一段只有 4.74 宽，夹在 attention（2.63）和 LayerNorm（1.05）中间；接指针的是它自己那一段和它的小格
+    const sp8 = amSegments(amTerms(2048, 8, { sp: true, sel: false, fa: false }), scale);
+    expect(str(sp8)).toEqual(['score@66+21.05', 'attn@87.05+2.63', 'mlp@89.68+4.74', 'ln@94.42+1.05', 'mask@95.47+0.53']);
+    expect(str(amSlots(sp8))).toEqual(['score@100+8', 'attn@108+8', 'mlp@116+8', 'ln@124+8', 'mask@132+8']);
     const s5 = amLayer(32768, 1, NONE);
-    expect(amSegments(amTerms(32768, 8, { sp: true, sel: true, fa: false }), s5).map((g) => g.key)).toEqual(['attn', 'mlp', 'ln', 'mask']);
-    expect(amHits(amSegments(amTerms(32768, 1, NONE), s5)).map((g) => `${g.key}@${g.x}+${g.w}`)).toEqual(['score@68+253.27', 'attn@321.27+8', 'mlp@329.27+8', 'ln@337.27+8', 'mask@345.27+8']);
-    expect(amHits([])).toEqual([]);
-    expect(() => amSegments(amTerms(2048, 1, NONE), 0)).toThrow('the scale must be a positive finite number, got 0');
+    const both = amSegments(amTerms(32768, 8, { sp: true, sel: true, fa: false }), s5);
+    expect(both.map((g) => g.key)).toEqual(['attn', 'mlp', 'ln', 'mask']);
+    expect(str(amSlots(both))).toEqual(['attn@70.78+8', 'mlp@78.78+8', 'ln@86.78+8', 'mask@94.78+8']);
+    expect(amSlots([])).toEqual([]);
+    expect([amChipX({ key: 'mask', x: 342, w: 8 }), amChipX({ key: 'attn', x: 70.78, w: 8 })]).toEqual([343, 71.78]);
+    for (const bad of [0, -1, Infinity, NaN]) expect(() => amSegments(amTerms(2048, 1, NONE), bad)).toThrow(`the scale must be a positive finite number, got ${bad}`);
     expect(() => amSegments(amTerms(2048, 1, NONE), scale / 2)).toThrow(`a fraction in [0, 1], got ${amTerms(2048, 1, NONE).score / (scale / 2)}`);
-    // 合计写在接指针的矩形右边 4；s = 32768、t = 1 的 529 GB 最靠右，按每个字 6 宽算到 393.27，还在画板里
-    expect(amTotalX(amHits(amSegments(amTerms(2048, 1, NONE), scale)))).toBe(335.44);
+    // 合计写在最后一个小格右边 4；「什么都不开」那根最靠右，写到 354，按每个字 6 宽算到 396，还在画板里
+    expect(amTotalX(amSlots(amSegments(amTerms(2048, 1, NONE), scale)))).toBe(354);
     expect(amTotalX([{ key: 'mask', x: 115.89, w: 8 }])).toBe(127.89);
     expect(() => amTotalX([])).toThrow('a bar has at least one segment, got 0');
     let right = 0;
     let widest = 0;
-    for (const s of AM_SEQS)
-      for (const t of AM_TPS)
-        for (const sp of [false, true])
-          for (const sel of [false, true]) {
-            const sc = amLayer(s, 1, NONE);
-            for (const tm of [amTerms(s, 1, NONE), amTerms(s, t, { sp, sel, fa: false })]) {
-              const segs = amSegments(tm, sc);
-              const hits = amHits(segs);
-              expect(segs.map((g) => g.key)).toEqual(AM_TERMS.filter((k) => tm[k] > 0));
-              expect(hits.map((g) => g.key)).toEqual(segs.map((g) => g.key));
-              expect(hits[0].x).toBe(68);
-              segs.forEach((g, i) => {
-                // 看得见的段一段接一段，从 X0 到合计的位置；接指针的矩形不窄于 8、盖住自己那一段的右端，下一个从它的右端起
-                expect(g.x).toBe(i === 0 ? 68 : Number((segs[i - 1].x + segs[i - 1].w).toFixed(2)));
-                expect(hits[i].w).toBeGreaterThanOrEqual(AMX.MINW);
-                expect(hits[i].x + hits[i].w).toBeGreaterThanOrEqual(g.x + g.w - 0.005);
-                if (i > 0) expect(hits[i].x).toBe(Number((hits[i - 1].x + hits[i - 1].w).toFixed(2)));
-              });
-              const last = segs[segs.length - 1];
-              expect(Math.abs(last.x + last.w - amxX(AM_TERMS.reduce((u, k) => u + tm[k], 0) / sc))).toBeLessThan(0.006);
-              widest = Math.max(widest, hits[hits.length - 1].x + hits[hits.length - 1].w);
-              expect(amTotalX(hits)).toBe(Number((hits[hits.length - 1].x + hits[hits.length - 1].w + 4).toFixed(2)));
-            }
-            const rd = amReadouts(AM_SEQS.indexOf(s), AM_TPS.indexOf(t), sp ? 1 : 0, sel ? 1 : 0, 0);
-            right = Math.max(right, amTotalX(amHits(amSegments(amTerms(s, 1, NONE), sc))) + 6 * rd.layer0.length, amTotalX(amHits(amSegments(amTerms(s, t, { sp, sel, fa: false }), sc))) + 6 * rd.layer.length);
+    let narrowest = Infinity;
+    let drift = 0;
+    for (const [si, s] of AM_SEQS.entries())
+      for (const [ti, t] of AM_TPS.entries())
+        for (const [sp, sel, fa] of [0, 1, 2, 3, 4, 5, 6, 7].map((m) => [m & 1, (m >> 1) & 1, m >> 2])) {
+          const sc = amLayer(s, 1, NONE);
+          const rd = amReadouts(si, ti, sp, sel, fa);
+          for (const [tm, total] of [
+            [amTerms(s, 1, NONE), rd.layer0],
+            [amTerms(s, t, { sp: sp === 1, sel: sel === 1, fa: fa === 1 }), rd.layer],
+          ] as const) {
+            const segs = amSegments(tm, sc);
+            const slots = amSlots(segs);
+            expect(segs.map((g) => g.key)).toEqual(AM_TERMS.filter((k) => tm[k] > 0));
+            const last = segs[segs.length - 1];
+            const end = Number((last.x + last.w).toFixed(2));
+            // 条的右端就是这一层占「什么都不开」那一层的比例；两边都是取到两位小数的数，只差浮点加法的舍入
+            drift = Math.max(drift, Math.abs(last.x + last.w - amxX(AM_TERMS.reduce((u, k) => u + tm[k], 0) / sc)));
+            segs.forEach((g, i) => {
+              // 看得见的段一段接一段，从 X0 到条的右端，每段都有宽度
+              expect(g.x).toBe(i === 0 ? AMX.X0 : Number((segs[i - 1].x + segs[i - 1].w).toFixed(2)));
+              expect(g.w).toBeGreaterThan(0);
+              narrowest = Math.min(narrowest, g.w);
+              // 第 i 段的小格是从条的右端空 GAP 起的第 i 格，MINW 宽
+              expect(slots[i]).toEqual({ key: g.key, x: Number((end + AMX.GAP + i * AMX.MINW).toFixed(2)), w: AMX.MINW });
+            });
+            widest = Math.max(widest, slots[slots.length - 1].x + AMX.MINW);
+            expect(amTotalX(slots)).toBe(Number((slots[slots.length - 1].x + AMX.MINW + 4).toFixed(2)));
+            right = Math.max(right, amTotalX(slots) + 6 * total.length);
           }
-    expect(right).toBe(393.27);
+        }
+    // 实测最多差 2.8 × 10⁻¹⁴；1e-9 远小于坐标的最小单位 0.01
+    expect(drift).toBeLessThan(1e-9);
+    // 最窄的一段（s = 32768、t = 8、开序列并行和选择性重算时 dropout 的 mask）只有 0.05 宽，靠它的小格接指针
+    expect(narrowest).toBe(0.05);
+    expect(right).toBe(396);
     expect(right).toBeLessThanOrEqual(AMX.W - 4);
-    // 接指针的矩形最多伸到 353.27（s = 32768 的「什么都不开」：窄的四段各 8），还在画板里
-    expect(widest).toBe(353.27);
+    // 小格最多伸到 350（「什么都不开」那根，五格），还在画板里
+    expect(widest).toBe(350);
     expect(widest).toBeLessThanOrEqual(AMX.W - 4);
   });
 
-  it('each term is one group with its two segments and their hits, drawn as score, attn, mlp, ln, mask', () => {
+  it('each term is one group with its segments, chips, hits and slots, drawn as score, attn, mlp, ln, mask; no two hits overlap, each segment lies in its own hit, every key has an 8-wide target, all on the board', () => {
     for (let si = 0; si < 6; si++)
       for (let ti = 0; ti < 4; ti++)
-        for (const [sp, sel, fa] of [
-          [0, 0, 0],
-          [1, 0, 0],
-          [0, 1, 0],
-          [1, 0, 1],
-        ]) {
+        for (const [sp, sel, fa] of [0, 1, 2, 3, 4, 5, 6, 7].map((m) => [m & 1, (m >> 1) & 1, m >> 2])) {
           const s = AM_SEQS[si];
           const t = AM_TPS[ti];
           const sc = amLayer(s, 1, NONE);
           const base = amSegments(amTerms(s, 1, NONE), sc);
           const now = amSegments(amTerms(s, t, { sp: sp === 1, sel: sel === 1, fa: fa === 1 }), sc);
-          const [hb, hn] = [amHits(base), amHits(now)];
+          const [sb, sn] = [amSlots(base), amSlots(now)];
           const rect = (cls: string, g: { x: number; w: number }, y: number) => `<rect class="${cls}" x="${g.x}" y="${y}" width="${g.w}" height="16"></rect>`;
+          // 色块：在小格正中，6 宽、10 高，比条低 3
+          const chip = (k: string, g: AmSeg, y: number) => `<rect class="amx__chip amx__seg--${k}" x="${amChipX(g)}" y="${y + 3}" width="6" height="10"></rect>`;
           const groups = AM_TERMS.map((k) => {
-            const vis = [...base.filter((g) => g.key === k).map((g) => rect(`amx__seg amx__seg--${k}`, g, 22)), ...now.filter((g) => g.key === k).map((g) => rect(`amx__seg amx__seg--${k}`, g, 46))];
-            const hit = [...hb.filter((g) => g.key === k).map((g) => rect('amx__hit', g, 22)), ...hn.filter((g) => g.key === k).map((g) => rect('amx__hit', g, 46))];
-            return `<g class="amx__set amx__set--${k}" data-hl="${k}">${vis.join('')}${hit.join('')}</g>`;
+            const on = (gs: readonly AmSeg[]) => gs.filter((g) => g.key === k);
+            const vis = [...on(base).map((g) => rect(`amx__seg amx__seg--${k}`, g, 22)), ...on(now).map((g) => rect(`amx__seg amx__seg--${k}`, g, 46))];
+            const chips = [...on(sb).map((g) => chip(k, g, 22)), ...on(sn).map((g) => chip(k, g, 46))];
+            const hit = [...on(base).map((g) => rect('amx__hit', g, 22)), ...on(now).map((g) => rect('amx__hit', g, 46))];
+            const slot = [...on(sb).map((g) => rect('amx__slot', g, 22)), ...on(sn).map((g) => rect('amx__slot', g, 46))];
+            return `<g class="amx__set amx__set--${k}" data-hl="${k}">${vis.join('')}${chips.join('')}${hit.join('')}${slot.join('')}</g>`;
           }).join('');
           const html = render(si, ti, sp, sel, fa);
           const rd = amReadouts(si, ti, sp, sel, fa);
-          expect(html, `${s} ${t} ${sp}${sel}${fa}`).toContain(`当前设置</text>${groups}<text class="amx__total" x="${amTotalX(hb)}" y="34">${rd.layer0}</text><text class="amx__total" x="${amTotalX(hn)}" y="58">${rd.layer}</text><line class="amx__axis"`);
+          const tag = `${s} ${t} ${sp}${sel}${fa}`;
+          expect(html, tag).toContain(`当前设置</text>${groups}<text class="amx__total" x="${amTotalX(sb)}" y="34">${rd.layer0}</text><text class="amx__total" x="${amTotalX(sn)}" y="58">${rd.layer}</text><line class="amx__axis"`);
+          // 从画出来的矩形核对：不同的两块接指针的矩形不重叠（只在边上相接；坐标都是两位小数，1e-9 只容浮点加法的舍入），
+          // 每一段看得见的部分都在它自己那一项的一块里，每一项在每根条上都有一块不窄于 8 的，都在画板里
+          const drawn = [...html.matchAll(/<g class="amx__set amx__set--(\w+)" data-hl="\w+">(.*?)<\/g>/g)].flatMap(([, k, inner]) =>
+            [...inner.matchAll(/<rect class="([^"]+)" x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)">/g)].map((m) => ({ k, cls: m[1], x: +m[2], y: +m[3], w: +m[4], h: +m[5] })),
+          );
+          const hits = drawn.filter((r) => r.cls === 'amx__hit' || r.cls === 'amx__slot');
+          expect(hits.length, tag).toBe(2 * (base.length + now.length));
+          for (const [i, p] of hits.entries())
+            for (const q of hits.slice(i + 1)) expect(p.x + p.w <= q.x + 1e-9 || q.x + q.w <= p.x + 1e-9 || p.y + p.h <= q.y || q.y + q.h <= p.y, `${tag} ${p.k} ${q.k}`).toBe(true);
+          for (const g of drawn.filter((r) => r.cls.startsWith('amx__seg ')))
+            expect(hits.some((r) => r.k === g.k && r.cls === 'amx__hit' && r.x <= g.x && g.x + g.w <= r.x + r.w + 1e-9 && r.y <= g.y && g.y + g.h <= r.y + r.h), `${tag} ${g.k}`).toBe(true);
+          for (const [segs, y] of [
+            [base, 22],
+            [now, 46],
+          ] as const)
+            for (const g of segs) expect(hits.some((r) => r.k === g.key && r.y === y && r.w >= AMX.MINW), `${tag} ${g.key} ${y}`).toBe(true);
+          for (const r of hits) expect(r.x >= 0 && r.x + r.w <= AMX.W && r.y >= 0 && r.y + r.h <= AMX.H, `${tag} ${r.k}`).toBe(true);
+          // 色块在它自己的小格里
+          for (const c of drawn.filter((r) => r.cls.startsWith('amx__chip ')))
+            expect(hits.some((r) => r.k === c.k && r.cls === 'amx__slot' && r.x < c.x && c.x + c.w < r.x + r.w && r.y < c.y && c.y + c.h < r.y + r.h), `${tag} ${c.k}`).toBe(true);
+          // 外框的 data-、读屏说明和十四个读数，每种设定都按 amReadouts 核对
+          const sw = (x: number) => (x ? '开' : '关');
+          expect(html, tag).toContain(`<div class="amx" data-s="${s}" data-t="${t}" data-sp="${sp}" data-sel="${sel}" data-fa="${fa}">`);
+          expect(html, tag).toContain(`aria-label="序列长度 ${s}、张量并行 ${t}，序列并行${sw(sp)}、选择性重算${sw(sel)}、FlashAttention ${sw(fa)}：每层 ${rd.layer}，是什么都不开的 ${rd.ratio}；96\u00a0层 ${rd.model}"`);
+          const KEYS = ['score', 'attn', 'mlp', 'ln', 'mask', 'score0', 'attn0', 'mlp0', 'ln0', 'mask0', 'layer', 'ratio', 'model', 'model0'] as const;
+          expect(KEYS.map((k) => v(html, k)), tag).toEqual(KEYS.map((k) => rd[k]));
         }
-    // 默认（s = 2048、t = 8）时下面那根条的分数和 softmax 只剩 1/8；合计写在接指针的矩形右端加 4：上面 331.44 + 4，下面 123.89 + 4
+    // 默认（s = 2048、t = 8）时下面那根条的分数和 softmax 只剩 1/8；合计写在最后一个小格右端加 4：上面 350 + 4，下面 158.42 + 4
     const h0 = render(1, 3);
-    expect(h0).toContain('<rect class="amx__seg amx__seg--score" x="68" y="46" width="22.81" height="16"></rect>');
-    expect(h0).toContain('<text class="amx__total" x="335.44" y="34">2.87\u00a0GB</text><text class="amx__total" x="127.89" y="58">579\u00a0MB</text>');
-    expect(count(render(1, 3, 0, 1, 0), /amx__seg--score/g)).toBe(1 + 1); // 「什么都不开」那根和图例，下面那根没有
+    expect(h0).toContain('<rect class="amx__seg amx__seg--score" x="66" y="46" width="21.05" height="16"></rect>');
+    expect(h0).toContain('<rect class="amx__chip amx__seg--mask" x="151.42" y="49" width="6" height="10"></rect>');
+    expect(h0).toContain('<rect class="amx__slot" x="150.42" y="46" width="8" height="16"></rect>');
+    expect(h0).toContain('<text class="amx__total" x="354" y="34">2.87\u00a0GB</text><text class="amx__total" x="162.42" y="58">579\u00a0MB</text>');
+    expect(count(render(1, 3, 0, 1, 0), /amx__seg--score/g)).toBe(1 + 1 + 1); // 「什么都不开」那根的段和它的色块、图例，下面那根没有
   });
 
   it('the bar labels, the axis, the ticks, the title and the legend in two rows', () => {
     const h0 = render(1, 3);
-    expect(h0).toContain('<text class="amx__title" x="4" y="14">一层存下的激活（GPT-3 175B 的形状，micro-batch 为 1）</text><text class="amx__label" x="62" y="34" text-anchor="end">什么都不开</text><text class="amx__label" x="62" y="58" text-anchor="end">当前设置</text>');
-    expect(h0).toContain('<line class="amx__axis" x1="68" y1="70" x2="328" y2="70"></line>');
-    expect([...h0.matchAll(/<line class="amx__axis" x1="([^"]+)" y1="70" x2="[^"]+" y2="73"><\/line><text class="amx__tick" x="[^"]+" y="81" text-anchor="middle">([^<]*)</g)].map((m) => `${m[2]}@${m[1]}`)).toEqual(['0@68', '25%@133', '50%@198', '75%@263', '100%@328']);
-    expect(h0).toContain('<text class="amx__tick" x="198" y="94" text-anchor="middle">占「什么都不开」那一层的比例</text>');
+    expect(h0).toContain('<text class="amx__title" x="4" y="14">一层存下的激活（GPT-3 175B 的形状，micro-batch 为 1）</text><text class="amx__label" x="60" y="34" text-anchor="end">什么都不开</text><text class="amx__label" x="60" y="58" text-anchor="end">当前设置</text>');
+    expect(h0).toContain('<line class="amx__axis" x1="66" y1="70" x2="306" y2="70"></line>');
+    expect([...h0.matchAll(/<line class="amx__axis" x1="([^"]+)" y1="70" x2="[^"]+" y2="73"><\/line><text class="amx__tick" x="[^"]+" y="81" text-anchor="middle">([^<]*)</g)].map((m) => `${m[2]}@${m[1]}`)).toEqual(['0@66', '25%@126', '50%@186', '75%@246', '100%@306']);
+    expect(h0).toContain('<text class="amx__tick" x="186" y="94" text-anchor="middle">占「什么都不开」那一层的比例</text>');
     expect(h0).toContain(
       '<g class="amx__key"><g class="amx__pair amx__pair--score"><rect class="amx__swatch amx__seg amx__seg--score" x="4" y="106" width="10" height="8"></rect><text class="amx__name" x="18" y="114">分数和 softmax</text></g><g class="amx__pair amx__pair--attn"><rect class="amx__swatch amx__seg amx__seg--attn" x="104" y="106" width="10" height="8"></rect><text class="amx__name" x="118" y="114">attention 的线性部分</text></g><g class="amx__pair amx__pair--mlp"><rect class="amx__swatch amx__seg amx__seg--mlp" x="236" y="106" width="10" height="8"></rect><text class="amx__name" x="250" y="114">MLP</text></g><g class="amx__pair amx__pair--ln"><rect class="amx__swatch amx__seg amx__seg--ln" x="4" y="122" width="10" height="8"></rect><text class="amx__name" x="18" y="130">LayerNorm</text></g><g class="amx__pair amx__pair--mask"><rect class="amx__swatch amx__seg amx__seg--mask" x="86" y="122" width="10" height="8"></rect><text class="amx__name" x="100" y="130">dropout 的 mask</text></g></g>',
     );
@@ -283,6 +337,8 @@ describe('ActMemPlot', () => {
       for (const key of AM_TERMS) expect(count(r, new RegExp(`data-hl="${key}"`, 'g'))).toBe(2);
       expect(count(r, /data-hl=/g)).toBe(10);
       expect(count(r, /class="amx__hit"/g)).toBe(sel || fa ? 9 : 10);
+      expect(count(r, /class="amx__slot"/g)).toBe(sel || fa ? 9 : 10);
+      expect(count(r, /class="amx__chip amx__seg--/g)).toBe(sel || fa ? 9 : 10);
       expect(count(r, /class="amx__seg /g)).toBe(sel || fa ? 9 : 10);
       expect(count(r, /class="amx__swatch amx__seg amx__seg--/g)).toBe(5);
       expect(count(r, /<text /g)).toBe(1 + 2 + 2 + 5 + 1 + 5);
@@ -301,14 +357,14 @@ describe('ActMemPlot', () => {
     expect(h0).toContain('<p class="amx__row-read" data-hl="mask">两个 dropout 的 mask（2sbh）：<b data-v="mask">50.3\u00a0MB</b>，什么都不开时 <b data-v="mask0">50.3\u00a0MB</b></p>');
     expect(h0).toContain('<p class="amx__row-read">每层 <b data-v="layer">579\u00a0MB</b>，是什么都不开的 <b data-v="ratio">20.2%</b>；96\u00a0层 <b data-v="model">55.6\u00a0GB</b>，什么都不开时 <b data-v="model0">275\u00a0GB</b></p>');
     expect([...h0.matchAll(/<p class="amx__row-read"(?: data-hl="(\w+)")?>/g)].map((m) => m[1] ?? '-')).toEqual(['score', 'attn', 'mlp', 'ln', 'mask', '-']);
-    expect(h0).toContain('aria-label="序列长度 2048、张量并行 8，序列并行关、选择性重算关、FlashAttention 关：每层 579\u00a0MB，是什么都不开的 20.2%；96 层 55.6\u00a0GB"');
+    expect(h0).toContain('aria-label="序列长度 2048、张量并行 8，序列并行关、选择性重算关、FlashAttention 关：每层 579\u00a0MB，是什么都不开的 20.2%；96\u00a0层 55.6\u00a0GB"');
     expect(h0).toContain('<div class="amx" data-s="2048" data-t="8" data-sp="0" data-sel="0" data-fa="0">');
     const all = render(1, 3, 1, 1, 0);
     expect(['score', 'layer', 'ratio', 'model'].map((k) => v(all, k))).toEqual(['0', '107\u00a0MB', '3.73%', '10.3\u00a0GB']);
-    expect(all).toContain('aria-label="序列长度 2048、张量并行 8，序列并行开、选择性重算开、FlashAttention 关：每层 107\u00a0MB，是什么都不开的 3.73%；96 层 10.3\u00a0GB"');
+    expect(all).toContain('aria-label="序列长度 2048、张量并行 8，序列并行开、选择性重算开、FlashAttention 关：每层 107\u00a0MB，是什么都不开的 3.73%；96\u00a0层 10.3\u00a0GB"');
     const big = render(5, 0, 0, 0, 1);
     expect(['score', 'score0', 'layer', 'ratio', 'model', 'model0'].map((k) => v(big, k))).toEqual(['0', '515\u00a0GB', '13.7\u00a0GB', '2.59%', '1.31\u00a0TB', '50.8\u00a0TB']);
-    expect(big).toContain('<text class="amx__total" x="357.27" y="34">529\u00a0GB</text>');
+    expect(big).toContain('<text class="amx__total" x="354" y="34">529\u00a0GB</text><text class="amx__total" x="112.21" y="58">13.7\u00a0GB</text>');
     expect(big).toContain('<div class="amx" data-s="32768" data-t="1" data-sp="0" data-sel="0" data-fa="1">');
   });
 
@@ -316,7 +372,7 @@ describe('ActMemPlot', () => {
     const html = renderToStaticMarkup(<ActMemExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="每层存多少激活：拖动序列长度和张量并行度，开关序列并行、选择性重算和 FlashAttention，看每一项怎样变">');
     expect(html).toContain(
-      '<p class="amx__note">示意：按 2205.05198 v1 §4.1 的账算一层 Transformer 存下的激活，GPT-3 175B 的形状（隐藏维度 12288、96 个头、96 层），micro-batch 为 1；激活按 16 位存，dropout 的 mask 每个元素 1 字节，MB、GB、TB 按 10 进制。只算 Transformer 层里的激活，不算嵌入、输出层和流水线在途的 micro-batch。张量并行时，LayerNorm 的输入、两个 dropout 的 mask、QKV 和 MLP 第一个线性层的输入（共 10sbh）每张卡存一份完整的，别的项除以 t；序列并行把这 10sbh 也按序列切成 1/t，t = 1 时开不开一样。选择性重算不存分数和 softmax 这一段（QKᵀ、softmax、softmax 的 dropout、乘 V），反向时重算；FlashAttention 也不存这一段（反向时重算分数，dropout 的 mask 由随机数状态重新生成），这是本页推的，不算它每行存的 softmax 统计量；两个都开时这一项也只去掉一次。整层重算每层只存输入，不在图里。图里的数都按这些设定精确算出。</p>',
+      '<p class="amx__note">示意：按 2205.05198 v1 §4.1 的账算一层 Transformer 存下的激活，GPT-3 175B 的形状（隐藏维度 12288、96 个头、96 层），micro-batch 为 1；激活按 16 位存，dropout 的 mask 每个元素 1 字节，MB、GB、TB 按 10 进制。只算 Transformer 层里的激活，不算嵌入、输出层和流水线在途的 micro-batch。张量并行时，LayerNorm 的输入、两个 dropout 的 mask、QKV 和 MLP 第一个线性层的输入（共 10sbh）每张卡存一份完整的，别的项除以 t；序列并行把这 10sbh 也按序列切成 1/t，t = 1 时开不开一样。选择性重算不存分数和 softmax 这一段（QKᵀ、softmax、softmax 的 dropout、乘 V），反向时重算；FlashAttention 也不存这一段（反向时重算分数，dropout 的 mask 由随机数状态重新生成），这是本页推的，不算它每行存的 softmax 统计量；两个都开时这一项也只去掉一次。整层重算每层只存输入，不在图里。图里的数都按这些设定精确算出。每根条右边的小色块按条里从左往右的顺序各对应一段，窄的段也可以指着它的色块。</p>',
     );
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['序列长度 s', '张量并行 t', '序列并行', '选择性重算', 'FlashAttention']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['2048', '8', '关', '关', '关']);

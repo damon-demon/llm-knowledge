@@ -19,7 +19,7 @@ export const AM_SHAPE = { h: 12288, a: 96, L: 96, b: 1 } as const;
 export const AM_INIT = { s: 1, t: 3, sp: 0, sel: 0, fa: 0 } as const;
 
 export type AmTerm = 'score' | 'attn' | 'mlp' | 'ln' | 'mask';
-/** 条里从左往右的顺序：最大的分数和 softmax 在最左，窄的段在右边，接指针的矩形往右借位置时只借空白 */
+/** 条里从左往右的顺序：分数和 softmax 在最左（画出来时它最宽），窄的段在右边；每段接指针的矩形就是它自己看得见的那一段，条的右边另有每段一个 MINW 宽的小格（amSlots），窄的段在小格里也指得到 */
 export const AM_TERMS: readonly AmTerm[] = ['score', 'attn', 'mlp', 'ln', 'mask'];
 export interface AmOpts {
   sp: boolean;
@@ -73,9 +73,9 @@ export function amFmt(x: number): string {
   return `${(x / units[i][0]).toPrecision(3)}\u00a0${units[i][1]}`;
 }
 
-/** 比例的读数：三位有效数字的百分数，只收 (0, 1] */
+/** 比例的读数：三位有效数字的百分数；只收 [10⁻⁸, 1]（再小 toPrecision 就写成指数了） */
 export function amPct(r: number): string {
-  if (!(r > 0 && r <= 1)) throw new Error(`a ratio in (0, 1], got ${r}`);
+  if (!(r >= 1e-8 && r <= 1)) throw new Error(`a ratio in [1e-8, 1], got ${r}`);
   return `${(100 * r).toPrecision(3)}%`;
 }
 
@@ -141,9 +141,9 @@ export const AMX = {
   H: 140,
   TITLE_Y: 14,
   /** 两根条的名字右对齐在这里，条从 X0 起，「什么都不开」那根正好 BW 宽 */
-  LABEL_X: 62,
-  X0: 68,
-  BW: 260,
+  LABEL_X: 60,
+  X0: 66,
+  BW: 240,
   BAR_H: 16,
   Y_BASE: 22,
   Y_NOW: 46,
@@ -152,8 +152,11 @@ export const AMX = {
   NAME_Y: 94,
   LEGEND_Y: 114,
   LEGEND_Y2: 130,
-  /** 每一段接指针的矩形的最小宽度 */
+  /** 条右边的小格：第一格离条的右端 GAP，每格 MINW 宽（每一项接指针的地方不窄于它），格里画一个 CHIP_W × CHIP_H 的色块 */
+  GAP: 4,
   MINW: 8,
+  CHIP_W: 6,
+  CHIP_H: 10,
 } as const;
 
 const fix = (x: number) => Number(x.toFixed(2));
@@ -183,21 +186,25 @@ export function amSegments(terms: Record<AmTerm, number>, scale: number): AmSeg[
   return out;
 }
 
-/** 接指针的矩形：从条的左端起一段接一段，每段不窄于 MINW；窄的段往右借位置（最大的分数和 softmax 在最左，借的是右边的窄段和条外的空白） */
-export function amHits(segs: readonly AmSeg[]): AmSeg[] {
-  const out: AmSeg[] = [];
-  let end = segs.length > 0 ? segs[0].x : AMX.X0;
-  for (const g of segs) {
-    const x = Math.max(g.x, end);
-    end = fix(Math.max(g.x + g.w, x + AMX.MINW));
-    out.push({ key: g.key, x, w: fix(end - x) });
-  }
-  return out;
+/**
+ * 条右边的小格：看得见的每一段一格，按段的顺序（AM_TERMS）从条的右端空 GAP 起一格接一格，每格 MINW 宽、和条一样高。
+ * 每段自己那一段也接指针（就是它看得见的那一段，不借别的段的位置），所以指着哪种颜色就点亮哪一项；段再窄，它在小格里也有 MINW 宽的地方接指针。
+ */
+export function amSlots(segs: readonly AmSeg[]): AmSeg[] {
+  if (segs.length === 0) return [];
+  const last = segs[segs.length - 1];
+  const start = last.x + last.w + AMX.GAP;
+  return segs.map((g, i) => ({ key: g.key, x: fix(start + i * AMX.MINW), w: AMX.MINW }));
 }
 
-/** 合计写在一根条的接指针的矩形右边 4：窄的段借了位置时，字也跟着往右，不压在接指针的矩形上 */
-export function amTotalX(hits: readonly AmSeg[]): number {
-  if (hits.length === 0) throw new Error('a bar has at least one segment, got 0');
-  const last = hits[hits.length - 1];
+/** 小格里的色块：在格子正中，左右各空 (MINW − CHIP_W)/2 */
+export function amChipX(slot: AmSeg): number {
+  return fix(slot.x + (AMX.MINW - AMX.CHIP_W) / 2);
+}
+
+/** 合计写在一根条的最后一个小格右边 4，不压在小格上 */
+export function amTotalX(slots: readonly AmSeg[]): number {
+  if (slots.length === 0) throw new Error('a bar has at least one segment, got 0');
+  const last = slots[slots.length - 1];
   return fix(last.x + last.w + 4);
 }

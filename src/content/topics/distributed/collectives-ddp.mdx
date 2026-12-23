@@ -2,15 +2,15 @@
 title: 集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶
 module: distributed
 order: 1
-summary: 数据并行（DP）每一步要把各卡的梯度加起来再平均，这是一次 all-reduce。按 α-β 模型，一条消息的时间是延迟加上字节数乘上每字节的时间：ring 每张卡只发 2(N−1)/N 个缓冲区，是点对点算法的下限，但要走 2(N−1) 步，卡多、消息小时延迟占上风；recursive doubling 只走 log₂N 步，每步却发整个缓冲区；分层的做法先在节点内 reduce-scatter，跨节点只传 1/g，再在节点内 all-gather。DDP 按反向里梯度就绪的顺序把梯度装进桶，一个桶装满就 all-reduce，和后面的反向重叠；梯度累积时只在最后一个 micro-batch 同步。
+summary: 数据并行（DP）每一步要把各卡的梯度加起来再平均，这是一次 all-reduce。按 α-β 模型，一条消息的时间是延迟加上字节数乘上每字节的时间：ring 每张卡只发 2(N−1)/N 个缓冲区，是不压缩、各元素彼此无关时点对点算法的下限，但要走 2(N−1) 步，卡多、消息小时延迟占上风；recursive doubling 只走 log₂N 步，每步却发整个缓冲区；分层的做法先在节点内 reduce-scatter，跨节点只传 1/g，再在节点内 all-gather。DDP 大致按反向里梯度就绪的顺序把梯度装进桶，一个桶装满就 all-reduce，和后面的反向重叠；梯度累积时只在最后一个 micro-batch 同步。
 keyPoints:
-  - '原语：broadcast、reduce、all-reduce、reduce-scatter、all-gather、all-to-all。all-reduce 等于 reduce-scatter 加 all-gather。nccl-tests 按每张卡要发的数据把测到的带宽换算成链路上的「总线带宽」，系数是 all-reduce $2(n-1)/n$，reduce-scatter、all-gather 和 all-to-all $(n-1)/n$，broadcast、reduce 1；all-reduce 的系数只要是点对点的收发就和算法无关。'
+  - '原语：broadcast、reduce、all-reduce、reduce-scatter、all-gather、all-to-all。all-reduce 等于 reduce-scatter 加 all-gather。nccl-tests 按每张卡要发的数据把测到的带宽换算成链路上的「总线带宽」，系数是 all-reduce $2(N-1)/N$，reduce-scatter、all-gather 和 all-to-all $(N-1)/N$，broadcast、reduce 1；all-reduce 的系数只要是点对点的收发就和算法无关。'
   - 'α-β 模型（Thakur、Rabenseifner、Gropp 2005，doi `10.1177/1094342005051521`）：一条 $n$ 字节的消息要 $\alpha + n\beta$。ring all-reduce 是 $2(N-1)\alpha + 2\frac{N-1}{N}M\beta$，recursive doubling 是 $\log_2N\,(\alpha + M\beta)$；Patarasuk 和 Yuan（2009，doi `10.1016/j.jpdc.2008.09.002`）证明不压缩、各元素彼此无关时总有一张卡要发不少于约 $2\frac{N-1}{N}$ 个缓冲区，ring 在元素数能被 $N$ 整除时正好达到。'
   - '分层的 all-reduce：节点内 reduce-scatter、跨节点 all-reduce 自己那 $1/g$、节点内 all-gather，和 1811.05233 v2 §2.2 的 2D-Torus all-reduce 是同样的三步（那里把卡排成网格，横向的一行不止一个节点）；1807.11205 的分层做法是组内 reduce 到主卡、主卡之间 all-reduce、再 broadcast，跨组的是整个缓冲区。英伟达的集合通信库（NCCL）2.32.3 的文档说 `NCCL_ALGO` 不设时按节点的拓扑和架构自动选算法。'
   - 'DDP（2006.15704 v1，PyTorch v1.5.0）：梯度按 `model.parameters()` 的反序装桶，一个桶的梯度都就绪就异步 all-reduce，和反向重叠，默认每个桶 25MB；`no_sync` 让梯度在本地累积、退出以后第一次反向一起同步。`torch` 2.12.0 和 2.15.0 默认（`find_unused_parameters=False`）在第一轮反向以后按梯度实际就绪的顺序重新装桶，第一个桶的上限 1 MiB、其余 25 MiB，装的是整个张量，桶不小于上限就关上。'
   - '带宽低时：梯度累积减少同步次数，1-bit Adam（2102.02888 v2）压缩动量、PowerSGD（1905.13727 v3）压缩梯度，DiLoCo（2311.08105 v3）每 500 步内层优化才同步一次，`C4` 上 8 个工作节点的困惑度不比 8 个工作节点每一步都同步的数据并行差，通信只有它的 1/500。'
 stats:
-  - { value: "2(N−1)/N", label: "ring all-reduce 每张卡要发的缓冲区个数，点对点算法的下限（Patarasuk 和 Yuan 2009 引理 4）" }
+  - { value: "2(N−1)/N", label: "ring all-reduce 每张卡要发的缓冲区个数，不压缩、各元素彼此无关时点对点算法的下限（Patarasuk 和 Yuan 2009 引理 4）" }
   - { value: "25MB", label: "DDP 默认的桶大小（2006.15704 §4.2）" }
   - { value: "38.0%", label: "32 张卡上让通信和反向重叠，两个模型用 NCCL 时各快 38.0% 和 35.2%（2006.15704 §5.1）" }
 questions:
@@ -19,8 +19,8 @@ questions:
     q: 集合通信有哪些原语？每种原语结束时每张卡上有什么、每张卡要发多少数据？为什么 all-reduce 可以拆成 reduce-scatter 加 all-gather，数据并行和 ZeRO 各用哪几种？
     a: |
       - **六种原语。** $N$ 张卡各有一个缓冲区。broadcast 把一张卡的缓冲区发给所有卡；reduce 把所有卡的缓冲区逐元素加起来（或取最大值等），结果放在一张卡上；all-reduce 把结果放在每张卡上；reduce-scatter 把结果切成 $N$ 片，第 $r$ 张卡只拿第 $r$ 片；all-gather 让每张卡拿到各卡那一片拼起来的整体；all-to-all 让第 $r$ 张卡把自己的第 $j$ 片发给第 $j$ 张卡，像一次转置。
-      - **每张卡发多少。** nccl-tests 的 `doc/PERFORMANCE.md` 把测到的算法带宽 $S/t$ 乘上一个系数换算成「总线带宽」，好和硬件链路的峰值比：all-reduce 是 $2(n-1)/n$，reduce-scatter、all-gather 是 $(n-1)/n$（$S$ 是所有卡拼起来的大小），broadcast、reduce 是 1，all-to-all 是 $(n-1)/n$。它说 all-reduce 的系数和用 ring、树还是别的算法无关，只要用的是点对点的收发。
-      - **拆开。** reduce-scatter 让每张卡算完自己那一片的和，all-gather 再把各片拼起来，两步各发 $\frac{N-1}{N}M$，合起来是 $2\frac{N-1}{N}M$，正是 ring 达到的下限（见本页「面试追问」一节里讲三种 all-reduce 的算法的那道题）。Thakur 等（2005）把先 reduce-scatter、再 all-gather 的 all-reduce 记在 Rabenseifner 名下，`MPICH` 用它做长消息。
+      - **每张卡发多少。** nccl-tests 的 `doc/PERFORMANCE.md` 把测到的算法带宽（数据量除以时间）乘上一个系数换算成「总线带宽」，好和硬件链路的峰值比：all-reduce 是 $2(N-1)/N$，reduce-scatter、all-gather 是 $(N-1)/N$（数据量按所有卡拼起来的大小算），broadcast、reduce 是 1，all-to-all 是 $(N-1)/N$。它说 all-reduce 的系数和用 ring、树还是别的算法无关，只要用的是点对点的收发。
+      - **拆开。** reduce-scatter 让每张卡算完自己那一片的和，all-gather 再把各片拼起来，两步各发 $\frac{N-1}{N}M$，合起来是 $2\frac{N-1}{N}M$，正是 ring 达到的下限（数据不压缩、各元素彼此无关时；见本页「面试追问」一节里讲三种 all-reduce 的算法的那道题）。Thakur 等（2005）把先 reduce-scatter、再 all-gather 的 all-reduce 记在 Rabenseifner 名下，`MPICH` 用它做长消息。
       - **谁用哪种。** 数据并行（DP）每一步反向以后 all-reduce 梯度、再除以 $N$。ZeRO-3 和 FSDP 在每层用之前 all-gather 参数，反向以后 reduce-scatter 梯度，每张卡只更新自己那一片，见「ZeRO-1/2/3 与 FSDP」那一页。张量并行在层内 all-reduce 激活；混合专家模型把 token 分给不同卡上的专家时用 all-to-all。
   - id: coll-algorithms
     type: 概念
@@ -38,9 +38,9 @@ questions:
     a: |
       - **字节数。** 梯度是 $7\times10^9\times2 = 1.4\times10^{10}$ 字节（14 GB）。ring 每张卡发 $2\times\frac78\times14 = 24.5$ GB，也收 24.5 GB；卡再多也不超过 $2M = 28$ GB。
       - **时间。** 带宽项 $24.5\times10^9\times10^{-11} = 0.245$ 秒，延迟项 $2\times7\times10$ µs $= 140$ µs，合计约 0.245 秒，延迟可以忽略。$\alpha$、带宽都是题目给的数。
-      - **1 KiB。** 带宽项只有 $2\times\frac78\times1024\times10^{-11}$ 秒 $= 17.92$ ns，延迟项还是 140 µs，几乎全是延迟。recursive doubling 走 $\log_28 = 3$ 步，每步发整个 1 KiB，共 $3\times(10\text{ µs} + 10.24\text{ ns})\approx30.03$ µs，约是 ring 的 21%（本页算的）。
+      - **1 KiB。** 带宽项只有 $2\times\frac78\times1024\times10^{-11}$ 秒 $= 17.92$ ns，延迟项还是 140 µs，几乎全是延迟。recursive doubling 走 $\log_28 = 3$ 步，每步发整个 1 KiB，共 $3\times(10\,\mu\text{s} + 10.24\text{ ns})\approx30.03$ µs，约是 ring 的 21%（本页算的）。
       - **怎样读。** 大消息看带宽，用 ring 或分层；小消息看延迟，用步数少的算法。DDP 把小梯度装进桶，就是为了不让每个小张量都付一次延迟（见本页「面试追问」一节里讲图里的桶的那道题）。Horovod（1802.05799 v3 §7）的 Tensor Fusion 也是这个用意，把就绪的小张量拷进一个缓冲区（默认 64 MB）再做 ring all-reduce。
-      - **追问：十万张卡时通信栈难在哪？** 2026 年 `SIGCOMM` 的一篇（doi `10.1145/3789240.3829152`，41 位作者，只看了摘要）：摘要说，Meta 的 RoCE 网络连着十万多张卡、跨多栋数据中心楼，跨楼链路的延迟最多是机架内的 30 倍，混合专家模型突发的 all-to-all 会造成临时的拥塞。摘要说，它提前建好进程组、用 $O(N)$ 的拓扑发现把启动时间缩短到 1/11，用按需分配把显存的占用减半，还用自定义的传输层把链路跑满。
+      - **追问：十万张卡时通信栈难在哪？** 2026 年 `SIGCOMM` 的一篇（doi `10.1145/3789240.3829152`，41 位作者，只看了摘要）：摘要说，Meta 的 `RoCE` 网络连着十万多张卡、跨多栋数据中心楼，跨楼链路的延迟最多是机架内的 30 倍，混合专家模型突发的 all-to-all 会造成临时的拥塞。摘要说，它提前建好进程组、用 $O(N)$ 的拓扑发现把启动时间缩短到 1/11，用按需分配把显存的占用减半，还用自定义的传输层把链路跑满。
   - id: coll-compare
     type: 对比
     q: 对照本页「图示」一节，64 张卡时三种 all-reduce 在 1 KiB 和 1 GiB 各要多久、在哪里交叉？把卡数从 16 拖到 1024、把桶的上限从 4 MiB 拖到 256 MiB，读数怎样变，为什么桶太小、太大都不好？
@@ -49,14 +49,14 @@ questions:
       - **拖动卡数。** 从 16 张到 1024 张，ring 在 1 KiB 时从 600 µs 涨到 40.9 ms，约和 $N-1$ 成正比；1 GiB 时从 58.2 ms 涨到 102 ms，带宽项接近 $2M\beta_{\text{out}}$ 就不再涨，涨的主要是延迟。recursive doubling 在 1 KiB 时从 26.0 µs 到 146 µs，卡数每翻一倍多一步、多约 20 µs；1 GiB 时从 46.1 ms 到 231 ms，每多一步多发一整条消息。分层在 1 GiB 时只从 12.9 ms 到 21.7 ms。交点从 1.29 MiB 移到 23.8 MiB，卡越多，延迟占的比重越大，recursive doubling 赢的消息也越大。
       - **拖动桶的上限。** 4 MiB 时每个张量自成一桶，12 个桶的通信合计 5.90 ms，比 4.32 ms 的反向还长，桶要排队，反向结束以后多等 2.06 ms；16 MiB 时 7 个桶，多等 866 µs；25 MiB 时最少，798 µs；64 MiB 时 3 个桶（64、72、8 MiB），通信合计 3.13 ms，但第一个桶要等 64 MiB 的梯度算完才开始，多等 1.60 ms；256 MiB 时 144 MiB 的梯度全在一个桶里，反向结束才开始通信，2.51 ms 全露在外面。
       - **读法。** 桶小，每个桶都付一次延迟：64 张卡上分层的延迟是 $14\alpha_{\text{in}} + 14\alpha_{\text{out}} = 308$ µs，12 个桶就是 3.70 ms（本页算的）。桶大，第一个桶开始得晚，和反向重叠的部分少。2006.15704 v1 §4.2 说的就是这个权衡，默认 25MB；§5.2 在两台机器的 16 张 V100 上测到，用 NCCL 时 `ResNet-50` 的桶 10MB 到 25MB 最快，`BERT` 是 50MB，用 `Gloo` 时两个模型都是 5MB；§6.1 说最优的桶大小可能随模型变大、但比线性慢。图里 ring 从来不是最快的，是因为模型里的 ring 只有一个环，每个节点 8 条跨节点链路只用上 1 条，分层让 8 条一起用，这是示意模型的取法。
-      - **追问：交换机能帮着做归约吗？** 2026 年 `HPEC` 的一篇（doi `10.1109/HPEC72120.2026.11802082`，3 位作者，只看了摘要）：摘要说，在一个新的 Blackwell 集群（节点有 B200 和 `RTX PRO 6000` 两种）上，B200 的计算和节点内通信、跨节点的集合通信都接近硬件的上限。摘要说，还能挣回来的在算法上，ring all-reduce 要走两遍，在网络里做归约的 `SHARP` 省掉了这一遍，实测快 2.2 倍，all-to-all 仍受算法限制。摘要说，多节点的 `Megatron-LM` 数据并行训练里，节点间梯度同步的开销大约和每个节点的卡数成反比，所以每个节点插满卡能减少通信。上面的下限只对点对点的收发成立，交换机里做归约不在它的假设里（本页的读法，nccl-tests 的文档也这样限定）。
+      - **追问：交换机能帮着做归约吗？** 2026 年 `HPEC` 的一篇（doi `10.1109/HPEC72120.2026.11802082`，3 位作者，只看了摘要）：摘要说，在一个新的 Blackwell 集群（节点有 B200 和 `RTX PRO 6000` 两种）上，B200 的计算和节点内通信、跨节点的集合通信都接近硬件的上限。摘要说，还能挣回来的在算法上，ring all-reduce 要走两遍，在网络里做归约的 `SHARP` 省掉了这一遍，实测把时间降到原来的 1/2.2，all-to-all 仍受算法限制。摘要说，多节点的 `Megatron-LM` 数据并行训练里，节点间梯度同步的开销大约和每个节点的卡数成反比，所以每个节点插满卡能减少通信。上面的下限只对点对点的收发成立，交换机里做归约不在它的假设里（本页的读法，nccl-tests 的文档也这样限定）。
   - id: coll-low-bandwidth
     type: 开放
     q: 卡之间的带宽很低时（比如跨数据中心、跨洲），数据并行还能怎样省通信？梯度累积、压缩梯度和少同步各有什么代价？
     a: |
       - **先算清楚。** 每一步 all-reduce 发 $2\frac{N-1}{N}M$，带宽项和卡数几乎无关，只能减小 $M$ 或减少同步的次数。梯度累积 $A$ 个 micro-batch 才同步一次，通信降到 $1/A$，全局 batch 却变成 $A$ 倍，见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页。2006.15704 v1 §5.3 说，256 张卡上每 8 次迭代同步一次时，`ResNet-50` 用 NCCL 和 `Gloo` 分别快 38% 和 57%；它的图 11(b) 在 `MNIST` 上训 `ResNet`，batch 256、学习率 0.06 时这样做让最后的训练 loss 变差。
       - **压缩梯度。** 1-bit Adam（2102.02888 v2）说，Adam 的二阶矩在预热以后变得稳定，可以固定下来当后面压缩阶段的预条件，压缩阶段各卡 all-reduce 的是压成 1 bit、带误差补偿的动量。它按 FP16 训练算，压缩阶段的通信量是原来的 1/16，算上全精度的预热，端到端的通信量最多降到 1/5；在最多 256 张卡的实验里，`BERT-Large` 预训练的吞吐量最多高 3.3 倍（含全精度的预热阶段）。摘要说的出发点是只有标准 `TCP` 互连、网络带宽有限的普通集群。PowerSGD（1905.13727 v3）用幂迭代做低秩压缩，压缩以后仍能 all-reduce；16 张卡上 `CIFAR10` 的 `ResNet18`，秩 2 时每个 epoch 发 8 MB、SGD 发 1023 MB（136 倍），每个 batch 的时间少 23%，测试精度 94.4% 对 94.3%。
-      - **少同步。** DiLoCo（2311.08105 v3）是联邦平均的变体，每个工作节点用 AdamW 走 $H = 500$ 步内层优化，再用 Nesterov 动量做外层更新。`C4` 上 8 个工作节点（150M 的模型，从一个预训练了 24000 步的检查点开始，数据按非独立同分布切开）的困惑度是 15.02，比 8 个工作节点每一步都同步的数据并行（batch 是 8 倍，15.30）还低一点，通信只有它的 1/500；多走 8 倍的步数顺序训是 14.72，更低。
+      - **少同步。** DiLoCo（2311.08105 v3）是联邦平均的变体，每个工作节点用 AdamW 走 $H = 500$ 步内层优化，再用 Nesterov 动量做外层更新。`C4` 上 8 个工作节点（150M 的模型，从一个预训练了 24000 步的检查点开始，数据按非独立同分布切开）的困惑度是 15.02，比 8 个工作节点每一步都同步的数据并行（batch 是 8 倍，15.30）还低一点，通信只有它的 1/500；步数是它的 8 倍、顺序训的是 14.72，更低。
       - **把模型切开。** 也可以不复制整个模型，每个参与者只存一段，传的是段之间的激活（流水线并行，本页不讲）。
       - **代价。** 压缩有误差，要误差补偿或全精度的预热；少同步让各卡的参数在两次同步之间分开，相当于更大的有效 batch 或更陈旧的梯度；这几种都要重新调超参（本页的读法）。
       - **追问：几个隔得很远的数据中心能一起训一个模型吗？** 2026 年的 2606.22768（10 位作者，只看了摘要）：摘要说，DiLoCo 同步得不频繁，但外层同步仍然占带宽，还怕掉队的节点和临时的故障；它把精确的同步放宽成基于混合（gossip）的近似同步，把 DiLoCo 的同步拆成一个和计算重叠、没有陈旧的非阻塞混合步，加上一个让各节点更一致的阻塞混合步。摘要说，在低带宽设置下最大到十亿参数的语言模型上，它的计算利用率比 DiLoCo 高得多，训练进度从相当到很接近，出故障时更稳。同年的 2610.03457（5 位作者，只看了摘要）：v2 的摘要说，它在三台各自排队调度、没有共享文件系统、分在两个大洲（最远约 7400 km）的超算上训一个模型，在 DiLoCo 的基础上让快的站点做梯度累积，把每轮结束时的等待从 75% 降到 8%。v2 的摘要说，在 `C4` 上从零训 `Qwen3-0.6B` 两万个优化器步，三个站点的验证困惑度是 33.4，两个站点是 32.6，集中训练是 28.2。同年 `SIGCOMM` 的一篇（doi `10.1145/3789240.3828748`，30 位作者，只看了摘要）：摘要说，这是一篇报告初步结果的扩展摘要，它的原型用云上的参数服务器连起三个异构的站点，要传的增量先做 INT8 量化、再做 Huffman 编码，最多压到 1/4。摘要说，`GPT-2 Medium` 比测过的最好的基线早 15.2% 的墙钟时间到达目标 loss。同年的 2607.13332（12 位作者，只看了摘要）：摘要说，它把省带宽的流水线并行（在互联网级的链路上把模型切成段）和多方参与、容错的集合通信结合起来，每个参与者只有模型的一段，没有哪一方拿到完整的权重。摘要说，330 个以消费级显卡为主、在训练中随时加入和退出的节点用 40 天在 `FineWeb-Edu` 上训了 8.6B 参数、5000 亿 token 的 `Pluralis-8B`，按汇集起来的每单位算力训的 token 数算，效率是集中的 H100 基线的 63%。
@@ -99,7 +99,7 @@ questions:
         ```
 
       - **要点。** recursive doubling 的伙伴是 $r\oplus2^k$，对方第 $k$ 步配到的也正是自己，两两交换。分层的三步里只有中间一步跨节点，每张卡跨节点只传 $2\frac{N/g-1}{N}M$。上面的分层把每一步的求和直接写出来，本页「手撕」一节的代码逐步模拟每一次发送。DDP 装的是整个张量，桶不小于上限就关上，所以桶可以超过上限，一个比上限还大的张量也会和桶里已有的放在一起。`torch` 2.12.0 和 2.15.0 的 DDP 在第一轮（`find_unused_parameters=False` 时）把所有梯度放在一个桶里，之后按第一轮里梯度实际就绪的顺序重新装桶，第一个桶的上限是 1 MiB（`dist._DEFAULT_FIRST_BUCKET_BYTES`），其余是 25 MiB；显式给 `bucket_cap_mb` 时第一个桶也用它。`find_unused_parameters=True`、又没有设 `static_graph` 时，第一轮就按这两个上限装，之后不再重新装。
-      - **易错。** $N$ 不是 2 的幂时 $r\oplus2^k$ 会配到不存在的卡，要先把多出来的卡折进去。分层的中间一步要是让每张卡都传整个缓冲区，跨节点就多传 $g$ 倍，结果照样对，只有数每张卡发了什么才查得出来。装桶时在超过上限之前就关桶、或者按正向的参数顺序装，都不是 DDP 的规则，前者桶更小、更多，后者第一个桶要等反向快结束才就绪。
+      - **易错。** $N$ 不是 2 的幂时 $r\oplus2^k$ 会配到不存在的卡，要先把多出来的卡折进去。分层的中间一步要是让每张卡都传整个缓冲区，跨节点传的就是原来的 $g$ 倍，结果照样对，只有数每张卡发了什么才查得出来。装桶时在超过上限之前就关桶、或者按正向的参数顺序装，都不是 DDP 的规则，前者桶更小、更多，后者第一个桶要等反向快结束才就绪。
       - **怎样验证。** 本页的测试用固定种子的整数值浮点数，加法都精确，和 `np.sum` 比相等，每张卡的结果一样；再逐次核对发送，ring 只发给右边、每张卡 $2(N-1)$ 条，recursive doubling 的伙伴是 $r\oplus2^k$，分层只有本地序号相同的卡之间跨节点。把 α-β 式子里的 $\alpha$、$\beta$ 取 0 或 1，系数正好是数出来的消息数和元素数。装桶在 300 组固定种子的随机例子上和 `torch` 2.12.0、2.15.0 自己的 `dist._compute_bucket_assignment_by_size` 一样（不建进程组）。
 papers:
   - { title: "Optimization of Collective Communication Operations in MPICH", url: "https://doi.org/10.1177/1094342005051521", year: 2005 }
@@ -128,17 +128,17 @@ import CollectivesExplorer from '@/components/viz/CollectivesExplorer';
 
 ## 直觉
 
-数据并行（DP）里每张卡有一份完整的模型、各算一部分数据，反向以后要把各卡的梯度加起来再除以卡数，这是一次 all-reduce。<mark>all-reduce 的时间分两部分，每条消息的延迟和按字节数算的传输时间。ring 把每张卡要发的数据压到 $2(N-1)/N$ 个缓冲区，这是点对点算法的下限，但它要走 $2(N-1)$ 步，卡多、消息小时延迟占上风。</mark>
+数据并行（DP）里每张卡有一份完整的模型、各算一部分数据，反向以后要把各卡的梯度加起来再除以卡数，这是一次 all-reduce。<mark>all-reduce 的时间分两部分，每条消息的延迟和按字节数算的传输时间。ring 把每张卡要发的数据压到 $2(N-1)/N$ 个缓冲区，这是不压缩、各元素彼此无关时点对点算法的下限，但它要走 $2(N-1)$ 步，卡多、消息小时延迟占上风。</mark>
 
-所以通信库按消息大小和拓扑选算法。小消息用步数少的，比如 recursive doubling 只走 $\log_2N$ 步、每步交换整个缓冲区；大消息用带宽省的 ring。一个节点内带宽高、节点之间低时，分层的做法先在节点内 reduce-scatter，跨节点只传 $1/g$，再在节点内 all-gather。英伟达的集合通信库（NCCL）按拓扑和消息大小自动在几种算法之间选。
+所以通信库按消息大小和拓扑选算法。小消息用步数少的，比如 recursive doubling 只走 $\log_2N$ 步、每步交换整个缓冲区；大消息用带宽省的 ring。一个节点内带宽高、节点之间低时，分层的做法先在节点内 reduce-scatter，跨节点只传 $1/g$，再在节点内 all-gather。英伟达的集合通信库（NCCL）2.32.3 不设 `NCCL_ALGO` 时按节点的拓扑和架构自动选算法，调优插件还按消息大小查代价表。
 
-DDP 不等反向结束才通信。梯度按反向里就绪的顺序装进桶，一个桶的梯度都算完就开始 all-reduce，和后面的反向重叠。桶太小，每个桶都付一次延迟；桶太大，第一个桶开始得晚，重叠得少。梯度累积时前几个 micro-batch 只在本地累加，最后一个才同步。ZeRO 和 FSDP 怎样把 all-reduce 拆成 reduce-scatter 和 all-gather、拿通信换显存，见「ZeRO-1/2/3 与 FSDP」那一页。累积多个 micro-batch 等于换了更大的 batch，学习率等超参怎样跟着换，见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页。
+DDP 不等反向结束才通信。梯度大致按反向里就绪的顺序装进桶，一个桶的梯度都算完就开始 all-reduce，和后面的反向重叠。桶太小，每个桶都付一次延迟；桶太大，第一个桶开始得晚，重叠得少。梯度累积时前几个 micro-batch 只在本地累加，最后一个才同步。ZeRO 和 FSDP 怎样把 all-reduce 拆成 reduce-scatter 和 all-gather、拿通信换显存，见「ZeRO-1/2/3 与 FSDP」那一页。累积多个 micro-batch 等于换了更大的 batch，学习率等超参怎样跟着换，见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页。
 
 ## 图示
 
 <CollectivesExplorer client:visible />
 
-左边是 $N$ 张卡上一次 all-reduce 的时间随消息大小怎样变，两个轴都是对数轴，圈是 recursive doubling 和分层一样快的交点；右边固定 64 张卡，上一行是反向，每一段是一个梯度张量，下一行是各个桶的 all-reduce，最下面一小段是反向结束以后还要等的通信。默认 64 张卡、桶的上限 25 MiB：1 KiB 时 recursive doubling 66.1 µs 最快，1 GiB 时分层 16.0 ms 最快，交点在 2.70 MiB；梯度装进 4 个桶，通信合计 3.44 ms，比 4.32 ms 的反向短，反向结束以后还要等 798 µs。把卡数拖到 1024，ring 在 1 KiB 时要 40.9 ms，交点移到 23.8 MiB。把桶的上限拖到 4 MiB，12 个桶的通信合计 5.90 ms，比反向还长，要等 2.06 ms；拖到 256 MiB，所有梯度在一个桶里，2.51 ms 的通信全在反向之后。
+左边是 $N$ 张卡上一次 all-reduce 的时间随消息大小怎样变（示意的常数），两个轴都是对数轴，圈是 recursive doubling 和分层一样快的交点，ring 在图里从来不是最快的；右边固定 64 张卡，上一行是反向，每一段是装进同一个桶的那几个梯度张量，下一行是各个桶的 all-reduce，最下面一小段是反向结束以后还要等的通信。默认 64 张卡、桶的上限 25 MiB：1 KiB 时 recursive doubling 66.1 µs 最快，1 GiB 时分层 16.0 ms 最快，交点在 2.70 MiB；梯度装进 4 个桶，通信合计 3.44 ms，比 4.32 ms 的反向短，反向结束以后还要等 798 µs。把卡数拖到 1024，ring 在 1 KiB 时要 40.9 ms，交点移到 23.8 MiB。把桶的上限拖到 4 MiB，12 个桶的通信合计 5.90 ms，比反向还长，要等 2.06 ms；拖到 256 MiB，所有梯度在一个桶里，2.51 ms 的通信全在反向之后。
 
 <Callout type="warn">
 
@@ -148,7 +148,7 @@ DDP 不等反向结束才通信。梯度按反向里就绪的顺序装进桶，�
 
 ## 推导
 
-**记号。** $N$ 是卡数，$g$ 是每个节点的卡数（图里是 8），$N/g$ 是节点数；$r$ 是卡的序号（rank），从 0 起，$\oplus$ 是按位异或。$M$ 是一次 all-reduce 里每张卡的缓冲区的字节数，DDP 里也就是一个桶的大小，$M_i$ 是第 $i$ 个桶的大小。$\alpha$ 是一条消息的延迟（秒），$\beta$ 是每字节的传输时间（带宽的倒数）；图里节点内是 $\alpha_{\text{in}}$、$\beta_{\text{in}}$，跨节点是 $\alpha_{\text{out}}$、$\beta_{\text{out}}$。$\gamma$ 是 Thakur 等的每字节归约时间，本页的式子不计。$T$ 是一次 all-reduce 的时间，$M^*$ 是两种算法一样快的消息大小，$\Delta_\alpha$、$\Delta_\beta$ 是它们延迟项和带宽项的系数之差。$X$ 是 Patarasuk 和 Yuan 的元素数。$\Psi$ 是参数量，$A$ 是一个 optimizer step 里累积的 micro-batch 数，$\ell_{r,a}$ 是第 $r$ 张卡第 $a$ 个 micro-batch 的平均 loss，$t_{\text{bwd}}$ 是反向每字节梯度的时间，$R_i$、$S_i$、$E_i$ 是第 $i$ 个桶就绪、开始和结束通信的时刻。Thakur 等把卡数记作 $p$、字节数记作 $n$，nccl-tests 把卡数记作 $n$。「ZeRO-1/2/3 与 FSDP」那一页的 $\beta$ 是每个元素的时间（它的消息按元素数 $\Psi$ 计），本页的 $\beta$ 按字节。「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页的 $\beta_1$、$\beta_2$ 是 Adam 两个矩的衰减率。「参数量与 FLOPs（6ND）」那一页的 $N$ 是参数量、$T$ 是上下文长度。「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页的 $D$ 是 token 数，本页不用 $D$。
+**记号。** $N$ 是卡数，$g$ 是每个节点的卡数（图里是 8），$N/g$ 是节点数；$r$ 是卡的序号（rank），从 0 起，$\oplus$ 是按位异或。$M$ 是一次 all-reduce 里每张卡的缓冲区的字节数，DDP 里也就是一个桶的大小，$M_i$ 是第 $i$ 个桶的大小。$\alpha$ 是一条消息的延迟（秒），$\beta$ 是每字节的传输时间（带宽的倒数）；图里节点内是 $\alpha_{\text{in}}$、$\beta_{\text{in}}$，跨节点是 $\alpha_{\text{out}}$、$\beta_{\text{out}}$。$\gamma$ 是 Thakur 等的每字节归约时间，本页的式子不计。$T$ 是一次 all-reduce 的时间，$M^*$ 是两种算法一样快的消息大小，$\Delta_\alpha$、$\Delta_\beta$ 是它们延迟项和带宽项的系数之差。$X$ 是 Patarasuk 和 Yuan 的元素数。$s$ 是 ring 的步号，$k$ 是 recursive doubling 的步号（第 $k$ 步的伙伴是 $r\oplus2^k$），$j$ 是缓冲区切成的片的序号；$H$ 是 DiLoCo 两次外层同步之间的内层步数。$\Psi$ 是参数量，$A$ 是一个 optimizer step 里累积的 micro-batch 数，$\ell_{r,a}$ 是第 $r$ 张卡第 $a$ 个 micro-batch 的平均 loss，$t_{\text{bwd}}$ 是反向每字节梯度的时间，$R_i$、$S_i$、$E_i$ 是第 $i$ 个桶就绪、开始和结束通信的时刻。Thakur 等把卡数记作 $p$、字节数记作 $n$，nccl-tests 把卡数记作 $n$。「ZeRO-1/2/3 与 FSDP」那一页的 $\beta$ 是每个元素的时间（它的消息按元素数 $\Psi$ 计），本页的 $\beta$ 按字节；那一页的 $k$ 是 `reshard_after_forward` 重新切到的小组的卡数，$n$ 是层数。「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页的 $s$ 是序列长度，$A$ 是 MLP 的第一个矩阵，$X$ 是一个并行块的输入，$n = sb$ 是 token 数，$p$ 是流水线并行的度，$j$ 是词的编号。「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页的 $s$ 也是序列长度，$k$ 是分成的段数，$n$ 是层数（它的解法里是块数），$p$ 是流水线的级数。「SGD、动量与 Adam：偏差修正、ε 与 β₂」那一页的 $\beta_1$、$\beta_2$ 是 Adam 两个矩的衰减率。「参数量与 FLOPs（6ND）」那一页的 $N$ 是参数量、$T$ 是上下文长度。「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页的 $D$ 是 token 数，本页不用 $D$。
 
 **三种算法的时间。** ring 走 $2(N-1)$ 步，每步每张卡发 $M/N$；recursive doubling 走 $\log_2N$ 步，每步发 $M$；分层在节点内走 $2(g-1)$ 步、每步 $M/g$，跨节点走 $2(N/g-1)$ 步、每步 $M/N$。按两级的模型（ring 每一步都要等跨节点的那一跳，recursive doubling 的前 $\log_2g$ 步在节点内）：
 
@@ -177,7 +177,7 @@ $$
 \end{aligned}
 $$
 
-$M^* = \Delta_\alpha/\Delta_\beta$，消息比它小时 recursive doubling 快，比它大时分层快。图里 64 张卡时 $\Delta_\alpha = 11\times2 + 11\times20 = 242$ µs，$\Delta_\beta = 1.25\times5 + 2.78125\times30 = 89.6875$ µs 每 MiB，$M^*\approx2.70$ MiB。卡数翻倍时 $\Delta_\alpha$ 约翻倍、$\Delta_\beta$ 只多 $\beta_{\text{out}}$，交点跟着右移。
+$M^* = \Delta_\alpha/\Delta_\beta$，消息比它小时 recursive doubling 快，比它大时分层快。图里 64 张卡时 $\Delta_\alpha = 11\times2 + 11\times20 = 242$ µs，$\Delta_\beta = 1.25\times5 + 2.78125\times30 = 89.6875$ µs 每 MiB，$M^*\approx2.70$ MiB。卡数翻倍时 $\Delta_\alpha$ 约翻倍、$\Delta_\beta$ 只多约 $\beta_{\text{out}}$，交点跟着右移。
 
 **桶和反向的重叠。** 第 $i$ 个桶的梯度在反向算到它的最后一个张量时就绪，$R_i = t_{\text{bwd}}(M_1 + \dots + M_i)$。通信排成一队：
 
@@ -185,7 +185,7 @@ $$
 S_i = \max(R_i, E_{i-1}),\quad E_i = S_i + T(M_i)
 $$
 
-反向结束以后还要等 $E_{\text{last}} - t_{\text{bwd}}\sum_iM_i$。桶小，$\sum_iT(M_i)$ 里的延迟项多，后面的桶排队；桶大，最后一个桶就绪得晚、$T$ 又大，露在反向之后的多。图里默认的 4 个桶：$R = 1.2$、2.16、3.36、4.32 ms，每个桶都在就绪时开始，最后一个在 5.118 ms 结束，比反向多 798 µs。
+反向结束以后还要等 $E_{\text{last}} - t_{\text{bwd}}\sum_iM_i$。桶小，$\sum_iT(M_i)$ 里的延迟项多，后面的桶排队；桶大，第一个桶就绪得晚、和反向重叠得少，后面的桶 $T$ 又大，露在反向之后的多。图里默认的 4 个桶：$R = 1.2$、2.16、3.36、4.32 ms，每个桶都在就绪时开始，最后一个在 5.118 ms 结束，比反向多 798 µs。
 
 **梯度累积只同步一次。** 每张卡在本地把 $A$ 个 micro-batch 的梯度各除以 $A$ 累加，最后 all-reduce 一次再除以 $N$：
 
@@ -201,4 +201,4 @@ NumPy，本页的手撕题。`ring_all_reduce` 先 reduce-scatter 再 all-gather
 
 <AnnotatedCode src="distributed/collectives.py" region="main" />
 
-测试（`solutions/distributed/test_collectives.py`）核对：三种 all-reduce 在固定种子的整数值浮点数上对 1 到 17 张卡、各种长度（含比卡数短的）都和 `np.sum` 正好相等，每张卡的结果一样，随机浮点数上各卡的结果逐位相同；ring 只发给右边、每张卡 $2(N-1)$ 条，长度能被 $N$ 整除时发 $2(N-1)/N$ 个缓冲区，不能整除时按每一片的大小对上；recursive doubling 的伙伴是 $r\oplus2^k$，5 张、6 张卡时折进去、发回去的每一次发送都对上；分层在节点内只发给同一节点里右边的卡，跨节点只在本地序号相同的卡之间，每张卡节点内 $2(g-1)$ 条、跨节点 $2(N/g-1)$ 条，跨节点只传 $2(N/g-1)/N$ 个缓冲区；$\alpha$、$\beta$ 取 0 或 1 时 `allreduce_time` 的系数就是数出来的消息数和元素数；计算题里的 24.5 GB、0.245 秒、140 µs、17.92 ns 和 30.03 µs；装桶等于上限就关、在 300 组随机例子上和 `torch` 2.12.0、2.15.0 的 `dist._compute_bucket_assignment_by_size` 一样，默认上限读 `torch` 的模块常数（`_DEFAULT_BUCKET_CAP_MB`、`_MB_TO_BYTES`、`dist._DEFAULT_FIRST_BUCKET_BYTES`）、`inspect.signature` 读到的 `bucket_cap_mb` 默认值 `None` 和 `_BucketCapacityConfig` 给的上限，它的 `compute_bucket_size_limits` 在 `find_unused_parameters=False` 时第一轮只有一个不限大小的桶、为真时第一轮就按 1 MiB、25 MiB 装；一个三层的 MLP 上梯度按反着的层序就绪，装进默认的桶和 `torch` 的一样；通信等桶就绪、也等前一个桶；梯度累积只同步一次，各卡的梯度一样，和整个 batch 一起算的差不到 $10^{-14}$；不改调用者的数组；守卫的两侧；图的孪生和 `src/lib/collectives.ts` 的读数逐个对上，守卫和错误信息一样，读数离进位的中点远。
+测试（`solutions/distributed/test_collectives.py`）核对：三种 all-reduce 在固定种子的整数值浮点数上（ring 对 1 到 9 张卡、recursive doubling 对 1 到 17 张卡、分层对 12 组 $(N, g)$，最多 32 张卡）、各种长度（含比卡数短的）都和 `np.sum` 正好相等，每张卡的结果一样，固定种子的随机浮点数上各卡的结果逐位相同；ring 只发给右边、每张卡 $2(N-1)$ 条，长度能被 $N$ 整除时发 $2(N-1)/N$ 个缓冲区，不能整除时按每一片的大小对上；recursive doubling 的伙伴是 $r\oplus2^k$，5 张、6 张卡时折进去、发回去的每一次发送都对上；分层在节点内只发给同一节点里右边的卡，跨节点只在本地序号相同的卡之间，每张卡节点内 $2(g-1)$ 条、跨节点 $2(N/g-1)$ 条，跨节点只传 $2(N/g-1)/N$ 个缓冲区；$\alpha$、$\beta$ 取 0 或 1 时 `allreduce_time` 的系数就是数出来的消息数和元素数；计算题里的 24.5 GB、0.245 秒、140 µs、17.92 ns 和 30.03 µs；装桶等于上限就关、在 300 组固定种子的随机例子上和 `torch` 2.12.0、2.15.0 的 `dist._compute_bucket_assignment_by_size` 一样，默认上限读 `torch` 的模块常数（`_DEFAULT_BUCKET_CAP_MB`、`_MB_TO_BYTES`、`dist._DEFAULT_FIRST_BUCKET_BYTES`）、`inspect.signature` 读到的 `bucket_cap_mb` 默认值 `None` 和 `_BucketCapacityConfig` 给的上限，它的 `compute_bucket_size_limits` 在 `find_unused_parameters=False` 时第一轮只有一个不限大小的桶、为真时第一轮就按 1 MiB、25 MiB 装；一个三层的 MLP 上梯度按反着的层序就绪，装进默认的桶和 `torch` 的一样；通信等桶就绪、也等前一个桶；梯度累积只同步一次，各卡的梯度一样，和整个 batch 一起算的差不到 $10^{-14}$；不改调用者的数组；守卫的两侧；图的孪生和 `src/lib/collectives.ts` 的读数逐个对上，交点两侧 recursive doubling 和分层各快、ring 在图里的范围从来不是最快的，图的常数和报错的话和 TypeScript 的一样，读数离进位的中点远。

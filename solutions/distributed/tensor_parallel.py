@@ -149,9 +149,9 @@ def tp_mlp(x, a, b, t, comm):
     a_cols = np.split(a, t, axis=1)
     b_rows = np.split(b, t, axis=0)
     xs = [x] * t  # f 的前向是恒等，每张卡都有完整的 X
+    # ⚠️ GeLU 不是线性的，A 按行切时要先把 X_i A_i 加起来才能做 GeLU，多一次同步
     ys = [gelu(x_i @ a_i) for x_i, a_i in zip(xs, a_cols)]  # @hl:col
     zs = [y_i @ b_i for y_i, b_i in zip(ys, b_rows)]  # 每张卡只有 Z 的一个部分和
-    # ⚠️ GeLU 不是线性的，A 按行切时要先把 X_i A_i 加起来才能做 GeLU，多一次同步
     return all_reduce(zs, comm)  # @hl:comm
 
 

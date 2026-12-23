@@ -130,6 +130,12 @@ test('the figures fit the viewport', async ({ page }) => {
 
 /** 一个 KaTeX 公式的 TeX 原文里含有 s */
 const tex = (loc: Locator, s: string) => expect(loc.locator('annotation[encoding="application/x-tex"]', { hasText: s }), s).not.toHaveCount(0);
+const ANN = 'annotation[encoding="application/x-tex"]';
+/** parts 都在 text 里，且按这个顺序 */
+const inOrder = (text: string, parts: string[]) => {
+  const at = parts.map((p) => text.indexOf(p));
+  return at.every((i) => i >= 0) && at.every((i, k) => k === 0 || i > at[k - 1]);
+};
 const WINDOW = ['2606.27153', '2609.21594', '2610.39412'];
 
 test('推导 opens with the notation: Ψ and N against the other pages, K, A, β per element against β per byte, and the versions read', async ({ page }) => {
@@ -153,6 +159,9 @@ test('推导 opens with the notation: Ψ and N against the other pages, K, A, β
   ])
     await expect(note, t).toContainText(t);
   for (const s of ['\\Psi', 'N_d', 'K = 12', '10^9', '(N-1)/N', '\\alpha', '\\beta', 'M', '\\nabla W', 'O(\\sqrt n)']) await tex(note, s);
+  // 每个定义跟着它的符号：符号按出现的顺序，定义的话也按这个顺序
+  await expect(note.locator(ANN)).toHaveText(['\\Psi', 'N', 'N', 'N', 'N_d', 'K', 'K = 12', '10^9', '\\Psi', '(N-1)/N', 'A', '\\alpha', '\\beta', 'M', '\\beta', 'k', 'W', '\\nabla W', 'N', 'r', 's', 'j', 'k', 'O(\\sqrt n)', 'n', 's', 'A', 'j', 's', 'k']);
+  expect(inOrder((await note.textContent()) ?? '', ['是模型的参数个数', '是每个参数的优化器状态占的字节数', '每步通信量按每张卡发出的元素个数算（收到的一样多），以', '是一个 optimizer step 里累积的 micro-batch 数', '是每发一条消息的固定开销', '是每个元素的传输时间', '是 recursive doubling 的步号', '是一层的参数分片和梯度分片', '卡数写作 n（就是', '是卡的编号', '是 ring 的第几轮', '是分片的编号', '是 forward 以后重新切到的小组的卡数', '是层数', '是序列长度', '是 MLP 的第一个矩阵', '是词的编号', '也是序列长度', '是分成的段数'])).toBe(true);
 });
 
 test('the 对比 question reads the four panels, the table and the stepper, and says when 3AΨ holds', async ({ page }) => {
@@ -175,6 +184,18 @@ test('the 对比 question reads the four panels, the table and the stepper, and 
   ])
     await expect(cmp, t).toContainText(t);
   for (const s of ['2\\Psi', '3\\Psi', '4\\Psi', 'N = 4', '(N-1)/N', '(A+1)\\Psi', '3A\\Psi', '(2A+1)\\Psi']) await tex(cmp, s);
+  // 每个式子跟着它的方案：同一个式子在答案里出现几次，只查出现过钉不住是哪一条的
+  const li = (s: string) => cmp.locator('li', { hasText: s });
+  await expect(li('在图上看。').locator(ANN)).toHaveText(['N = 4', '2\\Psi', '3\\Psi']);
+  await expect(li('DDP（第一个面板）。').locator(ANN)).toHaveText(['\\Psi', '\\Psi', '2\\Psi']);
+  await expect(li('ZeRO-1、ZeRO-2（第二、三个面板）。').locator(ANN)).toHaveText(['\\Psi', '\\Psi', '2\\Psi']);
+  await expect(li('ZeRO-3（第四个面板）。').locator(ANN)).toHaveText(['\\Psi', '\\Psi', '\\Psi', '3\\Psi', '3\\Psi', '4\\Psi']);
+  await expect(li('梯度累积。').locator(ANN)).toHaveText(['A', '2\\Psi', '(A+1)\\Psi', '3A\\Psi', '(2A+1)\\Psi']);
+  expect(inOrder((await li('梯度累积。').textContent()) ?? '', ['DDP / ZeRO-1 仍为', 'ZeRO-2 约', 'ZeRO-3 约', '那样 ZeRO-3 约'])).toBe(true);
+  // 答案读的表格：「7.5B、N = 64」一列和「每步通信」一列
+  const rows = page.locator('figure.cmp tbody tr');
+  expect(await rows.evaluateAll((rs) => rs.map((r) => r.querySelectorAll('td')[3].textContent?.trim()))).toEqual(['120 GB', '31.4 GB', '16.6 GB', '1.88 GB']);
+  expect(await rows.evaluateAll((rs) => rs.map((r) => r.querySelectorAll('td')[4].querySelector('annotation')?.textContent))).toEqual(['2\\Psi', '2\\Psi', '2\\Psi', '3\\Psi']);
   // 答案读的数就是图里的
   await expect(page.locator('[data-cmp-panel="ZeRO-2"] .zs__val')).toHaveText('5.5Ψ（DDP 的 34%）');
   await expect(page.locator('figure.cmp tbody tr').nth(2).locator('td').nth(3)).toHaveText('16.6 GB');
@@ -188,7 +209,10 @@ test('zero-fsdp2-vs-fsdp1 gives the frozen-parameter rules of torch 2.12.0 and 2
     'None（默认）对根模块是 False、对别的模块是 True',
     'TorchTitan（2410.06511 v3 附录 B.1）报告',
     '没有写用了几张卡、什么硬件',
-    'FP32 的 reduce-scatter 只跑一个除法的 kernel',
+    'FP32 的 reduce-scatter 只跑一个除法的 kernel（先把本地的梯度除以卡数，不再前后各除一次卡数的平方根）',
+    'TorchTitan 默认让最后一个 block 在 forward 以后不重新切分（backward 一开始就要再拼它）',
+    '整除分片那一维的卡数，不取 1 和那一维的卡数本身）',
+    '文档说代价是比 True 多占显存（比 False 少是本页的读法）',
     'torch 2.12.0 和 2.15.0 的 FSDP1 文档说，use_orig_params=False（默认）时每个 FSDP 实例管的参数必须全都冻结或全都不冻结',
     '按参数切分放宽了对冻结参数的限制',
     'pytorch/pytorch 的 issue #114299',
@@ -205,7 +229,11 @@ test('zero-fsdp2-vs-fsdp1 gives the frozen-parameter rules of torch 2.12.0 and 2
   for (const t of [
     '2026 年的 2606.27153（11 位作者，只看了摘要）：摘要说',
     '原生的 Muon 实现的开销是前向加反向的 2 倍以上（说的是实现的开销，不是 Newton–Schulz 的 FLOPs，本页的读法）',
-    '端到端的每步快 1.48 到 3.01 倍、优化器步快 6.85 到 163.00 倍',
+    '端到端每步的时间降到原来的 1/1.48 到 1/3.01、优化器步的时间降到原来的 1/6.85 到 1/163.00',
+    '在具身基础模型和大语言模型的训练里',
+    '（摘要没写和哪种实现比）',
+    '整个系统平均每步的时间比 PyTorch FSDP2 少 29.7%',
+    '分布式 Muon 的 profiler 步时比别的系统少 5.4% 到 16.0%',
     '同年的 2609.21594（17 位作者，只看了摘要）：摘要说',
     '平均每步的时间比 PyTorch FSDP2 少 29.7%',
     '同年的 2610.39412（3 位作者，只看了摘要）：摘要说',
@@ -230,7 +258,8 @@ test('the cited results carry their versions and settings: ZeRO++, ZeRO-R, the r
   const choose = page.locator('#interview .qi[data-qid="zero-choose-70b"]');
   await expect(choose).toContainText('2306.10209 v1 报告，权重用 INT8、节点内多存一份权重、梯度用 INT4 时，每步跨节点的通信量从 ZeRO-3 的');
   await expect(choose).toContainText('即 1/4（不算节点内的通信）');
-  for (const s of ['3\\Psi', '0.75\\Psi']) await tex(choose, s);
+  await expect(choose.locator('li', { hasText: 'ZeRO++' }).locator(ANN)).toHaveText(['3\\Psi', '0.75\\Psi']);
+  await expect(choose).toContainText('不是本页「记号」说的元素个数');
   await expect(page.locator('#interview .qi[data-qid="zero-what-remains"]')).toContainText('1910.02054 v3 的 ZeRO-R 专门处理激活值分片（在模型并行的卡之间切掉重复的激活值）');
   const prose = page.locator('.prose');
   for (const t of ['每步通信量（每张卡，不累积梯度）。', 'FSDP 有一个 rate limiter（2304.11277 v2 §3.4.2）', 'torch 2.12.0 和 2.15.0 的 FSDP1 用 limit_all_gathers=True（默认）让 CPU 最多领先两个 all-gather', '同两版的 fully_shard 文档说，FSDP2 不用 record_stream，不需要这样阻塞 CPU。'])

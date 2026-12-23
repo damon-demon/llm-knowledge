@@ -100,6 +100,7 @@ def test_the_five_terms_add_up_to_the_six_rows_of_table_2():
     # t = 1 时序列并行开不开一样；整层重算每层 2sbh，不除以 t
     assert activation_bytes(s, 1, **GPT3, sp=True) == x
     assert full_recompute_bytes(s, 1, GPT3['h']) == 2 * sbh == 50331648
+    assert full_recompute_bytes(s, 3, GPT3['h']) == 6 * sbh
 
 
 def test_the_gpt3_numbers_and_the_calc_answer():
@@ -112,8 +113,12 @@ def test_the_gpt3_numbers_and_the_calc_answer():
     assert [round(L * v / 1e9, 2) for v in rows] == [275.41, 55.57, 34.43, 31.41, 10.27, 4.83]
     # 不开张量并行时选择性重算省下 80/114 = 70.2%（MT-NLG 的 64/98 = 65.3%；t = 8、只开张量并行时是 10/23 = 43.5%）；序列并行加选择性重算是只开张量并行的 1/5.41（论文说「5x」）
     assert round(1 - _layer(s=s, b=1, **GPT3, selective=True) / rows[0], 3) == 0.702
+    # t = 8、开了序列并行时也是 70.2%：两项都除以 t
+    assert round(1 - rows[4] / rows[2], 3) == 0.702
     assert round(1 - _layer(s=s, b=1, h=20480, a=128, selective=True) / _layer(s=s, b=1, h=20480, a=128), 3) == 0.653
     assert rows[1] / rows[4] == 23 / 4.25 and round(rows[1] / rows[4], 2) == 5.41
+    # 只开张量并行、t = 8 时 10sbh 不除以 t，选择性重算省下 (80/8)/(10 + 104/8) = 10/23 = 43.5%（本页算的）
+    assert rows[3] / rows[1] == 13 / 23 and round(100 * (1 - rows[3] / rows[1]), 1) == 43.5
     # 计算题：表 3 的切法 t = 8、p = 8、交错 m = 3，第一级流水线存 L(1 + (p − 1)/(pm)) = 124 层的激活
     layers = Fraction(L) * (1 + Fraction(8 - 1, 8 * 3))
     assert layers == 124
@@ -128,6 +133,9 @@ def test_the_gpt3_numbers_and_the_calc_answer():
     h, v = GPT3['h'], 51200
     ratio = 1 + Fraction(1, 3) * (1 + Fraction(s, 6 * h)) / (1 + Fraction(s, 6 * h) + Fraction(v, 12 * h * L))
     assert round(float(ratio), 3) == 1.332 and round(1 + s / (6 * h), 3) == 1.028
+    # 附录 A 的文字：选择性重算每层多 4Bs²h 次运算，比一层的模型 FLOPs 72Bsh²(1 + s/6h + v/12hL) 只有约 0.9%（本页核对的，0.898%）
+    extra = Fraction(4 * s * s * h) / (72 * s * h * h * (1 + Fraction(s, 6 * h) + Fraction(v, 12 * h * L)))
+    assert round(float(100 * extra), 1) == 0.9 and round(float(100 * extra), 3) == 0.898
     # 表 5：整层重算和本文方法的迭代时间之比减 1 就是吞吐的提升；MFU × (1 + s/6h)（h 是表 3 里各自的隐藏维度）约是 HFU，差不到 0.15（实测最多 0.11，22B 的 43.81 对 43.7）
     for hh, full, ours, gain, mfu, hfu in ((6144, 1.42, 1.10, 29.0, 41.5, 43.7), (12288, 18.13, 13.75, 31.8, 51.4, 52.8), (20480, 49.05, 37.83, 29.7, 56.0, 57.0), (25600, 94.42, 71.49, 32.1, 56.3, 57.0)):
         # 两个时间各只有三四位有效数字，算出的提升和表里的差不到 0.1 个百分点（实测最多 0.09，22B 的 29.09 对 29.0）
@@ -322,7 +330,7 @@ def test_guards_on_both_sides():
         for i in range(3):
             sw = [False, False, False]
             sw[i] = bad
-            with pytest.raises(ValueError, match=r'^the switches sp, selective, flash must be True or False, got '):
+            with pytest.raises(ValueError, match=rf'^the switches sp, selective, flash must be True or False, got {re.escape(", ".join(repr(v) for v in sw))}$'):
                 activation_bytes(2048, 1, 12288, 96, 8, *sw)
     for bad in (0, 7, 1.5, True, float('nan')):
         with pytest.raises(ValueError, match=rf'^segments must be an integer in \[1, 6\], got {re.escape(_js(bad))}$'):
@@ -382,7 +390,7 @@ def test_figure_settings_and_table_match_the_typescript():
         'the tensor-parallel degree must be a positive integer, got ',
         'the switches sp, sel, fa must be true or false, got ',
         'bytes are 0 or in [1e6, 999.5e12), got ',
-        'a ratio in (0, 1], got ',
+        'a ratio in [1e-8, 1], got ',
         'the sequence switch is an integer in [0, 5], got ',
         'the TP switch is an integer in [0, 3], got ',
         'the switches are 0 or 1, got ',
@@ -406,6 +414,14 @@ def test_figure_twins_match_the_typescript_readouts_with_the_same_guards():
     }
     assert [figure_readouts(1, 3, 1, 1, 0)[k] for k in ('layer', 'ratio', 'model')] == ['107\u00a0MB', '3.73%', '10.3\u00a0GB']
     assert [figure_readouts(5, 0, 0, 0, 1)[k] for k in ('score0', 'layer', 'layer0', 'ratio', 'model', 'model0')] == ['515\u00a0GB', '13.7\u00a0GB', '529\u00a0GB', '2.59%', '1.31\u00a0TB', '50.8\u00a0TB']
+    # 「什么都不开」的七个读数只随 s 变：每种设定（三个开关的八种组合）都和 t = 1、三个开关都关时的当前读数一样
+    for si in range(6):
+        b = figure_readouts(si, 0, 0, 0, 0)
+        for ti in range(4):
+            for m in range(8):
+                q = figure_readouts(si, ti, m & 1, (m >> 1) & 1, m >> 2)
+                assert (q['s'], q['t']) == (_js(FIG_SEQS[si]), _js(FIG_TPS[ti]))
+                assert [q[f'{k}0'] for k in FIG_TERMS] + [q['layer0'], q['model0']] == [b[k] for k in FIG_TERMS] + [b['layer'], b['model']]
     # 孪生和解法一致；选择性重算、FlashAttention、两个都开时读数一样
     for s in FIG_SEQS:
         for t in FIG_TPS:
@@ -419,7 +435,7 @@ def test_figure_twins_match_the_typescript_readouts_with_the_same_guards():
                 assert figure_readouts(si, ti, sp, 0, 1) == figure_readouts(si, ti, sp, 1, 1) == figure_readouts(si, ti, sp, 1, 0)
     # 三位有效数字和 toPrecision(3) 一样：末尾的 0 留着，进位到 1000 时换下一个单位，TB 到 999.5 为止
     assert [figure_fmt(x) for x in (0, 1e6, 999.4e6, 999.6e6, 1e9, 2.868903936e9, 999.6e9, 50792283242496, 999.4e12)] == ['0', '1.00\u00a0MB', '999\u00a0MB', '1.00\u00a0GB', '1.00\u00a0GB', '2.87\u00a0GB', '1.00\u00a0TB', '50.8\u00a0TB', '999\u00a0TB']
-    assert [figure_pct(x) for x in (1, 0.5, 0.2016, 0.00323, 0.0574)] == ['100%', '50.0%', '20.2%', '0.323%', '5.74%']
+    assert [figure_pct(x) for x in (1, 0.5, 0.2016, 0.00323, 0.0574, 1e-8)] == ['100%', '50.0%', '20.2%', '0.323%', '5.74%', '0.00000100%']
     # 正好在中点时取大的（ECMAScript 的 toPrecision；1.125 是精确的二进制小数），不是取偶数
     assert figure_fmt(1.125e6) == '1.13\u00a0MB'
     for bad in (0, -1, 1.5, float('nan'), float('inf'), True, np.True_):
@@ -430,14 +446,16 @@ def test_figure_twins_match_the_typescript_readouts_with_the_same_guards():
         with pytest.raises(ValueError, match=rf'^the sequence length must be a positive integer, got {re.escape(_js(bad))}$'):
             figure_layer(bad, 1, False, False, False)
     assert _js(True) == 'true' and _js('yes') == 'yes' and _js(1.0) == '1' and _js(float('nan')) == 'NaN' and _js(None) == 'None'
+    # 数照 ECMAScript 的 Number::toString 打印：守卫的信息两边逐字一样（上面的 match 用 _js 自己拼期望，这里给字面的值）
+    assert [_js(v) for v in (-1, 1.5, -0.5, 1.0001, 999999, 999.5e12, 1e15, 1e21, 1e-7, -2.5e-7, 0.001, float('-inf'))] == ['-1', '1.5', '-0.5', '1.0001', '999999', '999500000000000', '1000000000000000', '1e+21', '1e-7', '-2.5e-7', '0.001', '-Infinity']
     for sw, msg in (((1, False, False), '1, false, false'), ((False, 0, False), 'false, 0, false'), ((False, False, 'yes'), 'false, false, yes')):
         with pytest.raises(ValueError, match=rf'^the switches sp, sel, fa must be true or false, got {re.escape(msg)}$'):
             figure_terms(2048, 8, *sw)
     for bad in (999999, 999.5e12, 1e15, -1, float('nan'), float('inf'), True, np.True_):
         with pytest.raises(ValueError, match=rf'^bytes are 0 or in \[1e6, 999.5e12\), got {re.escape(_js(bad))}$'):
             figure_fmt(bad)
-    for bad in (0, 1.0001, -0.5, float('nan'), True, np.True_):
-        with pytest.raises(ValueError, match=rf'^a ratio in \(0, 1\], got {re.escape(_js(bad))}$'):
+    for bad in (0, 9e-9, 1.0001, -0.5, float('nan'), True, np.True_):
+        with pytest.raises(ValueError, match=rf'^a ratio in \[1e-8, 1\], got {re.escape(_js(bad))}$'):
             figure_pct(bad)
     for bad in (-1, 6, 0.5, float('nan'), True, np.True_):
         with pytest.raises(ValueError, match=rf'^the sequence switch is an integer in \[0, 5\], got {re.escape(_js(bad))}$'):

@@ -53,7 +53,7 @@ export function CollectivesPlot({ ni, ci }: { ni: number; ci: number }) {
       <Board
         width={CLX.W}
         height={CLX.H}
-        label={`${n} 张卡：消息小于 ${rd.cross} 时 recursive doubling 最快，再大分层最快；64 张卡、桶的上限 ${cap} MiB 时 ${rd.buckets} 个桶，通信合计 ${rd.comm}，反向结束以后还要等 ${rd.exposed}`}
+        label={`${n}\u00a0张卡：消息小于 ${rd.cross} 时 recursive doubling 最快，再大分层最快；64\u00a0张卡、桶的上限 ${cap}\u00a0MiB 时 ${rd.buckets}\u00a0个桶，通信合计 ${rd.comm}，反向结束以后还要等 ${rd.exposed}`}
       >
         <text className="clx__title" x={CLX.LX} y={CLX.PY - 6}>
           {`${n} 卡 all-reduce 的时间`}
@@ -183,14 +183,14 @@ export function CollectivesPlot({ ni, ci }: { ni: number; ci: number }) {
           <b data-v="bwd">{rd.bwd}</b>
           {'，梯度装进 '}
           <b data-v="buckets">{rd.buckets}</b>
-          {' 个桶：'}
+          {'\u00a0个桶：'}
           <b data-v="sizes">{rd.sizes}</b>
           {'\u00a0MiB'}
         </p>
         <p className="clx__row-read" data-hl="comm">
           {'通信合计 '}
           <b data-v="comm">{rd.comm}</b>
-          {'（这些桶在 64 卡上都是分层最快）'}
+          {'（这些桶在 64\u00a0卡上都是分层最快）'}
         </p>
         <p className="clx__row-read" data-hl="exposed">
           {'反向结束以后还要等 '}

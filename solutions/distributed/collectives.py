@@ -107,15 +107,15 @@ def ring_all_reduce(bufs):
 
 def recursive_doubling_all_reduce(bufs):
     """recursive doubling：第 k 步和 rank ^ 2^k 交换整个缓冲区、相加，N 是 2 的幂时 log₂N 步；
-    N 不是 2 的幂时先把多出来的 r = N − 2^⌊log₂N⌋ 张折进去
-    （前 2r 张里偶数号发给右边的奇数号），最后再把结果发回去"""
+    N 不是 2 的幂时先把多出来的 extra = N − 2^⌊log₂N⌋ 张折进去
+    （前 2·extra 张里偶数号发给右边的奇数号），最后再把结果发回去"""
     _check_bufs(bufs)
     n = len(bufs)
     p = 1 << (n.bit_length() - 1)
     extra = n - p
     cur = [b.copy() for b in bufs]
     sends = []
-    # @step:3 N 不是 2 的幂时，前 2r 张卡里的偶数号先把缓冲区加到右边的奇数号上
+    # @step:3 N 不是 2 的幂时，前 2·extra 张卡里的偶数号先把缓冲区加到右边的奇数号上
     for r in range(0, 2 * extra, 2):
         cur[r + 1] = cur[r + 1] + cur[r]
         sends.append((r, r + 1, cur[r].size))
@@ -216,6 +216,8 @@ def comm_timeline(ready, comm):
         end = start + c
         spans.append((start, end))
     return spans
+
+
 # torch 2.12.0 和 2.15.0 的 DDP 默认（字节）：第一轮反向以后按梯度就绪的顺序重新装桶，第一个桶的上限 1 MiB，其余 25 MiB
 DDP_FIRST_BUCKET_BYTES = 1024 * 1024
 DDP_BUCKET_BYTES = 25 * 1024 * 1024
@@ -251,7 +253,8 @@ def accumulate_and_sync(replicas, micro_batches, loss_fn):
 
 def grad_ready_order(model, loss_fn):
     """反向里梯度就绪的顺序（CPU 上的 torch）：给每个参数挂 post-accumulate-grad 钩子，记下名字。
-    DDP 第一轮反向以后按这个顺序重新装桶；钩子用完就摘掉，梯度留在 .grad 里。"""
+    torch 2.12.0 和 2.15.0 的 DDP 在 find_unused_parameters=False（或 static_graph=True）时第一轮反向以后按这个顺序重新装桶；
+    钩子用完就摘掉，梯度留在 .grad 里。"""
     names = []
     hooks = [p.register_post_accumulate_grad_hook(lambda _, name=name: names.append(name)) for name, p in model.named_parameters()]
     try:
@@ -318,9 +321,9 @@ def _prec3(x):
 
 
 def figure_fmt_time(us):
-    """clFmtTime 的孪生"""
-    if not (_num(us) and 1 <= us < 1e9):
-        raise ValueError(f'a time in [1, 1e9) µs, got {_js(us)}')
+    """clFmtTime 的孪生；只收 [1 µs, 999.5 s)（再大 toPrecision(3) 就进位成 1.00e+3 s）"""
+    if not (_num(us) and 1 <= us < 999.5e6):
+        raise ValueError(f'a time in [1, 999.5e6) µs, got {_js(us)}')
     if float(_prec3(us)) < 1000:
         return f'{_prec3(us)}\u00a0µs'
     ms = us / 1000
@@ -330,9 +333,9 @@ def figure_fmt_time(us):
 
 
 def figure_fmt_size(mib):
-    """clFmtSize 的孪生"""
-    if not (_num(mib) and 1 <= mib < 1000):
-        raise ValueError(f'a size in [1, 1000) MiB, got {_js(mib)}')
+    """clFmtSize 的孪生；只收 [1, 999.5) MiB（再大 toPrecision(3) 就进位成 1.00e+3）"""
+    if not (_num(mib) and 1 <= mib < 999.5):
+        raise ValueError(f'a size in [1, 999.5) MiB, got {_js(mib)}')
     return f'{_prec3(mib)}\u00a0MiB'
 
 

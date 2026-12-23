@@ -60,7 +60,8 @@ test('the table compares no split, TP and TP + SP on shapes, communication and a
       '「每层的激活」一列是 2205.05198 v1 的式 (1)、(2)、(4)，按 16 位的激活、1 字节的 dropout mask 算，不重算。',
       '底色突出的这一列是三行的分别',
       '指着「MLP 的中间激活」或「每层的通信」一格，本页「手撕」一节的代码里对应的行会亮起来。',
-      '本页「手撕」一节的测试核对了每一格',
+      '本页「手撕」一节的测试核对了每一格，形状按本页的切法核对，通信的次数和通信量用模拟，激活和式子对上。',
+      '时三行的形状和激活一样，也都不通信。',
     ],
     ['s\\times b\\times h', 'X^s_i', 'Z^h_i', 'h\\to 4h', '8bsh\\tfrac{t-1}{t}', '10sbh', 't = 1', '1/t'],
   );
@@ -121,6 +122,8 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
       '§6.2 实测 reduce-scatter 加 all-gather 比一次 all-reduce 慢',
       '§5.4.1 在每台 8 张 A100 的服务器上用 161B 参数的 GPT 模型、64 张卡比',
       '8.3B 在 512 张 V100 上（8 路 TP、64 路数据并行）相对 39 TFLOPs 的单卡基线的扩展效率；§5.1 和图 5 写的是 74%',
+      '一层前向、反向一共的 all-reduce（1909.08053 v4 图 4，每次 b·s·h 个元素）',
+      'TP 加序列并行时，每层的激活是不切时的几分之一（2205.05198 v1 式 (4)）',
     ],
     ['Y = \\mathrm{GeLU}(XA)', 'Z = \\mathrm{Dropout}(YB)', '8bsh\\tfrac{t-1}{t}', 'b\\times s\\times V', 'g_{\\text{sp}}', '\\bar g_{\\text{sp}}', 'sbh(34 + 5as/h)', 'sbh(10 + 24/t + 5as/(ht))', '\\tfrac{sbh}{t}(34 + 5as/h)', 't = 8'],
   );
@@ -154,7 +157,7 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
       '（图 5）',
       '2205.05198 v1 §4.2.2 把这一段按',
       '一层前向、反向一共 4 次 all-gather 和 4 次 reduce-scatter，只加 TP 时是 4 次 all-reduce。',
-      '（本页的测试核对了一层的总量相同）',
+      '（本页的测试核对了模拟的一层里总量相同，不含反向多做的 all-gather）',
       '这一次不在「4 次和 4 次」里（本页的读法）',
       '的代码（commit 4be0120f）在序列并行时也是每个按列切的线性层只存本卡那段输入',
       '所以一层的反向多 2 次 all-gather（本页推的）。',
@@ -176,7 +179,7 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
       '按示意的带宽（本页的取法）',
       '和每张卡 400 TFLOPs 的示意算力',
       '16 位峰值是 312 TFLOPs，下面示意的 400 TFLOPs 比它还高',
-      '时只多 1/6。',
+      '时只多 1/6（本页算的）。',
       '35 GiB 要 0.125 s',
       '（一张 200 Gbps 的网卡）时约 1.5 s',
       '2205.05198 v1 式 (7) 去掉词表那一项，不算重算',
@@ -195,6 +198,8 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
     [
       '在图上看。',
       '（2205.05198 v1 §4.2.2 写成',
+      '只加 TP 时每层前向、反向各 2 次 all-reduce（表里的 4 次），序列并行换成前向、反向各 2 次 all-gather 和 2 次 reduce-scatter，按 ring 每张卡每层每个 micro-batch 都是',
+      '的式 (1)、(2)、(4)（16 位的激活',
       '表里没有算。不切时不通信。',
       '在反向多做的两次 all-gather（每个块一次）',
       '这是图 7 里 22B 到 1T 的四个模型',
@@ -203,7 +208,7 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
       '整个是不切时的',
       '2205.05198 v1 §6.1 说序列并行和选择性重算各把激活砍掉约一半，合起来不到只加 TP（式 (2)）时的 20%。',
     ],
-    ['h\\to 4h', 's\\times b\\times \\tfrac{4h}{t}', '\\tfrac{s}{t}\\times b\\times h', '24sbh', '5as^2b', '10sbh', '5as/h = 80'],
+    ['h\\to 4h', 's\\times b\\times \\tfrac{4h}{t}', '\\tfrac{s}{t}\\times b\\times h', '24sbh', '5as^2b', '10sbh', '5as/h = 80', 's\\times b\\times h', 's\\times b\\times 4h', '8bsh\\tfrac{t-1}{t}', '1/t'],
   );
   // 「在图上看」读到的三格（公式换回 $TeX$）
   const look = await flat(cmp.locator('li', { hasText: '在图上看。' }));
@@ -253,6 +258,7 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
       'GeLU 放到求和之后（只有',
       '有一列 logit 加了 1000，目标落在每段的第一个和最后一个词上',
       '交叉熵 3 次、每次',
+      '按 ring 算的通信量一样（模拟里不算反向多做的 all-gather）。',
     ],
     ['n = sb', 'iV/t', 't = 1'],
   );
@@ -312,7 +318,14 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
       '三次 all-reduce 各是',
       '和直接查表逐位一样、只 all-reduce 一次',
       '（读源码，不起进程组）',
-      '守卫的两侧，不改调用者的数组；对比题、计算题里的数和词表补齐的 51,200。',
+      '守卫的两侧（报错里的数用 _js 照 TypeScript 的 String 打印），不改调用者的数组；对比题、计算题里的数和词表补齐的 51,200。',
+      '给出不切的 MLP 按序列切开的各段，前向的通信量和',
+      '序列并行时前向、反向各 2 次 all-gather 和 2 次 reduce-scatter，模拟里通信量一样（不算反向多做的 all-gather）；',
+      '讲式 (2) 的按行切时照论文写',
+      '那一页和「ZeRO-1/2/3 与 FSDP」那一页的',
+      '是 Patarasuk 和 Yuan 的元素数，',
+      '是 token 数，',
+      '是 attention 的值投影，',
     ],
     [
       'Y_i &= \\mathrm{GeLU}(XA_i)',

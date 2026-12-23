@@ -9,7 +9,7 @@ const GPUS = 4;
 export const FSDP_STEPS: StepDef[] = [
   { title: '起点：每卡只存 1/4', caption: 'FULL_SHARD（ZeRO-3）下，这一层的参数、梯度和优化器状态都切成 4 份，GPU k 只常驻第 k 份。' },
   { title: 'forward 前：all-gather 参数', caption: '每卡把自己的分片发给其他卡，拼出完整的 W；每卡收发约 3/4 层参数。FSDP 在算上一层时就预取这一层，让通信和计算重叠。' },
-  { title: 'forward 算完：释放别人的分片', caption: 'reshard_after_forward=True：算完立刻释放，只留自己那份。设为 False 就一直留到 backward、省掉下一次 all-gather，行为接近 SHARD_GRAD_OP（ZeRO-2）。' },
+  { title: 'forward 算完：释放别人的分片', caption: 'torch 2.12.0 和 2.15.0 里 reshard_after_forward=True：算完立刻释放，只留自己那份。设为 False 就一直留到 backward、省掉下一次 all-gather，行为接近 SHARD_GRAD_OP（ZeRO-2）。' },
   { title: 'backward 前：再 all-gather 一次', caption: '反向要用完整的 W 求输入的梯度，所以再拼一次。这一次就是 ZeRO-3 比 DDP 多出来的那 Ψ 通信。' },
   { title: 'backward：算出本地梯度', caption: '每卡用自己那份数据算出完整的 ∇W，各卡的 ∇W 互不相同；算完就释放别人的参数分片。' },
   { title: 'reduce-scatter 梯度', caption: 'GPU k 收到所有卡第 k 份梯度之和（除以卡数就是平均），完整的本地梯度随即释放。DDP 的 all-reduce = reduce-scatter + all-gather，这里只做前一半。' },
