@@ -100,7 +100,7 @@ papers:
   - { title: "Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism", arxiv: "1909.08053", year: 2019 }
   - { title: "Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM", arxiv: "2104.04473", year: 2021 }
   - { title: "Reducing Activation Recomputation in Large Transformer Models", arxiv: "2205.05198", year: 2022 }
-related: [collectives-ddp, rl-frameworks]
+related: [collectives-ddp, activation-recompute, rl-frameworks]
 reviewed: false
 updated: 2026-12-22
 ---
@@ -114,7 +114,7 @@ import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
 
 TP 不切的 LayerNorm、dropout 和残差在每张卡上重复做，它们的激活不随 $t$ 变小。序列并行把这一段按序列切开，进出并行块时的 all-reduce 换成 all-gather 和 reduce-scatter，按 ring 算这几次的通信量不变（为省显存，反向还要把两个块的输入各 all-gather 一次），每层的激活降到不切时的 $1/t$。词表也按段切，交叉熵只交换每个位置的几个数，不收集整个 logits。
 
-all-reduce、all-gather、reduce-scatter 各是什么、ring 上每张卡发多少，见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。按数据并行切模型状态、节点内 TP 加节点间 FSDP 的组合，见「ZeRO-1/2/3 与 FSDP」那一页。RL 训练时训练端和推理引擎的切法不同、每步要重新切分权重，见「RL 训练框架：verl、OpenRLHF、slime 与 AReaL 的架构」那一页。
+all-reduce、all-gather、reduce-scatter 各是什么、ring 上每张卡发多少，见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。按数据并行切模型状态、节点内 TP 加节点间 FSDP 的组合，见「ZeRO-1/2/3 与 FSDP」那一页。RL 训练时训练端和推理引擎的切法不同、每步要重新切分权重，见「RL 训练框架：verl、OpenRLHF、slime 与 AReaL 的架构」那一页。张量并行以外怎样再省激活（选择性重算、整层重算和 offload），见「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页。
 
 ## 图示
 

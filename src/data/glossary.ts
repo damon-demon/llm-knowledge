@@ -502,6 +502,13 @@ export const GLOSSARY: GlossaryData = {
       topic: 'params-flops',
     },
     {
+      term: 'HFU',
+      full: 'Hardware FLOPs Utilization',
+      zh: '硬件 FLOPs 利用率',
+      desc: '和 MFU 一样，但把重算激活多做的 FLOPs 也算进去。',
+      topic: 'activation-recompute',
+    },
+    {
       term: 'MoE',
       full: 'Mixture of Experts',
       zh: '混合专家',

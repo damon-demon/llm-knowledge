@@ -116,10 +116,10 @@ questions:
 
       训练时 $f$ 是 loss，$m = 1$，$n$ 是参数量（几十亿）。反向模式一次就得到全部梯度，开销是 forward 的常数倍（约 2 到 3 倍）；前向模式要几十亿次。这就是反向传播。
 
-      代价是显存：反传要用 forward 的中间结果，必须存下来，和层数、batch、序列长度成正比。activation checkpointing 只存一部分，反传时重算，用计算换显存。
+      代价是显存：反传要用 forward 的中间结果，必须存下来，和层数、batch、序列长度成正比。activation checkpointing 只存一部分，反传时重算，用计算换显存。一层 Transformer 存多少激活、选择性重算和整层重算各省多少，见「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页。
 
       前向模式也有用处：输入少、输出多的时候更省；和反向模式组合，可以不构造 Hessian 就算出 Hessian 乘向量。
-related: [zero-fsdp, sgd-momentum-adam]
+related: [zero-fsdp, sgd-momentum-adam, activation-recompute]
 papers:
   - { title: "On the difficulty of training Recurrent Neural Networks", arxiv: "1211.5063", year: 2012 }
   - { title: "Automatic differentiation in machine learning: a survey", arxiv: "1502.05767", year: 2015 }

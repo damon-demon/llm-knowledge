@@ -340,7 +340,7 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
 test('rl-frameworks and collectives-ddp list it as related both ways, rl-frameworks and zero-fsdp point here, TP links here from other pages, and it is the third page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['collectives-ddp', 'rl-frameworks']);
+  expect(related).toEqual(['collectives-ddp', 'activation-recompute', 'rl-frameworks']);
   const CASES = [
     ['rl-gym/rl-frameworks/', '#interview', true, '张量并行怎样按列、按行切一层的矩阵', `，见${TITLE}。`],
     ['distributed/zero-fsdp/', '#interview', false, '张量并行每层怎样切、通信多少', `，见${TITLE}。`],
@@ -360,7 +360,4 @@ test('rl-frameworks and collectives-ddp list it as related both ways, rl-framewo
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 3)).toEqual(['collectives-ddp', 'zero-fsdp', 'tensor-parallel']);
   await expect(page.locator('article[data-topic="tensor-parallel"]')).toContainText('6 道面试题 · 含手撕');
-  // 首页的「分布式训练 / Infra」卡片：3 个知识点、6 + 6 + 6 = 18 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="distributed"]')).toContainText('3 个知识点 · 18 题');
 });

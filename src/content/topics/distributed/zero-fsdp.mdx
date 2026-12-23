@@ -57,7 +57,7 @@ questions:
     a: |
       ZeRO 的 1/2/3 级只切**模型状态**。剩下的大头：
 
-      1. **激活值**：forward 存下来给 backward 用，和 micro-batch × 序列长度 × 层数成正比，长序列时往往是最大头。办法：activation checkpointing（只存部分层的输入，backward 时重算，Chen 等（2016）的方案可以把显存降到 $O(\sqrt n)$ 层）、张量并行或序列切分把激活值分到多卡上、减小 micro-batch 用梯度累积补回来。
+      1. **激活值**：forward 存下来给 backward 用，和 micro-batch × 序列长度 × 层数成正比，长序列时往往是最大头。办法：activation checkpointing（只存部分层的输入，backward 时重算，Chen 等（2016）的方案可以把显存降到 $O(\sqrt n)$ 层）、张量并行或序列切分把激活值分到多卡上、减小 micro-batch 用梯度累积补回来。每层的激活怎样记账、这几种办法各省多少，见「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页。
       2. **临时的完整参数**：FSDP 正在计算的 unit，加上预取的下一个 unit，是完整的；unit 切得太粗，这一块就大。
       3. **通信缓冲和碎片**：all-gather / reduce-scatter 的缓冲；频繁分配释放造成的碎片。1910.02054 v3 的 ZeRO-R 专门处理激活值分片（在模型并行的卡之间切掉重复的激活值）、固定大小的缓冲和碎片整理。
       4. **还放不下**：把优化器状态甚至参数放到 CPU 内存或 NVMe 上（ZeRO-Offload、ZeRO-Infinity），用 PCIe 带宽换显存。
@@ -96,7 +96,7 @@ questions:
       **为什么带宽最优。** 做 reduce-scatter 时，每张卡的 $N-1$ 片梯度都必须离开它，否则别的卡没法求和，所以每张卡要发的不少于 $\frac{N-1}{N}\Psi$；ring 正好达到这个下界。all-reduce 的下界 $2(N-1)/N \cdot \Psi$ 是已知结论（Patarasuk & Yuan 2009）；按 α-β 模型，ring 的总时间是 $2(N-1)\alpha + 2(N-1)/N \cdot \Psi\beta$，前一项就是下面说的延迟代价。
 
       **代价是延迟。** 一共 $2(N-1)$ 轮，每轮都有固定的启动开销。卡很多、消息很小时，树形或分层的算法更好，通信库会按消息大小和拓扑自动选。ring、recursive doubling 和分层的 all-reduce 各在什么时候快，见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。
-related: [ppo-dpo-grpo, mlp-backprop, rl-frameworks, lora, optimizer-memory, collectives-ddp]
+related: [ppo-dpo-grpo, mlp-backprop, rl-frameworks, lora, optimizer-memory, collectives-ddp, activation-recompute]
 papers:
   - { title: "Mixed Precision Training", arxiv: "1710.03740", year: 2017 }
   - { title: "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models", arxiv: "1910.02054", year: 2019 }

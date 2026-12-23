@@ -1,0 +1,218 @@
+---
+title: 激活显存与重计算：每层激活的账、选择性重算与 offload
+module: distributed
+order: 4
+summary: 训练时前向的中间结果要存到反向用完，这就是激活显存。2205.05198 按 16 位的激活逐项记账，一层 Transformer 存 sbh(34 + 5as/h) 字节；GPT-3 175B 在序列长度 2048、micro-batch 为 1 时 5as/h = 80，attention 里和序列长度的平方成正比的那一段比其余各项加起来还大。张量并行把块里的激活切成 1/t，序列并行再切 LayerNorm 和 dropout 那一部分；选择性重算只在反向时重算那一段，在 GPT-3 175B、序列长度 2048、不开张量并行或开了序列并行时省下一层约 70% 的激活，论文说只多约 2.7% 的 FLOPs。整层重算每层只存输入，反向时多做一遍前向，按 FLOPs 约多三分之一；Chen 等把 n 层分成约 √n 段，显存降到 O(√n)。不想重算时可以把激活 offload 到 CPU 内存，代价是主机链路的带宽。
+keyPoints:
+  - '每层激活的账（2205.05198 v1 §4.1，式 1）：激活按 16 位存、每个元素 2 字节，dropout 的 mask 每个元素 1 字节，一层是 $sbh(34 + 5as/h)$ 字节。GPT-3 175B（$h = 12288$、$a = 96$）在 $s = 2048$、$b = 1$ 时 $34sbh$ 是 0.856 GB，$5as^2b$ 是 2.013 GB，一层 2.869 GB，96 层 275 GB（按 $10^9$ 字节算）。'
+  - '张量并行和序列并行（式 2、式 4）：只开张量并行时是 $sbh(10 + 24/t + 5as/(ht))$，不除以 $t$ 的 $10sbh$ 是 LayerNorm 的输入 4、两个 dropout 的 mask 2、$Q$、$K$、$V$ 共用的输入 2 和 MLP 第一个线性层的输入 2；序列并行把这一部分也按序列切开，一层是 $sbh(34 + 5as/h)/t$，论文说 4 次 all-gather 加 4 次 reduce-scatter 和 4 次 all-reduce 带宽一样；反向时 attention 和 MLP 还要各把只存了 $1/t$ 的输入再 all-gather 一次，每层两次（本页按式 4 推的）。'
+  - '选择性重算（§5）：不存 $5as^2b$ 那一段（$QK^\top$、softmax、softmax 的 dropout、乘 $V$），反向时重算。GPT-3 175B 在 $s = 2048$ 时 $5as/h = 80$，不开张量并行或开了序列并行时省下一层 70% 的激活（只开张量并行、$t = 8$ 时是 43.5%，本页算的），论文说只多 2.7% 的 FLOPs（`MT-NLG` 是 65% 和 1.6%）；和序列并行一起是 $34sbh/t$，$t = 8$ 时每层 107 MB，是只开张量并行的 1/5.41。FlashAttention 本来就不存这一段（本页推的）。'
+  - '整层重算和 $\sqrt n$ 分段（1604.06174 v2）：每段只存输入，反向时把这一段的前向重算一遍；$n$ 层等分成 $k$ 段时显存是 $O(n/k) + O(k)$，$k = \sqrt n$ 时是 $O(2\sqrt n)$，代价是多做一遍前向，`ImageNet` 上 1000 层的 `ResNet` 从 48G 降到 7G；§5.4 在 `Titan X` 上跑不同层数的 `ResNet` 和不同展开步数的 `LSTM`，多约 30% 的运行时间。2205.05198 的整层重算每层存 $2sbh$，按 FLOPs 预期多 33%，22B 的一层上测到 39%；HFU 把重算多做的 FLOPs 算进去，MFU 不算。'
+  - 'PyTorch（`torch` 2.12.0 和 2.15.0）：`torch.utils.checkpoint` 的 `checkpoint(fn, x, use_reentrant=False)` 前向时只存 `fn` 的输入，反向时重跑 `fn`，默认 `preserve_rng_state=True`，dropout 的 mask 和第一次一样；`use_reentrant` 不写时警告并按 `True` 跑。`torch.autograd.graph` 里的 `save_on_cpu` 把前向存的张量放到 CPU 内存。2205.05198 §4.2.3 说，1F1B 的流水线里第一级要存 $L$ 层的激活、和流水线级数无关，交错的调度再乘 $1 + (p - 1)/(pm)$。'
+stats:
+  - { value: "80", label: "GPT-3 175B、序列长度 2048 时 5as/h = 80，比一层其余激活的 34 还大（2205.05198 §5）" }
+  - { value: "70%", label: "选择性重算在 GPT-3 175B、序列长度 2048、不开张量并行时省下的激活，论文说只多 2.7% 的 FLOPs（2205.05198 §5）" }
+  - { value: "2√n", label: "n 层分成 √n 段时，段的输入加上重算一段的激活，共约 2√n 层（1604.06174 式 1）" }
+questions:
+  - id: actmem-calc
+    type: 计算
+    q: GPT-3 175B（$h = 12288$、$a = 96$、$L = 96$）按 2205.05198 表 3 的切法训练：$s = 2048$，micro-batch 为 1，张量并行 $t = 8$，流水线 $p = 8$、交错 $m = 3$。第一级流水线的一张卡要存多少激活？分别按只开张量并行、加序列并行、加选择性重算、两个都开、整层重算算；整层重算时 HFU 比 MFU 高多少？
+    a: |
+      - **一层。** $sbh = 2048\times12288 = 25165824$。按表 2：什么都不开是 $sbh(34 + 80)$，2.87 GB；只开张量并行是 $sbh(10 + 24/8 + 80/8) = 23sbh$，579 MB；加序列并行是 $sbh(34 + 80)/8 = 14.25sbh$，359 MB；张量并行加选择性重算是 $sbh(10 + 24/8) = 13sbh$，327 MB；序列并行和选择性重算都开是 $34sbh/8 = 4.25sbh$，107 MB；整层重算每层只存输入 $2sbh$，50.3 MB（表 2 的最后一行，不除以 $t$；论文说每张卡只存 $1/t$ 要每层多一次 all-gather，它没有这样做）。按 $10^9$ 字节算 GB。
+      - **第一级流水线。** §4.2.3：1F1B 的调度里第一级要存 $p$ 个 micro-batch 的激活，每级 $L/p$ 层，所以是 $L$ 层的量，和 $p$ 无关；交错的调度再乘 $1 + (p - 1)/(pm) = 1 + 7/24$，共 124 层。五种做法分别是 71.8 GB、44.5 GB、40.6 GB、13.3 GB 和 6.24 GB（本页按表 2 乘的，不算嵌入、输出层，也不算整层重算时反向正在重算的那一层的整套激活）。
+      - **放得下吗。** 80 GB 的 A100 上还有模型状态：混合精度的 Adam 每个参数 16 字节，175B 切成 $t\times p = 64$ 份是每张卡 43.75 GB（本页算的，表 3 的运行没有数据并行）。只开张量并行（71.8 GB）放不下，加序列并行（44.5 GB）也放不下，两个都开是 13.3 GB，加起来约 57 GB；只开选择性重算的 40.6 GB 也放不下。所以论文的设置要两个一起开。
+      - **HFU。** 整层重算每层多做一遍前向。按论文式 7 的模型 FLOPs，前向约占一步的 1/3：$\text{HFU}/\text{MFU} = 1 + \tfrac13(1 + s/6h)/(1 + s/6h + v/12hL)$，GPT-3（词表 $v = 51200$）是 1.332（本页推的，论文没给整层重算的 HFU，§6.2 说预期多 33%）。论文的方法是 $1 + s/6h\approx1.028$（§6.3），表 5 里 175B 的 MFU 是 51.4%、HFU 是 52.8%。
+      - **追问：上下文到百万 token 时，检查点本身还放得下吗？** 2026 年的 2609.14306（4 位作者，只看了摘要）：摘要说，长上下文或大 batch 训练 MoE 模型时，任何一个组件的峰值超过显存就会失败，常用的并行方案留下四个不受控的峰值，各自随不同的量增长，是专家分发、词表投影、梯度检查点的边界（随深度乘序列长度）和优化器状态。摘要说，它对这四个峰值各给一种方法，其中选择性检查点 offload 把每个检查点边界上那个长期存活的张量放在 CPU 内存里。摘要说，四种方法都只改计算和数据移动的顺序与粒度，loss 和梯度保持精确。摘要说，组合起来在 120B 到 667B 的 MoE 模型上能以 1M 的上下文长度训练，这个长度是调好的 FSDP2 基线能训到的 8 到 32 倍，吞吐最高是它的 10.4 倍。
+  - id: actmem-checkpoint
+    type: 概念
+    q: activation checkpointing 是怎样用计算换显存的？从 1604.06174 推出 $\sqrt n$ 分段；PyTorch 的 checkpoint 在前向、反向各做了什么，块里有 dropout 时为什么不会错？
+    a: |
+      - **分段。** 1604.06174 §4.1：把网络分成若干段，只记住每段的输出（下一段的输入），段里的中间结果全部丢掉；反向传到这一段时，从它的输入把前向重算一遍，再反传。显存是段的输出加上反传一段时的最大开销（式 1）：$n$ 层等分成 $k$ 段时是 $O(n/k) + O(k)$，$k = \sqrt n$ 时是 $O(2\sqrt n)$，只多做一遍前向。
+      - **取几段。** 以「一个块存下的激活」为单位记成 $n/k + k$（本页的记账）。$k$ 换成 $k + 1$ 时少了 $n/(k(k + 1)) - 1$，所以最好的整数 $k$ 是满足 $k(k + 1)\ge n$ 的最小的，就是 $\sqrt n$ 四舍五入，不是往下取整（本页推的）：$n = 7$ 时往下取整的 2 段是 5.5，3 段是 $16/3$；$n = 96$ 时是 10 段，共 19.6 层的量。
+      - **递归。** §4.4：段里再分段，$g(n) = k + g(n/(k + 1))$，解出 $k\log_{k+1}n$；$k = 1$ 时是 $\log_2 n$，但前向要多做 $O(\log n)$ 遍（摘要说是 $O(n\log n)$ 的额外前向计算），论文说所以可能不常用。v2 的 §2 说，这个想法在自动微分里叫 gradient checkpointing（Griewank 和 Walther 的 Revolve）。
+      - **PyTorch。** `torch` 2.12.0 和 2.15.0 的 `torch.utils.checkpoint.checkpoint(fn, x, use_reentrant=False)`：前向时用 saved-tensor hook 接管 `fn` 里要存的张量，只留 `fn` 的输入；反向用到其中任何一个时，从输入把 `fn` 重跑一遍，拿到要的张量再反传。默认 `early_stop=True`，重算到要存的最后一个张量就停，所以段里最后一块的 forward hook 在重算时不触发，forward pre-hook 触发。`torch.utils.checkpoint.checkpoint_sequential` 每段 `n // segments` 块，余下的都在最后一段，最后一段不重算。按算子挑着存的选择性重算也有接口，`torch` 2.12.0 和 2.15.0 的 `create_selective_checkpoint_contexts` 收一个算子列表（或一个返回 `CheckpointPolicy` 的策略函数），经 `context_fn` 交给 `checkpoint`，列表里的算子的输出存下，其余的反向时重算（读的源码的文档字符串）。
+      - **use_reentrant。** 不写时 `torch` 2.12.0 和 2.15.0 都警告，并按 `use_reentrant=True` 跑：那是基于 `autograd.Function` 的旧实现，输入都不要梯度时输出也不要梯度，段里参数的梯度传不回来（`torch` 警告「Gradients will be None」）。一律写 `use_reentrant=False`。
+      - **dropout。** 重算时 dropout 要用和第一次一样的 mask。checkpoint 默认 `preserve_rng_state=True`：进入这一段时记下随机数状态，重算时恢复，重算完再换回来，全局的随机数状态和不重算时一样（`torch` 2.12.0 和 2.15.0，本页的测试核对过）。`preserve_rng_state=False` 时重算用的是反向时的状态，mask 换了一套，梯度就错了，而且不报错：默认的 `determinism_check` 只核对重算出的张量的形状、类型和设备。FlashAttention 也不存 dropout 的 mask，而是存随机数生成器的状态、反向时重新生成（2205.14135 附录 B.4）。
+  - id: actmem-cost
+    type: 概念
+    q: 重算的代价有多大？整层重算和选择性重算各多做多少计算；2205.05198 为什么报 MFU 和 HFU 两个数，摘要里的 54.2% 和 42.1% 是怎么比的？
+    a: |
+      - **整层重算。** 每层只存输入（$2sbh$），反向时把整层的前向重做一遍。前向约占一步 FLOPs 的 1/3，论文 §6.2 说预期多 33%；表 4 在 22B 的一层上测到前向加反向从 19.6 ms 变成 27.2 ms，多 39%，论文说多出的部分来自反向时让 all-reduce 和权重梯度的计算重叠的一个优化；530B 和 1T 上是 36%。1604.06174 §5.4 在 `Titan X` 上测到分段重算多约 30% 的运行时间（图 7 的两种设定，不同层数的 `ResNet` 和不同展开步数的 `LSTM`）。
+      - **选择性重算。** 只重算 $5as^2b$ 那一段，它占的显存多、要的 FLOPs 少：GPT-3 175B 在 $s = 2048$、不开张量并行或开了序列并行时省 70% 的激活（只开张量并行、$t = 8$ 时是 43.5%），论文说只多 2.7% 的 FLOPs（`MT-NLG` 是 65% 和 1.6%）。表 4 的 22B：一层的前向加反向多 7%（再加序列并行是 4%），整层重算是 39%；530B 和 1T 上序列并行加选择性重算对整层重算是 2% 对 36%（图 8）。2.7% 和 1.6% 是按附录 A 的式 8、9 算的；同一个附录的文字说选择性重算每层多 $4Bs^2h$ 次运算（重算 $QK^\top$ 和乘 $V$ 各 $2Bs^2h$，$B$ 是 micro-batch 的大小），按这个数算 GPT-3 175B 上只有约 0.9%，两处不一致（本页核对的），所以本页的图不给多做的 FLOPs。
+      - **MFU 和 HFU。** §6.3：模型 FLOPs 是一次前向加反向按模型本身要做的运算，和实现无关；硬件 FLOPs 是实际执行的，重算多做的也算进去。两个都按每秒除以峰值算力（A100 是 312 TFLOPs），得到 MFU 和 HFU。论文的方法 HFU/MFU 约是 $1 + s/6h$；整层重算约是 4/3（本页推的）。比较两种做法要看 MFU，HFU 高可能只是多算了。
+      - **54.2% 和 42.1%。** 表 5：序列并行加选择性重算比整层重算，22B、175B、530B、1T 的吞吐分别高 29.0%、31.8%、29.7%、32.1%（两者迭代时间之比减 1）。54.2% 是 530B 扩到 8 路数据并行（2240 张卡）时的 MFU：迭代时间从 37.83 秒变成 39.15 秒，MFU 从 56.0% 降到 54.2%；摘要说这比用重算时的 42.1% 快 29%，42.1% 只出现在摘要里。摘要的「激活显存降到 1/5」和「重算的开销少了 90% 以上」都是序列并行和选择性重算一起的结果，1/5 相对的是只开张量并行（式 2）。
+      - **追问：重算能不能只做一部分、近似地做？** 2026 年的 2611.09614（2 位作者，只看了摘要）：摘要说，重算可能代价很高，对 Transformer 的线性层尤其如此；常见的近似计算要么带来在反向中累积的误差，要么没用上第一次前向的信息。摘要说，它利用第一次前向收集的信息，用贪心选择或随机 sketch 只重算最重要的那部分层组件，可以给出无偏的梯度估计。摘要说，用在 Llama-488M 的 FFN、attention 或两者上时，可以只重算三分之二的层组件，困惑度分别只增加 1.7%、1.2% 和 2.5%。
+  - id: actmem-compare
+    type: 对比
+    q: 对照本页「图示」一节，序列并行、选择性重算和 FlashAttention 各去掉了哪一部分激活？什么时候选哪个，什么时候干脆整层重算或 offload 到 CPU？
+    a: |
+      - **在图上看。** 默认 $s = 2048$、$t = 8$：分数和 softmax 那一段是 252 MB（什么都不开时 2.01 GB），每层 579 MB，是什么都不开的 20.2%，96 层 55.6 GB。开序列并行，LayerNorm 的输入从 101 MB 降到 12.6 MB，两个 dropout 的 mask 从 50.3 MB 降到 6.29 MB，每层 359 MB；只开选择性重算，分数那一段没了，每层 327 MB；两个都开是 107 MB，是什么都不开的 3.73%，96 层 10.3 GB。FlashAttention 去掉的是同一段，和选择性重算一起开时读数不变。把 $s$ 拖到 32768、$t$ 放回 1，分数那一段是 515 GB，占一层 529 GB 的大头；开 FlashAttention 以后每层 13.7 GB，是 2.59%，96 层 1.31 TB。$t = 8$ 时序列并行和选择性重算都开，每层还有 1.71 GB，96 层 164 GB。
+      - **序列并行。** 只切张量并行区以外的 $10sbh$，不多做计算；论文说 4 次 all-reduce 换成 4 次 all-gather 加 4 次 reduce-scatter，带宽一样；代价是反向时 attention 和 MLP 各多一次 all-gather，每层两次，把只存了本卡一段的第一个线性层的输入（LayerNorm 的输出）收齐，和计算重叠（§4.2.2 只写了 MLP 的那一次，attention 的那一次是本页按式 4 推的）。它只在已经开了张量并行时有用，$t = 1$ 时图里开不开一样。
+      - **选择性重算和 FlashAttention。** 都去掉和 $s^2$ 成正比的那一段，序列越长省得越多：$s = 32768$、$t = 1$ 时什么都不开的一层里 97.4% 是这一段（本页算的，515 GB 比 529 GB）。选择性重算在反向时用普通的 attention 把它算出来，FlashAttention 的反向在片上按块重算 $S$、$P$，本来就不存它（2205.14135 §3.1 说这可以看作一种选择性的梯度检查点）。按本页的账，用了 FlashAttention 以后，选择性重算就没有可省的了。
+      - **整层重算。** 这些都开了还放不下时，每层只存输入 $2sbh$，代价是多一遍前向，按 FLOPs 约多三分之一；也可以只对一部分层这样做、其余的层全存，在显存和计算之间取中间；2205.05198 §5 说这种做法在大模型上不好调，训 `MT-NLG` 时每张卡只有三层，能调的粒度太粗，所以它改成在每一层里挑着重算。
+      - **offload。** 不重算，把前向存的张量拷到 CPU 内存，反向时再拷回来，`torch` 2.12.0 和 2.15.0 有 `torch.autograd.graph.save_on_cpu`（`pin_memory` 默认是 `False`）。它在前向存张量时就拷到 CPU（`pin_memory=False` 时是同步的 `tensor.cpu()`），反向用到时才拷回来，不预取，也不另开 stream（`torch` 2.12.0 和 2.15.0 的源码）。要把拷贝藏在前向和反向的计算后面，得自己预取、放到另一个 stream 上，藏不住时就要等主机链路。
+      - **追问：主机链路的带宽还够把激活 offload 出去吗？** 2026 年的 2610.13003（3 位作者，只看了摘要）：摘要说，2015 年的 `Titan X` 上，PCIe 的带宽够在前向时把 `VGG-16` 的激活全部 offload 出去，现在不行了，从 `Titan X` 到 H100，训练的峰值吞吐涨了 141 倍，主机链路的带宽只涨了 3.9 倍，A100 上主机链路只能藏住它研究的 Transformer 模型 11% 到 38% 的激活的传输。摘要说，它把主机链路的时间当成预算，用一次 profile 过的迭代把前向的链路预算分给重算最贵的张量，剩下的缺口靠重算最便宜的张量补上。摘要说，在 A100 上对 `BERT-Large`、`GPT-2 XL` 和一个 Llama-7B 式的模型做的基于 trace 的模拟里，它用一半的激活显存保住了不限显存时 96% 到 100% 的吞吐，是最好的基线的 1.10 到 1.11 倍。
+  - id: actmem-handwrite
+    type: 手撕
+    q: 手撕：按 2205.05198 的账写出一层的激活字节数，再用 torch.utils.checkpoint 写一个分段重算的前向；怎样验证它和不重算时完全一样？
+    a: |
+      - **代码。**
+
+        ```python
+        import math
+        from torch.utils.checkpoint import checkpoint
+
+        def activation_bytes(s, b, h, a, t=1, sp=False, selective=False, flash=False):
+            sbh = s * b * h
+            d = t if sp else 1
+            return {
+                'score': 0 if selective or flash else 5 * a * s * s * b / t,
+                'attn': 2 * sbh / d + 8 * sbh / t,
+                'mlp': 2 * sbh / d + 16 * sbh / t,
+                'ln': 4 * sbh / d,
+                'mask': 2 * sbh / d,
+            }
+
+        def run(blocks, x):
+            for block in blocks:
+                x = block(x)
+            return x
+
+        def checkpointed(blocks, x, segments):
+            q, r = divmod(len(blocks), segments)
+            lo = 0
+            for k in [q + 1] * r + [q] * (segments - r):
+                x = checkpoint(run, list(blocks[lo:lo + k]), x, use_reentrant=False)
+                lo += k
+            return x
+
+        def best_segments(n):
+            k = math.isqrt(n)
+            return k + 1 if k * (k + 1) < n else k
+        ```
+
+      - **要点。** 每层的账按字节算：16 位的激活每个元素 2 字节，dropout 的 mask 1 字节。只开张量并行时 $10sbh$ 不除以 $t$，序列并行时也除；$5as^2b$ 总是除以 $t$。`checkpointed` 每段只存输入，段的大小最多差 1；`best_segments` 是让 $n/k + k$ 最小的 $k$。
+      - **易错。** 把字节数写成元素个数（漏乘 2，或把 mask 也按 2 字节算）；只开张量并行时把 $34sbh$ 全除以 $t$；不写 `use_reentrant=False`（`torch` 2.12.0 和 2.15.0 会按 `True` 跑，输入不要梯度时段里参数拿不到梯度）；关掉 `preserve_rng_state`，dropout 的 mask 和第一次不一样；把 $\sqrt n$ 往下取整当成最好的段数；以为整层重算的 $2sbh$ 就是峰值，忘了反向时正在重算的那一层的整套激活。
+      - **怎样验证。** 在 float64 的 CPU 上，同一个模型复制两份，一份直接跑、一份分段重算，每一步前把全局种子设成一样，块里放 dropout，用 Adam 训练 5 步：每一步的 loss、梯度和走完一步的参数都逐位相等（`torch.equal`，实测差 0），反向以后全局的随机数状态也一样；`preserve_rng_state=False` 时梯度就不一样了。forward pre-hook 数到每个块在前向时进一次、反向以后是两次。外面套一个 saved-tensor hook，分段重算的前向只看到每段的输入。
+papers:
+  - { title: "Training Deep Nets with Sublinear Memory Cost", arxiv: "1604.06174", year: 2016 }
+  - { title: "Reducing Activation Recomputation in Large Transformer Models", arxiv: "2205.05198", year: 2022 }
+  - { title: "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness", arxiv: "2205.14135", year: 2022 }
+  - { title: "Flattening Every Memory Peak in Long-Context Mixture-of-Experts Training", arxiv: "2609.14306", year: 2026 }
+  - { title: "SlackSwap: Bandwidth-Aware Activation Swapping and Recomputation for Memory-Efficient DNN Training", arxiv: "2610.13003", year: 2026 }
+  - { title: "Know What You Need: Efficient Activation Checkpointing", arxiv: "2611.09614", year: 2026 }
+related: [zero-fsdp, tensor-parallel, mlp-backprop, flash-attention]
+reviewed: false
+updated: 2026-12-22
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import ActMemExplorer from '@/components/viz/ActMemExplorer';
+
+## 直觉
+
+反向传播要用前向的中间结果：线性层要它的输入，GeLU 要它的输入，softmax 要它的输出。这些张量从前向算出来一直存到反向用完，这就是激活显存。<mark>它和 micro-batch、层数成正比，大部分项和序列长度成正比，attention 里还有一段和序列长度的平方成正比；模型状态切开以后，序列一长它常常是一张卡上最大的一块。</mark>
+
+2205.05198 把一层 Transformer 存下的激活逐项记账，按 16 位存是 $sbh(34 + 5as/h)$ 字节。GPT-3 175B 在序列长度 2048 时 $5as/h = 80$，那一段（softmax 的输出、它的 dropout mask 和 dropout 的输出）比一层其余各项加起来还大。张量并行把块里的激活切成 $1/t$，但 LayerNorm 和 dropout 那一部分每张卡还是存一份完整的；序列并行沿序列把这一部分也切开。
+
+剩下的办法是不存、反向时再算一遍。选择性重算只重算和 $s^2$ 成正比的那一段：它占的显存多，要的计算少（论文说 GPT-3 175B 在序列长度 2048 时重算它只多约 2.7% 的 FLOPs）。整层重算每层只存输入，反向时把整层的前向重做一遍，按 FLOPs 约多三分之一。1604.06174 把 $n$ 层分成约 $\sqrt n$ 段，只存每段的输入，显存降到 $O(\sqrt n)$，只多做一遍前向。FlashAttention 在反向时按块重算 attention 的分数，本来就不存这一段。不想重算时，也可以把激活 offload 到 CPU 内存，反向时再拷回来，代价是主机链路的带宽。
+
+模型状态（参数、梯度、优化器状态）怎样切到多张卡上，见「ZeRO-1/2/3 与 FSDP」那一页。张量并行怎样把块里的激活切成 $1/t$、序列并行多了哪些通信，见「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页。反向传播为什么要存中间结果，见「MLP 反向传播」那一页。FlashAttention 怎样分块、在反向时重算，见「FlashAttention 1/2/3：分块、online softmax 与 split-KV」那一页。MFU 怎样算，见「参数量与 FLOPs（6ND）」那一页。
+
+## 图示
+
+<ActMemExplorer client:visible />
+
+两根横条用同一个比例尺：上面是「什么都不开」（$t = 1$），下面是当前设置，每根从左往右是分数和 softmax、attention 的线性部分、MLP、LayerNorm 的输入、两个 dropout 的 mask，条的右边是一层的合计。默认 $s = 2048$、$t = 8$ 是论文表 2 只开张量并行的那一行：分数和 softmax 只剩 252 MB，LayerNorm 的输入和两个 mask 不变，每层 579 MB，是什么都不开的 20.2%。开序列并行，每层 359 MB；再开选择性重算，每层 107 MB，96 层 10.3 GB。把 $s$ 拖到 32768、$t$ 放回 1，上面那根条几乎全是分数和 softmax（515 GB），开 FlashAttention 以后每层只剩 13.7 GB。
+
+<Callout type="warn">
+
+图是示意：按 2205.05198 v1 §4.1 的账算一层 Transformer 存下的激活，GPT-3 175B 的形状，micro-batch 为 1，激活按 16 位存，dropout 的 mask 每个元素 1 字节，MB、GB、TB 按 10 进制；读数按这些设定精确算出，取三位有效数字。只算 Transformer 层里的激活，不算嵌入、输出层和流水线在途的 micro-batch。FlashAttention 去掉分数和 softmax 那一段是本页推的，不算它每行存的 softmax 统计量。整层重算每层只存输入，不在图里。
+
+</Callout>
+
+## 推导
+
+**记号。** $s$ 是序列长度，$b$ 是 micro-batch 的大小（序列条数），$h$ 是隐藏维度，$a$ 是 attention 的头数，$L$ 是层数，$t$ 是张量并行度（2205.05198 的写法；「参数量与 FLOPs（6ND）」那一页把隐藏维度记作 $d$、头数记作 $H$，$N$ 是参数量、$T$ 是上下文长度；「ZeRO-1/2/3 与 FSDP」那一页的 $N$ 是卡数、$\Psi$ 是参数量）。$p$ 是流水线的级数，$m$ 是交错的调度的交错级数（论文的 interleaving stages），$v$ 是词表大小，$B$ 只出现在论文附录 A 的 FLOPs 式子里，论文说它和 $b$ 一样是 micro-batch 的大小（本页只用这些式子的比值，$B$ 约掉了）。「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页的 $B$ 是一步的 batch 大小。$Q$、$K$、$V$ 是 attention 的三个投影，$S = QK^\top$ 是分数，$P = \operatorname{softmax}(S)$（2205.14135 把序列长度记作 $N$）。$n$ 是 1604.06174 里网络的层数（本页的解法里是块数），$k$ 是分成的段数，$g(n)$ 是它递归分段时的显存。「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页的 $V$ 是词表的大小、$B$ 是 MLP 的第二个矩阵、$m$ 是一个位置上 logit 的最大值。「ZeRO-1/2/3 与 FSDP」那一页的 $k$ 是 `reshard_after_forward` 重新切到的小组的卡数。「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的 $g$ 是每个节点的卡数。字节数按 16 位的激活每个元素 2 字节、dropout 的 mask 每个元素 1 字节算，GB 是 $10^9$ 字节。
+
+**一层的账。** 2205.05198 v1 §4.1 逐项列了一层要为反向存的张量（字节）。
+
+- attention 共 $11sbh + 5as^2b$。$Q$、$K$、$V$ 共用的输入 $2sbh$，$QK^\top$ 要的 $Q$ 和 $K$ 共 $4sbh$，softmax 的输出 $2as^2b$，它的 dropout mask $as^2b$，乘 $V$ 时要的 dropout 的输出和 $V$ 共 $2as^2b + 2sbh$，输出投影的输入 $2sbh$，最后的 dropout 的 mask $sbh$。
+- MLP 共 $19sbh$。两个线性层的输入 $2sbh$ 和 $8sbh$，GeLU 的输入 $8sbh$，dropout 的 mask $sbh$。
+- 两个 LayerNorm 的输入共 $2\times2sbh = 4sbh$。
+
+合计是式 1：
+
+$$
+\text{每层} = sbh\Big(34 + \frac{5as}{h}\Big)
+$$
+
+本页的图把两个 dropout 的 mask（$2sbh$）单独算一段，attention 的线性部分就是 $10sbh$、MLP 是 $18sbh$。
+
+**张量并行和序列并行。** 张量并行把 attention 和 MLP 块里的激活按头、按 $4h$ 那一维切成 $1/t$（$Q$、$K$、$V$，输出投影的输入，GeLU 和第二个线性层的输入，共 $24sbh$，还有 $5as^2b$）；块的输入（$Q$、$K$、$V$ 共用的输入和第一个线性层的输入）、LayerNorm 的输入和两个 dropout 的 mask 共 $10sbh$，每张卡存一份完整的（式 2）。序列并行把这 $10sbh$ 沿序列切开（式 4）：
+
+$$
+\begin{aligned}
+\text{只开张量并行} &= sbh\Big(10 + \frac{24}{t} + \frac{5as}{ht}\Big) \\
+\text{加序列并行} &= \frac{sbh}{t}\Big(34 + \frac{5as}{h}\Big)
+\end{aligned}
+$$
+
+一次前向加反向里 4 次 all-reduce 换成 4 次 reduce-scatter 和 4 次 all-gather，论文说带宽一样，所以这几次不多通信。另外，序列并行时块的输入每张卡只存 $1/t$，反向时 attention 和 MLP 各要再 all-gather 一次，每层两次，论文让它和计算重叠（§4.2.2 只写了 MLP 的那一次，attention 的那一次是本页按式 4 推的，`Megatron-LM` 的 `ColumnParallelLinear` 在序列并行时也是只存本卡那段输入、反向再 all-gather）。
+
+**选择性重算。** 不存 $5as^2b$ 那一段，反向时从存着的 $Q$、$K$、$V$ 重算：
+
+$$
+\begin{aligned}
+\text{张量并行加选择性重算} &= sbh\Big(10 + \frac{24}{t}\Big) \\
+\text{再加序列并行} &= \frac{34sbh}{t}
+\end{aligned}
+$$
+
+GPT-3 175B 在 $s = 2048$ 时 $5as/h = 80$，不开张量并行或开了序列并行时省下 $80/114 = 70.2\%$；只开张量并行、$t = 8$ 时 $10sbh$ 不除以 $t$，省下 $10/23 = 43.5\%$（本页算的）。最后一行和头数无关、和 $s$ 成正比（式 6 乘上层数）。FlashAttention 存着输出和每行的 softmax 统计量，反向时从 $Q$、$K$、$V$ 的块在片上重算 $S$、$P$，dropout 的 mask 由随机数生成器的状态重新生成（2205.14135 §3.1、附录 B.4），所以它也不存这一段，只多存每行的统计量（本页推的）。
+
+**整层重算和 $\sqrt n$ 分段。** 每层只存输入时一层是 $2sbh$，$L$ 层是 $2sbhL$（论文说每张卡只存 $1/t$ 时是 $2sbhL/t$，但每层要多一次 all-gather，它没有这样做）。1604.06174 把 $n$ 层分成 $k$ 段，存 $k$ 个段的输入，反向时一次重算一段的 $n/k$ 层（式 1）：
+
+$$
+\begin{aligned}
+\text{显存} &= O\Big(\frac nk\Big) + O(k) \\
+&= O(2\sqrt n)\quad (k = \sqrt n)
+\end{aligned}
+$$
+
+按「一个块存下的激活」为单位记成 $n/k + k$，$k$ 换成 $k + 1$ 时变化是
+
+$$
+\begin{aligned}
+&\Big(\frac{n}{k + 1} + k + 1\Big) - \Big(\frac nk + k\Big) \\
+&\quad = 1 - \frac{n}{k(k + 1)}
+\end{aligned}
+$$
+
+所以最好的整数 $k$ 是满足 $k(k + 1)\ge n$ 的最小的；$(k - \tfrac12)^2 < n$ 和 $(k + \tfrac12)^2 > n$ 夹出来，它就是 $\sqrt n$ 四舍五入（本页推的）。递归地分下去（§4.4）：
+
+$$
+g(n) = k + g\Big(\frac{n}{k + 1}\Big) = k\log_{k+1}n
+$$
+
+**流水线。** 1F1B 的调度里第一级要存 $p$ 个 micro-batch 的激活，每级 $L/p$ 层，所以是 $L$ 层的量，和 $p$ 无关；交错的调度要存 $L(1 + (p - 1)/(pm))$ 层的量（§4.2.3）。
+
+**FLOPs。** 论文式 7 的模型 FLOPs 是 $72BLsh^2(1 + s/6h + v/12hL)$（论文说 $B$ 是 micro-batch 的大小，前向占 1/3）。整层重算多做一遍前向，
+
+$$
+\begin{aligned}
+\frac{\text{HFU}}{\text{MFU}} &= 1 + \frac13\cdot\frac{1 + s/6h}{1 + s/6h + v/12hL} \\
+&\approx \frac43
+\end{aligned}
+$$
+
+（本页推的，GPT-3 是 1.332）。论文的方法（序列并行加选择性重算）是 $1 + s/6h$（§6.3）。
+
+## 手撕
+
+PyTorch（CPU），本页的手撕题。`activation_bytes` 按 2205.05198 的账给出一层的五项字节数，`segment_sizes` 把 $n$ 个块分成大小最多差 1 的段，`checkpointed` 每段用 `torch.utils.checkpoint.checkpoint(..., use_reentrant=False)` 包起来，`best_segments` 是让 $n/k + k$ 最小的段数。守卫用到文件开头的 `_check_shape`、`_check_switches`、`_check_segments` 和 `_check_pos_int`（$s$、$b$、$h$、$a$、$t$ 和块数是正整数，三个开关只收 `True`、`False`，段数是 $[1, n]$ 里的整数），`checkpointed` 一段一段地调 `_run`。文件后面还有 `chen_cost`（$n/k + k$，精确的分数）、`full_recompute_bytes`（$2sbh$）和图的孪生 `figure_*`，测试用它们核对推导和图；只用 `torch`、`math` 和标准库的 `numbers`、`decimal`、`fractions`。
+
+<AnnotatedCode src="distributed/activation_recompute.py" region="main" />
+
+测试（`solutions/distributed/test_activation_recompute.py`，在 `torch` 2.12.0 和 2.15.0 上跑过）核对：五项加起来是表 2 的六行（式 1、2、4、6 和整层重算的 $2sbh$），四种形状、六种 $t$ 按精确的分数比，$t = 3$ 时差不到 $2\times10^{-16}$ 的相对误差；$t = 1$ 时序列并行开不开一样，FlashAttention 和选择性重算一起开也只去掉一次；GPT-3 的 0.856、2.013、2.869、0.579、0.359、0.327、0.107 GB，选择性重算省下的 70.2%（`MT-NLG` 是 65.3%），只开张量并行是两个都开的 5.41 倍，计算题的 124 层、五个读数、每张卡 43.75 GB 的模型状态和约 57 GB 的合计，对比题的 97.4%，HFU/MFU 的 1.332，表 5 的吞吐提升和 MFU 乘 $1 + s/6h$ 约是 HFU；分段重算的前向只存每段的输入，每个块的 forward 在反向以后进了两次，`early_stop` 默认 `True` 时段里最后一块的 forward hook 只触发一次，`checkpoint_sequential` 的最后一段不重算；float64 下 6 个块分成 1、2、4、6 段、有没有 dropout，Adam 训练 5 步的 loss、梯度、参数都和不重算时逐位相等，全局的随机数状态也一样，`preserve_rng_state=False` 时梯度不一样；`use_reentrant` 不写时警告、输入不要梯度时输出也不要梯度；`save_on_cpu` 不改梯度；$n = 1$ 到 400 时枚举所有段数，`best_segments` 是 $n/k + k$ 最小处里最小的 $k$、就是 $\sqrt n$ 四舍五入（$n = 7$、11、12 的取整方向）；守卫的两侧，不改调用者的输入和模型；`torch` 的默认值只用 `inspect` 读（`use_reentrant`、`early_stop`、`determinism_check`、`pin_memory` 读签名，`preserve_rng_state` 在 2.15.0 的签名里、在 2.12.0 里读 `inspect.getsource` 的那一行）；图的孪生和 `src/lib/act-memory.ts` 的读数在全部 96 种设定上逐个对上，守卫和错误信息一样，读数离四舍五入的中点都在末位的 0.002 以外。
