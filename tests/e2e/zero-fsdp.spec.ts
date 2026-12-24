@@ -160,8 +160,8 @@ test('推导 opens with the notation: Ψ and N against the other pages, K, A, β
     await expect(note, t).toContainText(t);
   for (const s of ['\\Psi', 'N_d', 'K = 12', '10^9', '(N-1)/N', '\\alpha', '\\beta', 'M', '\\nabla W', 'O(\\sqrt n)']) await tex(note, s);
   // 每个定义跟着它的符号：符号按出现的顺序，定义的话也按这个顺序
-  await expect(note.locator(ANN)).toHaveText(['\\Psi', 'N', 'N', 'N', 'N_d', 'K', 'K = 12', '10^9', '\\Psi', '(N-1)/N', 'A', '\\alpha', '\\beta', 'M', '\\beta', 'k', 'n', 'W', '\\nabla W', 'N', 'r', 's', 'j', 'k', 'k', 's', 'O(\\sqrt n)', 'n', 's', 'A', 'j', 'n = sb', 's', 'k', 'K', 'K', 's', 'N', 'N_{\\text{DP}}', 'W', 'N', 's', 'j', 'k', '\\beta']);
-  expect(inOrder((await note.textContent()) ?? '', ['是模型的参数个数', '是每个参数的优化器状态占的字节数', '每步通信量按每张卡发出的元素个数算（收到的一样多），以', '是一个 optimizer step 里累积的 micro-batch 数', '是每发一条消息的固定开销', '是每个元素的传输时间', '是 recursive doubling 的步号', '是一层的参数分片和梯度分片', '卡数写作 n（就是', '是卡的编号', '是 ring 的第几轮', '是分片的编号', '是 forward 以后重新切到的小组的卡数', '是每个 token 选的 expert 数', '表示序列长度', '是层数', '是序列长度', '是 MLP 的第一个矩阵', '是词的编号', '也是序列长度', '是分成的段数'])).toBe(true);
+  await expect(note.locator(ANN)).toHaveText(['\\Psi', 'N', 'N', 'N', 'N_d', 'K', 'K = 12', '10^9', '\\Psi', '(N-1)/N', 'A', '\\alpha', '\\beta', 'M', '\\beta', 'k', 'n', 'W', '\\nabla W', 'W', '\\nabla W', 'N', 'r', 's', 'j', 'k', 'k', 's', 'O(\\sqrt n)', 'n', 's', 'A', 'j', 'n = sb', 's', 'k', 'K', 'K', 's', 'N', 'N_{\\text{DP}}', 'W', 'N', 's', 'j', 'k', '\\beta']);
+  expect(inOrder((await note.textContent()) ?? '', ['是模型的参数个数', '是每个参数的优化器状态占的字节数', '每步通信量按每张卡发出的元素个数算（收到的一样多），以', '是一个 optimizer step 里累积的 micro-batch 数', '是每发一条消息的固定开销', '是每个元素的传输时间', '是 recursive doubling 的步号', '是一层的参数分片和梯度分片', '是一个线性层的整个权重和它的梯度', '卡数写作 n（就是', '是卡的编号', '是 ring 的第几轮', '是分片的编号', '是 forward 以后重新切到的小组的卡数', '是每个 token 选的 expert 数', '表示序列长度', '是层数', '是序列长度', '是 MLP 的第一个矩阵', '是词的编号', '也是序列长度', '是分成的段数'])).toBe(true);
 });
 
 test('the 对比 question reads the four panels, the table and the stepper, and says when 3AΨ holds', async ({ page }) => {

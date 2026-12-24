@@ -322,14 +322,15 @@ test('the figure fits, the axis carries its labels, and no label leaves the boar
   await expectFiguresFit(page);
 });
 
-test('shampoo-soap, zero-fsdp and qlora list it as related both ways and point here, and it is the sixth page of the module', async ({ page }) => {
+test('shampoo-soap, zero-fsdp, qlora and fp8-training list it as related both ways and point here, and it is the sixth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['shampoo-soap', 'zero-fsdp', 'qlora']);
+  expect(related).toEqual(['shampoo-soap', 'zero-fsdp', 'qlora', 'fp8-training']);
   const CASES = [
     ['optimization/shampoo-soap/', '.prose', `Adafactor 和别的优化器每个参数各占几个字节、怎样把状态压到 8 bit，见${TITLE}。`],
     ['distributed/zero-fsdp/', '.prose', `换成别的优化器、或把状态压到 8 bit 时这笔账怎么变，见${TITLE}。`],
     ['sft-peft/qlora/', '#interview', `优化器状态本身有多大、怎样把它压到 8 bit 或只在低秩子空间里存，见${TITLE}。`],
+    ['distributed/fp8-training/', '.prose', `优化器状态和主参数各占几个字节，见${TITLE}。`],
   ] as const;
   for (const [p, where, text] of CASES) {
     await page.goto(p);

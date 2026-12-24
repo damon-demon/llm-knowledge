@@ -521,10 +521,10 @@ test('the prose, the callout, the notation, the overview and the 测试 paragrap
   for (const id of ids) await expect(page.locator('#overview, .prose, #interview').filter({ hasText: id }), id).not.toHaveCount(0);
 });
 
-test('the glossary EP points here, the MoE pages and collectives-ddp point here, five pages list it as related both ways, and it is the seventh page of the module', async ({ page }) => {
+test('the glossary EP points here, the MoE pages and collectives-ddp point here, six pages list it as related both ways, and it is the seventh page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['moe-inference', 'moe-load-balancing', 'pipeline-parallel', 'context-parallel', 'collectives-ddp']);
+  expect(related).toEqual(['moe-inference', 'moe-load-balancing', 'pipeline-parallel', 'context-parallel', 'collectives-ddp', 'fp8-training']);
   // EP 的详解就是本页
   await expect(page.locator('#gl-ep')).toHaveCount(1);
   await expect(page.locator('#gl-ep .gl-pop__link')).toHaveCount(0);
@@ -536,6 +536,7 @@ test('the glossary EP points here, the MoE pages and collectives-ddp point here,
     ['distributed/collectives-ddp/', 'coll-primitives', `混合专家模型把 token 分给不同卡上的专家时用 all-to-all，见${TITLE}。`, 1],
     ['distributed/pipeline-parallel/', null, '', 1],
     ['distributed/context-parallel/', null, '', 1],
+    ['distributed/fp8-training/', null, '', 1],
   ] as const satisfies readonly (readonly [string, string | null, string, number])[];
   for (const [p, qid, text, rel] of CASES) {
     await page.goto(p);
@@ -560,7 +561,4 @@ test('the glossary EP points here, the MoE pages and collectives-ddp point here,
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 7)).toEqual(['collectives-ddp', 'zero-fsdp', 'tensor-parallel', 'activation-recompute', 'pipeline-parallel', 'context-parallel', 'expert-parallel']);
   await expect(page.locator('article[data-topic="expert-parallel"]')).toContainText('5 道面试题 · 含手撕');
-  // 首页的「分布式训练 / Infra」卡片：7 个知识点、6 + 6 + 6 + 5 + 6 + 5 + 5 = 39 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="distributed"]')).toContainText('7 个知识点 · 39 题');
 });

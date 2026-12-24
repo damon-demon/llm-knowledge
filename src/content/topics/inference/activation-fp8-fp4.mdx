@@ -126,8 +126,8 @@ questions:
 
       **SageAttention3（2505.11594）。** Blackwell 上 $QK^\top$ 和 $\tilde PV$ 都用 NVFP4（每 16 个值一个 `E4M3` 的 scale）；论文选它而不用 MXFP4，因为 attention 里 NVFP4 准得多。`RTX 5090` 上每秒约 1038 万亿次运算，FlashAttention-2 是 214，约 4.85 倍（论文写约 5 倍）。它还做了 8 位的训练用 attention，微调时和 BF16 一样，预训练时收敛变慢。
 
-      **FP4 训练。** 2509.25149（Nvidia）用 NVFP4 预训练 120 亿参数的 Mamba 和 Transformer 混合模型、10 万亿 token，损失和下游任务接近 FP8 的基线。它的配方：约 16% 的线性层留在 BF16（大多在网络的最后）；只对 wgrad 矩阵乘的输入做 16 × 16 的随机 Hadamard 变换；权重按 16 × 16 的二维块定 scale，前向和反向用同一份量化的权重；梯度用随机舍入，权重和激活用就近舍入。8B 的模型、1 万亿 token 时，MXFP4 要多训 36% 的 token 才赶上 NVFP4 的损失。论文只讲方法，没有测训练的速度。2502.20586 用 MXFP4 训练时只在反向传播里用（前向是 BF16），靠随机舍入得到无偏的梯度、随机 Hadamard 变换压住方差；它当时没有 FP4 的硬件，报的反向传播加速（比 FP8 快 30% 以上）是估的，在一张 A100 上、`Llama-2-70B` 的一个 decoder 层（Hugging Face 的实现，batch 4、每条 4K 个 token）里用 INT4 的 kernel 代替 MXFP4、INT8 的 kernel 代替 FP8。RL 的 rollout 用 FP8 或 FP4、训练用 BF16 时，两边给同一个 token 的概率差得更多，见「训推不一致与修正」那一页。
-related: [weight-quantization, flash-attention, train-inference-mismatch]
+      **FP4 训练。** 2509.25149（Nvidia）用 NVFP4 预训练 120 亿参数的 Mamba 和 Transformer 混合模型、10 万亿 token，损失和下游任务接近 FP8 的基线。它的配方：约 16% 的线性层留在 BF16（大多在网络的最后）；只对 wgrad 矩阵乘的输入做 16 × 16 的随机 Hadamard 变换；权重按 16 × 16 的二维块定 scale，前向和反向用同一份量化的权重；梯度用随机舍入，权重和激活用就近舍入。8B 的模型、1 万亿 token 时，MXFP4 要多训 36% 的 token 才赶上 NVFP4 的损失。论文只讲方法，没有测训练的速度。2502.20586 用 MXFP4 训练时只在反向传播里用（前向是 BF16），靠随机舍入得到无偏的梯度、随机 Hadamard 变换压住方差；它当时没有 FP4 的硬件，报的反向传播加速（比 FP8 快 30% 以上）是估的，在一张 A100 上、`Llama-2-70B` 的一个 decoder 层（Hugging Face 的实现，batch 4、每条 4K 个 token）里用 INT4 的 kernel 代替 MXFP4、INT8 的 kernel 代替 FP8。RL 的 rollout 用 FP8 或 FP4、训练用 BF16 时，两边给同一个 token 的概率差得更多，见「训推不一致与修正」那一页。预训练里 FP8、FP4 怎样定 scale、哪些矩阵乘用低精度、什么留在高精度，见「FP8 与 FP4 训练：缩放粒度、DeepSeek-V3 的配方与 MXFP8 / NVFP4」那一页。
+related: [weight-quantization, flash-attention, train-inference-mismatch, fp8-training]
 papers:
   - { title: "NVIDIA Hopper Architecture In-Depth", url: "https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/", year: 2022 }
   - { title: "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale", arxiv: "2208.07339", year: 2022 }

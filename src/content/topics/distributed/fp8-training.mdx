@@ -1,0 +1,199 @@
+---
+title: FP8 与 FP4 训练：缩放粒度、DeepSeek-V3 的配方与 MXFP8 / NVFP4
+module: distributed
+order: 8
+summary: DeepSeek-V3 的 FP8 训练把线性层的三个矩阵乘（前向、对输入的梯度、对权重的梯度）的输入换成 8 位浮点，乘出来的结果用 BF16 或 FP32 存，embedding、输出头、归一化、attention 和主参数、梯度、优化器状态留在高精度。4 位指数、3 位尾数的 FP8 最大只有 448，转换前要乘一个 scale 把一块值放进它的范围；整个张量一个 scale 时，一个离群值就把同一张量里的小值挤成 0 或只剩很少的有效位。DeepSeek-V3 给激活每个 token 每 128 个通道一个 scale，给权重每 128 × 128 一个，所有张量都用 4 位指数的格式，在线算每块的最大值，每 128 个元素把 Tensor Core 的部分和提升到 FP32 累加，同时乘上两边的 scale；MXFP8 每 32 个值共用一个 2 的幂。delayed scaling 用前几步的最大值定这一步的 scale，最大值突然变大时这一步会被截掉。FP4 训练的块更小，还要留一部分层在 BF16、对权重梯度的输入做 Hadamard 变换、梯度随机舍入；损失和 BF16 对得上，也不说明学到的东西一样多。
+keyPoints:
+  - '三个矩阵乘（2412.19437 v2 §3.3.1）：前向 $Y = XW$、对输入的梯度 $\nabla X = \nabla Y\,W^\top$、对权重的梯度 $\nabla W = X^\top\nabla Y$ 都用 FP8 的输入，输出是 BF16 或 FP32；embedding、输出头、MoE 的门控、归一化和 attention 留在原来的精度，主参数和梯度存 FP32，AdamW 的两个矩存 BF16（§3.3.3）。'
+  - 'scale：`E4M3` 最大 448，一块的 scale 是 $\gamma = \mathrm{amax}/448$，$\hat x = \gamma\cdot\mathrm{e4m3}(x/\gamma)$；$\lvert x\rvert \le 2^{-10}\gamma$ 的值变成 0，$\lvert x\rvert < 2^{-6}\gamma$ 的只剩次正规数的精度（本页推的）。整个张量一个 scale 时，一个离群值把它们都拖下去。'
+  - '粒度（2412.19437 v2 §3.3.2）：激活每个 token 每 128 个通道一个 scale（1×128），权重每 128 × 128 一个，所有张量都用 `E4M3`，在线算每块的 amax；scale 沿内维变，标准的 FP8 矩阵乘不直接支持，DeepSeek-V3 每 $N_C = 128$ 个元素把部分和提升到 FP32 累加时乘上。MXFP8 每 32 个值一个 2 的幂（`E8M0`），2506.08027 v2 把 amax/448 向上取。'
+  - 'delayed scaling：Transformer Engine 2.21 的 `DelayedScaling` 默认用前面最多 1,024 步 amax 的最大值定这一步的 scale。amax 突然变大时，这一步大的值被截到 448，之后窗口里的这些步小的值又被挤成 0（本页推的）；2409.12517 v2 §2 说它容易受离群值影响。'
+  - 'FP4：NVFP4 每 16 个值一个 `E4M3` 的 scale，2509.25149 v2 在 12B 参数的混合 Mamba-Transformer 上训了 10 万亿 token，稳定阶段损失和 FP8 的相对误差低于 1%，要留约 15% 的线性层在高精度、对 Wgrad 的输入做 Hadamard 变换、梯度随机舍入；2605.09825 v4 用 MXFP4 从头训练 Llama 3.1-8B，说量化 Wgrad 是收敛变差的主要原因。'
+stats:
+  - { value: "448", label: "4 位指数、3 位尾数的 FP8 最大的有限值（2209.05433 v2 表 1）；scale 取 amax/448，把一块里最大的值放到这里" }
+  - { value: "1×128 / 128×128", label: "DeepSeek-V3 的激活、权重每多少个值一个 scale（2412.19437 v2 §3.3.2）" }
+  - { value: "< 0.25%", label: "DeepSeek-V3 的 FP8 训练和 BF16 比，损失的相对误差（约 16B 参数、1.33T token 和 230B、0.9T 两个消融模型，2412.19437 v2 附录 B.1）" }
+questions:
+  - id: fp8t-gemms
+    type: 概念
+    q: FP8 训练里一个线性层的三个矩阵乘是什么，各用什么格式？哪些部分留在 BF16 或 FP32，为什么？H800 上 FP8 矩阵乘的累加精度不够，DeepSeek-V3 怎么办？
+    a: |
+      - **三个矩阵乘。** 前向 $Y = XW$（Fprop），对输入的梯度 $\nabla X = \nabla Y\,W^\top$（Dgrad），对权重的梯度 $\nabla W = X^\top\nabla Y$（Wgrad）。2412.19437 v2 §3.3.1 说 DeepSeek-V3 这三个都用 FP8，输入是 FP8 的张量，输出是 BF16 或 FP32，理论上比 BF16 快一倍；Wgrad 也用 FP8，激活就能按 FP8 存着留给反向。
+      - **格式。** `E4M3`（最大 448，最小的次正规数 $2^{-9}$）精度高，`E5M2`（最大 57,344，最小的次正规数 $2^{-16}$）范围大（2209.05433 v2 表 1）。2209.05433 v2 §3 建议权重和激活用 `E4M3`、梯度用 `E5M2`；Transformer Engine 2.21 的 `Format.HYBRID` 就是前向 `E4M3`、反向 `E5M2`。DeepSeek-V3 所有张量都用 `E4M3`（§3.3.2），说靠的是细粒度的 scale，一小组值共用指数位；2506.08027 v2 §3.2.2 的 MXFP8 也一样，8B 的模型训 1 万亿 token 时激活的梯度用 `E5M2` 困惑度明显变差，843M 的模型上两种差不多。DeepSeek-V3 的例外是 attention 之后那个线性层的输入，按自定义的 `E5M6` 存，scale 取 2 的幂（§3.3.3）；§3.3.3 说这些激活反向时要从 1×128 转成 128×1 的分组，2 的幂的 scale 让这一步不多出量化误差，MoE 里 dispatch 之前量化成 FP8 的激活也取 2 的幂的 scale。
+      - **留在高精度。** §3.3.1 列出 embedding、输出头、MoE 的门控、归一化和 attention 算子，说这样训练才稳定；主参数、权重的梯度和优化器状态也用更高的精度，§3.3.3 说 AdamW 的两个矩用 BF16，主参数和用来累积 batch 的梯度留在 FP32。2506.08027 v2 §3.2.1 只把带权重的矩阵乘（`QKV`、输出投影和 FFN）换成 MXFP8，attention 里的两个批量矩阵乘、softmax、激活函数、残差加、输入 embedding 和最后的输出投影都留在高精度。§3.3.1 说其中有的算子对低精度敏感，有的算量小、留在高精度几乎不增加开销；attention 里的两个批量矩阵乘每个 token 的算量随序列长度增长，序列长时并不小（本页的读法），2505.20524 v2 §5.2 说序列长时吞吐卡在 attention 的点积上。2505.20524 v2 改了模型结构，让 Transformer 块里所有矩阵乘的前向、反向都用 FP8，8B 的模型上吞吐比 BF16 最多高 43%。
+      - **状态和通信。** 2310.18313 v2（`FP8-LM`）把梯度和它的 all-reduce 也换成 FP8（§2.1），一阶矩用 FP8、二阶矩用 FP16，主参数用带 scale 的 FP16，连同 FP8 的梯度每个参数 6 字节，常规的是 16 字节（§2.2）；2409.12517 v2 §5.2 两个矩都用 FP8（一阶 `E4M3`，二阶 `E5M2`）。DeepSeek-V3 的 dispatch 用 FP8、combine 留在 BF16（§3.3.3），每份的字节数见「专家并行与 all-to-all：dispatch / combine、DeepEP 与训练时的负载」那一页。
+      - **累加。** §3.3.2 说 H800 上 FP8 矩阵乘的累加只保留约 14 位，比 FP32 低得多，内维越大越明显；两个随机矩阵、内维 4,096 的初步测试里最大相对误差接近 2%。DeepSeek-V3 每 $N_C = 128$ 个元素（4 个 `WGMMA`）把 Tensor Core 上的部分和拷到 CUDA core 的 FP32 寄存器里累加，两边的 scale 也在这时乘上。§3.5.2（v2）说 Tensor Core 把 32 个乘积按最大的指数对齐，每个只留最高的 14 位，这是 Hopper 的缺陷，以后的芯片要提高累加精度。
+      - **在线的 amax。** §3.3.2 说按张量缩放的框架用 delayed quantization，记着前几步的最大绝对值来推这一步的；DeepSeek-V3 在线算每个 1×128 和 128×128 块的 amax，再定 scale、量化。它的摘要说整个训练没有出现不可恢复的 loss spike，也没有回滚。
+      - **追问：attention 里的矩阵乘也能用 FP8 吗？** 2026 年的 2609.37852 v2（5 位作者，只看了摘要）：摘要说，FP8 的 attention 是完全 8 位训练剩下的障碍，前向、反向的不一致会产生过时的 delta，带着它的混合方案在 569M 参数时损失差得不多，1.67B 和 5.29B 时损失明显变大、下游变差。摘要说，它的 Delta-Matching 让 attention 核心的每个前向、反向矩阵乘都用块缩放的 FP8，不改结构，在试过的结构、规模和训练阶段上，损失和整体的下游表现与 BF16/FP32 混合精度相当。同年的 2611.03344（3 位作者，只看了摘要）：摘要说，它为 Blackwell 写了 MXFP8 和 NVFP4/FP8 混合两条训练路径的 attention 核，在各种因果、打包多篇文档的负载上，MXFP8 那条路径的前向加反向（含量化）的速度是每种负载上最快的基线的 1.10 到 1.40 倍（`B200`）和 1.06 到 1.42 倍（`B300`）。同年的 2609.33591 v3（3 位作者，只看了摘要）：摘要说，它用有限个网格值近似 softmax 里的指数，124M 参数、2.5B token 时，固定窗口校准加插值、4 个区间的设定最后比 softmax 高 0.007 nats。
+  - id: fp8t-scale-calc
+    type: 计算
+    q: $X$ 是 256 × 256 的激活（示意），每个 token 每 32 个通道里第一个是 2、其余是 0.01，只有 token 0 的第 20 个通道是离群值 2,000。分别按逐张量、1×128、128×128 和 MXFP8（每个 token 每 32 个通道一个，scale 是 amax/448 向上取到的 2 的幂）定 scale，转成 `E4M3` 再还原：各有几个 scale，几个值和离群值共用一个 scale？和离群值同一块的 0.01、2 和离群值本身变成多少？别的块里的 0.01 呢？每个值摊多少 bit 的 scale？
+    a: |
+      - **scale。** 逐张量 1 个，$\gamma = 2000/448 \approx 4.46$，65,536 个值都用它。1×128 有 512 个，离群值那一块（token 0 的通道 0 到 127）的是 4.46，管 128 个值，别的都是 $2/448 \approx 0.00446$。128×128 有 4 个，离群值那一块管 16,384 个值。MXFP8 有 2,048 个，离群值那一组的 4.46 向上取到 8，只管 32 个值；别的组 $2/448$ 向上取到 $2^{-7} = 0.0078125$。
+      - **和离群值同一块。** 0.01 除以 4.46 是 0.00224，比最小的正规数 $2^{-6}$ 小，落在间隔 $2^{-9}$ 的次正规数上，取 $2^{-9}$，还原成 $2^{-9}\times4.46 = 0.00872$，小了 12.8%；绝对值不超过 $2^{-10}\gamma \approx 0.00436$ 的值会直接变成 0。2 除以 4.46 是 0.448，取 0.4375，还原成 1.95，小了 2.34%。离群值自己落在 448，原样还原。
+      - **MXFP8 的那一组。** scale 是 8：0.01 是 0.00125，取 $2^{-9}$，还原成 0.0156，大了 56.3%；离群值是 250，128 到 256 之间间隔 16，取 256，还原成 2,048，大了 2.40%；2 是 0.25，原样还原。scale 向上取，离群值除以它以后不会超过 448，代价是 scale 最多大一倍。
+      - **别的块。** scale 是 $2/448$ 时，0.01 是 2.24，取 2.25，还原成 0.0100，大了 0.446%；2 落在 448，原样还原。MXFP8 别的组 scale 是 $2^{-7}$，0.01 是 1.28，取 1.25，还原成 0.00977，小了 2.34%：和 1×128 差在 0.01 落在网格的什么地方，不是微缩放更差。
+      - **scale 的位数。** FP32 的 scale 摊到每个值上是 32/65,536 = 1/2048、32/128 = 1/4、32/16,384 = 1/512 bit；MXFP8 每 32 个值一个 8 位的 scale，每个值 1/4 bit，合计 8.25 bit。DeepSeek-V3 一个 7,168 维的 token 按 1×128 有 56 个 FP32 的 scale，224 字节；按 MXFP8 是 224 个 8 位的 scale，也是 224 字节（本页算的）。「专家并行与 all-to-all：dispatch / combine、DeepEP 与训练时的负载」那一页 FP8 dispatch 每份的 56 个缩放因子、224 字节和 1×128 的 FP32 scale 对得上（本页的读法）。
+      - **核对。** 这些数都由本页的测试用 `quant_fp8` 在这个矩阵上算出来比过。
+  - id: fp8t-compare
+    type: 对比
+    q: 对照本页「图示」一节，离群通道从 1 倍拉到 100,000 倍，四种粒度的平均误差和变成 0 的值各怎么变？从 100 倍起为什么是逐张量最差、128×128 次之、1×128 再次、微缩放最好？细的粒度代价在哪里，激活、权重和激活的梯度各该用哪种？
+    a: |
+      - **在图上看。** 图是示意（256 × 256 的合成激活，第 20 个通道乘上倍数）。1 倍时四种都在 2.24% 到 2.26%，就是 3 位尾数本身的舍入误差；1,000 倍（初值）时逐张量、1×128、128×128、微缩放依次是 3.27%、2.40%、2.75%、2.30%，变成 0 的有 325、51、162、16 个；100,000 倍时是 62.5%、13.2%、32.0%、5.70%，逐张量有 29,280 个值（44.9%）变成 0，微缩放只有 1,462 个（2.24%）。四种的 scale 依次是 1、512、4、2,048 个。
+      - **为什么是这个顺序。** 一个值的误差看它和谁共用 scale。逐张量时 65,280 个值都和离群通道共用；1×128 时每个 token 只有通道 0 到 127 这一块受连累，256 × 127 = 32,512 个；128×128 受连累的也是这 32,512 个，但一块的 scale 由 128 个 token 里最大的那个离群值定，比 1×128 每个 token 用自己的大；微缩放每个 token 只有通道 0 到 31 受连累，256 × 31 = 7,936 个（本页的读法）。
+      - **代价。** scale 越多越占地方（每个值 1/2048、1/4、1/512、1/4 bit）；更要紧的是矩阵乘。沿内维分组的 scale 不能在乘完以后一次乘上，标准的 FP8 矩阵乘不直接支持（2412.19437 v2 §3.3.2），DeepSeek-V3 在提升到 FP32 时一段一段地乘；逐张量只有一个 scale，最后乘一次就行。微缩放要硬件支持，2506.08027 v2 说 Blackwell 上 MXFP8 的吞吐是 BF16 的 2 倍。转置也要重新量化：2310.10537 v3 §3 说转换成 `MX` 格式和转置不能交换次序，2506.08027 v2 §3.2.1 每个张量存两份，分别沿行和列量化。
+      - **怎样选。** 激活的离群值集中在少数通道，用 1×128 或微缩放；权重的分布平稳，128×128 就够，转置以后还是同一组块，前向和反向能用同一份（本页的读法）。DeepSeek-V3 附录 B.2 说按块（128×128）量化激活的梯度时，一个约 16B 参数、训了约 300B token 的 MoE 发散了，它推测是因为激活的梯度在 token 之间很不均匀，离群值跟着 token 走，按块量化管不住；所以 DeepSeek-V3 把激活的梯度和激活一样按 1×128 量化（反向按 128×1）。
+  - id: fp8t-fp4
+    type: 开放
+    q: FP4 训练现在卡在哪里？NVFP4 和 MXFP4 的配方比 FP8 多做了什么？损失和 BF16 对得上，是不是就够了？
+    a: |
+      - **格式。** NVFP4 每 16 个值共用一个 `E4M3` 的 scale，整个张量再乘一个 FP32 的 scale（2509.25149 v2 §2）；MXFP4 每 32 个值共用一个 2 的幂。FP4 的 `E2M1` 只有 0 到 6 的 8 个非负值，格式本身见「激活量化与低精度格式：SmoothQuant、FP8、FP4 与 KV 量化」那一页。
+      - **NVFP4 的配方。** 2509.25149 v2 §4：约 15% 的线性层留在高精度，大多在网络的最后（12B 的模型留了 16%）；只对 Wgrad 的输入做 16 × 16 的随机 Hadamard 变换；权重按 16 × 16 的二维块定 scale；梯度用随机舍入，权重和激活用就近舍入。12B 参数的混合 Mamba-Transformer、10 万亿 token，和 FP8 比：稳定阶段损失的相对误差一直低于 1%，学习率衰减到最后略高于 1.5%；`MMLU-pro` 62.58%，FP8 的基线是 62.62%（v2 摘要）。它的 FP8 基线和 DeepSeek-V3 的分组一样，权重 128×128、激活和梯度 1×128，scale 在线算、存成 FP32，除了第一块和最后两块的线性层都用 `E4M3`（附录 A.1）。8B 的模型训 1 万亿 token 时，MXFP4 要多训 36% 的 token 才赶上 NVFP4 的损失（§5）。论文只讲方法，没有测训练的速度。
+      - **卡在 Wgrad。** 2605.09825 v4 在原生支持 MXFP4 的 `AMD Instinct MI355X` 上从头训练 Llama 3.1-8B（C4 数据，训到验证困惑度 3.3），和 FP8 的基线比要多用的 token：只有前向用 MXFP4 时多 8% 到 9%，加上 Dgrad 多 10% 到 11%，再加上 Wgrad 多 26% 到 27%。量化 Wgrad 以后，随机舍入和随机的 Hadamard 变换都训不到目标，确定的 Hadamard 变换把它拉回 8% 到 9%。MXFP4 加 16 维的 Hadamard 比 FP8 每步快 20%，算上多用的 token，端到端快 9% 到 10%（表 2）。
+      - **RL 的 rollout。** 2601.18150 v2 在 veRL 里用分块的 FP8 做 rollout（线性层权重和激活都是 8 位，KV cache 也用 FP8），配上重要性采样的修正，rollout 的吞吐最多高 44%，学习过程和 BF16 差不多；推理端和训练端精度不同带来的偏差见「训推不一致与修正」那一页。
+      - **追问：损失对得上就够了吗？** 2026 年的 2611.12832（2 位作者，只看了摘要）：摘要说，在合成的人物传记上从头训练（模拟 4 位的矩阵乘），只有传记和混进网页文本两种设定下，NVFP4 要见的次数是 BF16 的 1.32 倍和 1.52 倍，才记得住同样多的事实，验证损失只差 0.5% 和 2%；摘要说，评估低精度的配方时，除了损失也该测罕见的事实学得多快。同年的 2610.24343（10 位作者，只看了摘要）：摘要说，它比较了 8B 稠密和 `30B-A3B` 的 MoE、最多 1 万亿 token 的几种 NVFP4 配方，它最后那套配方里的每一项技巧都让损失曲线变好，规模大时要恢复准确率得留一些高精度的层，反向里的张量从去偏里得到的好处不一样大。同年的 2607.04422 v2（6 位作者，只看了摘要）：摘要说，3B 参数、64B token 的预训练里，BF16 和它的全栈 FP4 方案损失是 2.267 和 2.286，差 0.838%，平均准确率低 0.10 个百分点。
+      - **追问：RL 里整条流水线都用低精度呢？** 2026 年的 2609.22870（8 位作者，只看了摘要）：摘要说，整条流水线都用 FP8 的 RL 还会训练不稳，训练中途熵突然升高、输出乱码；原因是层层累积的 FP8 量化噪声扭曲了重要性比，把负优势的 token 不成比例地推出信任域，它们的梯度被错误地清零。摘要说，它的 Calibrated Clipping 让 FP8 的截断边界对齐 BF16 的分布，在 GRPO 和 DAPO、8B 到 32B 的模型上消除了熵的突升。同年的 2607.26515 v2（13 位作者，只看了摘要）：摘要说，FP4 的 RL 掉点主要来自 rollout 的激活量化，不是训练端；只把训练的策略换回高精度、rollout 留在 FP4，反而比全用 FP4 更差；Qwen2.5-3B 上，它的 Rollout-ResQ 配上 HiFloat4 格式把和 BF16 的准确率差距从 3.59% 缩到 1.39%。
+  - id: fp8t-handwrite
+    type: 手撕
+    q: 用 NumPy 在 CPU 上写块缩放的 FP8 矩阵乘：$X$ 每个 token 每 128 个通道一个 scale，$W$ 每 128 × 128 一个，舍入到 `E4M3`（就近、恰在中间取尾数偶的一边、超过 448 截到 448），沿内维每 128 个一段，乘完乘上两边的 scale，用 FP32 累加；再写 delayed scaling，每一步的 scale 用前面若干步 amax 的最大值。怎样验证？
+    a: |
+      - **代码。**
+        ```python
+        import numpy as np
+
+
+        def e4m3(v):
+            v = np.asarray(v, dtype=np.float64)
+            a = np.abs(v)
+            step = np.ldexp(1.0, np.maximum(np.frexp(a)[1] - 1, -6) - 3)
+            return np.copysign(np.minimum(np.round(a / step) * step, 448.0), v)
+
+
+        def quant(x, br, bc):
+            q = np.empty_like(x)
+            s = np.empty((-(-x.shape[0] // br), -(-x.shape[1] // bc)))
+            for a in range(s.shape[0]):
+                for b in range(s.shape[1]):
+                    rows, cols = slice(a * br, (a + 1) * br), slice(b * bc, (b + 1) * bc)
+                    amax = np.abs(x[rows, cols]).max()
+                    s[a, b] = amax / 448 if amax > 0 else 1.0
+                    q[rows, cols] = e4m3(x[rows, cols] / s[a, b])
+            return q, s
+
+
+        def fp8_matmul(x, w):
+            qx, sx = quant(np.asarray(x, dtype=np.float64), 1, 128)
+            qw, sw = quant(np.asarray(w, dtype=np.float64), 128, 128)
+            acc = np.zeros((qx.shape[0], qw.shape[1]), dtype=np.float32)
+            for c in range(sx.shape[1]):
+                part = qx[:, 128 * c:128 * (c + 1)] @ qw[128 * c:128 * (c + 1)]
+                scale = np.outer(sx[:, c], np.repeat(sw[c], 128)[:qw.shape[1]])
+                acc += (part * scale).astype(np.float32)
+            return acc
+
+
+        def delayed_scales(amaxes, window):
+            out = []
+            for t, a in enumerate(amaxes):
+                m = max(amaxes[max(0, t - window):t] or [a])
+                out.append(m / 448 if m > 0 else 1.0)
+            return out
+        ```
+      - **要点。** `np.frexp` 给出指数，正规数的间隔是它所在的 2 的幂的 1/8，比 $2^{-6}$ 小的按次正规数的 $2^{-9}$；`np.round` 恰在中间时取偶数。边上不够一块时切片自己变短。一段里是网格值的乘加，网格值都是 $2^{-9}$ 的整数倍、绝对值不超过 448，128 个乘积的和是 $2^{-18}$ 的整数倍、绝对值小于 $2^{25}$，float64 里怎么加都精确（本页推的）。delayed scaling 第 0 步没有历史，这里用它自己的 amax（本页的写法）。
+      - **易错。** scale 写成 448/amax（那是 Transformer Engine 的 scaling factor，乘在转换之前，是本页 $\gamma$ 的倒数）；拿 `E5M2` 的 57,344 当最大值；1×128 沿错了维（沿 token 切）；边上的块没对齐；不截就转 `float8_e4m3fn`（`torch` 2.12.0 上超过 464 的数变成 NaN，2.15.0 截到 ±448）；乘完只乘一边的 scale；delayed scaling 用了这一步自己的 amax，或窗口差一。
+      - **怎样验证。** `E4M3` 的 127 个非负有限值原样不动，两个值的中点取尾数偶的一边；和 `torch` 2.12.0、2.15.0 先截到 ±448 再转 `float8_e4m3fn` 的结果逐个比（输入先转成 float32：两个版本都把 float64 先舍入到 float32 再转，1.0625 加 $2^{-30}$ 会得到 1，精确的舍入是 1.125）；每块的 amax 落在 448；每块里都有一个 14 的整数数据上 scale 是 $2^{-5}$，结果和 $XW$ 一样；amax 突然变大时 delayed scaling 截掉、current scaling 不截，窗口的两端。
+papers:
+  - { title: "FP8 Formats for Deep Learning", arxiv: "2209.05433", year: 2022 }
+  - { title: "Microscaling Data Formats for Deep Learning", arxiv: "2310.10537", year: 2023 }
+  - { title: "FP8-LM: Training FP8 Large Language Models", arxiv: "2310.18313", year: 2023 }
+  - { title: "OCP Microscaling Formats (MX) Specification, Version 1.0", url: "https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf", year: 2023 }
+  - { title: "Scaling FP8 training to trillion-token LLMs", arxiv: "2409.12517", year: 2024 }
+  - { title: "DeepSeek-V3 Technical Report", arxiv: "2412.19437", year: 2024 }
+  - { title: "Towards Fully FP8 GEMM LLM Training at Scale", arxiv: "2505.20524", year: 2025 }
+  - { title: "Recipes for Pre-training LLMs with MXFP8", arxiv: "2506.08027", year: 2025 }
+  - { title: "Pretraining Large Language Models with NVFP4", arxiv: "2509.25149", year: 2025 }
+  - { title: "FP8-RL: A Practical and Stable Low-Precision Stack for LLM Reinforcement Learning", arxiv: "2601.18150", year: 2026 }
+  - { title: "Pretraining large language models with MXFP4 on Native FP4 Hardware", arxiv: "2605.09825", year: 2026 }
+  - { title: "Full-Stack FP4: Stable LLM Pretraining with Quantized Projections, Optimizers, and Attention", arxiv: "2607.04422", year: 2026 }
+  - { title: "HiFloat4 Format for End-To-End Reinforcement Learning Post-Training of Large Language Models", arxiv: "2607.26515", year: 2026 }
+  - { title: "Towards Full Pipeline FP8 Reinforcement Learning for LLMs", arxiv: "2609.22870", year: 2026 }
+  - { title: "Pretraining Transformers with Quantized Softmax in Attention", arxiv: "2609.33591", year: 2026 }
+  - { title: "Delta-Matching: Closing the Final Gap of Native 8-bit Training for LLMs", arxiv: "2609.37852", year: 2026 }
+  - { title: "What Matters for NVFP4 Training? A Comparative Study of Low-Precision Pretraining Recipes", arxiv: "2610.24343", year: 2026 }
+  - { title: "FLAMIA: FLAsh MIcroscaling Attention for Fast and Causally Safe Training on Blackwell", arxiv: "2611.03344", year: 2026 }
+  - { title: "What the Loss Curve Misses: FP4 Pretraining Slows the Acquisition of Rare Facts", arxiv: "2611.12832", year: 2026 }
+  - { title: "Transformer Engine 2.21 documentation: Common API (DelayedScaling)", url: "https://docs.nvidia.com/deeplearning/transformer-engine-releases/release-2.21/api/common.html", year: 2026 }
+related: [activation-fp8-fp4, expert-parallel, optimizer-memory, train-inference-mismatch]
+reviewed: false
+updated: 2026-12-24
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import Fp8ScaleExplorer from '@/components/viz/Fp8ScaleExplorer';
+
+## 直觉
+
+FP8 矩阵乘的理论速度是 BF16 的两倍。2412.19437 v2 §3.3.1 说 DeepSeek-V3 把一个线性层的三个矩阵乘（前向、对输入的梯度、对权重的梯度）都换成 FP8 的输入，激活也能按 FP8 存着留给反向。乘出来的结果用 BF16 或 FP32 存，embedding、输出头、归一化、attention 和主参数、梯度、优化器状态留在高精度。
+
+<mark>`E4M3` 最大只有 448，转换前要给一块值乘一个 scale，让这块里最大的值落到 448 附近；整个张量一个 scale 时，一个离群值把 scale 撑大，同一张量里的小值就被挤成 0 或只剩很少的有效位。块切得越细，离群值连累的值越少，代价是 scale 越多，矩阵乘也要沿内维一段一段地乘上 scale。</mark>
+
+DeepSeek-V3 给激活每个 token 每 128 个通道一个 scale、给权重每 128 × 128 一个，所有张量都用 `E4M3`，在线算每块的最大值，每 128 个元素把 Tensor Core 的部分和提升到 FP32 累加（§3.3.2）。Blackwell 支持的微缩放格式把块缩到 32 个值，scale 只能是 2 的幂。另一条路是 delayed scaling：用前几步的最大值定这一步的 scale，省一次读数据，但最大值突然变大时这一步会被截掉。FP4 训练的块更小，还要再加几样东西才训得稳。
+
+FP8、FP4 这些格式本身和推理时的量化，见「激活量化与低精度格式：SmoothQuant、FP8、FP4 与 KV 量化」那一页。SwiGLU 怎样在长时间训练后放大离群值，见「FFN 与 GLU 变体（SwiGLU）」那一页。优化器状态和主参数各占几个字节，见「优化器状态与显存：8-bit 优化器、GaLore 与主参数」那一页。RL 的 rollout 用 FP8、训练用 BF16 时两边的概率差多少，见「训推不一致与修正」那一页。
+
+## 图示
+
+<Fp8ScaleExplorer client:visible />
+
+同一个激活矩阵按四种粒度定 scale、转成 `E4M3` 再还原。横轴是离群通道乘上的六档倍数，每档四根条，条高是离群通道以外的值的平均相对误差（纵轴取对数，变成 0 的值算 100%），当前那一档垫着灰底；读数给出每种粒度 scale 的个数、每个值摊的 scale 位数、平均误差和变成 0 的个数。指着一种粒度的条、图例里它的色块或它那一行读数，这一种的六根条、色块和读数一起亮起来，本页「手撕」一节的代码里对应的那一行也亮。初值是 1,000 倍：逐张量 3.27%、1×128 2.40%、128×128 2.75%、微缩放 2.30%，变成 0 的依次是 325、51、162、16 个；拖到 100,000 倍，逐张量的误差到 62.5%，44.9% 的值变成 0。
+
+<Callout type="warn">
+
+图是示意：$X$ 是 256 × 256 的合成激活（每个值是 mulberry32 的四个均匀随机数之和减 2），只有第 20 个通道乘上倍数；128×128 本来是 DeepSeek-V3 给权重的分组，这里放在同一个 $X$ 上只为比较。前三种的 scale 是 amax/448，位数按 FP32 记，图里用 64 位浮点算；微缩放照 2506.08027 v2 附录 A.1 把 amax/448 向上取到 2 的幂。条高是离群通道以外 65,280 个值的相对误差的平均，按这些设定精确算出；离群通道自己的误差不在图里。图里只有量化，没有矩阵乘和累加。
+
+</Callout>
+
+## 推导
+
+**记号。** $X$ 是一个线性层的输入（激活），每行一个 token、每列一个通道；$W$ 是它的权重，行是输入通道、列是输出通道；$Y = XW$ 是输出，$\nabla Y$、$\nabla X$、$\nabla W$ 是损失对它们的梯度；矩阵乘里被加起来的那一维叫内维，写成文字。$x$ 是某个张量里的一个值，$\hat x$ 是它量化再还原以后的值；$\mathrm{amax}$ 是一块里绝对值的最大值，$\gamma$ 是这块的 scale，$\mathrm{e4m3}(\cdot)$ 是就近舍入到 `E4M3`（恰在中间取尾数偶的一边，超过 448 截到 448）。$N_C$ 是 DeepSeek-V3 提升累加的间隔（2412.19437 v2 §3.3.2 的写法）。delayed scaling 的历史长度写成文字，Transformer Engine 记作 `amax_history_len`。「激活量化与低精度格式：SmoothQuant、FP8、FP4 与 KV 量化」那一页的 $X$、$W$ 和本页一样，它的 $s$ 是 SmoothQuant 的平滑因子，NVFP4 的两级 scale 记作 $s_{enc}$、$s_b$。「优化器状态与显存：8-bit 优化器、GaLore 与主参数」那一页的 $W$ 是 $d_{\text{out}}\times d_{\text{in}}$，行是输出，和本页的 $W$ 差一个转置。「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的 $\gamma$ 是 Thakur 等的每字节归约时间，$X$ 是 Patarasuk 和 Yuan 的元素数。「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页的 $Y$ 是 GeLU 的输出。「ZeRO-1/2/3 与 FSDP」那一页的 $W$、$\nabla W$ 是一层的参数分片和梯度分片。「流水线并行：GPipe、1F1B、交错调度、zero bubble 与 DualPipe」那一页的 $W$ 是 DeepSeek-V3 技术报告表 2 里对权重的梯度那部分的时间。「上下文并行：Ring Attention、Ulysses 与因果负载均衡」那一页的 $x$ 是一行里的一个分数。
+
+**scale 和变成 0 的门槛。** 一块的 scale 把它最大的值放到 448：
+
+$$
+\gamma = \frac{\mathrm{amax}}{448},\quad \hat x = \gamma\cdot\mathrm{e4m3}(x/\gamma)
+$$
+
+`E4M3` 的正规数从 $2^{-6}$ 到 448，比 $2^{-6}$ 小的是间隔 $2^{-9}$ 的次正规数（2209.05433 v2 表 1）；相邻两个 2 的幂之间有 8 个格点，间隔是下面那个 2 的幂的 1/8，正规数的相对误差不超过 $2^{-4}$。所以 $\lvert x\rvert < 2^{-6}\gamma$ 的值只剩次正规数的精度，$\lvert x\rvert \le 2^{-10}\gamma$ 的值落在 0 和 $2^{-9}$ 的中点以下（恰在中点时取偶数，也是 0），直接变成 0（本页推的）。离群值让 amax 变成原来的几倍，这两个门槛也就是原来的几倍。
+
+**四种粒度。** 逐张量整个矩阵一个 scale；DeepSeek-V3 给激活每个 token 每 128 个通道一个（1×128），给权重每 128 个输入通道 × 128 个输出通道一个（128×128，§3.3.2）。§3.3.2 没写这两种 scale 的格式，本页按 FP32 记；「专家并行与 all-to-all：dispatch / combine、DeepEP 与训练时的负载」那一页 FP8 dispatch 每份的 56 个缩放因子是 224 字节，正是每个 4 字节。MXFP8 每 32 个值一个 8 位的 `E8M0`，只能是 $2^{-127}$ 到 $2^{127}$ 的 2 的幂（`OCP` 的 `MX` 规范 v1.0 §5.4.1）。规范 §6.3 建议（should，不是必须）取不超过 amax 的最大的 2 的幂、再除以元素格式能表示的最大的 2 的幂，就是 2310.10537 v3 算法 1 的 $2^{\lfloor\log_2\mathrm{amax}\rfloor - 8}$；这样缩放后块里最大的值落在 $[256, 512)$，超过 448 的被截掉。2506.08027 v2 附录 A.1 改成把 amax/448 向上取到 2 的幂（低于 $2^{-127}$ 时取 $2^{-127}$），除以它以后不会超过 448：
+
+$$
+\gamma_{\text{MX}} = 2^{\lceil\log_2(\mathrm{amax}/448)\rceil}
+$$
+
+它说向上取对预训练最好。v2 §3.3 说向下取会让缩放后的值超出范围、多出量化噪声，推测图 5（843M 的模型）里 `OCP` 的取法训练出问题就是因为这个，换成向上取以后问题没了；v1 §3.1 说 843M 的模型用 `OCP` 的取法训 300B token 时发散，训 1T token 时和 BF16 的差距越拉越大。FP32 的 scale 摊到每个值上，逐张量几乎是 0，1×128 是 1/4 bit，128×128 是 1/512 bit；MXFP8 每个值 8 + 8/32 = 8.25 bit。
+
+**沿内维分组。** 三个矩阵乘的内维不一样：
+
+$$
+\begin{aligned}
+Y &= XW \\
+\nabla X &= \nabla Y\,W^\top \\
+\nabla W &= X^\top\,\nabla Y
+\end{aligned}
+$$
+
+前向沿 $X$ 的通道加，Dgrad 沿输出通道加，Wgrad 沿 token 加。2412.19437 v2 §3.3.2 的 scale 是沿内维分组的，标准的 FP8 矩阵乘不直接支持：乘完以后每一段要乘上它自己的两个 scale。所以前向按 1×128 存的激活，到 Wgrad 时要沿 token 分组，DeepSeek-V3 附录 B.2 说激活在前向按 1×128、反向按 128×1，激活的梯度也一样；§3.5.2 说反向要把它读出来、反量化、转置、重新量化成 128×1 再存回去。权重的 128×128 块转置以后还是同一组块，前向和 Dgrad 能用同一份（本页的读法）。
+
+**累加和提升。** §3.3.2：H800 上 FP8 矩阵乘在 Tensor Core 里的累加只保留约 14 位，两个随机矩阵、内维 4,096 时最大相对误差接近 2%（初步测试）。DeepSeek-V3 每 $N_C = 128$ 个元素（4 个 `WGMMA`）把部分和拷到 CUDA core 的 FP32 寄存器里累加，scale 在这时乘上；它说一个 warpgroup 做提升时另一个可以接着做矩阵乘，128 是明显提高精度又不多花时间的最小间隔。本页的模型（「手撕」一节的 `fp8_matmul`）不模拟 Tensor Core 里约 14 位的累加：一段 128 个乘积精确地加起来（网格值都是 $2^{-9}$ 的整数倍、绝对值不超过 448，和是 $2^{-18}$ 的整数倍、绝对值小于 $2^{25}$，float64 存得下），再乘上两边的 scale、转成 FP32 加进累加器。
+
+**delayed scaling。** 在线算 amax 要先把整块读一遍，再量化。delayed scaling 用前几步的 amax 定这一步的 scale：Transformer Engine 2.21 的 `DelayedScaling` 默认 `amax_history_len=1024`、`amax_compute_algo='max'`，用上一步算好的 scale、记下最近这么多步的 amax，取窗口里最大的；它的 scaling factor 在 `E4M3` 的张量上是 $(448/\mathrm{amax})/2^{\text{margin}}$（文档写的是格式能表示的最大值除以 amax，默认的 `Format.HYBRID` 反向用 `E5M2`，那里是 57,344），乘在转换之前，`margin` 默认 0 时是本页 $\gamma$ 的倒数。`FP8-LM` 的附录 A.2（2310.18313 v2）说它不用多读一遍数据，能发挥 FP8 的全部性能，但要把 amax 的历史存成算子的参数；2409.12517 v2 §2 说它假设各步的统计量一样，容易受离群值影响。某一步的 amax 突然变大时，这一步还用着小的 scale，大的值被截到 448；之后窗口里一直记着那个大的 amax，这么多步里用的都是大的 scale，原来表示得出的小值也被挤成 0（本页推的，本页的测试核对）。DeepSeek-V3 在线算每块的 amax（§3.3.2），Transformer Engine 也有每一步现算的 `Float8CurrentScaling`。
+
+## 手撕
+
+NumPy，本页的手撕题。`e4m3` 用 `np.frexp` 取指数、按间隔就近舍入（恰在中间取偶数）、超过 448 截到 448，不经过 `torch` 的 float8 类型，float64 的输入也只舍入一次。`block_shape` 给出每种粒度一块的形状，`scale_of` 和 `mx_scale` 给出前三种和微缩放的 scale，`quant_fp8` 逐块量化（边上不够一块时块小一些），返回网格上的值和每块的 scale，`dequant` 把它们乘回来。`fp8_matmul` 按 1×128 和 128×128 量化 $X$、$W$，沿内维每 128 个一段乘、乘上两边的 scale、用 FP32 累加；`delayed_scales` 和 `current_scales` 给出 delayed scaling 和每一步现算的 scale。守卫用到文件开头的 `_check_gran`、`_check_amax`、`_check_matrix`、`_check_shape`、`_check_inner` 和 `_check_history`，报错信息里的数用 `_js` 照 TypeScript 的 `String` 打印。文件后面是图的孪生 `figure_*`（自己带一份 `mulberry32`）；只用 NumPy 和标准库的 `math`、`numbers`、`decimal`。
+
+<AnnotatedCode src="distributed/fp8_training.py" region="main" />
+
+测试（`solutions/distributed/test_fp8_training.py`，在 `torch` 2.12.0 和 2.15.0 上跑过）核对：`e4m3` 让 `E4M3` 的 127 个非负有限值原样不动，126 个中点取尾数偶的一边、中点上下 $2^{-40}$ 倍时各取近的一边，超过 448 的和无穷截到 ±448，和 `src/lib/low-bit.ts` 的单元测试里 `e4m3` 的 15 条一样；网格值、中点和它们两边相邻的 float32、两万个随机数（正态分布乘上 $2^{-14}$ 到 $2^{11}$）上，和 `torch` 先截到 ±448 再转 `float8_e4m3fn` 的结果逐个相同（输入先转成 float32），没有 NaN；不截断时 2.12.0 给 NaN、2.15.0 给 ±448，float64 先舍入到 float32 再转（1.0625 加 $2^{-30}$ 得到 1），`float8_e8m0fnu` 就近取 2 的幂，这些只读出来记下；前三种的 scale 是 amax/448（全是 0 时取 1），微缩放的 scale 是 2 的幂、amax 除以它大于 224 且不超过 448（碰到 $2^{-127}$ 的下限时除外），amax/448 恰好是 2 的幂时就是它自己，两端截在 $2^{-127}$ 和 $2^{127}$；300 × 290 的矩阵上四种粒度的每一块（边上的块小一些）和测试里按下标另算的一样，每块最大的值落在 448（微缩放落在 224 到 448）；图的数据上从 100 倍起误差和变成 0 的个数都是逐张量 > 128×128 > 1×128 > 微缩放；`fp8_matmul` 在每块里都有一个 14 的整数数据上（5 × 300 乘 300 × 200 等四种形状）和 $XW$ 一样，任意的数据上和测试里逐元素写的一遍逐位相同；delayed scaling 在 amax 突然变大时截掉、current scaling 不截，窗口长度 1、3、1,024 时的每一步；计算题里的每个数，和「手撕」答案里的代码在三种形状上和本页的解法逐位一样；`solutions/inference/activation_fp8_fp4.py` 的 `fake_quant_fp8` 和 `solutions/rl-basics/mulberry32.py` 按文件路径载入对照；守卫的两侧，不改调用者的输入；图的孪生和 `src/lib/fp8-scaling.ts`、`tests/unit/fp8-scaling.test.tsx` 的读数逐档对上（读单元测试里的那张表），守卫和错误信息一样。

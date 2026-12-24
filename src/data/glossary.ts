@@ -698,6 +698,13 @@ export const GLOSSARY: GlossaryData = {
       topic: 'activation-fp8-fp4',
     },
     {
+      term: 'MXFP8',
+      full: 'Microscaling FP8',
+      zh: '微缩放 8 位浮点',
+      desc: '微缩放（Microscaling）规范里的 8 位格式：每 32 个 FP8 值共用一个 8 位的 scale，scale 只能是 2 的幂，平均每个值 8.25 bit。Blackwell 的 Tensor Core 支持。',
+      topic: 'fp8-training',
+    },
+    {
       term: 'NVFP4',
       full: 'NVIDIA FP4',
       zh: 'Nvidia 的 4 位浮点格式',

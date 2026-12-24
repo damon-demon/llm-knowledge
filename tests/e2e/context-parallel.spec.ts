@@ -370,7 +370,7 @@ test('the overview, the prose, the callout and the derivation carry their number
     '是一个 head 的维度（手撕题里',
     '是 token 的序号，',
     '的下标是第几块 key，',
-    '是一行里的一个分数；',
+    '是一行里的一个分数（',
     '是已经合并的状态，',
     '是新来的一块，',
     '是 sigmoid。',

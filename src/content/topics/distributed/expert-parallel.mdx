@@ -51,7 +51,7 @@ questions:
     q: 训练一个大的 MoE 模型，profile 发现每层的 all-to-all 占了一步的一大块时间。你会从哪里下手？
     a: |
       - **先分清是带宽还是等人。** all-to-all 要等所有卡都到齐，一张卡的 expert 份数多、算得慢，别的卡就在下一次 all-to-all 那里等它，profile 里看起来也像通信慢。先看各卡收到的份数差多少（本页的对比题），再按本页计算题的算法估每个 token 的字节数，和链路的带宽比。
-      - **少发。** dispatch 用 FP8，每份 7,392 字节，BF16 是 14,336 字节（不算记着源 token 编号的头；2412.19437 v2 §3.3.3，2603.13606 v3 `§IV-B`）；限制每个 token 去的节点数，跨节点只发一份、到了再在节点内转发（2412.19437 v2 §3.2.2）；同一张卡上的几个 expert 只送一份（本页的图把它算成两份，是上界）。专家并行组尽量放在 NVLink 连着的卡里，2504.14960 v3 §3.2 说折叠以后的并行组更紧凑，更容易放进节点内的高带宽互连。
+      - **少发。** dispatch 用 FP8，每份 7,392 字节，BF16 是 14,336 字节（不算记着源 token 编号的头；2412.19437 v2 §3.3.3，2603.13606 v3 `§IV-B`），scale 怎样定见「FP8 与 FP4 训练：缩放粒度、DeepSeek-V3 的配方与 MXFP8 / NVFP4」那一页；限制每个 token 去的节点数，跨节点只发一份、到了再在节点内转发（2412.19437 v2 §3.2.2）；同一张卡上的几个 expert 只送一份（本页的图把它算成两份，是上界）。专家并行组尽量放在 NVLink 连着的卡里，2504.14960 v3 §3.2 说折叠以后的并行组更紧凑，更容易放进节点内的高带宽互连。
       - **藏起来。** 2412.19437 v2 §3.2.1 的 DualPipe 把每个块分成 attention、all-to-all dispatch、MLP、all-to-all combine 四段，一对前向、反向的块交错着跑，一个的通信和另一个的计算重叠，论文说 all-to-all 和流水线的通信都能完全藏住。通信的 kernel 占的流式多处理器要少，DeepSeek-V3 用 H800 的 132 个里的 20 个（§3.5.1），论文说这 20 个就够用满 InfiniBand 和 NVLink 的带宽（§3.2.2）。
       - **换通信库。** DeepSeek 开源的 DeepEP（2603.13606 v3 的第 8 篇参考文献）：那篇论文说它用 `NVSHMEM` 和 `IBGDA` 从 GPU 上直接发起 RDMA，低延迟和高吞吐两种模式各有一套 Python 接口，有 FP8 量化、基于 hook 的重叠和对 DeepSeek-V3 分组受限路由的优化。NCCL EP 是同一篇做的 NCCL 上的同类库，低延迟模式（256 个 expert、隐藏维度 7,168、128 个 token、top-8、BF16）和换成 NCCL 2.29 做网络后端的 DeepEP 比，两边走同一套传输，dispatch 在 2 到 8 个节点上和 DeepEP 一样快或更快、单节点慢约 4%，combine 在 1 到 4 个节点上慢 5% 到 12%、8 个节点时持平；论文说 NCCL EP 报的是主机上调 C 接口的时间，含 kernel 启动的开销，DeepEP 报的是 GPU 上 kernel 的时间，所以 dispatch 的领先比报的大、combine 的差距比报的小。在 vLLM 0.10 上跑 `Qwen3-30B-A3B`，吞吐比 DeepEP 低 7% 到 10%（1、2、4 个节点；这里的 DeepEP 是 v1.2.1，用默认的 `NVSHMEM` 和 `IBGDA`）。论文说它的高吞吐模式（训练和推理的 prefill 用的）还在优化、没有测，接口还是实验性的。
       - **减不均衡。** 辅助损失、按负载调的偏置，见「MoE 负载均衡：辅助损失、z-loss 与 aux-loss-free」那一页；也可以把热门的 expert 复制到闲的卡上（概念题和对比题的追问）。
@@ -120,7 +120,7 @@ papers:
   - { title: "MegaFlux: Skew-Resilient MoE Megakernels via Pipelined Expert Replication", arxiv: "2610.00671", year: 2026 }
   - { title: "CIPHER-MoE: Balancing Efficiency and Routing Fidelity in Trillion-Scale MoE Training", arxiv: "2610.05744", year: 2026 }
   - { title: "Expert Coupling in MoE Pretraining: Reducing All-to-All Overhead with Correlated Placement and Token Shuffling", arxiv: "2610.09372", year: 2026 }
-related: [moe-inference, moe-load-balancing, pipeline-parallel, context-parallel, collectives-ddp]
+related: [moe-inference, moe-load-balancing, pipeline-parallel, context-parallel, collectives-ddp, fp8-training]
 reviewed: false
 updated: 2026-12-23
 ---

@@ -175,13 +175,13 @@ test('two by two on desktop and one column on mobile, with no arrows, and the la
   await expectFiguresFit(page);
 });
 
-test('the glossary sends INT8, INT4, FP4, MXFP4, NVFP4 and FP8 here; weight-quantization, flash-attention and train-inference-mismatch point here and back', async ({ page }) => {
+test('the glossary sends INT8, INT4, FP4, MXFP4, NVFP4 and FP8 here; weight-quantization, flash-attention, train-inference-mismatch and fp8-training point here and back', async ({ page }) => {
   await page.goto(URL);
   for (const id of ['#gl-int8', '#gl-int4', '#gl-fp4', '#gl-mxfp4', '#gl-nvfp4', '#gl-fp8']) {
     await expect(page.locator(id), id).toHaveCount(1);
     await expect(page.locator(`${id} .gl-pop__link`), id).toHaveCount(0); // 当前页就是详解
   }
-  const others = ['inference/weight-quantization', 'inference/flash-attention', 'alignment-rl/train-inference-mismatch'];
+  const others = ['inference/weight-quantization', 'inference/flash-attention', 'alignment-rl/train-inference-mismatch', 'distributed/fp8-training'];
   await expect(page.locator('#related a')).toHaveCount(others.length);
   for (const other of others) {
     await expect(page.locator(`#related a[href$="${other}/"]`), other).toHaveCount(1);
