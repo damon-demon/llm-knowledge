@@ -60,7 +60,7 @@ def imbalance(loads, batch, k):
 
 
 def a2a_bytes_per_token(k, gpus, hidden=HIDDEN, nbytes=BYTES):
-    # @step:6 all-to-all：dispatch 把 token 的激活送给它的 k 个 expert，combine 再收回 k 份，(G − 1) / G 在别的卡上
+    # @step:6 all-to-all：dispatch 把 token 的激活送给它的 k 个 expert，combine 再收回 k 份，token 平均分在各卡上、路由和 token 在哪张卡无关时 (G − 1) / G 在别的卡上
     return 2 * k * hidden * nbytes * (gpus - 1) / gpus  # @hl:a2a
 
 

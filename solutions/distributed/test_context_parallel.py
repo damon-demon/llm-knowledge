@@ -139,9 +139,9 @@ def test_every_gpu_gets_what_unsplit_causal_attention_gives_its_tokens(name):
     # 实测 861.095（numpy 2.4.6 和 2.5.5 一样），离四舍五入的边界远
     assert round(float(np.abs(want_lse).max())) == 861
     outs, lses = ring_attention(q, k, v, lay)
-    # 分数大了，exp 的自变量的舍入误差跟着变大：输出实测差 4.3e-14，给 5e-13；lse 实测差 0，给 1e-15 的相对误差
+    # 分数大了，exp 的自变量的舍入误差跟着变大：输出实测差 4.3e-14，给 5e-13；lse 这组数实测差 0，换 300 组随机数最多差 1.1e-15 的相对误差（两种写法舍入不同），给 1e-14
     np.testing.assert_allclose(unshard(outs, lay), want, rtol=0, atol=5e-13)
-    np.testing.assert_allclose(unshard(lses, lay, axis=-1), want_lse, rtol=1e-15, atol=0)
+    np.testing.assert_allclose(unshard(lses, lay, axis=-1), want_lse, rtol=1e-14, atol=0)
 
 
 def test_the_ring_log_blocks_sends_and_the_figure():
@@ -211,15 +211,15 @@ def test_the_merge_is_exact_and_any_order_works():
         # 每段的权重 e^(lse_段 − lse) 按行加起来是 1
         w = np.exp(np.stack([p[1] for p in parts]) - want_lse)
         np.testing.assert_allclose(w.sum(axis=0), 1, rtol=0, atol=5e-15)
-    # 和 flash-attention 页的 merge_partials（按文件路径读，私有的模块名）一样：实测输出差 5.6e-17、lse 差 0
+    # 和 flash-attention 页的 merge_partials（按文件路径读，私有的模块名）一样：两种写法舍入不同，这组数实测输出差 5.6e-17、lse 差 0，换 3000 组随机数最多差 2.7e-15、1.8e-15，给 1e-14
     spec = importlib.util.spec_from_file_location('_cp_flash_attention', os.path.join(ROOT, 'solutions', 'inference', 'flash_attention.py'))
     flash = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(flash)
     parts = [block_attention(q, k[a:b], v[a:b]) for a, b in ((0, 4), (4, 9), (9, 12))]
     o, l = merge(*merge(*parts[0], *parts[1]), *parts[2])
     fo, fl = flash.merge_partials([p[0] for p in parts], [p[1] for p in parts])
-    np.testing.assert_allclose(o, fo, rtol=0, atol=1e-15)
-    np.testing.assert_allclose(l, fl, rtol=0, atol=1e-15)
+    np.testing.assert_allclose(o, fo, rtol=0, atol=1e-14)
+    np.testing.assert_allclose(l, fl, rtol=0, atol=1e-14)
     # torch 2.12.0 和 2.15.0 的 _SDPAMerger 的写法：out − σ(lse_b − lse)(out − o_b)，lse − log σ(lse − lse_b)；用 torch 的函数在 float64 上算，实测输出差 1.1e-16、lse 差 0，给 2e-15
     (o1, l1), (o2, l2) = parts[0], parts[1]
     to, tl, tb, tbl = (torch.from_numpy(x) for x in (o1, l1, o2, l2))

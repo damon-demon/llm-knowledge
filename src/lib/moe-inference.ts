@@ -75,7 +75,7 @@ export function gpuLoads(tokens: readonly number[], gpus: number): number[] {
   return Array.from({ length: gpus }, (_, g) => tokens.slice(g * per, (g + 1) * per).reduce((s, x) => s + x, 0));
 }
 
-/** 每个 token 每层跨卡的 all-to-all 字节：dispatch 和 combine 各送 k 份 hidden 维的向量，(G − 1) / G 落在别的卡上 */
+/** 每个 token 每层跨卡的 all-to-all 字节：dispatch 和 combine 各送 k 份 hidden 维的向量，token 平均分在各卡上、路由和 token 在哪张卡无关时 (G − 1) / G 落在别的卡上 */
 export const a2aBytesPerToken = (k: number, gpus: number): number => (2 * k * MI_HIDDEN * MI_BYTES * (gpus - 1)) / gpus;
 
 export interface MiResult {
