@@ -2863,3 +2863,42 @@ html[data-hl-active]:not(:has(.ppx__set--bubble[data-hl-on])) .viz-svg .ppx__pai
 @media (max-width: 600px) {
   .viz-explorable:has(.ppx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* ---------- CkptIntervalExplorer（fault-tolerance 的 Explorable；数据和几何在 src/lib/ckpt-interval.ts） ---------- */
+/* 同步保存主色、异步保存绿色虚线、内存副本正文色（主色和 --viz-latent 在浅色主题里只差 15.9 ΔE76，三种颜色两两至少差 65.0）；三条线的热区是剪开的透明带子（ckxBands），三条线不相交、采样点相同，所以热区互不重叠；线、刻度和竖虚线自己不接指针 */
+/* 线上的记号（最低点的圆、Young 的三角）是它那条线的颜色，描一圈底色，接指针的就是它们自己的填充；点亮时线描 2.5px、记号描 1.5px 的 --link-hl（不用 --warn 填色） */
+/* 图例没有 key：三条线的每一对讲它那一组，点亮别的组时变淡；τ = δ 的竖虚线和它的图例跟着异步保存，点亮的不是异步保存时变淡；最低点和三角的图例是灰的，讲每一条线，不变淡 */
+.viz-svg .ckx__name, .viz-svg .ckx__title { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .ckx__tick { font-family: var(--font-sans); font-size: 9px; fill: var(--text-2); }
+.viz-svg .ckx__name, .viz-svg .ckx__title, .viz-svg .ckx__tick { pointer-events: none; }
+.ckx__frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.ckx__grid { stroke: var(--border); stroke-width: 1; }
+.ckx__wall { stroke: var(--ok); stroke-width: 1; stroke-dasharray: 2 2; }
+.ckx__curve { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.ckx__curve--sync { stroke: var(--accent); }
+.ckx__curve--async { stroke: var(--ok); stroke-dasharray: 4 3; }
+.ckx__curve--mem { stroke: var(--text); }
+.ckx__dot, .ckx__tri { stroke: var(--surface); stroke-width: 0.75; }
+.ckx__fill--sync { fill: var(--accent); }
+.ckx__fill--async { fill: var(--ok); }
+.ckx__fill--mem { fill: var(--text); }
+.ckx__fill--plain { fill: var(--text-2); }
+.viz-svg .ckx__frame, .viz-svg .ckx__grid, .viz-svg .ckx__wall, .viz-svg .ckx__curve, .viz-svg .ckx__swatch { pointer-events: none; }
+.viz-svg .ckx__mk .ckx__dot, .viz-svg .ckx__mk .ckx__tri { pointer-events: fill; }
+.viz-svg .ckx__hitband, .viz-svg [data-hl-on] .ckx__hitband { fill: transparent; stroke: none; stroke-width: 0; pointer-events: all; }
+.viz-svg [data-hl-on] .ckx__curve { stroke: var(--link-hl); stroke-width: 2.5px; }
+.viz-svg [data-hl-on] .ckx__dot, .viz-svg [data-hl-on] .ckx__tri { stroke: var(--link-hl); stroke-width: 1.5px; }
+.ckx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.ckx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.ckx__read b { color: var(--accent); white-space: nowrap; }
+.ckx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active]:not(:has(.ckx__set--sync[data-hl-on])) .viz-svg .ckx__pair--sync { opacity: 0.25; }
+html[data-hl-active]:not(:has(.ckx__set--async[data-hl-on])) .viz-svg .ckx__pair--async { opacity: 0.25; }
+html[data-hl-active]:not(:has(.ckx__set--mem[data-hl-on])) .viz-svg .ckx__pair--mem { opacity: 0.25; }
+html[data-hl-active]:not(:has(.ckx__set--async[data-hl-on])) .viz-svg :is(.ckx__wall--plot, .ckx__pair--wall) { opacity: 0.25; }
+.ckx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 「单卡故障间隔」的取值写成「100,000 小时」，约 93px 宽（0.85rem 的字约 6.8em），比默认的 4.5em 宽；6.5em 时「小时」折到第二行 */
+.viz-explorable:has(.ckx) .viz-slider { grid-template-columns: auto minmax(100px, 1fr) 7em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.ckx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
