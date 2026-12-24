@@ -2867,7 +2867,7 @@ html[data-hl-active]:not(:has(.ppx__set--bubble[data-hl-on])) .viz-svg .ppx__pai
 /* ---------- CkptIntervalExplorer（fault-tolerance 的 Explorable；数据和几何在 src/lib/ckpt-interval.ts） ---------- */
 /* 同步保存主色、异步保存绿色虚线、内存副本正文色（主色和 --viz-latent 在浅色主题里只差 15.9 ΔE76，三种颜色两两至少差 65.0）；三条线的热区是剪开的透明带子（ckxBands），三条线不相交、采样点相同，所以热区互不重叠；线、刻度和竖虚线自己不接指针 */
 /* 线上的记号（最低点的圆、Young 的三角）是它那条线的颜色，描一圈底色，接指针的就是它们自己的填充；点亮时线描 2.5px、记号描 1.5px 的 --link-hl（不用 --warn 填色） */
-/* 图例没有 key：三条线的每一对讲它那一组，点亮别的组时变淡；τ = δ 的竖虚线和它的图例跟着异步保存，点亮的不是异步保存时变淡；最低点和三角的图例是灰的，讲每一条线，不变淡 */
+/* 图例没有 key：三条线的每一对讲它那一组，点亮别的组时变淡；τ = w 的竖虚线（w 取滑块上的保存时间 δ）和它的图例跟着异步保存，点亮的不是异步保存时变淡；最低点和三角的图例是灰的，讲每一条线，不变淡 */
 .viz-svg .ckx__name, .viz-svg .ckx__title { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
 .viz-svg .ckx__tick { font-family: var(--font-sans); font-size: 9px; fill: var(--text-2); }
 .viz-svg .ckx__name, .viz-svg .ckx__title, .viz-svg .ckx__tick { pointer-events: none; }

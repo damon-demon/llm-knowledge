@@ -107,9 +107,9 @@ test('every slider track is wider than 100px, every name and value fits, and the
   }
   // 读数行逐字核对（toHaveText 会把不断行的空格折成普通的空格，这里用 textContent）：最后一个设定 8 × 1 × 8、DDP、整层重算
   expect(await fig.locator('.ppx__row-read').evaluateAll((els) => els.map((e) => e.textContent))).toEqual([
-    '参数（BF16，每个 2 字节）：17.5\u00a0GB',
-    '梯度（BF16，每个 2 字节）：17.5\u00a0GB',
-    '优化器状态（FP32 的主参数和 Adam 的两个矩，每个参数 12 字节）：105\u00a0GB',
+    '参数（BF16，每个 2\u00a0字节）：17.5\u00a0GB',
+    '梯度（BF16，每个 2\u00a0字节）：17.5\u00a0GB',
+    '优化器状态（FP32 的主参数和 Adam 的两个矩，每个参数 12\u00a0字节）：105\u00a0GB',
     '激活（1F1B 的第一级存 min(m, p) 个 micro-batch，每个 L/p 层）：5.37\u00a0GB',
     '每张卡合计 145\u00a0GB，80\u00a0GB 的卡放不下',
     'bubble（1F1B 的 (p − 1)/(m + p − 1)，m = 256/N_DP = 32）：0',
@@ -280,7 +280,7 @@ test('the figure fits, the bars and axes carry their labels, and no label leaves
   await expectFiguresFit(page);
   await expect(fig.locator('text.ppx__title')).toHaveText(['每张卡的显存（虚线是 80 GB）', '一步的时间（示意：只扣 bubble 和重算）']);
   await expect(fig.locator('text.ppx__tick')).toHaveText(['0', '40 GB', '80 GB', '120 GB', '160 GB', '0', '25%', '50%', '75%', '100%']);
-  for (const t of ['示意：一个 GPT 式的 70B 模型（Ψ = 7 × 10¹⁰ 个参数，隐藏维度 8,192、64 个头、80 层，不是 Llama 2 70B 的 GQA 和 SwiGLU），序列长度 4,096，micro-batch b = 1，64 张 80 GB 的卡，全局 batch 256 条序列', '这五种配置都是 80 层的量', '显存超出 160 GB 的部分不画，合计写在右边', '没算通信和掉队，所以计算那一段只是 MFU 的上限', '每根条右边的小色块按条里从左往右的顺序各对应一段，窄的段、画不下的段也可以指着它的色块。'])
+  for (const t of ['示意：一个 70B 模型（Ψ 取 7 × 10¹⁰ 个参数，约和 Llama 2 70B 一样多；激活按 GPT 式的层算，隐藏维度 8,192、64 个头、80 层，不是 Llama 2 70B 的 GQA 和 SwiGLU，这样的层只有 12Lh² ≈ 6.44 × 10¹⁰ 个参数，Ψ 往上取到名字里的 70B），序列长度 4,096，micro-batch b = 1，64 张 80 GB 的卡，全局 batch 256 条序列', '这五种配置都是 80 层的量', '显存超出 160 GB 的部分不画，合计写在右边', '没算通信和掉队，所以计算那一段只是 MFU 的上限', '每根条右边的小色块按条里从左往右的顺序各对应一段，窄的段、画不下的段也可以指着它的色块。'])
     await expect(fig.locator('.ppx__note'), t).toContainText(t);
   for (const [c, z, r] of [[1, 1, 1], [0, 0, 0], [0, 3, 2], [3, 1, 1], [2, 1, 1], [4, 0, 0], [4, 3, 2], [3, 0, 0]] as const) {
     await set(fig, c, z, r);
@@ -338,7 +338,7 @@ test('the code is the optional solution of the page, the page has six questions 
   for (const [label, texts, maths] of [
     ['每个 token 的 FLOPs。', ['2204.02311 v5 附录 B', '（前向', 'attention 那一项是', '的 7.67%（本页算的）'], ['6\\Psi', '6LH(2QT)', '12Lsh', '6\\times7\\times10^{10} + 12\\times80\\times4096\\times8192 = 4.52\\times10^{11}']],
     ['MFU。', ['是 44.2%，少算了 attention 那一项', '2204.02311 v5 §4.1', '不算重算（rematerialization）'], ['\\frac{4.52\\times10^{11}\\times21000}{64\\times312\\times10^{12}} = 47.6\\%']],
-    ['HFU。', ['2205.05198 v1 §6.3', '输出层不重算，实际略低（本页推的）', '的前向，各', '次运算（2205.05198 v1 附录 A 的正文），是', '，HFU 48.8%（本页推的）。', '是这两个矩阵乘前向加反向的量，和正文对不上（本页核对的）。'], ['47.6\\%\\times4/3 = 63.4\\%', 'QK^\\top', '2bs^2h', '(1 + 2s/9h)/(1 + s/6h) = 40/39', '(1 + s/3h)/(1 + s/6h) = 14/13', '12bs^2h', '4\\times(24Bsh^2 + 4Bs^2h)']],
+    ['HFU。', ['2205.05198 v1 §6.3', '输出层不重算，实际略低（本页推的）', '的前向，各', '次运算（2205.05198 v1 附录 A 的正文），Transformer 层的运算是不重算时的', '是 48.7%（本页推的）。', '是这两个矩阵乘前向加反向的量，和正文对不上（本页核对的）。'], ['47.6\\%\\times4/3 = 63.4\\%', '47.6\\%\\times40/39 = 48.8\\%', '4Lsh', 'QK^\\top', '2bs^2h', '(1 + 2s/9h)/(1 + s/6h) = 40/39', '(1 + s/3h)/(1 + s/6h) = 14/13', '12bs^2h', '4\\times(24Bsh^2 + 4Bs^2h)']],
     ['和别的页对上。', ['184,320 个 A100 GPU 小时', '是 39.1%，见「参数量与 FLOPs（6ND）」那一页。'], ['6.74\\times10^9', '2.0\\times10^{12}']],
     ['追问：论文里', ['3,072 张 A100）每张卡每秒', '是峰值的 52%', '词表 51,200，本页算的）约 0.750', 'MFU 是 46.2%、HFU 是 57.8%，之比是 1.25', '75% 的非 attention 前向运算和全部 attention 前向运算'], ['163\\times10^{12}', '163/312\\times0.750 = 39.2\\%', 'h = 25600', 'L = 128', 's = 2048']],
   ] as const) await has(item(mfu, label), texts, maths);
@@ -393,7 +393,9 @@ test('the prose, the callout, the notation, the derivation, the test paragraph a
       '拖到 1 × 8 × 8，激活是 91.3 GB，合计 139 GB，放不下，bubble 是 17.9%；再换整层重算，合计 53.5 GB，MFU 的上限降到 61.5%',
       '1 × 1 × 64 只有 ZeRO-3 加整层重算放得下（22.9 GB），数据并行每张卡每步发 1.65 TB；8 × 8 × 1 没有数据并行，ZeRO 不起作用',
       '每根条右边是每段一个小色块，顺序和条里一样，窄的段也可以指着它的色块',
-      '图是示意：一个 GPT 式的 70B 模型（',
+      '图是示意：一个 70B 模型（',
+      '约和 Llama 2 70B 一样多；激活按 GPT 式的层算',
+      '反向时重算出来的那一层的激活和显存碎片都不画',
       '不是 Llama 2 70B 的 GQA 和 SwiGLU',
       '64 张 80 GB 的卡，全局 batch 256 条序列',
       '激活按 2205.05198 v1 §4 的账',
@@ -424,7 +426,7 @@ test('the prose, the callout, the notation, the derivation, the test paragraph a
       '纯 Python，本页可选的解法，没有手撕题。',
       'solutions/distributed/test_parallel_plan.py',
       '在 torch 2.12.0 和 2.15.0 的两套环境里都跑过',
-      '的 112 / 38.5 / 26.25 / 14 GB（7B、8 张卡）、1120 GB、约 155 GB 和 17.5 GB（70B、64 张卡）一样',
+      '的 112 / 38.5 / 26.25 / 14 GB（7B、8 张卡）、1,120 GB、约 155 GB 和 17.5 GB（70B、64 张卡）一样',
       ' 取 1024 到 8192，',
       '取 1、2、4、8，',
       '取 1 和 2）',
@@ -432,9 +434,14 @@ test('the prose, the callout, the notation, the derivation, the test paragraph a
       '取 1 到 24，交错的',
       '取 2 到 4），GPT-3 按 2205.05198 表 3 切是 124 层',
       '7/39、7/23、7/15',
-      'HFU/MFU 的 40/39（式 8 比式 7 是 14/13）和 4/3，表 1 那一行的 0.750 和 39.2%，PaLM 的 1.25；计算题的 47.6%、44.2%、63.4%、48.8%',
+      'HFU/MFU 的 40/39（并在四种形状上核对',
+      '，GPT-3 是 112/111；式 8 比式 7 是 14/13）和 4/3，表 1 那一行的 0.750 和 39.2%，PaLM 540B 的 1.25；计算题的 47.6%、44.2%、63.4%、48.8% 和 48.7%（也换一组形状和 H100 的峰值再算一次）',
       '再算出 39.1%',
-      'ZeRO-3 每个 micro-batch 420 GB；放得下的配置；页面上计算题、对比题和「图示」一节的数（由图的孪生和解法的函数算出，再在页面的源文件里找）',
+      'ZeRO-3 每个 micro-batch 420 GB，也换一组',
+      '再核对一次；放得下的配置（',
+      '一直试到层数，一个节点 4 张卡时没有',
+      '、每张卡 60 GB，和',
+      '的 8 层小模型）；页面上计算题、对比题和「图示」一节的数（由图的孪生和解法的函数算出，再在页面的源文件里找）',
       '在全部 60 种设定上逐个对上',
       '298.49370912 GB，差末位的 0.0063',
     ],

@@ -1,8 +1,8 @@
 import { BYTES_PER_PARAM, isSharded, type ZeroStage, type ZeroState } from './zero';
 
 /**
- * parallelism-planning 的图（示意）：一个 GPT 式的 70B 模型在 64 张 80 GB 的卡上，三种并行度 (t, p, N_DP)、ZeRO 和重算怎样改每张卡的显存、一步的时间和通信。
- * 形状是示意的：Ψ = 7 × 10¹⁰ 个参数，隐藏维度 h = 8192、a = 64 个头、L = 80 层（2205.05198 那样的 GPT 层，不是 Llama 2 70B 的 GQA 和 SwiGLU），
+ * parallelism-planning 的图（示意）：一个 70B 模型在 64 张 80 GB 的卡上，三种并行度 (t, p, N_DP)、ZeRO 和重算怎样改每张卡的显存、一步的时间和通信。
+ * 形状是示意的：Ψ 取 7 × 10¹⁰ 个参数（约和 Llama 2 70B 一样多），激活按隐藏维度 h = 8192、a = 64 个头、L = 80 层的 GPT 层算（2205.05198 那样的层，不是 Llama 2 70B 的 GQA 和 SwiGLU；这样的层只有 12Lh² ≈ 6.44 × 10¹⁰ 个参数，Ψ 往上取到名字里的 70B），
  * 序列长度 s = 4096、micro-batch b = 1，全局 batch 256 条序列，所以每个流水线一步 m = 256/(N_DP·b) 个 micro-batch。
  * 显存（字节，都是精确的整数）：
  *   模型状态按 src/lib/zero.ts 的 BYTES_PER_PARAM（参数 2、梯度 2、优化器状态 12）和 isSharded：每张卡存 Ψ/(tp) 个参数的状态，ZeRO 再在 N_DP 张卡之间切；
@@ -10,7 +10,7 @@ import { BYTES_PER_PARAM, isSharded, type ZeroStage, type ZeroState } from './ze
  *   1F1B 的第一级存 min(m, p) 个 micro-batch、每个 L/p 层（这五种配置都是 m ≥ p，所以都是 L 层的量）。
  * 时间（示意）：只扣 1F1B 的 bubble (p − 1)/(m + p − 1) 和重算多做的 FLOPs（HFU/MFU 不重算时是 1，选择性重算 (1 + 2s/9h)/(1 + s/6h)，即 2205.05198 v1 附录 A 正文的每层每个 micro-batch 多 4bs²h 次运算、去掉词表那一项；附录 A 的式 8 比式 7 是 (1 + s/3h)/(1 + s/6h)，和正文对不上；整层重算 4/3），
  *   没算通信和掉队，所以计算那一段是 MFU 的上限。
- * 通信（字节，BF16 每个元素 2 字节，ring 的 (N − 1)/N）：张量并行每层每个 micro-batch 4 次 all-reduce 的量 2(t − 1)/t·bsh（整层重算 6 次，序列并行反向多出的 all-gather 不算），
+ * 通信（字节，BF16 每个元素 2 字节，含 ring 的 (t − 1)/t 和 (N_DP − 1)/N_DP）：张量并行每层每个 micro-batch 4 次 all-reduce 的量 2(t − 1)/t·bsh（整层重算 6 次，序列并行反向多出的 all-gather 不算），
  *   数据并行累积 m 个 micro-batch：DDP 和 ZeRO-1 2Ψ'，ZeRO-2 (m + 1)Ψ'，ZeRO-3 3mΨ' 个元素再乘 (N_DP − 1)/N_DP（Ψ' = Ψ/(tp)），
  *   流水线是相邻两级之间一个方向每个 micro-batch bsh/t 个元素。
  */
@@ -51,14 +51,19 @@ export const PP_TIME_KEYS: readonly PpTimeKey[] = ['compute', 'recomp', 'bubble'
 
 const posInt = (x: number) => Number.isInteger(x) && x > 0;
 
+/** p 是正整数、整除层数：配置的守卫和第一级的层数共用 */
+function checkStages(p: number) {
+  if (!posInt(p) || PP_SHAPE.L % p !== 0) throw new Error(`p must divide the layers L = ${PP_SHAPE.L}, got p = ${p}`);
+}
+
 /** 配置的守卫，按这个顺序查：t、p、N_DP 是正整数，t 整除头数，p 整除层数，N_DP·b 整除全局 batch，t·p·N_DP 是 64 张卡 */
 export function ppCheckConfig(c: PpConfig): void {
   const { t, p, n } = c;
   if (![t, p, n].every(posInt)) throw new Error(`the parallel degrees t, p, N_DP must be positive integers, got ${t}, ${p}, ${n}`);
-  const { a, L, b } = PP_SHAPE;
+  const { a, b } = PP_SHAPE;
   // tensor-parallel 那一页要 a 和 4h 都被 t 整除；这里 4h = 512a，整除 a 就整除 4h，所以只查 a
   if (a % t !== 0) throw new Error(`t must divide the heads a = ${a}, got t = ${t}`);
-  if (L % p !== 0) throw new Error(`p must divide the layers L = ${L}, got p = ${p}`);
+  checkStages(p);
   if (PP_BATCH % (n * b) !== 0) throw new Error(`N_DP·b must divide the global batch ${PP_BATCH}, got N_DP = ${n}`);
   if (t * p * n !== PP_GPUS) throw new Error(`t·p·N_DP must be the ${PP_GPUS} GPUs, got ${t}·${p}·${n} = ${t * p * n}`);
 }
@@ -100,7 +105,7 @@ export function ppLayerAct(t: number, r: PpRecomp): number {
 
 /** 1F1B 时第一级存的层数：min(m, p) 个 micro-batch，每个 L/p 层 */
 export function ppFirstStageLayers(p: number, m: number): number {
-  if (!posInt(p) || PP_SHAPE.L % p !== 0) throw new Error(`p must divide the layers L = ${PP_SHAPE.L}, got p = ${p}`);
+  checkStages(p);
   if (!posInt(m)) throw new Error(`the number of micro-batches m must be a positive integer, got ${m}`);
   return (PP_SHAPE.L / p) * Math.min(m, p);
 }

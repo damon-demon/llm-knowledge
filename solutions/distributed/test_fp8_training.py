@@ -2,7 +2,7 @@
 再转 float8_e4m3fn 的结果逐个相同（输入先转成 float32，因为两个版本把 float64 都先舍入到 float32 再转，会舍入两次）；不截断、float64 和 float8_e8m0fnu
 在两个版本上的转换只读出来记下，不依赖；scale γ = amax/448，微缩放的 scale 是 amax/448 向上取的 2 的幂（2^−127 到 2^127）；
 四种粒度逐块（边上的块小一些）和测试里按下标另算的一样；图的数据上从 100 倍起误差和变成 0 的个数都是逐张量 > 128×128 > 1×128 > 微缩放；
-fp8_matmul 在网格上的整数数据（形状 5 × 300 乘 300 × 200 和 1 × 1 乘 1 × 1）上和 x @ w 一样，任意数据上和测试里逐元素写的一遍逐位相同；
+fp8_matmul 在网格上的整数数据（形状 5 × 300 乘 300 × 200、1 × 1 乘 1 × 1、3 × 128 乘 128 × 128 和 2 × 129 乘 129 × 257）上和 x @ w 一样，任意数据上和测试里逐元素写的一遍逐位相同；
 delayed scaling 的历史窗口的两端，amax 突然变大时 delayed scaling 截掉、current scaling 不截；计算题、「手撕」答案里的代码；
 solutions/inference/activation_fp8_fp4.py 的 fake_quant_fp8 和 solutions/rl-basics/mulberry32.py 按文件路径载入对照；守卫的两侧，不改调用者的输入；
 图的孪生和 src/lib/fp8-scaling.ts、tests/unit/fp8-scaling.test.tsx 的读数逐个对上，守卫和错误信息一样。不建进程组，不开 socket，不写文件。"""
@@ -205,7 +205,7 @@ def test_quant_fp8_block_by_block_with_smaller_blocks_at_the_edges():
             want = mx_scale(amax) if g == 'mx' else amax / 448
             assert s[a, b] == want
             assert np.array_equal(q[ri, ci], e4m3(x[ri, ci] / want))
-            # 前三种粒度块里最大的值落到 ±448；微缩放的 amax/γ 在 (224, 448] 里，舍入后在 [224, 448] 里
+            # 前三种粒度块里最大的值落到 ±448；微缩放的 amax/scale 在 (224, 448] 里，舍入后在 [224, 448] 里
             top = np.abs(q[ri, ci]).max()
             assert top == 448 if g != "mx" else 224 <= top <= 448
         full = np.empty_like(x)

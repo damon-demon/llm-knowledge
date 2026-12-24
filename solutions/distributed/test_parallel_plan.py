@@ -1,12 +1,12 @@
 """parallel_plan.py 的测试：可行的配置（t 整除头数和 4h、p 整除层数、N_DP·b 整除全局 batch、t·p·N_DP 是卡数，每一条单独不满足时都不可行），
-每张卡的模型状态和 zero-fsdp 那一页的 112 / 38.5 / 26.25 / 14 GB（7B、8 张卡）、1120 GB、≈155 GB 和 17.5 GB（70B、64 张卡）一样（也在那一页的正文里找），
+每张卡的模型状态和 zero-fsdp 那一页的 112 / 38.5 / 26.25 / 14 GB（7B、8 张卡）、1,120 GB、≈155 GB 和 17.5 GB（70B、64 张卡）一样（也在那一页的正文里找），
 t·p = 8 时是 140 / 48.125 / 32.8125 / 17.5 GB；一层的激活和 activation_recompute.py 的 activation_bytes、full_recompute_bytes 一样（按文件路径读，三种形状、
 s 取 1024 到 8192、t 取 1、2、4、8、b 取 1 和 2），GPT-3 175B 的 2.87 GB、359 MB、107 MB、50.3 MB；第一级存的层数和 pipeline_schedules.py 的 closed_form 一样
 （1F1B 的 p 取 1 到 8、m 取 1 到 24，交错的 v 取 2 到 4、m 是 p 的倍数），2205.05198 表 3 的 GPT-3 是 124 层；bubble 和 closed_form、micro_batches 一样，
-7/39、7/23、7/15，卡数不变时 (N − N_DP)·b/B；HFU/MFU 的 40/39（附录 A 正文的 4bs²h，式 8 比式 7 是 14/13）、4/3，2104.04473 v5 表 1 那一行的 0.750 和 39.2%，PaLM 的 1.25；
-MFU 的 47.6%、44.2%、63.4%、48.8%，params_flops.py 数出的 Llama 2 7B 和 184,320 个 GPU 小时给出 39.1%（也在 params-flops 那一页的正文里找）；
-通信和 tensor_parallel.py 的 tp_comm_bytes、pipeline_schedules.py 的 p2p_bytes 一样，数据并行是 zero-fsdp 那一页的 2Ψ、(A + 1)Ψ、3AΨ（A 是累积的 micro-batch 数，本页的 m）乘 (N − 1)/N，
-ZeRO-3 每个 micro-batch 420 GB；放得下的配置；页面上计算题、对比题和「图示」一节的数（由图的孪生和本文件的函数算出，再在页面的源文件里找）；守卫的两侧；
+7/39、7/23、7/15，卡数不变时 (N − N_DP)·b/B；HFU/MFU 的 40/39（附录 A 正文的 4bs²h，并在四种形状上核对 1 + s/(18h + 3s)，GPT-3 是 112/111；式 8 比式 7 是 14/13）、4/3，2104.04473 v5 表 1 那一行的 0.750 和 39.2%，PaLM 540B 的 1.25；
+MFU 的 47.6%、44.2%、63.4%、48.8% 和 48.7%（也换一组形状和 H100 的峰值再算一次），params_flops.py 数出的 Llama 2 7B 和 184,320 个 GPU 小时给出 39.1%（也在 params-flops 那一页的正文里找）；
+通信和 tensor_parallel.py 的 tp_comm_bytes、pipeline_schedules.py 的 p2p_bytes 一样，数据并行是 zero-fsdp 那一页的 2Ψ、(A + 1)Ψ、3AΨ（A 是累积的 micro-batch 数，本页的 m）乘 (N_DP − 1)/N_DP，
+ZeRO-3 每个 micro-batch 420 GB，也换一组 Ψ、s、b、h、L 再核对一次；放得下的配置（p 一直试到层数，一个节点 4 张卡时没有 t = 8；也试了 b = 2、每张卡 60 GB，和 m < p 的 8 层小模型）；页面上计算题、对比题和「图示」一节的数（由图的孪生和本文件的函数算出，再在页面的源文件里找）；守卫的两侧；
 图的孪生和 src/lib/parallel-plan.ts、tests/unit/parallel-plan.test.tsx 的读数在 60 种设定上逐个对上（读单元测试里的那张表和 lib 的常数来比），
 每个读数离四舍五入的中点都在末位的 0.006 以外（按 Fraction 精确算），守卫和错误信息一样（每一句也在 lib 里找）。
 纯 Python，不建进程组，不用网络；别的解法按文件路径读，不改 sys.path。"""
@@ -61,7 +61,7 @@ from parallel_plan import (
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GB = 10**9
 PSI70 = 7 * 10**10
-# 本页的 70B（示意的 GPT 式形状）：h = 8192、a = 64、L = 80，s = 4096、b = 1，64 张 80 GB 的卡，全局 batch 256 条序列
+# 本页的 70B（Ψ 取 7 × 10¹⁰，激活按示意的 GPT 式的层算）：h = 8192、a = 64、L = 80，s = 4096、b = 1，64 张 80 GB 的卡，全局 batch 256 条序列
 SHAPE = dict(s=4096, b=1, h=8192, a=64)
 BAD_INTS = (0, -1, 1.5, float('nan'), float('inf'), True, '2')
 
@@ -122,7 +122,7 @@ def test_model_states_match_zero_fsdp():
         'ZeRO-3：$16\\Psi/N = 14$ GB',
     ):
         assert s in zf, s
-    # 70B、64 张卡（zero-choose-70b）：1120 GB、ZeRO-2 ≈ 155 GB、ZeRO-3 17.5 GB；ZeRO-1 是 293.125 GB（那一页没算）
+    # 70B、64 张卡（zero-choose-70b）：1,120 GB、ZeRO-2 ≈ 155 GB、ZeRO-3 17.5 GB；ZeRO-1 是 293.125 GB（那一页没算）
     seventy = [sum(model_state_bytes(PSI70, 1, 1, 64, z).values()) / GB for z in range(4)]
     assert seventy == [1120, Fraction(2345, 8), Fraction(2485, 16), Fraction(35, 2)]
     assert round(float(seventy[2])) == 155
@@ -271,7 +271,7 @@ def test_hfu_over_mfu_and_the_published_utilisations():
     ratio = model / hardware
     assert round(float(ratio), 6) == 0.750241 and round(float(ratio), 3) == 0.750
     assert round(float(Fraction(163, 312) * ratio * 100), 1) == 39.2 and round(163 / 312 * 100, 1) == 52.2
-    # PaLM（2204.02311 v5）：MFU 46.2%、HFU 57.8%，之比 1.25；反向重算 75% 的非 attention 前向 FLOPs 时是 (6 + 0.75 × 2)/6
+    # PaLM 540B（2204.02311 v5）：MFU 46.2%、HFU 57.8%，之比 1.25；反向重算 75% 的非 attention 前向 FLOPs 时是 (6 + 0.75 × 2)/6
     assert round(57.8 / 46.2, 2) == 1.25 == (6 + Fraction(3, 4) * 2) / 6
     for bad in ('all', 'Full', None):
         with pytest.raises(ValueError, match=f'^the recompute mode is none, sel or full, got {re.escape(_js(bad))}$'):
@@ -287,6 +287,9 @@ def test_hfu_over_mfu_and_the_published_utilisations():
     assert step_shares(8, 32, 4096, 8192, 'full')['compute'] == Fraction(32, 39) * Fraction(3, 4)
     assert step_shares(8, 32, 4096, 8192, 'none') == {'compute': Fraction(32, 39), 'recomp': 0, 'bubble': Fraction(7, 39)}
     assert step_shares(8, 32, 4096, 8192, 'none', 2)['bubble'] == Fraction(7, 71)
+    # 别的 s、h：s = 1024、h = 25600 时选择性重算的比值是 1 + s/(18h + 3s)
+    r = 1 + Fraction(1024, 18 * 25600 + 3 * 1024)
+    assert step_shares(4, 8, 1024, 25600, 'sel') == {'compute': Fraction(8, 11) / r, 'recomp': Fraction(8, 11) - Fraction(8, 11) / r, 'bubble': Fraction(3, 11)}
 
 
 def test_mfu_from_throughput():
@@ -297,6 +300,11 @@ def test_mfu_from_throughput():
     m = mfu(flops, 21000, 64, 312e12)
     assert [round(float(x) * 100, 1) for x in (m, mfu(6 * PSI70, 21000, 64, 312e12), m * hfu_over_mfu(4096, 8192, 'full'), m * hfu_over_mfu(4096, 8192, 'sel'))] == [47.6, 44.2, 63.4, 48.8]
     assert m == Fraction(452_212_254_720 * 21000, 64 * 312 * 10**12)
+    # 40/39 只算 Transformer 层（它们的参数是 12Lh²），48.8% 是上限；按 MFU 的 6Ψ + 12Lsh 加上选择性重算每个 token 多出的 4Lsh 是 48.7%
+    assert round(float(m * (flops + 4 * 80 * 4096 * 8192) / flops) * 100, 1) == 48.7 and '$4Lsh$ 是 48.7%（本页推的）' in page('distributed/parallelism-planning.mdx')
+    # 别的形状和峰值：7B、32 层、s = 2048、h = 4096；H100 的 989 TFLOP/s
+    assert train_flops_per_token(7 * 10**9, 32, 2048, 4096) == 6 * 7 * 10**9 + 12 * 32 * 2048 * 4096
+    assert mfu(6 * PSI70, 21000, 64, 989 * 10**12) == Fraction(6 * PSI70 * 21000, 64 * 989 * 10**12)
     # params-flops 那一页：Llama 2 7B 按 6ND 和 184,320 个 A100 GPU 小时是 39.1%；参数个数用 params_flops.py 数（按文件路径读）
     llama2 = {'d': 4096, 'layers': 32, 'vocab': 32000, 'heads': 32, 'kv_heads': 32, 'head_dim': 128, 'd_ff': 11008, 'gated': True, 'norm': 'rms', 'tied': False}
     n = PF.count_params(llama2)
@@ -329,12 +337,12 @@ def test_comm_matches_tensor_parallel_pipeline_and_zero_fsdp():
                 assert c['tp'] == m * Fraction(TP.tp_comm_bytes(1, 4096, 8192, t, 80 // p, recompute=r == 'full')['total'])
                 # 流水线：pipeline_schedules.py 的 p2p_bytes 是一个 micro-batch 一个方向的
                 assert c['pp'] == (m * PS.p2p_bytes(1, 4096, 8192, t) if p > 1 else 0)
-                # 数据并行：zero-fsdp 那一页的 2Ψ、(A + 1)Ψ、3AΨ（A 是累积的 micro-batch 数，这里是 m），在 Ψ/(tp) 上，乘 (N − 1)/N 和 2 字节
+                # 数据并行：zero-fsdp 那一页的 2Ψ、(A + 1)Ψ、3AΨ（A 是累积的 micro-batch 数，这里是 m），在 Ψ/(tp) 上，乘 (N_DP − 1)/N_DP 和 2 字节
                 times = {0: 2, 1: 2, 2: m + 1, 3: 3 * m}[zero]
                 assert c['dp'] == times * Fraction(PSI70, t * p) * Fraction(n - 1, n) * 2
     zf = page('distributed/zero-fsdp.mdx')
     assert 'DDP / ZeRO-1 仍为 $2\\Psi$，ZeRO-2 约 $(A+1)\\Psi$，ZeRO-3 约 $3A\\Psi$' in zf
-    # zero-choose-70b：ZeRO-3 每个 micro-batch 每卡发约 420 GB（3Ψ × 2 字节，不计 (N − 1)/N）
+    # zero-choose-70b：ZeRO-3 每个 micro-batch 每卡发约 420 GB（3Ψ × 2 字节，不计 (N_DP − 1)/N_DP）
     c = comm_bytes(PSI70, 4096, 1, 8192, 80, 1, 1, 64, 4, 3)
     assert c['dp'] * Fraction(64, 63) / 4 == 420 * GB and '每个 micro-batch 每卡要发出约 420 GB' in zf
     # 8 × 1 × 8 的张量并行：每层每个 micro-batch 4 次，每次 2 × 7/8 × bsh 个元素（2104.04473 v5 §3.2 的 8bsh(t − 1)/t），32 个 micro-batch、80 层
@@ -355,6 +363,11 @@ def test_comm_matches_tensor_parallel_pipeline_and_zero_fsdp():
     with pytest.raises(ValueError, match='^the recompute mode is none, sel or full, got off$'):
         comm_bytes(PSI70, 4096, 1, 8192, 80, 8, 1, 8, 32, 1, 'off')
     assert comm_bytes(PSI70, 4096, 1, 8192, 80, 8, 1, 8, 32, 1, nbytes=4)['dp'] == 2 * comm_bytes(PSI70, 4096, 1, 8192, 80, 8, 1, 8, 32, 1)['dp']
+    # 别的 Ψ、s、b、h、L：7B、s = 2048、b = 2、h = 4096、32 层，4 × 2 × 8、16 个 micro-batch、ZeRO-2、整层重算
+    c = comm_bytes(7 * 10**9, 2048, 2, 4096, 32, 4, 2, 8, 16, 2, 'full')
+    assert c['tp'] == 16 * Fraction(TP.tp_comm_bytes(2, 2048, 4096, 4, 16, recompute=True)['total'])
+    assert c['pp'] == 16 * PS.p2p_bytes(2, 2048, 4096, 4)
+    assert c['dp'] == 17 * Fraction(7, 8) * Fraction(7 * 10**9, 8) * 2
 
 
 def test_fitting_configs_and_the_memory_calc_answer():
@@ -370,6 +383,12 @@ def test_fitting_configs_and_the_memory_calc_answer():
     assert small == [(1, 1, 8), (1, 2, 4), (1, 4, 2), (1, 8, 1), (2, 1, 4), (2, 2, 2), (2, 4, 1), (4, 1, 2), (4, 2, 1), (8, 1, 1)]
     total = {(t, p, n): x for t, p, n, x in fitting_configs(64, PSI70, 4096, 1, 8192, 64, 80, 256, 80 * GB, 1, 'sel')}
     assert round(float(total[(8, 1, 8)]) / 10**8) / 10 == 59.5 and round(float(total[(4, 2, 8)]) / 10**8) / 10 == 70.9
+    # b = 2、每张卡 60 GB：m = 256/(2N_DP)，激活是 b = 1 时的两倍
+    b2 = [(t, p, n, round(float(x) / 10**8) / 10) for t, p, n, x in fitting_configs(64, PSI70, 4096, 2, 8192, 64, 80, 256, 60 * GB, 1, 'sel')]
+    assert b2 == [(8, 2, 4, 53.4), (8, 4, 2, 44.7), (8, 8, 1, 40.3)]
+    # 8 层、8 张卡、全局 batch 8、b = 2：1 × 8 × 1 时 m = 4 < p = 8，第一级存 4 个 micro-batch、每个 1 层
+    tiny = {(t, p, n): x for t, p, n, x in fitting_configs(8, 8 * 10**6, 128, 2, 64, 8, 8, 8, 80 * GB, 1, 'none')}
+    assert tiny[(1, 8, 1)] == 16 * 10**6 + 4 * layer_activation_bytes(128, 2, 64, 8, 1, 'none') == 23_471_104
     # 计算题：两种配置在 DDP 到 ZeRO-3、三种重算下每张卡的合计（GB）
     def per_gpu(t, p, n, z, r):
         m = 256 // n
@@ -547,7 +566,7 @@ def test_figure_twins_have_the_same_guards_and_messages():
     # 上面每一句错误信息在 src/lib/parallel-plan.ts 里也是这样写的（数换成 TypeScript 的插值）
     lib = (ROOT / 'src/lib/parallel-plan.ts').read_text(encoding='utf-8')
     for msg in ('the parallel degrees t, p, N_DP must be positive integers, got ${t}, ${p}, ${n}', 't must divide the heads a = ${a}, got t = ${t}',
-                'p must divide the layers L = ${L}, got p = ${p}', 'N_DP·b must divide the global batch ${PP_BATCH}, got N_DP = ${n}',
+                'N_DP·b must divide the global batch ${PP_BATCH}, got N_DP = ${n}',
                 't·p·N_DP must be the ${PP_GPUS} GPUs, got ${t}·${p}·${n} = ${t * p * n}', 'the recompute mode is none, sel or full, got ${r}',
                 'the shape h, a, s, b must be positive integers, got ${h}, ${a}, ${s}, ${b}', 'the tensor-parallel degree must be a positive integer, got ${t}',
                 'p must divide the layers L = ${PP_SHAPE.L}, got p = ${p}', 'the number of micro-batches m must be a positive integer, got ${m}',
@@ -562,6 +581,8 @@ def test_the_page_prints_the_numbers_computed_here():
     text = page('distributed/parallelism-planning.mdx')
     rd = {k: {n: v.replace('\u00a0', ' ') for n, v in figure_readouts(*k).items()} for k in ((1, 1, 1), (2, 1, 1), (3, 1, 1), (3, 1, 2), (0, 3, 2), (4, 0, 0), (4, 3, 0))}
     a, b, c = rd[(1, 1, 1)], rd[(2, 1, 1)], rd[(3, 1, 1)]
+    # 图的 70B：Ψ 取 7 × 10¹⁰，激活按 80 层、h = 8192 的 GPT 式的层算，这样的层只有 12Lh² ≈ 6.44 × 10¹⁰ 个参数（计算题和说明框各写一次）
+    assert 12 * 80 * 8192**2 == 64_424_509_440 and text.count('$12Lh^2 \\approx 6.44\\times10^{10}$') == 2
     full, z3 = rd[(3, 1, 2)], rd[(0, 3, 2)]
     # 对比题的「在图上看。」和「图示」一节的段落：每一句里的数都是图的读数
     for s in (

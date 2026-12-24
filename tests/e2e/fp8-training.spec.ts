@@ -272,7 +272,7 @@ test('the code is the 手撕 of the page, the page has five questions, and every
   };
   // 概念题
   await order('gemms', ['三个矩阵乘。', '格式。', '留在高精度。', '状态和通信。', '累加。', '在线的 amax。', '追问：attention 里的矩阵乘也能用 FP8 吗？']);
-  await has(item('gemms', '三个矩阵乘。'), ['（Fprop）', '（Dgrad）', '（Wgrad）', '2412.19437 v2 §3.3.1 说 DeepSeek-V3 这三个都用 FP8', '输出是 BF16 或 FP32，理论上比 BF16 快一倍'], ['Y = XW', '\\nabla X = \\nabla Y\\,W^\\top', '\\nabla W = X^\\top\\nabla Y']);
+  await has(item('gemms', '三个矩阵乘。'), ['（Fprop）', '（Dgrad）', '（Wgrad）', '2412.19437 v2 §3.3.1 说 DeepSeek-V3 这三个都用 FP8', '输出是 BF16 或 FP32，理论上速度是 BF16 的 2 倍'], ['Y = XW', '\\nabla X = \\nabla Y\\,W^\\top', '\\nabla W = X^\\top\\nabla Y']);
   await has(item('gemms', '格式。'), ['E4M3（最大 448，最小的次正规数', 'E5M2（最大 57,344，最小的次正规数', '（2209.05433 v2 表 1）', '2209.05433 v2 §3 建议权重和激活用 E4M3、梯度用 E5M2', 'Transformer Engine 2.21 的 Format.HYBRID 就是前向 E4M3、反向 E5M2', 'DeepSeek-V3 所有张量都用 E4M3（§3.3.2）', '2506.08027 v2 §3.2.2', '8B 的模型训 1 万亿 token 时', '843M 的模型上两种差不多', '按自定义的 E5M6 存，scale 取 2 的幂（§3.3.3）', 'MoE 里 dispatch 之前量化成 FP8 的激活也取 2 的幂的 scale'], ['2^{-9}', '2^{-16}']);
   await has(item('gemms', '留在高精度。'), ['§3.3.1 列出 embedding、输出头、MoE 的门控、归一化和 attention 算子', '§3.3.3 说 AdamW 的两个矩用 BF16，主参数和用来累积 batch 的梯度留在 FP32', '2506.08027 v2 §3.2.1 只把带权重的矩阵乘', '（本页的读法）', '2505.20524 v2 §5.2 说序列长时吞吐卡在 attention 的点积上', '吞吐比 BF16 最多高 43%']);
   await has(item('gemms', '状态和通信。'), ['2310.18313 v2（FP8-LM）', '（§2.1）', '每个参数 6 字节，常规的是 16 字节（§2.2）', '2409.12517 v2 §5.2 两个矩都用 FP8（一阶 E4M3，二阶 E5M2）', 'DeepSeek-V3 的 dispatch 用 FP8、combine 留在 BF16（§3.3.3）', '见「专家并行与 all-to-all：dispatch / combine、DeepEP 与训练时的负载」那一页。']);
@@ -283,7 +283,7 @@ test('the code is the 手撕 of the page, the page has five questions, and every
   await order('scale-calc', ['scale。', '和离群值同一块。', 'MXFP8 的那一组。', '别的块。', 'scale 的位数。', '核对。']);
   await has(item('scale-calc', 'scale。'), ['逐张量 1 个', '65,536 个值都用它', '1×128 有 512 个', '管 128 个值', '128×128 有 4 个，离群值那一块管 16,384 个值', 'MXFP8 有 2,048 个，离群值那一组的 4.46 向上取到 8，只管 32 个值'], ['\\gamma = 2000/448 \\approx 4.46', '2/448 \\approx 0.00446', '2^{-7} = 0.0078125']);
   await has(item('scale-calc', '和离群值同一块。'), ['0.01 除以 4.46 是 0.00224', '小了 12.8%', '2 除以 4.46 是 0.448，取 0.4375，还原成 1.95，小了 2.34%', '离群值自己落在 448，原样还原'], ['2^{-6}', '2^{-9}\\times4.46 = 0.00872', '2^{-10}\\gamma \\approx 0.00436']);
-  await has(item('scale-calc', 'MXFP8 的那一组。'), ['scale 是 8：0.01 是 0.00125', '还原成 0.0156，大了 56.3%', '离群值是 250，128 到 256 之间间隔 16，取 256，还原成 2,048，大了 2.40%', '2 是 0.25，原样还原', '代价是 scale 最多大一倍']);
+  await has(item('scale-calc', 'MXFP8 的那一组。'), ['scale 是 8：0.01 是 0.00125', '还原成 0.0156，大了 56.3%', '离群值是 250，128 到 256 之间间隔 16，取 256，还原成 2,048，大了 2.40%', '2 是 0.25，原样还原', '代价是 scale 不小于 amax/448，但不到它的 2 倍']);
   await has(item('scale-calc', '别的块。'), ['0.01 是 2.24，取 2.25，还原成 0.0100，大了 0.446%', '2 落在 448', '0.01 是 1.28，取 1.25，还原成 0.00977，小了 2.34%', '不是微缩放更差']);
   await has(item('scale-calc', 'scale 的位数。'), ['32/65,536 = 1/2048、32/128 = 1/4、32/16,384 = 1/512 bit', '每个值 1/4 bit，合计 8.25 bit', '7,168 维的 token 按 1×128 有 56 个 FP32 的 scale，224 字节', '按 MXFP8 是 224 个 8 位的 scale，也是 224 字节（本页算的）', '56 个缩放因子、224 字节和 1×128 的 FP32 scale 对得上（本页的读法）']);
   await has(item('scale-calc', '核对。'), ['quant_fp8']);

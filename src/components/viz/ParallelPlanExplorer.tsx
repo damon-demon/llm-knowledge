@@ -130,15 +130,15 @@ export function ParallelPlanPlot({ ci, z, ri }: { ci: number; z: number; ri: num
       </Board>
       <div className="ppx__read">
         <p className="ppx__row-read" data-hl="param">
-          {'参数（BF16，每个 2 字节）：'}
+          {'参数（BF16，每个 2\u00a0字节）：'}
           <b data-v="param">{rd.param}</b>
         </p>
         <p className="ppx__row-read" data-hl="grad">
-          {'梯度（BF16，每个 2 字节）：'}
+          {'梯度（BF16，每个 2\u00a0字节）：'}
           <b data-v="grad">{rd.grad}</b>
         </p>
         <p className="ppx__row-read" data-hl="optim">
-          {'优化器状态（FP32 的主参数和 Adam 的两个矩，每个参数 12 字节）：'}
+          {'优化器状态（FP32 的主参数和 Adam 的两个矩，每个参数 12\u00a0字节）：'}
           <b data-v="optim">{rd.optim}</b>
         </p>
         <p className="ppx__row-read" data-hl="act">
@@ -196,7 +196,7 @@ export default function ParallelPlanExplorer() {
         <>
           <ParallelPlanPlot ci={c} z={z} ri={r} />
           <p className="ppx__note">
-            示意：一个 GPT 式的 70B 模型（Ψ = 7 × 10¹⁰ 个参数，隐藏维度 8,192、64 个头、80 层，不是 Llama 2 70B 的 GQA 和 SwiGLU），序列长度 4,096，micro-batch b = 1，64 张 80 GB 的卡，全局 batch 256 条序列，所以每个流水线一步 m = 256/N_DP 个 micro-batch。显存按 1 GB = 10⁹ 字节：参数、梯度 BF16 各 2 字节，优化器状态每个参数 12 字节（混合精度 Adam），每张卡存 1/(tp) 的参数，ZeRO 再在 N_DP 张卡之间切（ZeRO-1 切优化器状态，ZeRO-2 再切梯度，ZeRO-3 再切参数）；激活按 2205.05198 v1 §4 的账，t 大于 1 时都开序列并行，选择性重算不存分数和 softmax 那一段，整层重算每层只存输入 2sbh；1F1B 的第一级存 min(m, p) 个 micro-batch、每个 L/p 层，这五种配置都是 80 层的量。嵌入和输出层的激活、通信缓冲、FSDP 临时拼出的整层参数和显存碎片都不画；显存超出 160 GB 的部分不画，合计写在右边。时间只扣两样：bubble 和重算多做的 FLOPs（选择性重算按 2205.05198 v1 附录 A 的正文，每层每个 micro-batch 多 4bs²h 次运算，是 40/39，附录 A 的式 8 比式 7 是 14/13，和正文对不上；整层重算是 4/3），没算通信和掉队，所以计算那一段只是 MFU 的上限。通信按 BF16 和 ring 的 (N − 1)/N：张量并行每层每个 micro-batch 4 次 all-reduce 的量（整层重算 6 次，序列并行反向多出的 all-gather 不算）；数据并行累积 m 个 micro-batch，每张卡发 DDP 和 ZeRO-1 的 2Ψ/(tp)、ZeRO-2 的 (m + 1)Ψ/(tp)、ZeRO-3 的 3mΨ/(tp) 个元素再乘 (N_DP − 1)/N_DP；流水线是相邻两级之间一个方向的量。图里的数都按这些设定精确算出。每根条右边的小色块按条里从左往右的顺序各对应一段，窄的段、画不下的段也可以指着它的色块。
+            示意：一个 70B 模型（Ψ 取 7 × 10¹⁰ 个参数，约和 Llama 2 70B 一样多；激活按 GPT 式的层算，隐藏维度 8,192、64 个头、80 层，不是 Llama 2 70B 的 GQA 和 SwiGLU，这样的层只有 12Lh² ≈ 6.44 × 10¹⁰ 个参数，Ψ 往上取到名字里的 70B），序列长度 4,096，micro-batch b = 1，64 张 80 GB 的卡，全局 batch 256 条序列，所以每个流水线一步 m = 256/N_DP 个 micro-batch。显存按 1 GB = 10⁹ 字节：参数、梯度 BF16 各 2 字节，优化器状态每个参数 12 字节（混合精度 Adam），每张卡存 1/(tp) 的参数，ZeRO 再在 N_DP 张卡之间切（ZeRO-1 切优化器状态，ZeRO-2 再切梯度，ZeRO-3 再切参数）；激活按 2205.05198 v1 §4 的账，t 大于 1 时都开序列并行，选择性重算不存分数和 softmax 那一段，整层重算每层只存输入 2sbh；1F1B 的第一级存 min(m, p) 个 micro-batch、每个 L/p 层，这五种配置都是 80 层的量。嵌入和输出层的激活、通信缓冲、FSDP 临时拼出的整层参数、反向时重算出来的那一层的激活和显存碎片都不画；显存超出 160 GB 的部分不画，合计写在右边。时间只扣两样：bubble 和重算多做的 FLOPs（选择性重算按 2205.05198 v1 附录 A 的正文，每层每个 micro-batch 多 4bs²h 次运算，是 40/39，附录 A 的式 8 比式 7 是 14/13，和正文对不上；整层重算是 4/3），没算通信和掉队，所以计算那一段只是 MFU 的上限。通信按 BF16，含 ring 的 (t − 1)/t 和 (N_DP − 1)/N_DP：张量并行每层每个 micro-batch 4 次 all-reduce 的量（整层重算 6 次，序列并行反向多出的 all-gather 不算）；数据并行累积 m 个 micro-batch，每张卡发 DDP 和 ZeRO-1 的 2Ψ/(tp)、ZeRO-2 的 (m + 1)Ψ/(tp)、ZeRO-3 的 3mΨ/(tp) 个元素再乘 (N_DP − 1)/N_DP；流水线是相邻两级之间一个方向的量。图里的数都按这些设定精确算出。每根条右边的小色块按条里从左往右的顺序各对应一段，窄的段、画不下的段也可以指着它的色块。
           </p>
         </>
       )}

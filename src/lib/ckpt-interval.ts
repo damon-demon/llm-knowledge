@@ -1,17 +1,17 @@
 /**
  * fault-tolerance 的图（示意）：checkpoint 间隔和损失。N 张卡、每张卡平均 M₁ 出一次故障（彼此独立、按指数分布）时，整个任务平均 M = M₁/N 出一次故障。
- * 每算 τ 存一次 checkpoint，训练停 δ；出故障时丢掉上次保存以后算的，再花 R 重启。曲线按指数分布的故障算
+ * 每算 τ 存一次 checkpoint，训练停 δ（下面的 δ 是每次保存训练停的时间）；出故障时丢掉上次保存以后算的，再花 R 重启。曲线按指数分布的故障算
  * （1302.3752 v2 §3 写的 Daly 2006 的式 (20)，保存和重启的时候也可能出故障）：算 τ 的期望墙钟时间是 M e^{R/M}(e^{(τ+δ)/M} − 1)，
  * 损失（墙钟时间里没在做有用计算的比例）是 1 − τ / (M e^{R/M}(e^{(τ+δ)/M} − 1))。
  * 最低点满足 e^{(τ+δ)/M}(1 − τ/M) = 1，和 R 无关（本页推的），用二分法解。Young 的一阶近似是 τ* = √(2δM)，这时一阶估的损失是 √(2δ/M) + R/M。
- * 三种保存方式（常数是示意）：同步保存停 δ、从存储重启 R；异步保存只停拷到主机内存的 0.1 分钟，后台写存储要 δ，下一次保存要等它写完，所以 τ ≥ δ
+ * 三种保存方式（常数是示意）：同步保存停 δ（滑块上的保存时间）、从存储重启 R；异步保存只停拷到主机内存的 0.1 分钟，后台写存储要 w（也取滑块上的保存时间），下一次保存要等它写完，所以 τ ≥ w
  * （写的时候出故障、这一份还没写完的损失不计），也从存储重启 R；内存副本也只停 0.1 分钟，从别的节点的内存恢复，重启 1 分钟。时间都按分钟。
  */
 /** 卡数的五档 */
 export const CK_NS: readonly number[] = [1000, 3000, 10000, 30000, 100000];
 /** 每张卡的平均无故障时间（小时）的三档 */
 export const CK_M1S: readonly number[] = [30000, 50000, 100000];
-/** 保存时间 δ（分钟）的四档：同步保存时训练停这么久，异步保存时后台写这么久 */
+/** 滑块「保存时间 δ」的四档（分钟）：同步保存时训练停这么久（δ），异步保存时后台写这么久（w） */
 export const CK_DELTAS: readonly number[] = [0.5, 1, 2, 5];
 /** 从存储重启的时间 R（分钟）的三档：同步保存和异步保存都从存储里读 checkpoint */
 export const CK_RESTARTS: readonly number[] = [5, 10, 20];
@@ -211,7 +211,7 @@ export function ckxY(share: number): number {
   return fix(CKX.Y0 + ((CKX.YMAX - Math.log10(share)) * CKX.PH) / (CKX.YMAX - CKX.YMIN));
 }
 
-/** 三条线共用的采样点：τ = 10^(−1 + i/40)，i = 0 到 160，再加上写一次的时间 δ（异步保存的起点），从小到大 */
+/** 三条线共用的采样点：τ = 10^(−1 + i/40)，i = 0 到 160，再加上滑块上的保存时间（异步保存写一次的时间 w，它的起点），从小到大 */
 export function ckxTaus(delta: number): number[] {
   checkPos('the save time δ', delta);
   const n = (CKX.XMAX - CKX.XMIN) * CKX.PER_DECADE;
@@ -279,4 +279,41 @@ export function ckxTri(x: number, y: number): string {
   ]
     .map(([a, b]) => `${fix(a)},${fix(b)}`)
     .join(' ');
+}
+
+/**
+ * 三组记号的画法次序：损失最小的内存副本先画，同步保存最后画。三角的尖落在自己的线上、身子朝上（损失大的一边），
+ * 所以上面那条线的记号盖在下面那条线的三角上；反过来，下面那条线的记号盖不住上面那条线的圆（单元测试在 180 种设定上核对）。
+ */
+export const CKX_MARK_ORDER: readonly CkKey[] = ['mem', 'async', 'sync'];
+
+export interface CkPt {
+  x: number;
+  y: number;
+}
+/**
+ * 圆心 p 的圆被 p、q 连线的中垂线切开以后 p 这一边的形状（SVG path 的 d）：从弦的一端沿大弧走到另一端再连回来。
+ * 两个圆一样大，所以两块共用同一条弦；圆心离弦半个圆心距，留在自己这一边。
+ */
+export function ckxDotCut(p: CkPt, q: CkPt): string {
+  const d = Math.hypot(q.x - p.x, q.y - p.y);
+  if (!(d > 0 && d < 2 * CKX.DOT_R)) throw new Error(`a cut dot needs the two centres apart and closer than ${2 * CKX.DOT_R}, got ${d}`);
+  const [ux, uy] = [(q.x - p.x) / d, (q.y - p.y) / d];
+  const [mx, my] = [(p.x + q.x) / 2, (p.y + q.y) / 2];
+  const c = Math.sqrt(CKX.DOT_R ** 2 - (d / 2) ** 2);
+  // 从 M − c·(u_y, −u_x) 沿大弧（large-arc 1、sweep 1）走到 M + c·(u_y, −u_x)：按 SVG 的弧线公式圆心是 M − (d/2)·u，正好是 p
+  return `M ${fix(mx - c * uy)} ${fix(my + c * ux)} A ${CKX.DOT_R} ${CKX.DOT_R} 0 1 1 ${fix(mx + c * uy)} ${fix(my - c * ux)} Z`;
+}
+/**
+ * 三个最低点的圆：和别的圆不叠时画整圆（null）；两个圆心隔得比直径近时（图的 180 种设定里有 32 种，都是异步保存和内存副本）两个都画成 ckxDotCut，
+ * 各占中垂线自己的一边，圆心露在外面，指着它亮的是它自己那一组。一个圆同时叠上另外两个时切不开，报错（图里没有）。
+ */
+export function ckxDotCuts(best: Record<CkKey, CkPt>): Record<CkKey, string | null> {
+  const out = {} as Record<CkKey, string | null>;
+  for (const k of CK_KEYS) {
+    const near = CK_KEYS.filter((o) => o !== k && Math.hypot(best[o].x - best[k].x, best[o].y - best[k].y) < 2 * CKX.DOT_R);
+    if (near.length > 1) throw new Error(`the optimum dot of ${k} overlaps both other dots`);
+    out[k] = near.length === 1 ? ckxDotCut(best[k], best[near[0]]) : null;
+  }
+  return out;
 }

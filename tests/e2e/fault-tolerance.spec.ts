@@ -124,7 +124,10 @@ test('every slider track is wider than 100px, every name and value fits, each sl
   expect(errors).toEqual([]);
 });
 
-/** 指着一条线、一个圆或一个三角：线按坐标点在离 x 最近的那个点上，圆点在圆心，三角点在重心 */
+/**
+ * 指着一条线、一个圆或一个三角：线按坐标点在离 x 最近的那个点上，圆点在圆心，三角点在重心。切开的圆点在原来的圆心再往远离弦的一边走半个半径处：
+ * 390 宽、触屏点按时 Chromium 会把落点挪向旁边的形状，离弦 1.7 px 以内点内存副本那一块亮的是异步保存（2.0 px 起亮内存副本），圆心离弦只有 0.94 px
+ */
 async function pointAt(page: Page, el: Locator, x: number, want: string, mobile: boolean) {
   await el.evaluate((e) => e.scrollIntoView({ block: 'center' }));
   const xy = await el.evaluate((e, x0) => {
@@ -134,7 +137,14 @@ async function pointAt(page: Page, el: Locator, x: number, want: string, mobile:
       const pts = [...Array(e.points.numberOfItems).keys()].map((i) => e.points.getItem(i));
       p = pts.reduce((a, b) => (Math.abs(b.x - x0) < Math.abs(a.x - x0) ? b : a));
     } else if (e instanceof SVGCircleElement) p = { x: e.cx.baseVal.value, y: e.cy.baseVal.value };
-    else {
+    else if (e instanceof SVGPathElement) {
+      // 切开的圆是 M 弦的一端 A r r 0 1 1 弦的另一端 Z：圆心在弦的中点往大弧那边 √(r² − (弦长/2)²) 处，再往前走 r/2
+      const [x1, y1, r, , , , , x2, y2] = e.getAttribute('d')!.replace(/[MAZ]/g, ' ').trim().split(/\s+/).map(Number);
+      const [vx, vy] = [x2 - x1, y2 - y1];
+      const l = Math.hypot(vx, vy);
+      const h = Math.sqrt(r * r - (l / 2) ** 2) + r / 2;
+      p = { x: (x1 + x2) / 2 + (h * vy) / l, y: (y1 + y2) / 2 - (h * vx) / l };
+    } else {
       const pts = [...Array((e as SVGPolygonElement).points.numberOfItems).keys()].map((i) => (e as SVGPolygonElement).points.getItem(i));
       p = { x: pts.reduce((s, q) => s + q.x, 0) / pts.length, y: pts.reduce((s, q) => s + q.y, 0) / pts.length };
     }
@@ -150,7 +160,7 @@ async function pointAt(page: Page, el: Locator, x: number, want: string, mobile:
   else await page.mouse.move(xy.x, xy.y);
 }
 const curveOf = (fig: Locator, key: string) => fig.locator(`.ckx__set--${key} polyline.ckx__curve`);
-const dotOf = (fig: Locator, key: string) => fig.locator(`.ckx__mk--${key} circle.ckx__dot`);
+const dotOf = (fig: Locator, key: string) => fig.locator(`.ckx__mk--${key} .ckx__dot`);
 const triOf = (fig: Locator, key: string) => fig.locator(`.ckx__mk--${key} polygon.ckx__tri`);
 /** 默认时三条线在 τ = 1 分钟（x = 129）处隔得最开，也离圆和三角远 */
 const AT_X = 129;
@@ -256,6 +266,14 @@ test('each readout row lights its curve, its markers and its code lines, and poi
     await set(fig, at);
     await everyPointHitsItsOwn(page, fig, at.join(' '));
   }
+  // 两个圆叠在一起时（1,000 张卡、100,000 小时、保存 0.5 分钟、重启 5 分钟）各画中垂线自己那一边，指着各自看得见的那一块亮的是各自那一组
+  await set(fig, [0, 2, 0, 0]);
+  for (const key of ['mem', 'async'] as const) {
+    await expect(dotOf(fig, key), key).toHaveJSProperty('tagName', 'path');
+    await pointAt(page, dotOf(fig, key), AT_X, `ckx__dot ckx__fill--${key} ${key}`, mobile);
+    await expect(lit, key).toHaveAttribute('data-hl', key);
+    await expect(lit, key).toHaveCount(1);
+  }
   // 代码的一行也点亮图里的那一组
   await point(page.locator(`${CODE} .ac__ln[data-hl="mem"] span`).first(), mobile);
   await expect(fig.locator('.ckx__set--mem')).toHaveAttribute('data-hl-on', '');
@@ -265,7 +283,7 @@ test('each readout row lights its curve, its markers and its code lines, and poi
   for (const sel of ['rect.ckx__frame', 'line.ckx__grid', 'line.ckx__wall--plot', 'polyline.ckx__curve', 'line.ckx__swatch', 'circle.ckx__swatch', 'polygon.ckx__swatch', 'line.ckx__wall.ckx__swatch', 'text.ckx__name', 'text.ckx__title', 'text.ckx__tick'])
     expect(await pe(fig.locator(sel).first()), sel).toBe('none');
   expect(await pe(fig.locator('polygon.ckx__hitband').first())).toBe('all');
-  for (const sel of ['.ckx__mk circle.ckx__dot', '.ckx__mk polygon.ckx__tri']) expect(await pe(fig.locator(sel).first()), sel).toBe('fill');
+  for (const sel of ['.ckx__mk circle.ckx__dot', '.ckx__mk path.ckx__dot', '.ckx__mk polygon.ckx__tri']) expect(await pe(fig.locator(sel).first()), sel).toBe('fill');
 });
 
 test('the code is the main region of the solution, the page has five questions and no 手撕 question, and every number in the answers, the prose and the callout is there', async ({ page }) => {
@@ -305,7 +323,7 @@ test('the code is the main region of the solution, the page has five questions a
   await has(item('ckpt', '随机数状态。'), ["2.12.0 是 'cuda'，2.15.0 是 None（取当前的加速器）", 'torch.cuda.get_rng_state_all'], []);
   await has(item('ckpt', '数据读到哪里、第几步。'), ['DataLoader、RandomSampler、DistributedSampler 都没有 state_dict', 'PaLM（2204.02311 v5 §5）', '（见「训练稳定性：loss spike、z-loss 与输出 logit 发散」那一页）'], []);
   await has(item('ckpt', '逐位一样。'), ['一口气训 10 步，和训 5 步、存、读进另一个 seed 建的对象、再训 5 步', '（v5 §5）'], []);
-  await has(item('ckpt', '换卡数、换并行方式。'), ['get_state_dict', 'ByteCheckpoint（2407.20143 v4）', '平均降到原来的 1/54.20，保存、读取最多快 9.96 倍、8.80 倍', '表 4 里 128 张卡用 FSDP 微调 4B 的 vDiT 那一行', 'v1 的摘要是 529.22 倍和 3.51 倍'], []);
+  await has(item('ckpt', '换卡数、换并行方式。'), ['get_state_dict', 'ByteCheckpoint（2407.20143 v4）', '平均降到原来的 1/54.20，保存、读取的时间最多降到原来的 1/9.96、1/8.80', '表 4 里 128 张卡用 FSDP 微调 4B 的 vDiT 那一行', 'v1 的摘要说保存、读取的开销最多降到原来的 1/529.22 和 1/3.51'], []);
   const cmp = q('compare');
   await expect(cmp.locator('.qi__fig')).toHaveCount(1);
   await expect(cmp.locator('.qi__q')).toContainText(/^对照本页「图示」一节，/);
@@ -360,7 +378,7 @@ test('the code is the main region of the solution, the page has five questions a
       '本页的测试按指数分布抽故障时刻模拟了三组设定',
       '最低点是 18.31 分钟，Young 的是 18.97 分钟',
       '（每组 10 万段）',
-      '和每十倍 2000 个点的暴力搜索一样',
+      '和每十倍 2,000 个点的暴力搜索一样',
       'R 取 0、5、20 分钟时不动',
       '在 180 种设定上的读数逐个一样，读数离四舍五入的中点都在最后一位的 0.001 以外',
       '只用标准库的 decimal、io、math、numbers',
@@ -496,7 +514,7 @@ test('the figure fits, the axes carry their labels, and no label leaves the boar
   await expect(fig.locator('text.ckx__tick')).toHaveText(['1%', '10%', '100%', '0.1', '1', '10', '100', '1000', 'checkpoint 间隔 τ（分钟，对数刻度）']);
   await expect(fig.locator('.ckx__note')).toContainText('示意：卡数、故障间隔和三种保存方式的时间都是随手取的');
   await expect(fig.locator('.ckx__note')).toContainText('1302.3752 v2 §3');
-  await expect(fig.locator('.ckx__note')).toContainText('所以 τ ≥ δ（竖虚线）');
+  await expect(fig.locator('.ckx__note')).toContainText('所以 τ ≥ w（竖虚线）');
   for (const at of [[2, 0, 1, 1], [0, 0, 0, 0], [4, 2, 3, 2], [4, 0, 3, 0], [0, 2, 0, 2]]) {
     await set(fig, at);
     expect(await stray(fig), at.join(' ')).toEqual([]);

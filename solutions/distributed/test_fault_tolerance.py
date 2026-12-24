@@ -1,12 +1,13 @@
 """fault_tolerance.py 的测试：N 张卡的任务平均 M₁/N 出一次故障，Young 的一阶间隔 √(2δM) 和一阶估的损失 δ/τ + τ/(2M) + R/M（本页的核对值，δ 降到原来的 1/10 时
-τ* 和前两项都降到原来的 1/√10），指数分布下精确的损失（1302.3752 v2 §3 的式子，D = 0 时就是它引的 Daly 2006 的式 (20)；在三组设定上和按指数分布抽故障时刻的模拟比，
-每组 10 万段），它的最低点满足 e^{(τ+δ)/M}(1 − τ/M) = 1、和 R 无关、比 √(2δM) 短，在 13 个 M、5 个停顿上和每十倍 2000 个点的暴力搜索比，
-异步保存要 τ ≥ 写一次的时间，一阶估在 10 万张卡上不准，本页计算题和对比题里的数（Llama 3 v3 §3.3.4、FT-HSDP 2602.00277 v1 §6.1 推出来的数也算一遍）；
+τ* 和前两项都降到原来的 1/√10，卡数变成原来的 10 倍、100 倍时前两项升到原来的 √10 倍、10 倍），指数分布下精确的损失（1302.3752 v2 §3 的式子，D = 0 时就是它引的 Daly 2006 的式 (20)；
+在三组设定上和按指数分布抽故障时刻、固定种子的模拟比，每组 10 万段），它的最低点满足 e^{(τ+δ)/M}(1 − τ/M) = 1、和 R 无关、比 √(2δM) 短，在 13 个 M、5 个停顿上和每十倍 2,000 个点的暴力搜索比，
+异步保存要 τ ≥ 写一次的时间（图的 180 种设定里有 18 种顶住，正好是 Young 的 τ* 比写一次短的那些），一阶估在 10 万张卡上不准，
+本页计算题、开放题和对比题里的数（Llama 3 v3 §3.3.4、FT-HSDP 2602.00277 v1 §6.1 推出来的数也算一遍）；
 一份能逐位接着训的 checkpoint（CPU 上的 float32，模型带 dropout：一口气训 10 步和训 5 步、存、读进另一个 seed 建的对象、再训 5 步逐位一样；少存随机数状态、数据位置、
 优化器或学习率调度的任何一样都对不上），不写文件；`torch` 2.12.0 和 2.15.0 的 torch.distributed.checkpoint 的 save、async_save、load、get_state_dict、
-torchrun 的参数和说明、init_process_group 的超时、fork_rng 的默认设备（两个版本不一样）都只用 inspect 读，DataLoader 没有 state_dict（不建进程组，不开端口，不连网络）；
-守卫的两侧，不改调用者的输入；图的孪生和 src/lib/ckpt-interval.ts、tests/unit/ckpt-interval.test.tsx 的读数在 180 种设定上逐个对上
-（读单元测试里的那张表和 lib 的常数来比），守卫和错误信息一样（每一句也在 lib 里找），读数离四舍五入的中点都在最后一位的 0.001 以外。
+LRScheduler.state_dict 的说明、torchrun 的参数和说明、init_process_group 的超时、fork_rng 的默认设备（两个版本不一样）都只用 inspect 读，
+DataLoader、RandomSampler、DistributedSampler 没有 state_dict（不建进程组，不开端口，不连网络）；守卫的两侧，不改调用者的输入；图的三个 key 挂的四行代码和六个 @step；图的孪生和 src/lib/ckpt-interval.ts、tests/unit/ckpt-interval.test.tsx 的读数在 180 种设定上逐个对上
+（读单元测试里的那张表和 lib 的常数来比），守卫和错误信息一样（每一句也在 lib 里找，_js 打印的数按字面的值核对），读数离四舍五入的中点都在最后一位的 0.001 以外。
 在 torch 2.12.0 和 2.15.0 上跑过。"""
 import dataclasses
 import decimal
@@ -111,7 +112,7 @@ def test_young_and_the_first_order_waste():
     assert f'{waste_first_order(6, 0.1, 180):.5f}' == '0.03333'
     assert math.isclose(waste_first_order(young_interval(1, 180), 1, 180) / waste_first_order(6, 0.1, 180), math.sqrt(10), rel_tol=0, abs_tol=1e-14)
     assert waste_first_order(6, 0.1, 180, 10) - waste_first_order(6, 0.1, 180) == pytest.approx(10 / 180, rel=0, abs=1e-16)
-    # 卡多 100 倍（M 降到原来的 1/100）时 τ* 降到原来的 1/10、前两项升到原来的 10 倍；卡多 10 倍时前两项升到原来的 √10 倍，R/M 升到原来的 10 倍
+    # 卡数变成原来的 100 倍（M 降到原来的 1/100）时 τ* 降到原来的 1/10、前两项升到原来的 10 倍；卡数变成原来的 10 倍时前两项升到原来的 √10 倍，R/M 升到原来的 10 倍
     for d, m in ((1, 180), (5, 18000), (0.1, 6000)):
         assert math.isclose(young_interval(d, m) / young_interval(d, m / 100), 10, rel_tol=1e-15)
         assert math.isclose(waste_first_order(young_interval(d, m / 100), d, m / 100) / waste_first_order(young_interval(d, m), d, m), 10, rel_tol=1e-15)
@@ -185,10 +186,13 @@ def test_the_exponential_model_and_a_simulation_of_it():
     assert lost_share(10, 180, 1, 0, 0) == lost_share(10, 180, 1)
     # expm1 在极小的 τ 上下溢：式子在 τ ≪ 一个浮点数的精度时没有意义，图里的 τ 从 0.1 分钟起
     assert lost_share(0.001, 18, 0.001) > 0
+    # 很小但收下的输入：τ 等于停顿时一半是停顿，和 TypeScript 的 ckLost 一样是 0.5；到 5e-324 时 expm1 下溢成 0，这里除以 0 报 ZeroDivisionError，
+    # ckLost 得到 −Infinity，图里的 τ 和停顿都不小于 0.1 分钟，碰不到
+    assert lost_share(1e-300, 18, 1e-300, 0, 0) == pytest.approx(0.5, rel=0, abs=1e-12)
 
 
 def test_the_optimum_solves_its_equation_beats_a_grid_and_does_not_depend_on_r():
-    # δ = 1、M = 180：最低点 18.3129 分钟，损失 10.17%（等价的开销 T_w/T_s − 1 是 11.33%），R = 5 时 12.63%；在 Young 的 18.97 分钟上 10.18%
+    # δ = 1、M = 180：最低点 18.3129 分钟，损失 10.17%（等价的开销（墙钟时间比有用时间多出的比例）是 11.33%），R = 5 时 12.63%；在 Young 的 18.97 分钟上 10.18%
     b = best_interval(180, 1)
     assert f'{b:.4f}' == '18.3129'
     assert f'{lost_share(b, 180, 1):.4f}' == '0.1017'
@@ -206,7 +210,7 @@ def test_the_optimum_solves_its_equation_beats_a_grid_and_does_not_depend_on_r()
             assert abs(math.exp((t + s) / m) * (1 - t / m) - 1) < 1e-14, (m, s)
             # u + ln(1 − u) = −δ/M 展开是 u²/2 + u³/3 + … = δ/M，只留第一项就是 √(2δM)；后面的项都是正的，所以最低点比 √(2δM) 短
             assert t < young_interval(s, m), (m, s)
-            # 暴力搜：τ 从 0.01 分钟到 M，每十倍 2000 个点，最低的那个离二分法的最低点不到一格，损失也不比它低
+            # 暴力搜：τ 从 0.01 分钟到 M，每十倍 2,000 个点，最低的那个离二分法的最低点不到一格，损失也不比它低
             lo = math.log10(0.01)
             grid = [10 ** (lo + i / 2000) for i in range(int((math.log10(m) - lo) * 2000))]
             for r in (0, 5, 20):
@@ -280,7 +284,7 @@ def test_the_calc_and_the_open_answers():
     assert (f'{t:.2f}', f'{100 * (0.1 / t + t / (2 * m)):.2f}', f'{100 * waste_first_order(t, 0.1, m, 10):.2f}') == ('6.05', '3.30', '8.77')
     b = best_interval(m, 0.1)
     assert (f'{b:.2f}', f'{100 * lost_share(b, m, 0.1, 10):.2f}') == ('5.99', '8.41')
-    # Llama 3（2407.21783 v3 §3.3.4）：54 天里 419 次意外中断，平均 185.6 分钟一次；按 16,384 张卡算，每张卡约 50,677 小时（本页算的）
+    # Llama 3（2407.21783 v3 §3.3.4）：预训练中的 54 天里 419 次意外中断，平均 185.6 分钟一次；按 16,384 张卡算，每张卡约 50,677 小时（本页算的）
     per = Fraction(54 * 24 * 60, 419)
     assert (54 * 24 * 60, f'{float(per):.1f}', f'{float(per * 16384 / 60):,.0f}') == (77760, '185.6', '50,677')
     # FT-HSDP（2602.00277 v1 §6.1）的分析：每 18 分钟坏一次、修 10 分钟、12 份副本

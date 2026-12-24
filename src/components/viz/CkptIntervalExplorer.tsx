@@ -1,4 +1,4 @@
-import { CK_DELTAS, CK_INIT, CK_KEYS, CK_M1S, CK_NAMES, CK_NS, CK_RESTART_MEM, CK_RESTARTS, CK_STALL, CKX, ckInt, ckJobMtbf, ckReadouts, ckxBands, ckxMarks, ckxPoints, ckxTri, ckxX, ckxY, type CkKey } from '../../lib/ckpt-interval';
+import { CK_DELTAS, CK_INIT, CK_KEYS, CK_M1S, CK_NAMES, CK_NS, CK_RESTART_MEM, CK_RESTARTS, CK_STALL, CKX, CKX_MARK_ORDER, ckInt, ckJobMtbf, ckReadouts, ckxBands, ckxDotCuts, ckxMarks, ckxPoints, ckxTri, ckxX, ckxY, type CkKey, type CkMarks } from '../../lib/ckpt-interval';
 import { Explorable } from './Explorable';
 import { Board } from './primitives/Board';
 
@@ -22,7 +22,8 @@ const KEY_X = { sync: 4, async: 74, mem: 144, best: 4, young: 92, wall: 204 } as
 /**
  * 三种保存方式各一条损失随 checkpoint 间隔变化的线（两边都是对数轴），线上标出最低点（圆）和 Young 的 τ*（尖朝下的三角，尖落在线上）。
  * 联动 key：sync、async、mem 各是一条线（热区是剪开的带子）、线上的两个记号和一行读数；记号另成一组画在三块热区后面，免得被后画的热区盖住。
- * 异步保存要 τ ≥ δ：τ = δ 处的竖虚线不在任何一组里、不接指针，点亮的不是异步保存时和它的图例一起变淡。
+ * 记号按 CKX_MARK_ORDER 从下面那条线画起，两个圆叠在一起时各画中垂线自己那一边（ckxDotCuts），每个圆心都指得到它自己那一组。
+ * 异步保存要 τ ≥ w（w 取滑块上的保存时间 δ，图例写的是 τ ≥ δ）：τ = w 处的竖虚线不在任何一组里、不接指针，点亮的不是异步保存时和它的图例一起变淡。
  * 图例没有 key：每一对讲它那一组，点亮别的组时变淡；最低点和 Young 的三角的图例讲每一条线，不变淡。
  */
 export function CkptPlot({ ni, mi, di, ri }: { ni: number; mi: number; di: number; ri: number }) {
@@ -33,6 +34,8 @@ export function CkptPlot({ ni, mi, di, ri }: { ni: number; mi: number; di: numbe
   const restart = CK_RESTARTS[ri];
   const mtbf = ckJobMtbf(60 * m1, n);
   const bands = ckxBands(mtbf, delta, restart);
+  const marks = Object.fromEntries(CK_KEYS.map((k) => [k, ckxMarks(k, mtbf, delta, restart)])) as Record<CkKey, CkMarks>;
+  const cuts = ckxDotCuts({ sync: marks.sync.best, async: marks.async.best, mem: marks.mem.best });
   const bound = rd.bound === 'true';
   const bottom = CKX.Y0 + CKX.PH;
   const right = CKX.X0 + CKX.PW;
@@ -73,12 +76,13 @@ export function CkptPlot({ ni, mi, di, ri }: { ni: number; mi: number; di: numbe
             <polyline className={`ckx__curve ckx__curve--${k}`} points={ckxPoints(k, mtbf, delta, restart)} />
           </g>
         ))}
-        {CK_KEYS.map((k) => {
-          const mk = ckxMarks(k, mtbf, delta, restart);
+        {CKX_MARK_ORDER.map((k) => {
+          const mk = marks[k];
+          const cut = cuts[k];
           return (
             <g key={k} className={`ckx__mk ckx__mk--${k}`} data-hl={k}>
               {mk.young && <polygon className={`ckx__tri ckx__fill--${k}`} points={ckxTri(mk.young.x, mk.young.y)} />}
-              <circle className={`ckx__dot ckx__fill--${k}`} cx={mk.best.x} cy={mk.best.y} r={CKX.DOT_R} />
+              {cut ? <path className={`ckx__dot ckx__fill--${k}`} d={cut} /> : <circle className={`ckx__dot ckx__fill--${k}`} cx={mk.best.x} cy={mk.best.y} r={CKX.DOT_R} />}
             </g>
           );
         })}
@@ -167,7 +171,7 @@ export default function CkptIntervalExplorer() {
         <>
           <CkptPlot ni={n} mi={m1} di={d} ri={r} />
           <p className="ckx__note">
-            示意：卡数、故障间隔和三种保存方式的时间都是随手取的，不是哪一套系统的实测。每张卡的故障彼此独立、都按指数分布，平均 M₁ 出一次，所以整个任务平均 M = M₁/N 出一次。每算 τ 存一次 checkpoint，存的时候训练停下；出故障时丢掉上次存好以后算的，再花 R 重启，存和重启的时候也可能再出故障。曲线按 1302.3752 v2 §3 给的指数分布下的精确式画（不计等机器修好的时间时，就是它引的 Daly 2006 的式 (20)），纵轴是墙钟时间里没在做有用计算的比例。同步保存每次停 δ；异步保存只停拷到主机内存的 0.1 分钟，后台写 δ，下一次保存要等上一次写完，所以 τ ≥ δ（竖虚线），写的时候出故障、这一份还没写完的损失不计；内存副本也只停 0.1 分钟，从别的节点内存里的副本恢复，重启 1 分钟。三角是 Young 的一阶估计 τ* = √(2 × 停顿 × M) 落在线上的位置，一阶估的损失是 停顿/τ + τ/(2M) + R/M，M 只有几十分钟时可以超过 100%；异步保存的 τ* 比写一次还短时不画三角。读数按这个模型算出，取三位有效数字。
+            示意：卡数、故障间隔和三种保存方式的时间都是随手取的，不是哪一套系统的实测。每张卡的故障彼此独立、都按指数分布，平均 M₁ 出一次，所以整个任务平均 M = M₁/N 出一次。每算 τ 存一次 checkpoint，存的时候训练停下；出故障时丢掉上次存好以后算的，再花 R 重启，存和重启的时候也可能再出故障。曲线按 1302.3752 v2 §3 给的指数分布下的精确式画（不计等机器修好的时间时，就是它引的 Daly 2006 的式 (20)），纵轴是墙钟时间里没在做有用计算的比例。同步保存每次停 δ；异步保存只停拷到主机内存的 0.1 分钟，后台写 w（取滑块上的保存时间 δ），下一次保存要等上一次写完，所以 τ ≥ w（竖虚线），写的时候出故障、这一份还没写完的损失不计；内存副本也只停 0.1 分钟，从别的节点内存里的副本恢复，重启 1 分钟。三角是 Young 的一阶估计 τ* = √(2 × 停顿 × M) 落在线上的位置，一阶估的损失是 停顿/τ + τ/(2M) + R/M（内存副本的 R 是 1 分钟），M 只有几十分钟时可以超过 100%；异步保存的 τ* 比写一次还短时不画三角。两条线挨得很近时（比如 1,000 张卡、重启 5 分钟），上面那条线的记号盖在下面那条线的三角上，两个圆叠在一起时各画自己那一边。读数按这个模型算出，取三位有效数字。
           </p>
         </>
       )}

@@ -55,7 +55,7 @@ const line = (fi: number) => {
   return `${r.f} ${r.n} ${s.amax} ${r.gamma} | ${F8_GRANS.map((g) => `${s.by[g].err} ${r.by[g].err} ${r.by[g].zero} ${r.by[g].share} ${r.by[g].scales} ${r.by[g].bits}`).join(' | ')}`;
 };
 const SETTINGS = F8_FS.map((_, i) => i);
-/** 测试里自己写的一遍：逐块求 amax、γ，再逐个量化；只看离群通道以外、不是 0 的值 */
+/** 测试里自己写的一遍：逐块求 amax、scale，再逐个量化；只看离群通道以外、不是 0 的值 */
 function direct(fi: number, br: number, bc: number, mx: boolean) {
   const x = f8Matrix(fi);
   const xh = new Array<number>(x.length);
@@ -163,17 +163,21 @@ describe('scales: amax/448 (counted as FP32, computed in float64), the micro-sca
     const ceil2 = (v: number) => Math.ceil(Math.log10(v) / Math.log10(2) - 1e-9);
     expect([ceil2(8), ceil2(5), ceil2(2 ** -20)]).toEqual([3, 3, -20]);
     const spy = vi.spyOn(Math, 'log2');
-    for (const [amax, want] of [
-      [448 * 8, 8],
-      [448 * 5, 8],
-      [448 * 2 ** -20, 2 ** -20],
-    ] as const) {
-      spy.mockImplementation((v: number) => ceil2(v) + 1);
-      expect(f8MxScale(amax), `${amax} high`).toBe(want);
-      spy.mockImplementation((v: number) => ceil2(v) - 1);
-      expect(f8MxScale(amax), `${amax} low`).toBe(want);
+    // 断言失败时也还原 Math.log2（low-bit.ts 的 e4m3 也用它），免得后面的测试跟着错
+    try {
+      for (const [amax, want] of [
+        [448 * 8, 8],
+        [448 * 5, 8],
+        [448 * 2 ** -20, 2 ** -20],
+      ] as const) {
+        spy.mockImplementation((v: number) => ceil2(v) + 1);
+        expect(f8MxScale(amax), `${amax} high`).toBe(want);
+        spy.mockImplementation((v: number) => ceil2(v) - 1);
+        expect(f8MxScale(amax), `${amax} low`).toBe(want);
+      }
+    } finally {
+      spy.mockRestore();
     }
-    spy.mockRestore();
   });
 });
 
@@ -352,7 +356,7 @@ describe('the picture', () => {
     const html = renderToStaticMarkup(<Fp8ScaleExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="FP8 的四种缩放粒度：拖动离群通道的倍数，看离群通道以外的值误差多大、有多少变成 0">');
     expect(html).toContain(
-      '<p class="f8x__note">示意：X 是 256 × 256 的激活（token × 通道），每个值是 mulberry32（种子 1）的四个均匀随机数之和减 2，第 20 个通道（从 0 数）乘上滑块的倍数，再按四种粒度各量化一遍。逐张量是整个 X 一个 scale；1×128 是每个 token 每 128 个通道一个（DeepSeek-V3 2412.19437 v2 §3.3.2 给激活的分组）；128×128 是每 128 个 token × 128 个通道一个（DeepSeek-V3 给权重的分组，这里用在同一个 X 上只为比较）；微缩放 1×32 是每个 token 每 32 个通道一个。前三种的 scale γ = amax/448，位数按 FP32 的 32 位记（图里用 64 位浮点算）；微缩放的 scale 照 2506.08027 v2 附录 A.1 把 amax/448 向上取到 2 的幂，存成 8 位的指数。每个值量化成 γ 乘上 x/γ 就近舍入到 FP8（4 位指数、3 位尾数，最大 448）的值。条高是离群通道以外 65,280 个值的相对误差的平均，变成 0 的算 100%，都按这些设定精确算出；离群通道自己的误差不在图里。当前的倍数那一档垫着灰底。图里只有量化，没有矩阵乘和累加。</p>',
+      '<p class="f8x__note">示意：X 是 256 × 256 的激活（token × 通道），每个值是 mulberry32（种子 1）的四个均匀随机数之和减 2，第 20 个通道（从 0 数）乘上滑块的倍数，再按四种粒度各量化一遍。逐张量是整个 X 一个 scale；1×128 是每个 token 每 128 个通道一个（DeepSeek-V3 2412.19437 v2 §3.3.2 给激活的分组）；128×128 是每 128 个 token × 128 个通道一个（DeepSeek-V3 给权重的分组，这里用在同一个 X 上只为比较）；微缩放 1×32 是每个 token 每 32 个通道一个。前三种的 scale γ = amax/448，位数按 FP32 的 32 位记（图里用 64 位浮点算）；微缩放的 scale 照 2506.08027 v2 附录 A.1 把 amax/448 向上取到 2 的幂，存成 8 位的指数。每个值除以它那一块的 scale，就近舍入到 FP8（4 位指数、3 位尾数，最大 448）的值，再乘回这个 scale。条高是离群通道以外 65,280 个值的相对误差的平均，变成 0 的算 100%，都按这些设定精确算出；离群通道自己的误差不在图里。当前的倍数那一档垫着灰底。图里只有量化，没有矩阵乘和累加。</p>',
     );
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((g) => g[1])).toEqual(['离群通道的倍数']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((g) => g[1])).toEqual(['1,000']);

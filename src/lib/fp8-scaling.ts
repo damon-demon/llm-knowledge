@@ -4,7 +4,7 @@
  * 四种粒度：逐张量（整个 X 一个 scale）、1×128（每个 token 每 128 个通道一个，DeepSeek-V3 2412.19437 v2 §3.3.2 给激活用的）、
  * 128×128（每 128 个 token × 128 个通道一个，DeepSeek-V3 给权重用的，这里放在同一个 X 上只为比较）、微缩放 1×32（每个 token 每 32 个通道一个）。
  * 前三种的 scale γ = amax/448（位数按 FP32 记，这里用 64 位浮点算）；微缩放的 scale 照 2506.08027 v2 附录 A.1：amax/448 向上取到 2 的幂，存成 8 位的指数，范围 2^−127 到 2^127。
- * 一个值量化成 γ·e4m3(x/γ)；e4m3 读 src/lib/low-bit.ts（就近舍入、恰在中间取偶数、超过 448 截到 448）。
+ * 一个值量化成 scale·e4m3(x/scale)；e4m3 读 src/lib/low-bit.ts（就近舍入、恰在中间取偶数、超过 448 截到 448）。
  * 读数只看离群通道以外的 256 × 255 = 65,280 个值（X 里没有恰好是 0 的值）：每个值的相对误差 |x̂ − x|/|x| 的平均（变成 0 的算 100%），以及变成 0 的个数。
  * 平均按行（token）、行内按列的次序一个一个加，solutions/distributed/fp8_training.py 的 figure_* 按同样的次序加，读数逐个相同。
  */
@@ -65,7 +65,7 @@ export function f8Block(g: F8Gran, rows: number, cols: number): readonly [number
   return g === 'tensor' ? [rows, cols] : F8_SHAPE[g];
 }
 
-/** 按行展开的 rows × cols 矩阵逐块量化再反量化：每块一个 scale，x̂ = γ·e4m3(x/γ)；返回 x̂ 和每块的 scale（块按行、行内按列排） */
+/** 按行展开的 rows × cols 矩阵逐块量化再反量化：每块一个 scale，x̂ = scale·e4m3(x/scale)；返回 x̂ 和每块的 scale（块按行、行内按列排） */
 export function f8Quant(x: readonly number[], rows: number, cols: number, g: F8Gran): { xh: number[]; scales: number[] } {
   const [br, bc] = f8Block(g, rows, cols);
   if (x.length !== rows * cols) throw new Error(`x must have rows × cols = ${rows * cols} values, got ${x.length}`);
@@ -85,7 +85,7 @@ export function f8Quant(x: readonly number[], rows: number, cols: number, g: F8G
 }
 
 let base: number[] | null = null;
-/** 没乘倍数的 X（按行展开）：每个值是四个均匀数之和减 2，在 (−2, 2) 里 */
+/** 没乘倍数的 X（按行展开）：每个值是四个均匀数之和减 2，在 [−2, 2) 里 */
 export function f8Base(): readonly number[] {
   if (!base) {
     const r = mulberry32(F8_SEED);

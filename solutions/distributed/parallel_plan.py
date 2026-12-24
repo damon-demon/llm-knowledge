@@ -178,7 +178,7 @@ def mfu(flops_per_token, tokens_per_second, gpus, peak):
 
 
 def comm_bytes(psi, s, b, h, L, t, p, n_dp, m, zero, recompute='none', nbytes=2):
-    # @step:10 一步里每张卡发的字节，ring 的 (N − 1)/N 都算上；流水线是相邻两级之间一个方向的
+    # @step:10 一步里每张卡发的字节，ring 的 (t − 1)/t 和 (N_DP − 1)/N_DP 都算上；流水线是相邻两级之间一个方向的
     _check_pos_ints(psi=psi, s=s, b=b, h=h, L=L, t=t, p=p, n_dp=n_dp, m=m, nbytes=nbytes)
     _check_zero(zero)
     _check_recompute(recompute)
@@ -254,18 +254,13 @@ def figure_micro_batches(t, p, n):
     return FIG_BATCH / (n * FIG_SHAPE['b'])
 
 
-def _figure_check_recomp(r):
-    if r not in FIG_RECOMPS:
-        raise ValueError(f'the recompute mode is none, sel or full, got {_js(r)}')
-
-
 def figure_layer_act_at(h, a, s, b, t, r):
     """ppLayerActAt 的孪生"""
     if not all(_pos_int_js(x) for x in (h, a, s, b)):
         raise ValueError(f'the shape h, a, s, b must be positive integers, got {_js(h)}, {_js(a)}, {_js(s)}, {_js(b)}')
     if not _pos_int_js(t):
         raise ValueError(f'the tensor-parallel degree must be a positive integer, got {_js(t)}')
-    _figure_check_recomp(r)
+    _check_recompute(r)
     sbh = s * b * h
     if r == 'full':
         return 2 * sbh
@@ -287,14 +282,9 @@ def figure_first_stage_layers(p, m):
     return (L / p) * min(m, p)
 
 
-def _figure_check_zero(z):
-    if not (_num(z) and z in (0, 1, 2, 3)):
-        raise ValueError(f'the ZeRO stage is 0, 1, 2 or 3, got {_js(z)}')
-
-
 def figure_state(z, t, p, n):
     """ppState 的孪生"""
-    _figure_check_zero(z)
+    _check_zero(z)
     figure_check_config(t, p, n)
     g = FIG_PSI / (t * p)
     return {st: (BYTES[st] * g) / (n if z >= SHARDED_FROM[st] else 1) for st in ('param', 'grad', 'optim')}
@@ -307,7 +297,7 @@ def figure_memory(t, p, n, z, r):
 
 
 def figure_ratio(r):
-    _figure_check_recomp(r)
+    _check_recompute(r)
     s, h = FIG_SHAPE['s'], FIG_SHAPE['h']
     if r == 'none':
         return 1
@@ -331,8 +321,8 @@ def figure_time(t, p, n, r):
 
 
 def figure_comm(t, p, n, z, r):
-    _figure_check_zero(z)
-    _figure_check_recomp(r)
+    _check_zero(z)
+    _check_recompute(r)
     m = figure_micro_batches(t, p, n)
     s, b, h, L = FIG_SHAPE['s'], FIG_SHAPE['b'], FIG_SHAPE['h'], FIG_SHAPE['L']
     bsh = b * s * h

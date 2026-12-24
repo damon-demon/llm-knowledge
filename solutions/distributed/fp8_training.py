@@ -143,7 +143,7 @@ def mx_scale(amax):
 
 
 def quant_fp8(x, g):
-    # @step:4 逐块求 amax、算 scale，x/γ 舍入到 E4M3；返回网格上的值 q 和每块的 scale，x̂ = γ·q。矩阵的边上不够一块的地方块小一些
+    # @step:4 逐块求 amax、算 scale，x/scale 舍入到 E4M3；返回网格上的值 q 和每块的 scale，x̂ = scale·q。矩阵的边上不够一块的地方块小一些
     x = _check_matrix('x', x)
     rows, cols = x.shape
     br, bc = block_shape(g, rows, cols)

@@ -135,7 +135,7 @@ def save_state(model, optimizer, scheduler, step, data_pos):
 
 
 def load_state(blob, model, optimizer, scheduler):
-    # @step:6 读回到新建的对象里，最后才恢复随机数发生器（建对象时也会用它）；返回第几步和数据读到第几条
+    # @step:6 读回到新建的对象里，最后才恢复随机数发生器（新建模型时初始化参数也会用它）；返回第几步和数据读到第几条
     if not isinstance(blob, (bytes, bytearray)):
         raise TypeError('a checkpoint is the bytes that save_state returned')
     state = torch.load(io.BytesIO(blob), weights_only=True)

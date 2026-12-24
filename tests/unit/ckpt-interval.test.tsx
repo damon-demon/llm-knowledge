@@ -12,6 +12,7 @@ import {
   CK_RESTARTS,
   CK_STALL,
   CKX,
+  CKX_MARK_ORDER,
   ckBest,
   ckFirstOrder,
   ckInt,
@@ -24,6 +25,8 @@ import {
   ckSave,
   ckxBands,
   ckxCurve,
+  ckxDotCut,
+  ckxDotCuts,
   ckxMarks,
   ckxPoints,
   ckxTaus,
@@ -32,12 +35,16 @@ import {
   ckxY,
   ckYoung,
   type CkKey,
+  type CkMarks,
 } from '../../src/lib/ckpt-interval';
 
 const render = (ni: number, mi: number, di: number, ri: number) => renderToStaticMarkup(<CkptPlot ni={ni} mi={mi} di={di} ri={ri} />);
 const count = (html: string, re: RegExp) => html.match(re)?.length ?? 0;
 const v = (html: string, key: string) => new RegExp(`data-v="${key}">([^<]*)<`).exec(html)?.[1];
 const NB = '\u00a0';
+// 1,000 张卡、100,000 小时、保存 0.5 分钟、重启 5 分钟时内存副本和异步保存的两组记号（两个圆被切开）
+const CUT_0200 =
+  '<g class="ckx__mk ckx__mk--mem" data-hl="mem"><polygon class="ckx__tri ckx__fill--mem" points="255.87,139.94 263.87,139.94 259.87,146.94"></polygon><path class="ckx__dot ckx__fill--mem" d="M 263.05 145.67 A 3.5 3.5 0 1 1 256.53 145.67 Z"></path></g><g class="ckx__mk ckx__mk--async" data-hl="async"><polygon class="ckx__tri ckx__fill--async" points="255.87,137.4 263.87,137.4 259.87,144.4"></polygon><path class="ckx__dot ckx__fill--async" d="M 256.53 145.67 A 3.5 3.5 0 1 1 263.05 145.67 Z"></path></g>';
 const SETTINGS: [number, number, number, number][] = [];
 for (let ni = 0; ni < CK_NS.length; ni++) for (let mi = 0; mi < CK_M1S.length; mi++) for (let di = 0; di < CK_DELTAS.length; di++) for (let ri = 0; ri < CK_RESTARTS.length; ri++) SETTINGS.push([ni, mi, di, ri]);
 const FIELDS = ['mtbf', 'syncYoung', 'syncFirst', 'syncBest', 'syncLost', 'asyncYoung', 'asyncFirst', 'asyncBest', 'asyncLost', 'memYoung', 'memFirst', 'memBest', 'memLost', 'bound'] as const;
@@ -263,7 +270,6 @@ describe('the checkpoint-interval model (示意 constants)', () => {
   it('the job MTBF is M₁/N for N independent GPUs with exponential failures', () => {
     expect(ckJobMtbf(60 * 30000, 10000)).toBe(180);
     expect(ckJobMtbf(30000, 10000)).toBe(3);
-    expect(ckJobMtbf(60 * 30000, 100000)).toBe(18);
     // FT-HSDP（2602.00277 v1）分析时取 10 万张卡上每 18 分钟坏一次：每张卡 30,000 小时（本页算的）
     expect(ckJobMtbf(60 * 30000, 100000)).toBe(18);
     expect(ckJobMtbf(5, 1)).toBe(5);
@@ -306,21 +312,21 @@ describe('the checkpoint-interval model (示意 constants)', () => {
   });
 
   it('the exponential model: 1 − τ/(M e^{R/M}(e^{(τ+δ)/M} − 1)), its optimum e^{(τ+δ)/M}(1 − τ/M) = 1 and the page’s 18.31 minutes', () => {
-    // δ = 1、M = 180：最低点 18.3129 分钟，损失 10.17%（R = 0；等价的开销 T_w/T_s − 1 是 11.33%），R = 5 时 12.63%；在 Young 的 18.97 分钟上 10.18%
+    // δ = 1、M = 180：最低点 18.3129 分钟，损失 10.17%（R = 0；等价的开销（墙钟时间比有用时间多出的比例）是 11.33%），R = 5 时 12.63%；在 Young 的 18.97 分钟上 10.18%
     const b = ckBest(180, 1);
     expect(b.toFixed(4)).toBe('18.3129');
     expect(ckLost(b, 180, 1, 0).toFixed(4)).toBe('0.1017');
     expect((1 / (1 - ckLost(b, 180, 1, 0)) - 1).toFixed(4)).toBe('0.1133');
     expect(ckLost(b, 180, 1, 5).toFixed(4)).toBe('0.1263');
     expect(ckLost(ckYoung(1, 180), 180, 1, 0).toFixed(4)).toBe('0.1018');
-    // 式子本身：几个点上和直接写出来的算法比（实测差 0，留几个末位）
+    // 式子本身：几个点上和直接写出来的算法比（实测最多差 1.6 × 10⁻¹⁵，留了几百倍）
     for (const [t, m, s, r] of [[10, 180, 1, 10], [0.1, 18, 5, 20], [1000, 6000, 0.1, 1], [3, 60, 0.5, 0]]) {
       expect(Math.abs(ckLost(t, m, s, r) - (1 - t / (m * Math.exp(r / m) * (Math.exp((t + s) / m) - 1))))).toBeLessThan(1e-12);
     }
     // 重启只乘一个 e^{R/M}：R 越大损失越大，最低点不动
     expect(ckLost(10, 180, 1, 20)).toBeGreaterThan(ckLost(10, 180, 1, 10));
     expect(1 - ckLost(10, 180, 1, 20)).toBeCloseTo((1 - ckLost(10, 180, 1, 0)) / Math.exp(20 / 180), 14);
-    // 最低点满足 e^{(τ+δ)/M}(1 − τ/M) = 1（实测最多差 2.2 × 10⁻¹⁶），而且是暴力搜出来的最低点：每十倍 2000 个点里最低的那个离它不到一格
+    // 最低点满足 e^{(τ+δ)/M}(1 − τ/M) = 1（实测最多差 2.2 × 10⁻¹⁶），而且是暴力搜出来的最低点：每十倍 2,000 个点里最低的那个离它不到一格
     const ms = [...new Set(SETTINGS.map(([ni, mi]) => setting(ni, mi, 0, 0).mtbf))];
     expect(ms.length).toBe(13);
     for (const m of ms)
@@ -340,8 +346,8 @@ describe('the checkpoint-interval model (示意 constants)', () => {
         expect(ckLost(t * 1.001, m, s, 0)).toBeGreaterThan(ckLost(t, m, s, 0));
         expect(ckLost(t * 0.999, m, s, 20)).toBeGreaterThan(ckLost(t, m, s, 20));
       }
-    // δ ≪ M 时和一阶估一致：M = 6000、δ = 0.1 时 τ 差 0.1%，δ/M 大时差得多（M = 18、δ = 5 时 13.4 对 10.3 分钟）
-    expect(Math.abs(ckBest(6000, 0.1) / ckYoung(0.1, 6000) - 1)).toBeLessThan(0.002);
+    // δ ≪ M 时和一阶估一致：M = 6000、δ = 0.1 时 τ 差 0.19%（实测 0.192%，界取 0.25%），δ/M 大时差得多（M = 18、δ = 5 时 13.4 对 10.3 分钟）
+    expect(Math.abs(ckBest(6000, 0.1) / ckYoung(0.1, 6000) - 1)).toBeLessThan(0.0025);
     expect(ckYoung(5, 18) / ckBest(18, 5)).toBeGreaterThan(1.29);
   });
 
@@ -364,7 +370,9 @@ describe('the checkpoint-interval model (示意 constants)', () => {
       expect(() => ckBest(18, bad)).toThrow(`the stall must be a positive finite number, got ${bad}`);
     }
     expect(ckLost(0.001, 18, 0.001, 0, 0)).toBeGreaterThan(0);
-    expect(ckLost(Number.MIN_VALUE, 18, Number.MIN_VALUE, 0, 0)).toBe(-Infinity);
+    // 很小但收下的输入：τ 等于停顿时一半是停顿（Python 的孪生 lost_share 也是 0.5）；到 Number.MIN_VALUE（5e-324）时 expm1 下溢成 0，
+    // 这里得到 −Infinity，Python 那边除以 0 报 ZeroDivisionError，图里的 τ 和停顿都不小于 0.1 分钟，碰不到
+    expect(ckLost(1e-300, 18, 1e-300, 0, 0)).toBeCloseTo(0.5, 12);
     expect(ckBest(1, Number.MIN_VALUE)).toBeGreaterThan(0);
   });
 });
@@ -381,7 +389,7 @@ describe('readouts', () => {
     for (const bad of [-1, 1.5, NaN, 2 ** 53]) expect(() => ckInt(bad)).toThrow(`a non-negative safe integer, got ${bad}`);
   });
 
-  it('every setting: the readouts, the async optimum pushed to τ = δ exactly when Young’s τ* is shorter than the write, the aria-label and the data-*', () => {
+  it('every setting: the readouts, the async optimum pushed to τ = w exactly when Young’s τ* is shorter than the write, the aria-label and the data-*', () => {
     expect(SETTINGS.map(([ni, mi, di, ri]) => line(ni, mi, di, ri))).toEqual(TABLE);
     expect(TABLE.filter((l) => l.endsWith('/true')).length).toBe(18);
     for (const [ni, mi, di, ri] of SETTINGS) {
@@ -438,6 +446,19 @@ describe('CkptPlot', () => {
     expect(CKX).toEqual({ W: 400, H: 230, X0: 44, PW: 340, Y0: 24, PH: 138, XMIN: -1, XMAX: 3, YMIN: -2.5, YMAX: 0, PER_DECADE: 40, HB: 6, DOT_R: 3.5, TRI_W: 4, TRI_H: 7, TITLE_Y: 14, TICK_Y: 173, NAME_Y: 186, LEGEND_Y: 204, LEGEND_Y2: 221, SWATCH_W: 12 });
     expect(ckxTri(100, 50)).toBe('96,43 104,43 100,50');
     expect(ckxTri(10.25, 3.5)).toBe('6.25,-3.5 14.25,-3.5 10.25,3.5');
+    // 记号从下面那条线画起；叠在一起的两个圆各切成中垂线自己那一边，共用一条弦
+    expect(CKX_MARK_ORDER).toEqual(['mem', 'async', 'sync']);
+    expect(ckxDotCut({ x: 100, y: 50 }, { x: 104, y: 50 })).toBe('M 102 52.87 A 3.5 3.5 0 1 1 102 47.13 Z');
+    expect(ckxDotCut({ x: 104, y: 50 }, { x: 100, y: 50 })).toBe('M 102 47.13 A 3.5 3.5 0 1 1 102 52.87 Z');
+    expect(ckxDotCut({ x: 10, y: 10 }, { x: 10, y: 16 })).toBe('M 8.2 13 A 3.5 3.5 0 1 1 11.8 13 Z');
+    for (const q of [{ x: 100, y: 50 }, { x: 107, y: 50 }, { x: 100, y: 57.5 }, { x: NaN, y: 50 }])
+      expect(() => ckxDotCut({ x: 100, y: 50 }, q)).toThrow(`a cut dot needs the two centres apart and closer than 7, got ${Math.hypot(q.x - 100, q.y - 50)}`);
+    const far = { sync: { x: 10, y: 10 }, async: { x: 30, y: 10 }, mem: { x: 50, y: 10 } };
+    expect(ckxDotCuts(far)).toEqual({ sync: null, async: null, mem: null });
+    expect(ckxDotCuts({ ...far, mem: { x: 34, y: 10 } })).toEqual({ sync: null, async: ckxDotCut(far.async, { x: 34, y: 10 }), mem: ckxDotCut({ x: 34, y: 10 }, far.async) });
+    expect(ckxDotCuts({ ...far, mem: { x: 36.99, y: 10 } }).mem).not.toBeNull();
+    expect(ckxDotCuts({ ...far, mem: { x: 37, y: 10 } }).mem).toBeNull();
+    expect(() => ckxDotCuts({ sync: { x: 26, y: 10 }, async: { x: 30, y: 10 }, mem: { x: 34, y: 10 } })).toThrow('the optimum dot of async overlaps both other dots');
     // 161 个 10 的幂，加上不在上面的 δ（0.5、2、5 分钟；1 分钟正好是第 40 个）
     expect(ckxTaus(1).length).toBe(161);
     expect([ckxTaus(1)[0], ckxTaus(1)[40], ckxTaus(1)[160]]).toEqual([0.1, 1, 1000]);
@@ -454,7 +475,7 @@ describe('CkptPlot', () => {
     expect(CKX.LEGEND_Y2 + 2.7 + 2).toBeLessThanOrEqual(CKX.H);
   });
 
-  it('the curves: the shared samples, the async one from τ = δ, every loss inside the axis, and the hit bands that never overlap', () => {
+  it('the curves: the shared samples, the async one from τ = w, every loss inside the axis, and the hit bands that never overlap', () => {
     let deepest = 0;
     for (const [ni, mi, di, ri] of SETTINGS) {
       const { mtbf, delta, restart } = setting(ni, mi, di, ri);
@@ -560,23 +581,59 @@ describe('CkptPlot', () => {
     }
   });
 
-  it('the groups in drawing order at every setting: the wall at τ = δ outside every group, the three sets, then the three marker groups', () => {
+  it('the groups in drawing order at every setting: the wall at τ = w outside every group, the three sets, then the three marker groups', () => {
+    const cutAt: string[] = [];
     for (const [ni, mi, di, ri] of SETTINGS) {
       const { mtbf, delta, restart } = setting(ni, mi, di, ri);
       const bands = ckxBands(mtbf, delta, restart);
       const wall = `<line class="ckx__wall ckx__wall--plot" x1="${ckxX(delta)}" y1="24" x2="${ckxX(delta)}" y2="162"></line>`;
       const sets = CK_KEYS.map((k) => `<g class="ckx__set ckx__set--${k}" data-hl="${k}"><polygon class="ckx__hitband" points="${bands[k]}"></polygon><polyline class="ckx__curve ckx__curve--${k}" points="${ckxPoints(k, mtbf, delta, restart)}"></polyline></g>`).join('');
-      const marks = CK_KEYS.map((k) => {
-        const mk = ckxMarks(k, mtbf, delta, restart);
+      const mks = Object.fromEntries(CK_KEYS.map((k) => [k, ckxMarks(k, mtbf, delta, restart)])) as Record<CkKey, CkMarks>;
+      const cuts = ckxDotCuts({ sync: mks.sync.best, async: mks.async.best, mem: mks.mem.best });
+      const marks = CKX_MARK_ORDER.map((k) => {
+        const mk = mks[k];
         const tri = mk.young ? `<polygon class="ckx__tri ckx__fill--${k}" points="${ckxTri(mk.young.x, mk.young.y)}"></polygon>` : '';
-        return `<g class="ckx__mk ckx__mk--${k}" data-hl="${k}">${tri}<circle class="ckx__dot ckx__fill--${k}" cx="${mk.best.x}" cy="${mk.best.y}" r="3.5"></circle></g>`;
+        const dot = cuts[k] ? `<path class="ckx__dot ckx__fill--${k}" d="${cuts[k]}"></path>` : `<circle class="ckx__dot ckx__fill--${k}" cx="${mk.best.x}" cy="${mk.best.y}" r="3.5"></circle>`;
+        return `<g class="ckx__mk ckx__mk--${k}" data-hl="${k}">${tri}${dot}</g>`;
       }).join('');
+      // 被切开的圆：只在异步保存和内存副本之间，两个一起切
+      const cut = CK_KEYS.filter((k) => cuts[k]);
+      expect(cut.length === 0 || cut.join() === 'async,mem', `${ni}${mi}${di}${ri}`).toBe(true);
+      if (cut.length) cutAt.push(`${ni}${mi}${di}${ri}`);
+      // 每个圆心、圆里每一处（隔 0.25 取点，离中垂线 0.05 以内的不算）都不在后画的别的组的三角和圆里：指着自己的圆亮的是自己那一组
+      const inTri = (x: number, y: number, t: { x: number; y: number }) => y <= t.y && y >= t.y - CKX.TRI_H && Math.abs(x - t.x) <= (CKX.TRI_W * (t.y - y)) / CKX.TRI_H;
+      const other = (k: CkKey) => (cuts[k] ? CK_KEYS.find((o) => o !== k && cuts[o])! : null);
+      const inDot = (x: number, y: number, k: CkKey, edge = 0) => {
+        const c = mks[k].best;
+        const o = other(k);
+        if (Math.hypot(x - c.x, y - c.y) > CKX.DOT_R) return false;
+        if (!o) return true;
+        const q = mks[o].best;
+        const d = Math.hypot(q.x - c.x, q.y - c.y);
+        return ((x - (c.x + q.x) / 2) * (q.x - c.x) + (y - (c.y + q.y) / 2) * (q.y - c.y)) / d <= -edge;
+      };
+      CKX_MARK_ORDER.forEach((k, i) => {
+        const c = mks[k].best;
+        const pts = [[c.x, c.y]];
+        for (let dx = -CKX.DOT_R; dx <= CKX.DOT_R; dx += 0.25) for (let dy = -CKX.DOT_R; dy <= CKX.DOT_R; dy += 0.25) if (inDot(c.x + dx, c.y + dy, k, 0.05)) pts.push([c.x + dx, c.y + dy]);
+        for (const o of CKX_MARK_ORDER.slice(i + 1))
+          for (const [x, y] of pts) {
+            const t = mks[o].young;
+            expect(inDot(x, y, o) || (t !== null && inTri(x, y, t)), `${ni}${mi}${di}${ri} ${k} (${x}, ${y}) under ${o}`).toBe(false);
+          }
+      });
       const h = render(ni, mi, di, ri);
       expect(h).toContain(`对数刻度）</text>${wall}${sets}${marks}<g class="ckx__key">`);
       const bound = ckReadouts(ni, mi, di, ri).bound === 'true';
       expect(count(h, /class="ckx__tri ckx__fill--/g)).toBe(bound ? 2 : 3);
       expect(count(h, /class="ckx__dot ckx__fill--(sync|async|mem)"/g)).toBe(3);
     }
+    // 两个圆叠在一起的 32 种设定：1,000 或 3,000 张卡、重启 5 分钟；10,000 张卡、100,000 小时、重启 5 分钟；1,000 张卡、100,000 小时、重启 10 分钟
+    const want = SETTINGS.filter(([ni, mi, , ri]) => (ni <= 1 && ri === 0) || (ni === 2 && mi === 2 && ri === 0) || (ni === 0 && mi === 2 && ri === 1)).map((s) => s.join(''));
+    expect(cutAt).toEqual(want);
+    expect(cutAt.length).toBe(32);
+    // 1,000 张卡、100,000 小时、保存 0.5 分钟、重启 5 分钟：两个圆心隔 2.54，各画自己那一边，内存副本先画
+    expect(render(0, 2, 0, 0)).toContain(CUT_0200);
     // 默认：同步保存的三角尖在 (237.64, 69.43)，圆心在 (236.33, 69.43)
     const h = render(2, 0, 1, 1);
     expect(h).toContain('<g class="ckx__mk ckx__mk--sync" data-hl="sync"><polygon class="ckx__tri ckx__fill--sync" points="233.64,62.43 241.64,62.43 237.64,69.43"></polygon><circle class="ckx__dot ckx__fill--sync" cx="236.33" cy="69.43" r="3.5"></circle></g>');
@@ -655,7 +712,7 @@ describe('CkptPlot', () => {
     const html = renderToStaticMarkup(<CkptIntervalExplorer />);
     expect(html).toContain('<figure class="viz-explorable" aria-label="checkpoint 间隔和损失：拖动卡数、单卡的故障间隔、保存时间和重启时间，看三种保存方式的损失和各自的最低点怎样变">');
     expect(html).toContain(
-      '<p class="ckx__note">示意：卡数、故障间隔和三种保存方式的时间都是随手取的，不是哪一套系统的实测。每张卡的故障彼此独立、都按指数分布，平均 M₁ 出一次，所以整个任务平均 M = M₁/N 出一次。每算 τ 存一次 checkpoint，存的时候训练停下；出故障时丢掉上次存好以后算的，再花 R 重启，存和重启的时候也可能再出故障。曲线按 1302.3752 v2 §3 给的指数分布下的精确式画（不计等机器修好的时间时，就是它引的 Daly 2006 的式 (20)），纵轴是墙钟时间里没在做有用计算的比例。同步保存每次停 δ；异步保存只停拷到主机内存的 0.1 分钟，后台写 δ，下一次保存要等上一次写完，所以 τ ≥ δ（竖虚线），写的时候出故障、这一份还没写完的损失不计；内存副本也只停 0.1 分钟，从别的节点内存里的副本恢复，重启 1 分钟。三角是 Young 的一阶估计 τ* = √(2 × 停顿 × M) 落在线上的位置，一阶估的损失是 停顿/τ + τ/(2M) + R/M，M 只有几十分钟时可以超过 100%；异步保存的 τ* 比写一次还短时不画三角。读数按这个模型算出，取三位有效数字。</p>',
+      '<p class="ckx__note">示意：卡数、故障间隔和三种保存方式的时间都是随手取的，不是哪一套系统的实测。每张卡的故障彼此独立、都按指数分布，平均 M₁ 出一次，所以整个任务平均 M = M₁/N 出一次。每算 τ 存一次 checkpoint，存的时候训练停下；出故障时丢掉上次存好以后算的，再花 R 重启，存和重启的时候也可能再出故障。曲线按 1302.3752 v2 §3 给的指数分布下的精确式画（不计等机器修好的时间时，就是它引的 Daly 2006 的式 (20)），纵轴是墙钟时间里没在做有用计算的比例。同步保存每次停 δ；异步保存只停拷到主机内存的 0.1 分钟，后台写 w（取滑块上的保存时间 δ），下一次保存要等上一次写完，所以 τ ≥ w（竖虚线），写的时候出故障、这一份还没写完的损失不计；内存副本也只停 0.1 分钟，从别的节点内存里的副本恢复，重启 1 分钟。三角是 Young 的一阶估计 τ* = √(2 × 停顿 × M) 落在线上的位置，一阶估的损失是 停顿/τ + τ/(2M) + R/M（内存副本的 R 是 1 分钟），M 只有几十分钟时可以超过 100%；异步保存的 τ* 比写一次还短时不画三角。两条线挨得很近时（比如 1,000 张卡、重启 5 分钟），上面那条线的记号盖在下面那条线的三角上，两个圆叠在一起时各画自己那一边。读数按这个模型算出，取三位有效数字。</p>',
     );
     expect([...html.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(['卡数 N', '单卡故障间隔 M₁', '保存时间 δ', '重启时间 R']);
     expect([...html.matchAll(/<output[^>]*>([^<]*)<\/output>/g)].map((m) => m[1])).toEqual(['10,000', `30,000${NB}小时`, `1${NB}分钟`, `10${NB}分钟`]);
