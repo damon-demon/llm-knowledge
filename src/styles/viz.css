@@ -2825,3 +2825,41 @@ html[data-hl-active]:not(:has(.f8x__set--tile[data-hl-on])) .viz-svg .f8x__pair-
 html[data-hl-active]:not(:has(.f8x__set--block[data-hl-on])) .viz-svg .f8x__pair--block { opacity: 0.25; }
 html[data-hl-active]:not(:has(.f8x__set--mx[data-hl-on])) .viz-svg .f8x__pair--mx { opacity: 0.25; }
 .f8x__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- ParallelPlanExplorer（parallelism-planning 的 Explorable；模型和几何在 src/lib/parallel-plan.ts） ---------- */
+/* 两根横条：上面每张卡的显存（参数主色、梯度绿、优化器状态 0.55 的紫、激活灰；0 到 160 GB，超出的不画，虚线是 80 GB），下面一步的时间（计算主色、重算多做的前向 0.55 的紫、bubble 0.4 的灰）；同一根条里两两 ΔE76 至少 20（两种主题都量，见单元测试） */
+/* 看得见的段和条右边的色块不接指针；接指针的是透明的矩形：每段一个，正好盖住它自己那一段，再加条右边它的小格（8 宽，格里是色块）；点亮时段和色块描 2px 的 --link-hl，接指针的矩形不描边，描边宽也是 0（pointer-events: all 时描边那一圈也接指针） */
+/* 图例没有 key：每一对讲它那一项，点亮别的项时变淡；tp、dp、pp 只有读数和代码行 */
+.viz-svg .ppx__name, .viz-svg .ppx__title, .viz-svg .ppx__total { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .ppx__total { fill: var(--text-2); }
+.viz-svg .ppx__tick { font-family: var(--font-sans); font-size: 9px; fill: var(--text-2); }
+.viz-svg .ppx__name, .viz-svg .ppx__title, .viz-svg .ppx__total, .viz-svg .ppx__tick, .viz-svg .ppx__axis, .viz-svg .ppx__cap, .viz-svg .ppx__seg, .viz-svg .ppx__swatch, .viz-svg .ppx__chip { pointer-events: none; }
+.ppx__axis { stroke: var(--border); stroke-width: 1; }
+.ppx__cap { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 2; }
+.ppx__seg, .ppx__chip { stroke: var(--surface); stroke-width: 0.5; }
+.ppx__seg--param { fill: var(--accent); }
+.ppx__seg--grad { fill: var(--ok); }
+.ppx__seg--optim { fill: var(--viz-latent); fill-opacity: 0.55; }
+.ppx__seg--act { fill: var(--viz-muted); }
+.ppx__seg--compute { fill: var(--accent); }
+.ppx__seg--recomp { fill: var(--viz-latent); fill-opacity: 0.55; }
+.ppx__seg--bubble { fill: var(--viz-muted); fill-opacity: 0.4; }
+.viz-svg .ppx__hit, .viz-svg .ppx__slot, .viz-svg [data-hl-on] .ppx__hit, .viz-svg [data-hl-on] .ppx__slot { fill: transparent; stroke: none; stroke-width: 0; pointer-events: all; }
+.viz-svg [data-hl-on] .ppx__seg, .viz-svg [data-hl-on] .ppx__chip { stroke: var(--link-hl); stroke-width: 2px; }
+.ppx__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.ppx__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.ppx__read b { color: var(--accent); white-space: nowrap; }
+.ppx__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active]:not(:has(.ppx__set--param[data-hl-on])) .viz-svg .ppx__pair--param { opacity: 0.25; }
+html[data-hl-active]:not(:has(.ppx__set--grad[data-hl-on])) .viz-svg .ppx__pair--grad { opacity: 0.25; }
+html[data-hl-active]:not(:has(.ppx__set--optim[data-hl-on])) .viz-svg .ppx__pair--optim { opacity: 0.25; }
+html[data-hl-active]:not(:has(.ppx__set--act[data-hl-on])) .viz-svg .ppx__pair--act { opacity: 0.25; }
+html[data-hl-active]:not(:has(.ppx__set--compute[data-hl-on])) .viz-svg .ppx__pair--compute { opacity: 0.25; }
+html[data-hl-active]:not(:has(.ppx__set--recomp[data-hl-on])) .viz-svg .ppx__pair--recomp { opacity: 0.25; }
+html[data-hl-active]:not(:has(.ppx__set--bubble[data-hl-on])) .viz-svg .ppx__pair--bubble { opacity: 0.25; }
+.ppx__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+/* 配置的取值「1 × 1 × 64」约 6em 宽，比默认的 4.5em 宽；三个滑块都用 6.5em，600 宽以下照旧（名字和数值一行、轨道一行） */
+.viz-explorable:has(.ppx) .viz-slider { grid-template-columns: auto minmax(100px, 1fr) 6.5em; }
+@media (max-width: 600px) {
+  .viz-explorable:has(.ppx) .viz-slider { grid-template-columns: minmax(0, 1fr) auto; }
+}
