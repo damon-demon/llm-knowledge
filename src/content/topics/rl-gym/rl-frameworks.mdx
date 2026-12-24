@@ -64,14 +64,14 @@ questions:
       - **slime。** 没有论文。`README`、文档和代码（v0.4.0）里：Megatron 训练、SGLang 生成，只有一个 `train.py` 入口；默认分卡，`--colocate` 共置；完全异步是换一个 rollout 函数，要分卡才有重叠；过时的程度只记录，文档里没找到上限。共置时用 `CUDA IPC` 同步权重，分卡时用 `NCCL` 或磁盘。
       - **AReaL。** 论文（2505.24298 v5，NeurIPS 2025）从一开始就是完全异步：生成和训练在不同的卡上，$\eta$ 限制数据最多落后几个版本，decoupled PPO，换权重时打断正在写的回答、重算 KV cache；论文里训练端把参数存进分布式存储（§4.1），调度用 `SLURM`（§6）。现在的文档（v2.1.2）是单控制器，训练脚本通过远程调用编排各个 worker（调度器那一节还标着实验性），`max_head_offpolicyness` 默认 0，也就是同步。
       - **怎么读加速比。** HybridFlow 的 1.53 到 20.57 倍：`Llama` 7B 到 70B、最多 128 张 A100-80GB，基线是 DeepSpeed-Chat v0.14.0、OpenRLHF v0.2.5、NeMo-Aligner v0.2.0；1.53 是 ReMax、7B、128 张卡上相对最好的基线 OpenRLHF，20.57 是 PPO、34B 上相对 NeMo-Aligner（§8.2）。OpenRLHF v5、v6 摘要的 1.22 到 1.68 倍：OpenRLHF v0.8.5 相对 verl v0.4.0，8 张 H200，1.5B、7B、14B 三个模型用 DAPO 训练，生成长度 1K 到 8K，每步时间的加速比按几何平均（§4.1）；v1 到 v4 的摘要没有加速比。每家都拿别家较早的版本、在自己选的模型和集群上比，换一个设置结论可能就变了。
-      - **容错。** 训得久了总会遇到故障。RobustRL（2512.22492）的摘要说，它把训练、rollout 和管理拆成几个角色，只恢复出故障的那个角色、接回还活着的，在 256 张 GPU、`Qwen3-8B-Math`、10% 的故障注入频率下，有效训练时间占比在 80% 以上（ByteRobust 是 60%），端到端训练快 8.4% 到 17.4%。
+      - **容错。** 训得久了总会遇到故障。RobustRL（2512.22492）的摘要说，它把训练、rollout 和管理拆成几个角色，只恢复出故障的那个角色、接回还活着的，在 256 张 GPU、`Qwen3-8B-Math`、10% 的故障注入频率下，有效训练时间占比在 80% 以上（ByteRobust 是 60%），端到端训练快 8.4% 到 17.4%。预训练时怎样按故障间隔定 checkpoint 的间隔、怎样只重启坏掉的那一份数据并行副本，见「大规模训练的容错：checkpoint 间隔、异步保存、弹性与掉队者」那一页。
 
       **追问：基于 slime 的生产系统？** 2026 年的 Miles v0.1（2609.08368，RadixArk 团队和 12 位作者，只看了摘要）说它「建立在 slime 简洁的设计之上」：基于 SGLang 的 rollout 引擎，训练端可选 Megatron 或 PyTorch FSDP，三种权重同步的传输方式对应不同的部署拓扑；在 `GLM-5.2`（`744B-A40B`）上做终端编程任务的完全异步 agentic RL，64 张 `GB300`，前 30 步的中位步长 263 秒。
 
       **追问：论文里的新方法有多少进了框架？** 2026 年的 2610.28027（单作者，只看了摘要）说，它追溯了七个开源 RL 后训练框架的提交历史，对照 2025 年 1 月到 2026 年 6 月筛过的 6,939 篇 arXiv 论文：1,598 篇提出通用 RL 训练方法的论文里，37 篇进了一个或几个框架；被收录的更常训练 30B 以上的策略（41% 对 10%），更常改现有 loss 里的系数、clip、mask 或权重（29% 对 9%）。
 
       **追问：环境出了故障呢？** 2026 年的 Belayer（2608.14635，5 位作者，只看了摘要）说，它对 rollout worker 的局部故障重用 GPU 上的权重和 KV 的内存分配，从记下的 token 前缀重建 KV，比引擎冷启动最多快 42 倍；对环境故障完整地快照和恢复容器的文件系统和运行状态，恢复快 1.5 到 3.5 倍（摘要没有说和什么比）。
-related: [async-rollout, zero-fsdp, speculative-decoding, pd-disaggregation, tensor-parallel]
+related: [async-rollout, zero-fsdp, speculative-decoding, pd-disaggregation, tensor-parallel, fault-tolerance]
 papers:
   - { title: "OpenRLHF: An Easy-to-use, Scalable and High-performance RLHF Framework", arxiv: "2405.11143", year: 2024 }
   - { title: "HybridFlow: A Flexible and Efficient RLHF Framework", arxiv: "2409.19256", year: 2024 }

@@ -69,7 +69,7 @@ questions:
     q: 训练中出现 loss spike 时工程上怎么处理？怎样用小规模的代理实验找原因？
     a: |
       - **先监控。** 每步记 loss、全局和各层的梯度范数、更新的 RMS、最大 attention logit、输出层的 $\log Z$。OLMo 2（2501.00656）v3 §3.2 的 spike 分数是时间序列里偏离最近 1000 个值的滑动平均 7 个标准差以上的值所占的比例。
-      - **回滚、跳数据。** PaLM（2204.02311）v5 §5.1 从 spike 开始前约 100 步的 checkpoint 重启，跳过约 200–500 个 batch，盖住 spike 之前和 spike 时看到的数据，同一处没有再 spike。他们拿 spike 附近的 batch 从更早的 checkpoint 开始训，并没有 spike，所以认为原因不是单纯的坏数据，而是特定数据和特定参数状态的组合。这种对照做得出来，是因为他们的训练从任何 checkpoint 起都逐位可复现，一个 batch 的内容只由步数决定（v5 §5）。Molybog 等（2304.09871）§7.1 说，跳 batch 只在训练早期比较管用。
+      - **回滚、跳数据。** PaLM（2204.02311）v5 §5.1 从 spike 开始前约 100 步的 checkpoint 重启，跳过约 200–500 个 batch，盖住 spike 之前和 spike 时看到的数据，同一处没有再 spike。他们拿 spike 附近的 batch 从更早的 checkpoint 开始训，并没有 spike，所以认为原因不是单纯的坏数据，而是特定数据和特定参数状态的组合。这种对照做得出来，是因为他们的训练从任何 checkpoint 起都逐位可复现，一个 batch 的内容只由步数决定（v5 §5）。Molybog 等（2304.09871）§7.1 说，跳 batch 只在训练早期比较管用。训练中途机器坏了时多久存一次 checkpoint、要存哪些东西才能逐位接上，见「大规模训练的容错：checkpoint 间隔、异步保存、弹性与掉队者」那一页。
       - **降学习率、换配方。** spike 反复出现时降学习率，或者换上结构上的改动再从 checkpoint 接着训。OLMo 2 v3 §3 的一组改动都为了稳定，包括过滤含 32 个以上连续重复 n-gram 的文档并在训练时屏蔽重复的部分，把初始化改成均值 0、标准差 0.02（在一组为了快点复现 spike 而缩短了 warmup 的消融里，梯度 L2 范数的 spike 分数从 0.40 降到 0.03，§3.2），把 norm 移到 attention 和 MLP 的输出上并加 QK-norm，加 z-loss，把 AdamW 的 $\epsilon$ 降到 $10^{-8}$，嵌入不加 weight decay。
       - **小规模代理实验。** Wortsman 等（2309.14322）用小模型加大学习率复现大模型上的两类不稳定（attention logit 增长和输出 logit 发散），他们看的是慢慢变坏的发散，脚注说不研究 loss spike（v2 §1）。他们用「最终 loss 对学习率的敏感度」衡量一个改动：学习率扫三个数量级，看最终 loss 离最好的值平均差多少（v2 §2.2）。更长的 warmup、weight decay 和学习率各自独立地设（weight decay 不乘最大学习率，§3.2.2）都降低敏感度，加深比加宽让敏感度涨得更快（§1）。
       - **从趋势里提前看。** Wortsman 等还从小模型的 scaling 趋势里预测不稳定。attention logit 超过 $10^4$ 的点都发散了，二次拟合预测 4.8B 的模型在学习率 $10^{-2}$、不加 qk-layernorm 时也会越过这个值，实际训了一次，果然发散（§3.3）。
@@ -85,7 +85,7 @@ questions:
       - **BF16 的间距。** `torch.frexp` 把 $x$ 写成 $m\cdot 2^k$，$0.5 \le |m| < 1$，所以 $e = k - 1$，间距是 $2^{e-7} = 2^{k-8}$。测试拿 `torch.bfloat16` 核对，从 $x$ 往离 0 更远的方向挪不到半个间距的数存成 BF16 以后舍回 $x$，超过半个间距的进到下一个数。
       - **SpikeGuard。** loss 超过它的指数移动平均的 `ratio` 倍就算 spike，spike 那一步不进平均。和上一步的 loss 比会误报，上一步碰巧很低时，正常的一步也像 spike。
       - **回滚。** 每 `ckpt_every` 次更新存一个 checkpoint（参数和读到第几个 batch）。发现 spike 时回到最近的 checkpoint，从它读到的位置起跳过 `skip` 个 batch，盖住 checkpoint 和 spike 之间读过的 batch。测试里（batch 和更新都从 0 数）第 41 到 43 个 batch 是坏数据，第 41 次更新前发现 spike，回到第 40 次更新时的 checkpoint，跳过第 40 到 44 个 batch；之后的参数和直接在去掉这 5 个 batch 的数据上训练完全一样。`skip` 太小会再碰上坏数据，回滚次数超过上限就报错。
-related: [qk-norm, moe-load-balancing, scaling-laws, sgd-momentum-adam]
+related: [qk-norm, moe-load-balancing, scaling-laws, sgd-momentum-adam, fault-tolerance]
 papers:
   - { title: "A Study of BFLOAT16 for Deep Learning Training", arxiv: "1905.12322", year: 2019 }
   - { title: "ST-MoE: Designing Stable and Transferable Sparse Expert Models", arxiv: "2202.08906", year: 2022 }

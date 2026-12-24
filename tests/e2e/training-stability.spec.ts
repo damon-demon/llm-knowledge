@@ -193,16 +193,16 @@ test('the figure fits, and the labels stay on the board at the four corners of c
   await expectFiguresFit(page);
 });
 
-test('qk-norm and moe-load-balancing point here, they and scaling-laws list it as related both ways, and it is the third page of the module', async ({ page }) => {
+test('qk-norm and moe-load-balancing point here, they, scaling-laws and fault-tolerance list it as related both ways, and it is the third page of the module', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['qk-norm', 'moe-load-balancing', 'scaling-laws', 'sgd-momentum-adam']);
+  expect(related).toEqual(['qk-norm', 'moe-load-balancing', 'scaling-laws', 'sgd-momentum-adam', 'fault-tolerance']);
   for (const p of ['transformer/qk-norm/', 'architectures/moe-load-balancing/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);
   }
-  for (const p of ['transformer/qk-norm/', 'architectures/moe-load-balancing/', 'pretraining/scaling-laws/']) {
+  for (const p of ['transformer/qk-norm/', 'architectures/moe-load-balancing/', 'pretraining/scaling-laws/', 'distributed/fault-tolerance/']) {
     await page.goto(p);
     await expect(page.locator('#related a[href$="pretraining/training-stability/"]'), p).toHaveCount(1);
   }

@@ -719,6 +719,20 @@ export const GLOSSARY: GlossaryData = {
       topic: 'expert-parallel',
     },
     {
+      term: 'MTBF',
+      full: 'Mean Time Between Failures',
+      zh: '平均无故障时间',
+      desc: '平均多久出一次故障。N 张卡各自独立、按指数分布出故障时，整个任务的 MTBF 是一张卡的 1/N，卡越多坏得越勤；checkpoint 的间隔按它来定。',
+      topic: 'fault-tolerance',
+    },
+    {
+      term: 'ETTR',
+      full: 'Effective Training Time Ratio',
+      zh: '有效训练时间占比',
+      desc: '一个训练任务真正在做有用训练的时间和它经过的墙钟时间之比，出故障、重启、保存 checkpoint 停下的时间都不算有效。',
+      topic: 'fault-tolerance',
+    },
+    {
       term: 'MDP',
       full: 'Markov Decision Process',
       zh: '马尔可夫决策过程',

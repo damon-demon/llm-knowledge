@@ -390,7 +390,7 @@ test('the code is the 手撕 of the page, the page has six questions, and every 
   await expect(page.locator('#gl-pp .gl-pop__link')).toHaveCount(0);
 });
 
-test('the notation names the clashes with five pages, and those pages name this one', async ({ page }) => {
+test('the notation names the clashes with six pages, and those pages name this one', async ({ page }) => {
   await page.goto(URL);
   const note = page.locator('.prose p').filter({ hasText: '记号。' });
   await expect(note).toHaveCount(1);
@@ -409,6 +409,8 @@ test('the notation names the clashes with five pages, and those pages name this 
     '是 ring 的第几轮，分步图里的',
     '是参数分片。',
     '是 Ring Attention 论文记的带宽。',
+    '「大规模训练的容错：checkpoint 间隔、异步保存、弹性与掉队者」那一页的',
+    '是整个任务平均多久出一次故障，',
   ])
     await expect(note, s).toContainText(s);
   for (const s of ['N_{\\text{DP}}', 'N_{\\text{DP}}\\,b\\,m', 'T_B + T_W', 'F\\&B', 't_{pb}', 't_{id}', 'PP']) await tex(note, s);
@@ -419,6 +421,7 @@ test('the notation names the clashes with five pages, and those pages name this 
     ['distributed/tensor-parallel/', `${TITLE}的`, ['是一条流水线一步的 micro-batch 数', '只用在 DeepSeek-V3 技术报告的表 2 里，是一个完整的反向 chunk 的时间（全局 batch 写成文字）', '也是流水线的级数'], []],
     ['distributed/collectives-ddp/', `${TITLE}的`, ['是级的序号', '是 GPipe 论文里的 micro-batch 数（v1 到 v4 记作', '是一级上前向、对输入的梯度、对权重的梯度的时间'], ['T_F', 'M_B']],
     ['distributed/zero-fsdp/', `${TITLE}的`, ['是 GPipe 论文里的级数', '在那一页记作', '是 DeepSeek-V3 技术报告表 2 里对权重的梯度那部分的时间，不是本页分步图里的参数分片'], ['N_{\\text{DP}}']],
+    ['distributed/fault-tolerance/', `${TITLE}的`, ['是为一个 B、一个 W 存的激活，', '是 GPipe 论文里的 micro-batch 数。'], ['M_B']],
   ] as const;
   for (const [p, text, clauses, maths] of CASES) {
     await page.goto(p);

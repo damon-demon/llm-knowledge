@@ -490,10 +490,10 @@ test('the prose, the callout, the notation, the derivation, the test paragraph a
   await expect(page.locator('#gl-mfu .gl-pop__link')).not.toHaveCount(0);
 });
 
-test('seven pages list it as related both ways, three point here, seven name its letters in their notation, and it is the ninth page of the module', async ({ page }) => {
+test('eight pages list it as related both ways, three point here, seven name its letters in their notation, and it is the ninth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['zero-fsdp', 'tensor-parallel', 'pipeline-parallel', 'context-parallel', 'collectives-ddp', 'activation-recompute', 'fp8-training']);
+  expect(related).toEqual(['zero-fsdp', 'tensor-parallel', 'pipeline-parallel', 'context-parallel', 'collectives-ddp', 'activation-recompute', 'fp8-training', 'fault-tolerance']);
   const CASES = [
     ['distributed/zero-fsdp/', '#interview .qi[data-qid="zero-choose-70b"]', `把显存、bubble 和通信放在一起比张量、流水线和数据并行的几种组合，见${TITLE}。`],
     ['distributed/activation-recompute/', '.prose p', `由吞吐算 MFU、把重算和 bubble 一起算进一步的时间，见${TITLE}。`],
@@ -502,6 +502,7 @@ test('seven pages list it as related both ways, three point here, seven name its
     ['distributed/context-parallel/', null, ''],
     ['distributed/collectives-ddp/', null, ''],
     ['distributed/fp8-training/', null, ''],
+    ['distributed/fault-tolerance/', null, ''],
   ] as const;
   for (const [p, where, text] of CASES) {
     await page.goto(p);
@@ -528,7 +529,4 @@ test('seven pages list it as related both ways, three point here, seven name its
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 9)).toEqual(['collectives-ddp', 'zero-fsdp', 'tensor-parallel', 'activation-recompute', 'pipeline-parallel', 'context-parallel', 'expert-parallel', 'fp8-training', 'parallelism-planning']);
   await expect(page.locator('article[data-topic="parallelism-planning"]')).toContainText('6 道面试题 · 含手撕');
-  // 首页的「分布式训练 / Infra」卡片：9 个知识点、6 + 6 + 6 + 5 + 6 + 5 + 5 + 5 + 6 = 50 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="distributed"]')).toContainText('9 个知识点 · 50 题');
 });

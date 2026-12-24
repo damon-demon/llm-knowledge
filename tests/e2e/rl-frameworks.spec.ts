@@ -191,12 +191,12 @@ test('the panels fit, no line sticks out, configuration names break only after _
   }
 });
 
-test('six pages point here, five list it as related, and rl-frameworks closes the ten pages of rl-gym', async ({ page }) => {
+test('seven pages point here, six list it as related, and rl-frameworks closes the ten pages of rl-gym', async ({ page }) => {
   test.slow();
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related.sort()).toEqual(['async-rollout', 'pd-disaggregation', 'speculative-decoding', 'tensor-parallel', 'zero-fsdp']);
-  const back = ['rl-gym/async-rollout/', 'distributed/zero-fsdp/', 'inference/speculative-decoding/', 'inference/pd-disaggregation/', 'distributed/tensor-parallel/'];
+  expect(related.sort()).toEqual(['async-rollout', 'fault-tolerance', 'pd-disaggregation', 'speculative-decoding', 'tensor-parallel', 'zero-fsdp']);
+  const back = ['rl-gym/async-rollout/', 'distributed/zero-fsdp/', 'inference/speculative-decoding/', 'inference/pd-disaggregation/', 'distributed/tensor-parallel/', 'distributed/fault-tolerance/'];
   for (const p of [...back, 'rl-gym/rl-env-interface/']) {
     await page.goto(p);
     await expect(page.locator('.article'), p).toContainText(TITLE);

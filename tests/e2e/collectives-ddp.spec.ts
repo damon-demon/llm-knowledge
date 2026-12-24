@@ -445,7 +445,7 @@ test('the figure fits, the axes carry their labels, and no label leaves the boar
 test('zero-fsdp and batch-size-noise-scale list it as related both ways and point here, and it is the first page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['zero-fsdp', 'tensor-parallel', 'batch-size-noise-scale', 'expert-parallel', 'parallelism-planning']);
+  expect(related).toEqual(['zero-fsdp', 'tensor-parallel', 'batch-size-noise-scale', 'expert-parallel', 'parallelism-planning', 'fault-tolerance']);
   const CASES = [
     ['distributed/zero-fsdp/', '#interview', `ring、recursive doubling 和分层的 all-reduce 各在什么时候快，见${TITLE}。`],
     ['optimization/batch-size-noise-scale/', '#interview', `多卡上累积时每个 optimizer step 只同步一次梯度，DDP 怎样分桶、和反向重叠，见${TITLE}。`],
