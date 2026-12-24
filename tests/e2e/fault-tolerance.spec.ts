@@ -453,7 +453,7 @@ test('the curves, the dots and the triangles take their colours, and pointing li
     const sw = fig.locator('.ckx__key line.ckx__swatch');
     expect(await sw.evaluateAll((els) => els.map((el) => `${getComputedStyle(el).stroke} ${getComputedStyle(el).strokeDasharray}`)), scheme).toEqual([`${accent} none`, `${ok} 4px, 3px`, `${text} none`, `${ok} 2px, 2px`]);
     expect([await style(fig.locator('.ckx__key circle.ckx__swatch'), 'fill'), await style(fig.locator('.ckx__key polygon.ckx__swatch'), 'fill')], scheme).toEqual([text2, text2]);
-    await expect(fig.locator('.ckx__key text')).toHaveText(['同步保存', '异步保存', '内存副本', '曲线的最低点', 'Young 的一阶估计', '异步保存要 τ ≥ δ']);
+    await expect(fig.locator('.ckx__key text')).toHaveText(['同步保存', '异步保存', '内存副本', '曲线的最低点', 'Young 的一阶估计', '异步保存要 τ ≥ w']);
     const row = (key: string) => fig.locator(`.ckx__row-read[data-hl="${key}"]`);
     for (const k of KEYS) await expect(row(k), scheme).toHaveCSS('background-color', CLEAR);
     await expect(fig.locator('[data-v="syncBest"]'), scheme).toHaveCSS('color', accent);

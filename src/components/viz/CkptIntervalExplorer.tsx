@@ -23,7 +23,7 @@ const KEY_X = { sync: 4, async: 74, mem: 144, best: 4, young: 92, wall: 204 } as
  * 三种保存方式各一条损失随 checkpoint 间隔变化的线（两边都是对数轴），线上标出最低点（圆）和 Young 的 τ*（尖朝下的三角，尖落在线上）。
  * 联动 key：sync、async、mem 各是一条线（热区是剪开的带子）、线上的两个记号和一行读数；记号另成一组画在三块热区后面，免得被后画的热区盖住。
  * 记号按 CKX_MARK_ORDER 从下面那条线画起，两个圆叠在一起时各画中垂线自己那一边（ckxDotCuts），每个圆心都指得到它自己那一组。
- * 异步保存要 τ ≥ w（w 取滑块上的保存时间 δ，图例写的是 τ ≥ δ）：τ = w 处的竖虚线不在任何一组里、不接指针，点亮的不是异步保存时和它的图例一起变淡。
+ * 异步保存要 τ ≥ w（w 取滑块上的保存时间 δ）：τ = w 处的竖虚线不在任何一组里、不接指针，点亮的不是异步保存时和它的图例一起变淡。
  * 图例没有 key：每一对讲它那一组，点亮别的组时变淡；最低点和 Young 的三角的图例讲每一条线，不变淡。
  */
 export function CkptPlot({ ni, mi, di, ri }: { ni: number; mi: number; di: number; ri: number }) {
@@ -110,7 +110,7 @@ export function CkptPlot({ ni, mi, di, ri }: { ni: number; mi: number; di: numbe
           <g className="ckx__pair ckx__pair--wall">
             <line className="ckx__swatch ckx__wall" x1={KEY_X.wall + 6} y1={CKX.LEGEND_Y2 - 8} x2={KEY_X.wall + 6} y2={CKX.LEGEND_Y2 + 1} />
             <text className="ckx__name" x={KEY_X.wall + 16} y={CKX.LEGEND_Y2}>
-              异步保存要 τ ≥ δ
+              异步保存要 τ ≥ w
             </text>
           </g>
         </g>

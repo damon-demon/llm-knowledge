@@ -139,9 +139,12 @@ describe('the data: X is 256 × 256 from mulberry32 seed 1, the 20th channel tim
 });
 
 describe('scales: amax/448 (counted as FP32, computed in float64), the micro-scaling one rounded up to a power of two', () => {
-  it('f8Scale: amax/448, 1 for an all-zero block, and its guard', () => {
+  it('f8Scale: amax/448, 1 for an all-zero block or one whose amax/448 underflows to 0, and its guard', () => {
     expect([f8Scale(448), f8Scale(896), f8Scale(1), f8Scale(0)]).toEqual([1, 2, 1 / 448, 1]);
     expect(f8Scale(Number.MAX_VALUE)).toBe(Number.MAX_VALUE / 448);
+    // amax 不超过 224 × 2^−1074 时 amax/448 下溢成 0，取 1：量化完是 0，没有 NaN
+    expect([f8Scale(5e-324), f8Scale(224 * 2 ** -1074), f8Scale(225 * 2 ** -1074), f8Scale(1e-300)]).toEqual([1, 1, 2 ** -1074, 1e-300 / 448]);
+    for (const g of ['tensor', 'tile', 'block'] as const) expect(f8Quant([5e-324, 0, -224 * 2 ** -1074], 1, 3, g)).toEqual({ xh: [0, 0, -0], scales: [1] });
     for (const bad of [-1e-300, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => f8Scale(bad)).toThrow(`amax must be a finite number >= 0, got ${bad}`);
   });
 

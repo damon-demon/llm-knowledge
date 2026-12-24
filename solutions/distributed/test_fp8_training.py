@@ -161,14 +161,17 @@ def test_block_shapes_and_their_guards():
 
 def test_scales_per_tensor_and_microscaling():
     rng = np.random.default_rng(1)
-    for a in [*rng.random(200) * 10.0 ** rng.integers(-30, 30, 200), 448, 1e-300, 5e-324]:
-        assert scale_of(a) == a / 448 and scale_of(np.float64(a)) == a / 448
+    for a in [*rng.random(200) * 10.0 ** rng.integers(-30, 30, 200), 448, 1e-300, 225 * 2.0 ** -1074, 5e-324]:
+        # amax 不超过 224 × 2^−1074 时 amax/448 下溢成 0，scale 和全是 0 的块一样取 1
+        want = a / 448 if a > 224 * 2.0 ** -1074 else 1.0
+        assert want > 0 and scale_of(a) == want and scale_of(np.float64(a)) == want
         s = mx_scale(a)
         m, e = math.frexp(s)
         assert m == 0.5 and 2 ** -127 <= s <= 2 ** 127
         # 向上取的 2 的幂：a/s 不超过 448，但比 224 大（除非碰到 2^−127 的下限）
         assert a / s <= 448 and (a / s > 224 or s == 2 ** -127)
     assert scale_of(448) == 1 and scale_of(0) == 1 and scale_of(1) == 1 / 448
+    assert scale_of(224 * 2.0 ** -1074) == 1 and scale_of(225 * 2.0 ** -1074) == 2.0 ** -1074
     # amax/448 恰好是 2 的幂时就是它自己，稍大一点就是下一个
     for k in range(-127, 128, 9):
         assert mx_scale(448 * 2.0 ** k) == 2.0 ** k
@@ -217,6 +220,10 @@ def test_quant_fp8_block_by_block_with_smaller_blocks_at_the_edges():
     q, s = quant_fp8(np.zeros((2, 40)), 'mx')
     assert (s == 2 ** -127).all() and (q == 0).all()
     assert quant_fp8(np.zeros((1, 1)), 'tile')[1].tolist() == [[1.0]]
+    # amax/448 下溢成 0 的块也取 1：量化完是 0，没有 NaN
+    for g in ('tensor', 'tile', 'block'):
+        q, s = quant_fp8(np.array([[5e-324, 0.0, -224 * 2.0 ** -1074]]), g)
+        assert s.tolist() == [[1.0]] and q.tolist() == [[0.0, 0.0, 0.0]] and dequant(q, s, g).tolist() == [[0.0, 0.0, 0.0]]
     # 整数的输入也收，结果是 float64
     q, s = quant_fp8(np.array([[448, -224]]), 'tensor')
     assert q.tolist() == [[448, -224]] and s.tolist() == [[1.0]]

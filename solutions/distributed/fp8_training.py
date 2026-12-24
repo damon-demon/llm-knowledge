@@ -3,7 +3,7 @@
 e4m3 自己按网格就近舍入（恰在中间取尾数偶的一边，超过 448 截到 448），不经过 torch 的 float8 类型，float64 的输入也是精确的一次舍入。
 quant_fp8 按四种粒度逐块量化：逐张量（整个矩阵一个 scale）、1×128（每个 token 每 128 个通道一个，DeepSeek-V3 2412.19437 v2 §3.3.2 给激活的）、
 128×128（DeepSeek-V3 给权重的）和微缩放 1×32（MXFP8，scale 照 2506.08027 v2 附录 A.1 把 amax/448 向上取到 2 的幂，2^−127 到 2^127）；
-前三种的 scale γ = amax/448，一块全是 0 时取 1；γ 用 64 位浮点算（实际的 FP32 scale 不在这里模拟）。矩阵的边上不够一块的地方块小一些。
+前三种的 scale γ = amax/448，一块全是 0、或 amax/448 下溢成 0 时取 1；γ 用 64 位浮点算（实际的 FP32 scale 不在这里模拟）。矩阵的边上不够一块的地方块小一些。
 fp8_matmul 是 Y = XW：X 按 1×128、W 按 128×128 量化，沿内维每 128 个一段，段内的乘加精确算，乘上两边的 scale 再加进 FP32 的累加器
 （本页的模型：Tensor Core 段内只有约 14 位的累加没有模拟）。delayed_scales 是 delayed scaling：第 t 步用前 window 步的 amax 的最大值。
 FIG_* 和 figure_* 是图的孪生，和 src/lib/fp8-scaling.ts、tests/unit/fp8-scaling.test.tsx 的读数逐个对上，守卫和错误信息一样。
@@ -127,7 +127,8 @@ def block_shape(g, rows, cols):
 def scale_of(amax):
     # @step:3 前三种粒度的 scale γ = amax/448，让这块最大的值落到 448；微缩放把 amax/448 向上取到 2 的幂（2506.08027 v2 附录 A.1），存 8 位的指数
     _check_amax(amax)
-    return amax / E4M3_MAX if amax != 0 else 1.0     # 全是 0 的块随便取，量化完还是 0
+    s = amax / E4M3_MAX
+    return s if s > 0 else 1.0     # 全是 0 的块随便取，量化完还是 0；amax 不超过 224 × 2^−1074 时 amax/448 下溢成 0，也取 1，免得除以 0
 
 
 def mx_scale(amax):

@@ -427,7 +427,7 @@ test('the prose, the callout, the notation, the derivation, the test paragraph a
       'solutions/distributed/test_parallel_plan.py',
       '在 torch 2.12.0 和 2.15.0 的两套环境里都跑过',
       '的 112 / 38.5 / 26.25 / 14 GB（7B、8 张卡）、1,120 GB、约 155 GB 和 17.5 GB（70B、64 张卡）一样',
-      ' 取 1024 到 8192，',
+      ' 取 1,024 到 8,192，',
       '取 1、2、4、8，',
       '取 1 和 2）',
       '取 1 到 8、',

@@ -40,10 +40,11 @@ const checkAmax = (amax: number) => {
   if (!(Number.isFinite(amax) && amax >= 0)) throw new Error(`amax must be a finite number >= 0, got ${amax}`);
 };
 
-/** 前三种粒度的 scale：γ = amax/448；一块全是 0 时取 1（量化以后还是 0） */
+/** 前三种粒度的 scale：γ = amax/448；一块全是 0、或 amax 不超过 224 × 2^−1074 而 amax/448 下溢成 0 时取 1（量化以后是 0，不会除以 0） */
 export function f8Scale(amax: number): number {
   checkAmax(amax);
-  return amax === 0 ? 1 : amax / E4M3_MAX;
+  const s = amax / E4M3_MAX;
+  return s > 0 ? s : 1;
 }
 
 /** 微缩放的 scale：amax/448 向上取到 2 的幂（2506.08027 v2 附录 A.1），最小 2^−127、最大 2^127（8 位指数的范围）；全是 0 时取 2^−127 */

@@ -1,7 +1,7 @@
 """parallel_plan.py 的测试：可行的配置（t 整除头数和 4h、p 整除层数、N_DP·b 整除全局 batch、t·p·N_DP 是卡数，每一条单独不满足时都不可行），
 每张卡的模型状态和 zero-fsdp 那一页的 112 / 38.5 / 26.25 / 14 GB（7B、8 张卡）、1,120 GB、≈155 GB 和 17.5 GB（70B、64 张卡）一样（也在那一页的正文里找），
 t·p = 8 时是 140 / 48.125 / 32.8125 / 17.5 GB；一层的激活和 activation_recompute.py 的 activation_bytes、full_recompute_bytes 一样（按文件路径读，三种形状、
-s 取 1024 到 8192、t 取 1、2、4、8、b 取 1 和 2），GPT-3 175B 的 2.87 GB、359 MB、107 MB、50.3 MB；第一级存的层数和 pipeline_schedules.py 的 closed_form 一样
+s 取 1,024 到 8,192、t 取 1、2、4、8、b 取 1 和 2），GPT-3 175B 的 2.87 GB、359 MB、107 MB、50.3 MB；第一级存的层数和 pipeline_schedules.py 的 closed_form 一样
 （1F1B 的 p 取 1 到 8、m 取 1 到 24，交错的 v 取 2 到 4、m 是 p 的倍数），2205.05198 表 3 的 GPT-3 是 124 层；bubble 和 closed_form、micro_batches 一样，
 7/39、7/23、7/15，卡数不变时 (N − N_DP)·b/B；HFU/MFU 的 40/39（附录 A 正文的 4bs²h，并在四种形状上核对 1 + s/(18h + 3s)，GPT-3 是 112/111；式 8 比式 7 是 14/13）、4/3，2104.04473 v5 表 1 那一行的 0.750 和 39.2%，PaLM 540B 的 1.25；
 MFU 的 47.6%、44.2%、63.4%、48.8% 和 48.7%（也换一组形状和 H100 的峰值再算一次），params_flops.py 数出的 Llama 2 7B 和 184,320 个 GPU 小时给出 39.1%（也在 params-flops 那一页的正文里找）；
