@@ -2797,3 +2797,31 @@ html[data-hl-active]:not(:has(.crx__set--skip[data-hl-on])) .viz-svg :is(.crx__p
 .eax__read b { color: var(--accent); white-space: nowrap; }
 .eax__row[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
 .eax__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
+
+/* ---------- Fp8ScaleExplorer（fp8-training 的 Explorable；数据、量化和几何在 src/lib/fp8-scaling.ts） ---------- */
+/* 六档倍数，每档四根条：逐张量灰、1×128 主色、128×128 紫、微缩放 1×32 绿；当前那一档垫着淡灰底 */
+/* 条和图例的色块自己接指针，只接内部（pointer-events: fill），描边不算，所以接指针的地方就是看得见的那一块；点亮时描 1.5px 的 --link-hl */
+/* 图例的名字、灰底、刻度和轴线不接指针；点亮别的 key 时图例的名字变淡 */
+.viz-svg .f8x__title, .viz-svg .f8x__name { font-family: var(--font-sans); font-size: 10px; fill: var(--text); }
+.viz-svg .f8x__tick { font-family: var(--font-sans); font-size: 9px; fill: var(--text-2); }
+.viz-svg .f8x__tick--cur { fill: var(--text); font-weight: 600; }
+.viz-svg .f8x__title, .viz-svg .f8x__name, .viz-svg .f8x__tick, .viz-svg .f8x__axis, .viz-svg .f8x__grid, .viz-svg .f8x__cur { pointer-events: none; }
+.f8x__axis { stroke: var(--border); stroke-width: 1; }
+.f8x__grid { stroke: var(--border); stroke-width: 0.5; stroke-dasharray: 2 2; }
+.f8x__cur { fill: var(--viz-muted); fill-opacity: 0.15; }
+.f8x__bar, .f8x__chip { stroke: var(--surface); stroke-width: 0.5; }
+.f8x__bar--tensor { fill: var(--viz-muted); fill-opacity: 0.6; }
+.f8x__bar--tile { fill: var(--accent); fill-opacity: 0.9; }
+.f8x__bar--block { fill: var(--viz-latent); fill-opacity: 0.4; }
+.f8x__bar--mx { fill: var(--ok); fill-opacity: 0.6; }
+.viz-svg .f8x__bar, .viz-svg .f8x__chip { pointer-events: fill; }
+.viz-svg [data-hl-on] .f8x__bar, .viz-svg [data-hl-on] .f8x__chip { stroke: var(--link-hl); stroke-width: 1.5px; }
+.f8x__read { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.7; }
+.f8x__read p { margin: 0; padding: 0 4px; border-radius: 4px; }
+.f8x__read b { color: var(--accent); white-space: nowrap; }
+.f8x__row-read[data-hl-on] { background: color-mix(in srgb, var(--link-hl) 22%, transparent); }
+html[data-hl-active]:not(:has(.f8x__set--tensor[data-hl-on])) .viz-svg .f8x__pair--tensor { opacity: 0.25; }
+html[data-hl-active]:not(:has(.f8x__set--tile[data-hl-on])) .viz-svg .f8x__pair--tile { opacity: 0.25; }
+html[data-hl-active]:not(:has(.f8x__set--block[data-hl-on])) .viz-svg .f8x__pair--block { opacity: 0.25; }
+html[data-hl-active]:not(:has(.f8x__set--mx[data-hl-on])) .viz-svg .f8x__pair--mx { opacity: 0.25; }
+.f8x__note { margin: 6px 0 0; font-size: 0.75rem; line-height: 1.6; color: var(--text-2); }
