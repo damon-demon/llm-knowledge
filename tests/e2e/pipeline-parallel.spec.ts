@@ -431,10 +431,10 @@ test('the notation names the clashes with five pages, and those pages name this 
   await expect(page.locator('#interview li').filter({ hasText: `（流水线并行，见${TITLE}）` })).toHaveCount(1);
 });
 
-test('activation-recompute, context-parallel and expert-parallel list it as related both ways, activation-recompute points here, and it is the fifth page of the module', async ({ page }) => {
+test('activation-recompute, context-parallel, expert-parallel and parallelism-planning list it as related both ways, activation-recompute points here, and it is the fifth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['activation-recompute', 'context-parallel', 'expert-parallel']);
+  expect(related).toEqual(['activation-recompute', 'context-parallel', 'expert-parallel', 'parallelism-planning']);
   await page.goto('distributed/activation-recompute/');
   await expect(page.locator('#related a[href$="distributed/pipeline-parallel/"]')).toHaveCount(1);
   await page.goto('distributed/');

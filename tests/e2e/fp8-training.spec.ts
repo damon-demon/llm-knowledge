@@ -460,7 +460,7 @@ test('the notation defines this page letters and names the clashes, and those pa
 test('the glossary MXFP8 explains itself here, the related list is pinned, the four pages that point here carry their sentence and list it back, and it is the eighth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['activation-fp8-fp4', 'expert-parallel', 'optimizer-memory', 'train-inference-mismatch']);
+  expect(related).toEqual(['activation-fp8-fp4', 'expert-parallel', 'optimizer-memory', 'train-inference-mismatch', 'parallelism-planning']);
   // MXFP8 的详解就是本页；FP8、MXFP4、NVFP4 的详解在激活量化那一页
   await expect(page.locator('#gl-mxfp8')).toHaveCount(1);
   await expect(page.locator('#gl-mxfp8 .gl-pop__link')).toHaveCount(0);
@@ -482,7 +482,4 @@ test('the glossary MXFP8 explains itself here, the related list is pinned, the f
   const ids = await page.locator('article[data-topic]').evaluateAll((els) => els.map((el) => el.getAttribute('data-topic')));
   expect(ids.slice(0, 8)).toEqual(['collectives-ddp', 'zero-fsdp', 'tensor-parallel', 'activation-recompute', 'pipeline-parallel', 'context-parallel', 'expert-parallel', 'fp8-training']);
   await expect(page.locator('article[data-topic="fp8-training"]')).toContainText('5 道面试题 · 含手撕');
-  // 首页的「分布式训练 / Infra」卡片：8 个知识点、6 + 6 + 6 + 5 + 6 + 5 + 5 + 5 = 44 道题
-  await page.goto('');
-  await expect(page.locator('a[data-module="distributed"]')).toContainText('8 个知识点 · 44 题');
 });

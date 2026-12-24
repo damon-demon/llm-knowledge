@@ -412,10 +412,10 @@ test('the overview, the prose, the callout and the derivation carry their number
   await expect(page.locator('#gl-cp .gl-pop__link')).toHaveCount(0);
 });
 
-test('tensor-parallel, flash-attention, pipeline-parallel and expert-parallel list it as related both ways, tensor-parallel, flash-attention and rope point here, zero-fsdp, collectives-ddp, activation-recompute and pipeline-parallel name its letters in their notation, the SP entry quotes 2309.14509 v2, and it is the sixth page of the module', async ({ page }) => {
+test('tensor-parallel, flash-attention, pipeline-parallel, expert-parallel and parallelism-planning list it as related both ways, tensor-parallel, flash-attention and rope point here, zero-fsdp, collectives-ddp, activation-recompute and pipeline-parallel name its letters in their notation, the SP entry quotes 2309.14509 v2, and it is the sixth page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['tensor-parallel', 'flash-attention', 'pipeline-parallel', 'expert-parallel']);
+  expect(related).toEqual(['tensor-parallel', 'flash-attention', 'pipeline-parallel', 'expert-parallel', 'parallelism-planning']);
   const CASES = [
     ['distributed/tensor-parallel/', '.prose', `序列并行只切 attention 以外的部分；attention 本身也分到多张卡上的做法（Ring Attention 按序列切，Ulysses 换成按 head 切），见${TITLE}。`],
     ['distributed/tensor-parallel/', '.prose', `${TITLE}的`],

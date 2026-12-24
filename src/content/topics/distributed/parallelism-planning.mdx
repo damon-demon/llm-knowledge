@@ -1,0 +1,185 @@
+---
+title: 并行策略怎么定：显存估算、MFU 与 3D / 4D 并行的组合
+module: distributed
+order: 9
+summary: 训练一个大模型之前，要定好张量并行、流水线并行和数据并行各用几张卡（长序列再加上下文并行，MoE 再加专家并行），它们的度乘起来是卡数。先估每张卡的显存：BF16 混合精度 Adam 每个参数 16 字节，每张卡存 1/(tp) 的参数，ZeRO 再在数据并行的卡之间切；激活按每层的账算，1F1B 的第一级存 L 层的量，用重算换显存。再看一步的时间：bubble 占一步的 (p − 1)/(m + p − 1)，全局 batch、micro-batch 的大小和级数不变时，数据并行的卡越多，每条流水线的 micro-batch 越少；张量并行每层都要 all-reduce，一般不出节点，流水线只在相邻两级之间点对点传，数据并行用 DDP 或 ZeRO-1 累积梯度时一步只同步一次、能和反向重叠，放在最外层。MFU 是模型 FLOPs 的吞吐占峰值的比例，不算重算；Llama 3 405B 在 8,192 到 16,384 张 H100 上是 38% 到 43%。
+keyPoints:
+  - '显存（本页的模型）：每张卡的模型状态是 $\Psi/(tp)$ 个参数各 16 字节（BF16 的参数、梯度各 2，混合精度 Adam 的优化器状态 12），ZeRO-1、2、3 依次把优化器状态、梯度、参数在 $N_{\text{DP}}$ 张卡之间切；激活按 2205.05198 v1 §4，开序列并行时每层 $sbh(34 + 5as/h)/t$，选择性重算 $34sbh/t$，整层重算只存每层的输入 $2sbh$；1F1B 的第一级存 $\min(m, p)$ 个 micro-batch、每个 $L/p$ 层，$m \ge p$ 时是 $L$ 层的量，和 $p$ 无关。'
+  - 'bubble 和 batch：一条流水线一步 $m = B/(N_{\text{DP}}\,b)$ 个 micro-batch（2104.04473 v5 §3.1），1F1B 的 bubble 占一步的 $(p - 1)/(m + p - 1)$。全局 batch $B$、$b$ 和 $p$ 不变时，加数据并行的卡，$m$ 变小，bubble 变大；卡数不变时（§3.3.1），数据并行的路数越大，$p$ 越小，bubble 反而越小。'
+  - '放哪一层（2104.04473 v5 的 Takeaway #1、#2）：张量并行每层每个 micro-batch 都要 all-reduce，一般用到一个节点的卡数为止，更大的模型跨节点加流水线并行；模型并行的总度 $tp$ 定到放得下为止，再用数据并行扩到更多的卡。Llama 3 按 [TP, CP, PP, DP] 从里往外排，DP（即 FSDP）在最外层，因为它能异步地预取分片的参数、归约梯度，经得起长的延迟（2407.21783 v3 §3.3.2）。'
+  - 'MFU（2204.02311 v5 §4.1）：观测到的吞吐（每秒的 token 数）乘每个 token 的模型 FLOPs（$6\Psi + 12Lsh$），除以所有卡的峰值；重算多做的 FLOPs 不算，算上它的是 HFU。选择性重算每层每个 micro-batch 多算 $4bs^2h$ 次运算（2205.05198 v1 附录 A 的正文），HFU/MFU 是 $(1 + 2s/9h)/(1 + s/6h)$（本页推的；附录 A 的式 8 比式 7 是 $(1 + s/3h)/(1 + s/6h)$，和正文对不上），整层重算是 4/3（本页推的）。2104.04473 v5 表 1 的「峰值的 52%」含重算的那遍前向，按模型 FLOPs 约是 39%（本页算的）。'
+  - '卡多了 MFU 往下掉：Llama 3 405B 在 8,192 张 H100 上是 43%、16,384 张上 41%，每步的 token 数不变，每个数据并行组分到的 batch 小了（2407.21783 v3 §3.3.2）；MegaScale 的 175B 模型 batch 6,144 不变，3,072 到 12,288 张卡从 59.1% 降到 55.2%，计算和通信之比变小（2402.15627 v1 表 2）。'
+stats:
+  - { value: "16Ψ/(tp)", label: "每张卡的模型状态（字节，BF16 混合精度 Adam），ZeRO 再在 N_DP 张卡之间切，ZeRO-3 是 16Ψ/(tp·N_DP)" }
+  - { value: "(p − 1)/(m + p − 1)", label: "1F1B 的 bubble 占一步的比例，m = B/(N_DP·b)：全局 batch 和 b 不变时数据并行的卡越多，m 越小（2104.04473 v5 §3.1）" }
+  - { value: "38%–43%", label: "Llama 3 405B 在 8,192 到 16,384 张 H100 上的 BF16 MFU（2407.21783 v3 §3.3.2 表 4）" }
+questions:
+  - id: parplan-memory-calc
+    type: 计算
+    q: 一个 GPT 式的 70B 稠密模型（$\Psi = 7\times10^{10}$，$h = 8192$、$a = 64$、$L = 80$），序列长度 $s = 4096$、$b = 1$，在 64 张 80 GB 的卡上用 BF16 混合精度 Adam 训练，全局 batch 256 条序列。$(t, p, N_{\text{DP}})$ 取 $(8, 1, 8)$ 和 $(4, 2, 8)$ 时，每张卡的模型状态在 DDP 到 ZeRO-3 下各是多少？激活呢（开序列并行，不重算、选择性重算、整层重算）？哪些组合放得下？
+    a: |
+      - **模型状态。** 每个参数 16 字节（BF16 的参数 2、梯度 2，混合精度 Adam 的优化器状态 12，见「ZeRO-1/2/3 与 FSDP」那一页）。两种配置都是 $tp = 8$，每张卡存 $\Psi/(tp) = 8.75\times10^9$ 个参数的状态，不切时是 140 GB（1 GB 按 $10^9$ 字节）。ZeRO 再在 $N_{\text{DP}} = 8$ 张卡之间切，ZeRO-1 是 $35 + 105/8 = 48.125$ GB，ZeRO-2 是 $17.5 + 122.5/8 = 32.8125$ GB，ZeRO-3 是 $140/8 = 17.5$ GB。$tp\,N_{\text{DP}} = 64$ 时 ZeRO-3 总是 $16\Psi/64 = 17.5$ GB，和「ZeRO-1/2/3 与 FSDP」那一页 70B 在 64 张卡上的数一样。
+      - **一层的激活。** 2205.05198 v1 §4：$sbh = 4096\times8192 = 2^{25}$，$5as/h = 160$。开序列并行时不重算是 $194sbh/t$，$t = 8$ 每层 814 MB，$t = 4$ 每层 1.63 GB；选择性重算不存分数和 softmax，是 $34sbh/t$，143 MB 和 285 MB；整层重算每层只存输入 $2sbh$，67.1 MB，不随 $t$ 变（见「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页）。
+      - **第一级存几层。** 每条流水线一步 $m = 256/8 = 32$ 个 micro-batch，1F1B 的第一级存 $\min(m, p)$ 个：$(8, 1, 8)$ 是 1 个、80 层，$(4, 2, 8)$ 是 2 个、每个 40 层，都是 80 层的量。$t = 8$ 时三种做法是 65.1 GB、11.4 GB 和 5.37 GB，$t = 4$ 时是 130 GB、22.8 GB 和 5.37 GB。
+      - **放得下吗。** 每张卡的合计（本页算的）：$(8, 1, 8)$ 用 ZeRO-1 加选择性重算是 59.5 GB，放得下；ZeRO-1 不重算 113 GB、ZeRO-3 不重算 82.6 GB，都放不下；ZeRO-2、ZeRO-3 加选择性重算是 44.2 GB 和 28.9 GB。$(4, 2, 8)$ 用 ZeRO-1 加选择性重算是 70.9 GB，放得下；ZeRO-3 不重算 148 GB，放不下；ZeRO-2、ZeRO-3 加选择性重算是 55.6 GB 和 40.3 GB。整层重算时两种配置一样，DDP 145 GB 放不下，ZeRO-1 是 53.5 GB。DDP 不管怎样重算都放不下。
+      - **没算的。** 嵌入和输出层的激活、通信缓冲、FSDP 临时拼出的整层参数和显存碎片都没算（「ZeRO-1/2/3 与 FSDP」那一页列了这几项）；反向时重算出来的那一层的激活也没算，整层重算时它是一层不重算的量，$t = 8$ 时 814 MB（本页推的）。所以要给它们留出余量；59.5 GB 离 80 GB 还有 20 GB 多，70.9 GB 只剩 9 GB 多（本页的读法）。
+      - **追问：上下文再长、换成 MoE，先放不下的是哪一块？** 2026 年的 2609.14306（4 位作者，只看了摘要）：摘要说，长上下文或大 batch 训练 MoE 时，任何一个组件的峰值超过显存就会失败，所以要压的是每一个峰值，不是平均的占用。摘要说，常用的并行方案留下四个不受控的峰值，各自随不同的量增长，是专家分发（随路由矩阵）、词表投影（随 token 数乘词表）、梯度检查点的边界（随深度乘序列长度）和优化器状态（随参数量）；哪一个先超出随模型、上下文长度和卡数变，压下最大的只会露出下一个。摘要说，在 120B 到 667B 参数的 MoE 模型上，它的四种做法合起来能训到 1M 的上下文长度，是调好的 FSDP2 基线能训到的 8 到 32 倍，吞吐最多是它的 10.4 倍。
+  - id: parplan-mfu-calc
+    type: 计算
+    q: 同一个 70B 模型（$\Psi = 7\times10^{10}$、$L = 80$、$h = 8192$），$s = 4096$，64 张 A100（BF16 的峰值每张卡每秒 $312\times10^{12}$ 次浮点运算）一共每秒训练 21,000 个 token（示意的数）。MFU 是多少？只算 $6\Psi$ 呢？开整层重算时 HFU 最多是多少，选择性重算呢？
+    a: |
+      - **每个 token 的 FLOPs。** 2204.02311 v5 附录 B：不算 self-attention 时每个 token 要 $6\Psi$ 次矩阵乘的浮点运算（前向 $2\Psi$、反向 $4\Psi$），attention 的矩阵乘再加 $6LH(2QT)$（论文的字母，$HQ$ 就是 $h$，$T$ 就是 $s$），即 $12Lsh$。这里是 $6\times7\times10^{10} + 12\times80\times4096\times8192 = 4.52\times10^{11}$，attention 那一项是 $6\Psi$ 的 7.67%（本页算的）。
+      - **MFU。** $\frac{4.52\times10^{11}\times21000}{64\times312\times10^{12}} = 47.6\%$；只算 $6\Psi$ 是 44.2%，少算了 attention 那一项。2204.02311 v5 §4.1 的定义是观测到的吞吐（每秒的 token 数）占系统在峰值下理论上的最大吞吐的比例，理论最大吞吐只算前向加反向要的运算，不算重算（rematerialization）。
+      - **HFU。** 2205.05198 v1 §6.3 定义的硬件 FLOPs 是硬件上真正做的运算，含重算。整层重算多一遍前向，Transformer 层的运算是不重算时的 4/3（2104.04473 v5 附录的 $4\times(24Bsh^2 + 4Bs^2h)$ 对前向加反向的 3 倍，论文的字母），HFU 最多 $47.6\%\times4/3 = 63.4\%$；输出层不重算，实际略低（本页推的）。选择性重算每层每个 micro-batch 多算一遍 $QK^\top$ 和乘上 $V$ 的前向，各 $2bs^2h$ 次运算（2205.05198 v1 附录 A 的正文），是 $(1 + 2s/9h)/(1 + s/6h) = 40/39$，HFU 48.8%（本页推的）。附录 A 的式 8 比式 7 是 $(1 + s/3h)/(1 + s/6h) = 14/13$，每层多出的 $12bs^2h$ 是这两个矩阵乘前向加反向的量，和正文对不上（本页核对的）。
+      - **和别的页对上。** 同一个式子用在 Llama 2 7B 上（$6.74\times10^9$ 个参数、$2.0\times10^{12}$ 个 token、184,320 个 A100 GPU 小时），只算 $6\Psi$ 是 39.1%，见「参数量与 FLOPs（6ND）」那一页。
+      - **追问：论文里的「峰值的 52%」是 MFU 吗？** 不是。2104.04473 v5 表 1 的 1T 模型（$t = 8$、$p = 64$，3,072 张 A100）每张卡每秒 $163\times10^{12}$ 次，是峰值的 52%；它的式 3 假设了重算，计入了多出的那遍前向，所以这是硬件 FLOPs 的利用率。按 2205.05198 v1 附录 A 式 7 的模型 FLOPs 和这个式 3 之比（这一行 $h = 25600$、$L = 128$、$s = 2048$、词表 51,200，本页算的）约 0.750，MFU 约是 $163/312\times0.750 = 39.2\%$。PaLM 540B（2204.02311 v5）的 MFU 是 46.2%、HFU 是 57.8%，之比是 1.25，附录 B 说它反向时重算 75% 的非 attention 前向运算和全部 attention 前向运算。
+  - id: parplan-batch-bubble
+    type: 概念
+    q: 全局 batch、micro-batch 的大小 $b$ 和流水线的级数 $p$ 都不变时，为什么数据并行的卡越多 bubble 越大？2104.04473 说数据并行的路数越大 bubble 越小，两者矛盾吗？
+    a: |
+      - **micro-batch 数。** 2104.04473 v5 §3.1：一条流水线一步的 micro-batch 数是 $m = B/(N_{\text{DP}}\,b)$（论文把 $N_{\text{DP}}$ 记作 $d$）。全局 batch 按收敛定，见「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页，不能随卡数一起变大；$B$、$b$ 和 $p$ 不变时，$N_{\text{DP}}$ 翻倍，$m$ 减半。
+      - **算一下。** $B = 256$、$b = 1$、$p = 8$：$N_{\text{DP}} = 8$ 时 $m = 32$，1F1B 的 bubble 占一步的 $7/39 = 17.9\%$；$N_{\text{DP}} = 16$ 时 $m = 16$，是 $7/23 = 30.4\%$；$N_{\text{DP}} = 32$ 时 $m = 8$，是 $7/15 = 46.7\%$。卡数 $N = tpN_{\text{DP}}$ 每次翻倍，空着的时间占得越来越多。
+      - **不矛盾。** §3.3.1 设 $t = 1$、卡数不变，$p = N/N_{\text{DP}}$，bubble 是理想时间的 $(p - 1)/m = (N - N_{\text{DP}})\,b/B$：数据并行的路数越大，$p$ 越小，bubble 越小。还是 $B = 256$、$b = 1$，$N = 64$：$N_{\text{DP}} = 8$、16、32 时 $p = 8$、4、2，bubble 是理想时间的 21.9%、18.8%、12.5%（占一步的 17.9%、15.8%、11.1%）。代价是每张卡放的模型更大，论文说未必能把数据并行加到卡数那么多，因为一张卡可能放不下整个模型的训练状态。
+      - **怎么办。** 卡多了、全局 batch 跟不上时，可以减小 $p$（每张卡要放更多的层，用更大的 $t$、ZeRO 或重算来补），用交错的调度把 bubble 降到 $(p - 1)/(vm + p - 1)$，或者换 bubble 更小的调度，见「流水线并行：GPipe、1F1B、交错调度、zero bubble 与 DualPipe」那一页。Llama 3 405B 从 8,192 张卡加到 16,384 张时每个数据并行组的 batch 从 32 条降到 16 条，MFU 从 43% 降到 41%（2407.21783 v3 表 4）。
+      - **追问：把 micro-batch 的大小 $b$ 调小行不行？** $b$ 小了 $m$ 就大，bubble 变小，但每个 micro-batch 的矩阵乘变小，卡用得不满。2104.04473 v5 §3.4 把一步的时间写成 micro-batch 个数加 $p - 1$、乘一个 micro-batch 的前向加反向的时间，后者随 $b$ 变；它的例子里两种 batch 大小的最优 $b$ 都是 4。Takeaway #3 说最优的 $b$ 取决于模型的吞吐和显存特性、流水线的深度 $p$、数据并行的路数和全局 batch。
+  - id: parplan-mfu-loss
+    type: 概念
+    q: 同一个模型从几千张卡扩到一万多张卡，MFU 一般会往下掉。掉在哪？公开的数据怎么说？
+    a: |
+      - **batch 不够分。** 全局 batch 按收敛定，卡多了，每个数据并行组分到的就少了。Llama 3 405B（2407.21783 v3 表 4）在 8,192 张 H100 上用 $t = 8$、$p = 16$、数据并行 64，每组 32 条序列，MFU 43%；16,384 张卡时数据并行 128、每组 16 条，41%。论文说这一点下降是因为每步的 token 数不变、每个数据并行组的 batch 小了；按 $m = B/(N_{\text{DP}}\,b)$，每条流水线的 micro-batch 少了一半，bubble 变大（本页的读法）。
+      - **计算和通信之比变小。** MegaScale（2402.15627 v1 表 2）训 175B 的模型，batch 6,144 不变，3,072、6,144、8,192、12,288 张卡上的 MFU 是 59.1%、57.3%、54.9%、55.2%，论文说 batch 固定时卡越多、计算和通信之比越小，这是预期的；同样的设置下 `Megatron-LM` 是 48.7%、47.8%、43.3%、41.2%。
+      - **数据并行的通信没藏住。** 2205.05198 v1 §6.3：530B 模型扩到 8 路数据并行（2,240 张 A100），每个模型副本的 batch 不变，一步从 37.83 秒变成 39.15 秒，MFU 从 56.0% 降到 54.2%；论文没有让梯度的 all-reduce 和反向重叠，说高效的重叠几乎能完全消掉这一段。MegaScale 表 3（256 张卡、batch 256）在别的优化之上加上数据并行通信的重叠，MFU 从 58.0% 升到 59.5%；§3.2 说数据并行的 all-gather 在一个模型 chunk 的前向之前发起，reduce-scatter 在它的反向之后开始。
+      - **跨节点的那一维。** 张量并行跨出节点时代价很大，2104.04473 v5 §5.4.1 说张量并行在节点内最好，所以卡多了只能加流水线和数据并行，各带来上面两种损失（本页的读法）。Llama 3 §3.3.3 说最外面的流水线和数据并行两维可能走多跳的网络，延迟最多几十微秒。
+      - **追问：生产集群里实际用了多少算力？** 2026 年 `ACM Queue` 的一篇（doi `10.1145/3839112`，1 位作者，只看了摘要）：摘要说，生产训练集群里模型执行常常只用到加速器理论能力的一半，这 50% 的拖累来自层层叠加的系统开销。摘要说，利用率下降时运行时间变长，模型和硬件都不变，实际的执行成本翻倍。摘要说，文章拆解大规模分布式训练里算力损失的主要来源，主张把 MFU 当作首要的运维指标，和采购硬件一样重视。
+  - id: parplan-compare
+    type: 对比
+    q: 对照本页「图示」一节，在 ZeRO-1、选择性重算下比较 $8\times1\times8$、$4\times2\times8$ 和 $1\times8\times8$ 三种配置：每张卡的显存、bubble、MFU 的上限和每步的通信各是多少？各自的代价在哪，你会选哪个？
+    a: |
+      - **在图上看。** 示意：ZeRO 拖到 ZeRO-1、重算拖到选择性重算，配置依次拖到 8 × 1 × 8、4 × 2 × 8 和 1 × 8 × 8。每张卡的合计是 59.5 GB、70.9 GB、139 GB，最后一种放不下；激活是 11.4 GB、22.8 GB、91.3 GB，模型状态三种都是 48.1 GB。bubble 是 0、3.03%、17.9%，MFU 的上限是 97.5%、94.5%、80.0%。张量并行每张卡每步发 1.20 TB、515 GB、0，数据并行三种都是 30.6 GB，流水线相邻两级之间每个方向 0、537 MB、2.15 GB。
+      - **8 × 1 × 8。** 张量并行用满一个节点的 8 张卡，没有流水线，也就没有 bubble，激活最小；代价是每层每个 micro-batch 4 次 all-reduce，每张卡每步 1.20 TB，要走节点内的 NVLink。2104.04473 v5 §5.4.1 用 161B 的 GPT 模型在每个节点 8 张 A100 的服务器上测，张量并行的度等于一个节点的卡数（8）时最快。
+      - **4 × 2 × 8。** 2 级流水线，bubble 是 $1/33 = 3.03\%$；第一级存 2 个 micro-batch、每个 40 层，还是 80 层的量，$t$ 减半，激活翻倍。张量并行的通信降到 8 × 1 × 8 的 3/7（每张卡 40 层而不是 80 层，每次 all-reduce 每张卡发 $2(t - 1)/t$ 个 $bsh$，是 3/2 而不是 7/4），级间每个方向传 537 MB，可以跨节点。
+      - **1 × 8 × 8。** 不切层内，8 级流水线，$m = 32$，bubble 是 $7/39 = 17.9\%$；激活是 8 × 1 × 8 的 8 倍，合计 139 GB，用 ZeRO-1 放不下。换整层重算是 53.5 GB，放得下，MFU 的上限降到 61.5%。
+      - **怎么选。** 本页的读法：节点内的带宽够时选 8 × 1 × 8，MFU 的上限最高；张量并行的通信藏不住时，4 × 2 × 8 用 3% 的 bubble 换来不到一半的张量并行通信；1 × 8 × 8 只在不能做张量并行时才用，要配整层重算。图里没算通信的时间和掉队的卡，所以 MFU 的上限只是上界，实际的数要按 MFU 的定义测吞吐来算。
+  - id: parplan-order
+    type: 开放
+    q: 每个节点 8 张卡、节点之间的带宽低一个量级。训练一个大模型时，张量并行、流水线并行、上下文并行、专家并行和数据并行，你按什么顺序定、各定多大？
+    a: |
+      - **先定模型并行。** 2104.04473 v5 的 Takeaway #1（§3.2）：张量并行一般用到一台服务器的卡数为止，更大的模型再跨服务器用流水线并行。Takeaway #2（§3.3.2）：模型并行的总度 $tp$ 要让参数和中间的状态放得下，再用数据并行扩到更多的卡。§3.3.2 说张量并行每个 micro-batch 都要 all-reduce，跨服务器代价高，数据并行每个 batch 只 all-reduce 一次。
+      - **再按带宽从里往外排。** Llama 3（2407.21783 v3 §3.3.2）按 [TP, CP, PP, DP] 排，说最里层要的带宽最高、延迟最低，通常不出一台服务器，最外层可能跨多跳的网络，要经得起更长的延迟；DP（即 FSDP）在最外层，因为它能异步地预取分片的参数、归约梯度。表 4 训 131,072 个 token 的序列时是 $8\times16\times16\times8 = 16384$ 张卡（TP、CP、PP、DP，v3 的数；v1 和 v2 印的数据并行是 4），MFU 38%。TorchTitan（2410.06511 v3 §3.3.4）也让张量并行在最里层、上下文并行在它外面一层，§3.3.2 说张量并行一般限在节点内，度通常不超过 8。
+      - **MoE 的专家并行。** DeepSeek-V3（2412.19437 v2 §3.2）在 2,048 张 H800 上用 16 路流水线并行、跨 8 个节点的 64 路专家并行和 ZeRO-1 的数据并行，不用张量并行。2504.14960 v3 §3.2 说以前的做法把专家并行放在数据并行的一个子组里，专家并行的度受数据并行的度限制；它让 attention 层用 TP × CP × DP × PP、MoE 层用 TP × EP × DP × PP 两套映射，只要求流水线的那一维一致。
+      - **ZeRO 和重算一起调。** 模型状态放不下时数据并行用 ZeRO-3 或 FSDP，否则 ZeRO-1、ZeRO-2 通信少；Llama 3 的 FSDP 切优化器状态和梯度，参数在前向以后不重新切，免得反向时多一次 all-gather（论文没说是 ZeRO 的哪一级）。激活放不下时先开选择性重算，再不够才整层重算；Llama 3 说它的 8K 序列不开激活检查点也能训。TorchTitan v3 §3.3.1 说通信比计算快时（比如 512 张卡以内），FSDP 一种并行常常就够了。
+      - **用工具搜。** Llama 3 说既要通信开销最小又不能超出显存的配置很难找，所以做了显存估算器和性能预测工具来探索配置。Alpa（2201.12023 v3）的摘要说，它把数据、算子和流水线并行统一起来，分成算子间和算子内两层，用编译的办法在每一层自动推出执行方案，生成的方案能追上或超过手调的模型并行系统。
+      - **追问：自动搜出来的方案能比专家写的好吗？** 2026 年的 2611.08660（12 位作者，只看了摘要）：摘要说，生产里的 PyTorch 系统一般靠手写的方案，改起来代价高，也常沿用熟悉的模式，对具体的负载未必最好。摘要说，AutoParallel 在整个训练计算上联合搜索并行的选择，用 PyTorch 原生的抽象表达决定、生成普通的 PyTorch 程序，方案可以查看、可以重放。摘要说，在稠密、混合和 MoE 模型上，最多四维的网格、最多 128 张 H100，它在大多数配置上追平或超过专家写的 TorchTitan 方案，吞吐最多高 18.3%，还找到了统一的专家方案表达不了的方案。
+papers:
+  - { title: "Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM", arxiv: "2104.04473", year: 2021 }
+  - { title: "Alpa: Automating Inter- and Intra-Operator Parallelism for Distributed Deep Learning", arxiv: "2201.12023", year: 2022 }
+  - { title: "PaLM: Scaling Language Modeling with Pathways", arxiv: "2204.02311", year: 2022 }
+  - { title: "Reducing Activation Recomputation in Large Transformer Models", arxiv: "2205.05198", year: 2022 }
+  - { title: "MegaScale: Scaling Large Language Model Training to More Than 10,000 GPUs", arxiv: "2402.15627", year: 2024 }
+  - { title: "The Llama 3 Herd of Models", arxiv: "2407.21783", year: 2024 }
+  - { title: "TorchTitan: One-stop PyTorch native solution for production ready LLM pre-training", arxiv: "2410.06511", year: 2024 }
+  - { title: "DeepSeek-V3 Technical Report", arxiv: "2412.19437", year: 2024 }
+  - { title: "MoE Parallel Folding: Heterogeneous Parallelism Mappings for Efficient Large-Scale MoE Model Training with Megatron Core", arxiv: "2504.14960", year: 2025 }
+  - { title: "Flattening Every Memory Peak in Long-Context Mixture-of-Experts Training", arxiv: "2609.14306", year: 2026 }
+  - { title: "AutoParallel: Composable, PyTorch-Native Automatic Parallelism for Production Training", arxiv: "2611.08660", year: 2026 }
+  - { title: "Finding the Real Bottleneck in Large-Scale ML Training", url: "https://doi.org/10.1145/3839112", year: 2026 }
+related: [zero-fsdp, tensor-parallel, pipeline-parallel, context-parallel, collectives-ddp, activation-recompute, fp8-training]
+reviewed: false
+updated: 2026-12-24
+---
+
+import Callout from '@/components/content/Callout.astro';
+import AnnotatedCode from '@/components/code/AnnotatedCode.astro';
+import ParallelPlanExplorer from '@/components/viz/ParallelPlanExplorer';
+
+## 直觉
+
+一张卡放不下一个大模型的训练状态，于是几种并行一起用：张量并行把每一层的矩阵切到 $t$ 张卡上，流水线并行把层按顺序切成 $p$ 级，数据并行让 $N_{\text{DP}}$ 份模型各算全局 batch 的一部分；序列很长时再加上下文并行，MoE 再加专家并行。它们的度乘起来是卡数。定这几个数时要同时看三件事，每张卡放不放得下（模型状态和激活），一步里有多少时间空等或重算，通信走的是节点内的 NVLink 还是节点之间慢得多的网络。
+
+<mark>先让模型并行的总度 $tp$ 大到放得下（张量并行不出节点，更大的模型跨节点加流水线），剩下的卡都给数据并行；全局 batch、$b$ 和 $p$ 不变时，数据并行的卡越多，每条流水线的 micro-batch 越少，bubble 越大。</mark>
+
+最后看 MFU，模型 FLOPs 的吞吐占所有卡峰值的比例。重算多做的运算不算进去，所以重算越多，同样的速度下 HFU 比 MFU 高得越多；卡越多，batch 越不够分，通信越难藏住，MFU 往往越低。
+
+张量并行怎样切、通信多少，见「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页。流水线的调度和 bubble 见「流水线并行：GPipe、1F1B、交错调度、zero bubble 与 DualPipe」那一页。长序列怎样切，见「上下文并行：Ring Attention、Ulysses 与因果负载均衡」那一页。MoE 的 expert 怎样分到卡上，见「专家并行与 all-to-all：dispatch / combine、DeepEP 与训练时的负载」那一页。模型状态怎样切到数据并行的卡上，见「ZeRO-1/2/3 与 FSDP」那一页。每层的激活怎样记账，见「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页。数据并行的梯度怎样 all-reduce、和反向重叠，见「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页。MFU 和训练时间怎样估，见「参数量与 FLOPs（6ND）」那一页。
+
+## 图示
+
+<ParallelPlanExplorer client:visible />
+
+上面那根条是每张卡的显存，从左往右是参数、梯度、优化器状态和激活，虚线是 80 GB；下面那根条是一步的时间，从左往右是计算（MFU 的上限）、重算多做的前向和 bubble。每根条右边是每段一个小色块，顺序和条里一样，窄的段也可以指着它的色块。指着一段，这一段、它的色块和它那一行读数一起亮起来，本页「手撕」一节的代码里对应的那一行也亮；张量并行、数据并行和流水线的通信只有读数和代码行。默认是 8 × 1 × 8、ZeRO-1、选择性重算：参数 17.5 GB、梯度 17.5 GB、优化器状态 13.1 GB、激活 11.4 GB，合计 59.5 GB，放得下；没有 bubble，重算多做的前向占一步的 2.50%，MFU 的上限是 97.5%；张量并行每张卡每步发 1.20 TB，数据并行 30.6 GB。拖到 1 × 8 × 8，激活是 91.3 GB，合计 139 GB，放不下，bubble 是 17.9%；再换整层重算，合计 53.5 GB，MFU 的上限降到 61.5%。1 × 1 × 64 只有 ZeRO-3 加整层重算放得下（22.9 GB），数据并行每张卡每步发 1.65 TB；8 × 8 × 1 没有数据并行，ZeRO 不起作用。
+
+<Callout type="warn">
+
+图是示意：一个 GPT 式的 70B 模型（$\Psi = 7\times10^{10}$，$h = 8192$、$a = 64$、$L = 80$，不是 Llama 2 70B 的 GQA 和 SwiGLU），$s = 4096$、$b = 1$，64 张 80 GB 的卡，全局 batch 256 条序列。显存按 1 GB 等于 $10^9$ 字节，激活按 2205.05198 v1 §4 的账，$t > 1$ 时都开序列并行；嵌入和输出层的激活、通信缓冲、FSDP 临时拼出的整层参数和显存碎片都不画。一步的时间只扣 bubble 和重算多做的运算，没算通信和掉队的卡，所以计算那一段只是 MFU 的上限。通信按 BF16 和 ring 的 $(t - 1)/t$、$(N_{\text{DP}} - 1)/N_{\text{DP}}$ 算，序列并行反向时多出的 all-gather 不算。图里的数都按这些设定精确算出。
+
+</Callout>
+
+## 推导
+
+**记号。** $t$、$p$、$N_{\text{DP}}$ 是张量并行、流水线并行和数据并行的度（2104.04473 v5 §3.1 记作 $t$、$p$、$d$），$N = tpN_{\text{DP}}$ 是卡数；上下文并行和专家并行的度写成文字。$m$ 是一条流水线一步的 micro-batch 数，$b$ 是 micro-batch 的大小（序列条数），$B = N_{\text{DP}}\,b\,m$ 是全局 batch（一步的序列条数），$v$ 是交错时每张卡上的 chunk 数。$\Psi$ 是参数量，$s$ 是序列长度，$h$ 是隐藏维度，$a$ 是 attention 的头数，$L$ 是层数。字节数按 BF16 的参数和梯度各 2 字节、优化器状态 12 字节、16 位的激活每个元素 2 字节、dropout 的 mask 每个元素 1 字节算，1 GB 是 $10^9$ 字节；通信按每张卡发出的字节算，含 ring 的 $(t - 1)/t$ 和 $(N_{\text{DP}} - 1)/N_{\text{DP}}$。「ZeRO-1/2/3 与 FSDP」那一页的 $N$ 是数据并行的卡数（本页的 $N_{\text{DP}}$），$A$ 是一个 optimizer step 里累积的 micro-batch 数（本页的 $m$），它的代码里 $s$ 是 ring 的第几轮。「集合通信与数据并行：通信原语、all-reduce 的算法与 DDP 的分桶」那一页的 $N$ 是参与集合通信的卡数，$A$ 也是累积的 micro-batch 数，$s$ 是 ring 的步号，$a$ 是第几个 micro-batch，Thakur 等的 $p$ 是卡数。「上下文并行：Ring Attention、Ulysses 与因果负载均衡」那一页的 $N$ 是上下文并行一组里的卡数，$B$ 是 Ring Attention 论文记的带宽。「流水线并行：GPipe、1F1B、交错调度、zero bubble 与 DualPipe」那一页的 $B$ 是 DeepSeek-V3 技术报告表 2 里一个完整的反向 chunk 的时间，它把全局 batch 写成文字，$m$、$v$、$p$ 和本页一样。「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页照 2205.05198 把交错的 chunk 数记作 $m$（本页的 $v$），$v$ 是词表大小，$B$ 是论文附录 A 里的 micro-batch 大小（本页的 $b$）。「张量并行与序列并行：Megatron 的列切、行切与 SP」那一页的 $m$ 是一个位置上 logit 的最大值，$B$ 是 MLP 的第二个矩阵。「Batch 大小与梯度噪声尺度：临界 batch 与换 batch 的规则」那一页的 $B$ 也是一步的 batch 大小，按样本数计，一条序列算一个样本时就是本页的 $B$。「参数量与 FLOPs（6ND）」那一页的 $N$ 是参数量（本页的 $\Psi$），$T$ 是上下文长度（本页的 $s$），$d$ 是隐藏维度，$H$ 是 head 数。计算题里照 2204.02311 v5 附录 B 写的 $6LH(2QT)$ 中，$L$、$H$、$Q$、$T$ 是层数、头数、每个头的维度和序列长度；照 2104.04473 v5 附录写的 $4\times(24Bsh^2 + 4Bs^2h)$ 中，$B$ 是论文的 batch 大小。本页读的论文版本是 2104.04473 v5、2201.12023 v3、2204.02311 v5、2205.05198 v1、2402.15627 v1、2407.21783 v3、2410.06511 v3、2412.19437 v2 和 2504.14960 v3。
+
+**显存。** 每张卡存 $\Psi/(tp)$ 个参数的模型状态，ZeRO-1 把优化器状态、ZeRO-2 再把梯度、ZeRO-3 再把参数在 $N_{\text{DP}}$ 张卡之间切：
+
+$$
+\begin{aligned}
+\text{DDP} &= \frac{\Psi}{tp}\,(2 + 2 + 12) \\
+\text{ZeRO-3} &= \frac{\Psi}{tp}\cdot\frac{16}{N_{\text{DP}}} = \frac{16\Psi}{N}
+\end{aligned}
+$$
+
+一层存下的激活按 2205.05198 v1 §4（开序列并行），1F1B 的第一级存 $\min(m, p)$ 个 micro-batch、每个 $L/p$ 层：
+
+$$
+\begin{aligned}
+\text{一层，不重算} &= \frac{sbh}{t}\Big(34 + \frac{5as}{h}\Big) \\
+\text{一层，选择性重算} &= \frac{34sbh}{t} \\
+\text{一层，整层重算} &= 2sbh \\
+\text{第一级存的层数} &= \frac Lp\min(m, p)
+\end{aligned}
+$$
+
+$m \ge p$ 时第一级是 $L$ 层的量，和 $p$ 无关；交错的调度在 $m \ge 2p$ 时是 $L(1 + (p - 1)/(pv))$ 层（2205.05198 v1 §4.2.3）。每张卡的显存是模型状态加第一级的激活，再加没画进来的几项。
+
+**bubble 和 batch。** 2104.04473 v5 §3.1、§2.2.1：
+
+$$
+\begin{aligned}
+m &= \frac{B}{N_{\text{DP}}\,b} \\
+\text{bubble 占一步} &= \frac{p - 1}{m + p - 1}
+\end{aligned}
+$$
+
+交错 $v$ 个 chunk 时是 $(p - 1)/(vm + p - 1)$。$B$、$b$ 和 $p$ 不变时，$N_{\text{DP}}$ 越大，$m$ 越小，bubble 越大；$t = 1$、卡数不变时（§3.3.1），$p = N/N_{\text{DP}}$，bubble 是理想时间的 $(N - N_{\text{DP}})\,b/B$，$N_{\text{DP}}$ 越大越小。
+
+**通信。** 一步里每张卡发出的元素数（本页的模型；数据并行那一行是 DDP 和 ZeRO-1，流水线那一行是相邻两级之间一个方向）：
+
+$$
+\begin{aligned}
+\text{张量并行} &= m\cdot\frac Lp\cdot8bsh\,\frac{t - 1}{t} \\
+\text{数据并行} &= 2\cdot\frac{\Psi}{tp}\cdot\frac{N_{\text{DP}} - 1}{N_{\text{DP}}} \\
+\text{流水线} &= m\cdot\frac{bsh}{t}
+\end{aligned}
+$$
+
+张量并行每层每个 micro-batch 前向、反向各 2 次 all-reduce，每次 $bsh$ 个元素，按 ring 每张卡发 $8bsh(t - 1)/t$ 个（2104.04473 v5 §3.2）；整层重算时重算的前向再多 2 次。数据并行的 ZeRO-2 每个 micro-batch 都 reduce-scatter 梯度、最后 all-gather 一次参数，是 $(m + 1)\Psi/(tp)$ 再乘 ring 的因子，ZeRO-3 每个 micro-batch 要 $3\Psi/(tp)$（见「ZeRO-1/2/3 与 FSDP」那一页）。流水线开张量并行时用 §4.1 的 scatter/gather，每张卡只传 $1/t$。
+
+**MFU 和 HFU。** 2204.02311 v5 附录 B、2205.05198 v1 附录 A：
+
+$$
+\begin{aligned}
+\text{MFU} &= \frac{\text{每秒 token 数}\times(6\Psi + 12Lsh)}{N\times\text{单卡峰值}} \\
+\frac{\text{HFU}}{\text{MFU}} &= \frac{1 + 2s/9h}{1 + s/6h}\ \ (\text{选择性重算})
+\end{aligned}
+$$
+
+后一个式子按附录 A 的正文算：选择性重算每层每个 micro-batch 多 $4bs^2h$ 次运算，式 7 去掉词表那一项后每层是 $72bsh^2 + 12bs^2h$。附录 A 的式 8 每层比式 7 多 $12bs^2h$，是正文的 3 倍，两处对不上（本页核对的，「激活显存与重计算：每层激活的账、选择性重算与 offload」那一页也这样说）。整层重算多一遍前向，Transformer 层的运算是不重算时的 $4/3$（本页推的）。图里一步的时间只扣 bubble 和重算：MFU 的上限是 $(1 - \text{bubble})$ 除以 HFU/MFU。
+
+**怎么定（本页的读法）。** 一、张量并行在节点内，$t$ 取整除头数、不超过一个节点卡数的值；二、$tp$ 加上 ZeRO 和重算，调到每张卡放得下，长序列时加上下文并行，MoE 加专家并行；三、剩下的卡给数据并行，看 $m = B/(N_{\text{DP}}\,b)$ 够不够大，不够时减小 $p$ 或用交错的调度；四、按 Llama 3 的 [TP, CP, PP, DP] 从里往外放到网络上，最后测吞吐算 MFU。
+
+## 手撕
+
+纯 Python，本页可选的解法，没有手撕题。`feasible` 判断一个配置 $(t, p, N_{\text{DP}})$ 可不可行；`model_state_bytes`、`layer_activation_bytes` 和 `first_stage_layers` 给出每张卡的模型状态和激活；`bubble_share`、`hfu_over_mfu` 和 `step_shares` 给出一步的时间怎样分（示意）；`train_flops_per_token` 和 `mfu` 由吞吐算 MFU；`comm_bytes` 是一步里每张卡发的字节；`fitting_configs` 把这些拼起来，列出放得下的配置。守卫用到文件开头的 `_check_pos_ints`、`_check_pos_real`、`_check_zero`、`_check_recompute` 和 `_check_pmv`（个数和度是正整数，峰值、吞吐和显存是有限的正数，ZeRO 的级是 0 到 3，重算是 `'none'`、`'sel'` 或 `'full'`，交错时 $m$ 是 $p$ 的倍数），报错信息里的数用文件开头的 `_js` 照 TypeScript 的 `String` 打印。文件后面是图的孪生 `figure_*`；只用标准库的 `math`、`numbers`、`decimal`、`fractions`。
+
+<AnnotatedCode src="distributed/parallel_plan.py" region="main" />
+
+测试（`solutions/distributed/test_parallel_plan.py`，在 `torch` 2.12.0 和 2.15.0 的两套环境里都跑过）核对：可行的配置每一条条件单独不满足时都不可行；每张卡的模型状态和「ZeRO-1/2/3 与 FSDP」那一页的 112 / 38.5 / 26.25 / 14 GB（7B、8 张卡）、1120 GB、约 155 GB 和 17.5 GB（70B、64 张卡）一样，也在那一页的正文里找这些式子；一层的激活和 `activation_recompute.py` 的 `activation_bytes`、`full_recompute_bytes` 一样（三种形状，$s$ 取 1024 到 8192，$t$ 取 1、2、4、8，$b$ 取 1 和 2）；第一级存的层数和 `pipeline_schedules.py` 的闭式一样（1F1B 的 $p$ 取 1 到 8、$m$ 取 1 到 24，交错的 $v$ 取 2 到 4），GPT-3 按 2205.05198 表 3 切是 124 层；bubble 和闭式、`micro_batches` 一样，7/39、7/23、7/15，卡数不变时的 $(N - N_{\text{DP}})\,b/B$；HFU/MFU 的 40/39（式 8 比式 7 是 14/13）和 4/3，表 1 那一行的 0.750 和 39.2%，PaLM 的 1.25；计算题的 47.6%、44.2%、63.4%、48.8%，用 `params_flops.py` 数出 Llama 2 7B 的参数再算出 39.1%；通信和 `tensor_parallel.py` 的 `tp_comm_bytes`、`pipeline_schedules.py` 的 `p2p_bytes` 一样，数据并行是 $2\Psi$、$(m + 1)\Psi$、$3m\Psi$ 乘 ring 的因子，ZeRO-3 每个 micro-batch 420 GB；放得下的配置；页面上计算题、对比题和「图示」一节的数（由图的孪生和解法的函数算出，再在页面的源文件里找）；别的解法都按文件路径读，不改 `sys.path`；守卫的两侧；图的孪生和 `src/lib/parallel-plan.ts` 的读数在全部 60 种设定上逐个对上（读单元测试里的那张表和 lib 的常数来比），守卫和错误信息一样（每一句也在 lib 里找，`_js` 打印的数按字面的值核对），字节数离四舍五入的中点最近的是 298.49370912 GB，差末位的 0.0063。

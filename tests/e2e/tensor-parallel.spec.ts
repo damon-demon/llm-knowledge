@@ -353,7 +353,7 @@ test('the page has six questions with a 手撕 question, shows the solution, pin
 test('rl-frameworks and collectives-ddp list it as related both ways, rl-frameworks and zero-fsdp point here, TP links here from other pages, and it is the third page of the module', async ({ page }) => {
   await page.goto(URL);
   const related = await page.locator('#related a').evaluateAll((as) => as.map((a) => a.getAttribute('href')?.split('/').filter(Boolean).pop()));
-  expect(related).toEqual(['collectives-ddp', 'activation-recompute', 'rl-frameworks', 'context-parallel']);
+  expect(related).toEqual(['collectives-ddp', 'activation-recompute', 'rl-frameworks', 'context-parallel', 'parallelism-planning']);
   const CASES = [
     ['rl-gym/rl-frameworks/', '#interview', true, '张量并行怎样按列、按行切一层的矩阵', `，见${TITLE}。`],
     ['distributed/zero-fsdp/', '#interview', false, '张量并行每层怎样切、通信多少', `，见${TITLE}。`],
